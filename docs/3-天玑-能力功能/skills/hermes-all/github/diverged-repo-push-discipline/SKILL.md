@@ -75,6 +75,14 @@ trigger: "Use when `git push` is rejected non-fast-forward, when the same repo i
   `git checkout --ours <file> && git add <file> && git commit -m 'merge origin/main …'` → `git push`。
 - 🔴 不要用 `git rebase --skip` 省事：skip 丢掉的是那条提交里的**全部**文件改动（随记忆一起提交的技能/代码也在内），
   而 merge + `--ours` 只丢掉那一份快照。
+- **`CONFLICT (add/add)` 但两侧内容相同 ⇒ 不是冲突**: `git show HEAD:<f> | md5sum` 与
+  `git show origin/main:<f> | md5sum` 一致时取任一侧即可（`git checkout --ours -- <f>`），不要逐行看。
+  add/add 只表示两边各自新增了同名文件，不代表内容分歧 —— 先比 md5 再决定要不要读 diff。
+- **冲突取舍按类别定，不按"本地就是我的"定**: 记忆/日志/自动生成的快照 → 取远端（自动写入方，必然更新）；
+  代码 → 看那条修复属于谁。远端那份带着具体修复（子进程静默、超时重试、编码处理这类）就取远端，
+  用 `git diff HEAD origin/main -- <f>` 看清改动性质再选，别一律 `--ours`。
+- 本地未推提交多、与远端交集小（冲突只占交集的一小部分）时，**就地 `git merge origin/main` 比 worktree+cherry-pick 更省事**：
+  merge 保留你全部未推内容，远端改动进来，一次提交收口；cherry-pick 只适合"只落一条提交"。
 - 工作树有常驻服务回写的未提交状态文件时: 先 `git stash push -u -m '<原因>'`（`-u` 带上未跟踪文件,
   契约模块/新脚本这类最容易漏），做完再 `git stash pop`。
 - 🔴 **`git stash pop` 输出 `The stash entry is kept` 就是没完全成功**, 尤其在你前面 abort 过一次 rebase
@@ -88,6 +96,16 @@ trigger: "Use when `git push` is rejected non-fast-forward, when the same repo i
 - 先打 tag 再补提交（新增契约模块、收尾修复）时，tag 指向的是**补丁之前**的树，CI 从 tag 出包会缺文件。
 - 收尾: `git tag -d vX && git tag vX && git push origin :refs/tags/vX && git push origin vX`。
 - 只对刚推、尚未被下游拉取的 tag 这么做；**分支永远不 force**，分叉就 merge。
+
+## 合并后验证: 别拿宽松 grep 当版本判据
+
+- 🔴 **版本号核验必须锚定标签行，不能用宽松正则取首匹配**。版本/GUI 主文件里通常堆着整段 changelog 注释，
+  旧版本号(`v5.50.7xx`)全在里面；`grep -oE 'v5\.50\.[0-9]+' <f> | head -2` 命中的是历史注释，
+  会把刚合好的新版误判成"回退到旧版"。用锚定查询: `grep -n 'Z-MAX v5\.50\.[0-9]*'`、
+  `grep -n 'CURRENT_VERSION\|zmax_ver'`，或 `git show <ref>:<f> | grep -n '<常量名>'`。
+- **三处版本文件一起对**（GUI 标签/窗口标题、`update_checker`、`version_sync`），只对一处不算。
+- **自动合并成功 ≠ 能跑**: 远端新增的顶层 `import <新模块>` git 不会替你检查，
+  合完要 `search_files (target='files')` 确认新依赖模块就位 + `python3 -m py_compile` 一遍（`SyntaxWarning` 可以放过，报错不行）。
 
 ## 已 abort 的 rebase 怎么复原确认 (缺一步就可能丢工作)
 
