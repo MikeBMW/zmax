@@ -94,6 +94,24 @@ journalctl --since '-40 min' --no-pager | grep -iE 'move_rel|move_abs|movej|move
 - 🔴 改的是**只读链路**也要这么报 —— 用户不区分“读”与“写”, 他只听到声音。先说安全结论, 再谈你的修复。
 - 🔴 恢复服务时一个个点名恢复并回读（`is-active` + 端口 200 + 业务字段），不要 `systemctl start zmax-*` 一把拉起。
 
+## 一个源的文件龄停住 ≠ 机器人下线 —— 先问“还有哪一路在自证”
+
+`tcp_out/latest.json` 只是**采样器**那份拷贝；它停更只说明采样器/中继没在写，不说明臂没在跑。
+对照：文件 mtime 停在几小时前那一次重启，而同刻请求服务上的 `:8793/ctl/status`，`tcp` 块报
+`age_s=0.0 · stale=false · src="… 珞石 endInRef · 5Hz"`、`robot.src="rokae_direct(<控制器IP> · SDK 直读)"`，
+`power=on / mode=automatic / op=idle / estop=false` —— 臂一直是好的，坏的只是那个文件的下游。
+
+- 判活顺序固定：**服务内直读端点(带 `age_s`/`stale`/`src` 自证) → `/pose`、`/status` 桥 → 文件**。
+  报“位姿断了”之前，先把端点原文里的 `src` + `age_s` + `stale` 三个字段贴出来。
+- `docker ps` 里 `Up Less than a second` 而 `RunningFor 7 days` = 容器**在重启循环**，不是刚启动；
+  这与“文件 mtime 停在某个整点”是同一件事的两面。
+- 文件 mtime 可能落在过去也可能落在未来(容器 8h 时偏)，**只有 `ts` 字段 + 数值是否在变算数**。
+- 🔴 **自带 FK/几何的预检工具也会读另一台臂**：实测 `tools/precheck_move.py` 报 tool1 `(438.9,147.3,231.7)mm`、
+  而真值 `(663.9,-29.2,293.5)mm`(差 225mm)，关节角也是另一套 —— 拿它算“退后 100mm 安不安全”会得出无关结论。
+  任何工具报的位姿先与真值源对账，差 >15mm 就是不同臂/不同源，换工具而不是怀疑臂。
+- `GET /ctl/move` 返回 404 是**设计**（只允许 POST 触发动作），不等于控制通道不可用；
+  通道齐不齐看三件：`/ctl/status` 可读 + `ctl_auth.json` 的 `until>now` + 执行器进程在(`ps` 里真在，不在就看日志尾巴)。
+
 ## 30 秒判别（全只读，不下发任何指令）
 ```bash
 ip -4 route | grep <产线网段>          # 空 = 本机根本没有该网段路由

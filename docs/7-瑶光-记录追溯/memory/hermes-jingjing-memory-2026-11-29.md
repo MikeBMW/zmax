@@ -1,4 +1,4 @@
-远程: 23段须USB+静态.100(无DHCP); WLAN(10.163)抢23路由⇒ping通TCP闭; 现走corp intel@10.163.149.123; 位姿550C:8811隧道; 39071废
+远程: 23段须USB+静态.100(无DHCP); WLAN(10.163)抢23路由⇒ping通TCP闭;在位corp intel@10.163.149.123; 位姿550C:8811隧道; 39071废
 §
 分层: L5造数据/L4认知/L3调度/L2检测; SigLIP768d+四头; from-scratch崩
 §
@@ -52,7 +52,7 @@ AR=8797(systemd;8793与Intel8816皆裸进程无自启);轨迹cursor=N+1⇔frames
 §
 tool0读heartbeat.pose.flange(禁手推R,y差251mm);precheck扣连杆半径(肘r78)+<20mm FAIL
 §
-同步: hub=10.163.149.123:8888(zmax_sync.sh/ps1+root/md5/skills/memories); 模型只留550C禁复制; 技能本机333超集; 550C unit含User=intel须跑zmax_unit_port.sh
+同步: hub=550C 192.168.23.70:8888(产线口;10.163.149.123 WiFi段不通);落地=/home/intel/zmax_550c;模型只留550C;技能本机333超集;550C unit含User=intel须跑zmax_unit_port.sh
 §
 新版必跑canvas_selfheal; 打包红线=软链解引用(cp -L)否则Win画布崩; Win补丁每版同步
 §

@@ -115,7 +115,35 @@ ls -d ~/.hermes/skills.bak.* 2>/dev/null        # 安装器一般留了备份
 7. 对端上线后再跑一次 `status`。挂探测就用「每 30s 试端口, 通了才跑 status」的脚本,
    不要挂"通了就自动 `pull -y`" —— 见下面 direction 那条。
 
-### 拉取方向: 中枢可能是旧版
+### 中枢双地址 (550C 实例)
+
+550C = Nodka-PTL-Demo, 两个地址指向同一台:
+- `192.168.23.70` —— 产线网口, 本机 `enx*` 192.168.23.50 直连, **ssh/8888 都通**
+- `10.163.149.123` —— 办公 WiFi 段, 走 10.163.147.254 网关时 **22/8888 全闭, ssh 超时**
+
+判据: 本机外网通 + 到 hub 的网关 ping 通, 但 `/dev/tcp/<hub>/22` 和 ssh 超时 ⇒ 是**网段隔离**, 不是中枢下线。
+先 `ip route get <hub>` 看走哪个网口, 再换另一地址试, 不要立刻判"中枢不可达"。
+
+`zmax_sync.sh` 已改成候选链: `ZMAX_HUB_HOST` 指定优先, 否则按
+`ZMAX_HUB_CANDS`(默认 `intel@192.168.23.70 intel@10.163.149.123`) 逐个 `ssh -n ... test -f manifest`, 通的那个即中枢。
+别把单个 `10.163.149.123` 写死进脚本 —— WiFi 段一断全站同步就报"中枢不可用"。
+
+## 清单漏依赖: 对账全绿也可能少文件
+
+实测: 新版 `tools/gui/studio.py` 加了 `import portal_urls`, 但 manifest 里没有 `tools/gui/portal_urls.py`;
+`status` 报 `一致=22 不同=2` 看着只差两个改动文件, 实际推过去后目标机**缺这个模块**, 只能走 except 退回硬编码候选链(功能静默退化)。
+
+发布前多一步: 对每个要推的文件, 抓出它 import 的**本地同包模块**, 确认都在 manifest 里;
+加新文件就同步追加进 `manifest.txt`(hub 侧一份即可, 节点每次 fetch)。
+判据不止 `一致=N 不同=0`, 还要 `本机缺=0` **且** 目标机 `python -c 'import <模块>'` 不报错。
+
+## 推给中枢的落地位置是运行根, 不是 hub/root
+
+hub/root 只是权威副本; 550C 真在跑的进程 cwd 是 `/home/intel/zmax_550c`(无 .git)。
+一次同步要落三处并对齐 md5: 主仓库 → `hub/root/` → 目标机运行根。
+覆盖运行根用 `rsync -a --relative --backup --suffix=.bak-<ts>`, 留回滚面; **不要顺手重启服务**。
+
+## 拉取方向: 中枢可能是旧版
 
 - 产线中枢机常长期停在旧版本, 曾出现 **hub 侧旧文件覆盖节点新版**(只能靠 revert 提交找回, 一个 revert 就 63 个文件)。
   所以 **从 hub 拉之前先对版本**: 三处版本文件 + `git log origin/main -1`, hub 版本低于本机就只 `report` 不 `pull`。
