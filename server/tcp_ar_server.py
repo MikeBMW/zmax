@@ -3613,8 +3613,9 @@ class H(BaseHTTPRequestHandler):
                     return
             _reach = False                                                       # ② 产线网可达(控制器)
             try:
-                _p = subprocess.run(["ping", "-c", "1", "-W", "1", "192.168.23.160"],
-                                    capture_output=True, text=True, timeout=4)
+                _pc = (["ping", "-n", "1", "-w", "1000", "192.168.23.160"]
+                       if os.name == "nt" else ["ping", "-c", "1", "-W", "1", "192.168.23.160"])
+                _p = subprocess.run(_pc, capture_output=True, timeout=4)
                 _reach = _p.returncode == 0
             except Exception:                                                    # noqa: BLE001
                 _reach = False
