@@ -17006,6 +17006,16 @@ def main():
         from PyQt5.QtCore import Qt as _Qt
         from PyQt5.QtWidgets import QApplication as _QA
         _QA.setAttribute(_Qt.AA_DisableWindowManagerEffects, True)
+        # 🔴 2026-11-29 老倪「启动产品服务, 怎么退出了」—— 根因: studio 是**惰性** import
+        #   QtWebEngineWidgets(在 _open_portal_in_app 函数里), 那时 QApplication 已经建好。
+        #   PyQt5 明确不支持这种顺序: 实测 QApplication 建完再 import 直接 ImportError
+        #   ("QtWebEngineWidgets must be imported or Qt.AA_ShareOpenGLContexts must be set
+        #   before a QCoreApplication instance is created"); 若该模块已被别处 import 过,
+        #   就只剩一句 "Qt WebEngine seems to be initialized from a plugin" 警告, 内嵌窗
+        #   看着开出来了, 随后 chromium 侧把进程带走 —— 没有 Python traceback、closeEvent
+        #   不执行(工程不自动保存)、无 core、无 OOM 记录。两次复现时间完全一致。
+        #   ⇒ 必须在 QApplication 创建前把 AA_ShareOpenGLContexts 设上(Qt 官方唯一正解)。
+        _QA.setAttribute(_Qt.AA_ShareOpenGLContexts, True)
         # 🐛 2026-08-31 GNOME/Xorg 黑屏: AA_UseSoftwareOpenGL 软件 GL 在 Mutter 合成器下
         # 窗口内容渲染全黑 (WSLg 假死修复专用, 本机 GNOME 桌面不要开)
         # 🐛 2026-09-07 老倪 (大版本发布前回归实锤): v3.3.4 注释掉 AA_UseSoftwareOpenGL 后

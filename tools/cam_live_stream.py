@@ -7636,9 +7636,32 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         last_seq = -1
+        import select as _sel
+        import socket as _sock
+        _t_conn = time.time()
+        _t_probe = 0.0
         while not _STOP.is_set():
             # 🔴 2026-09-27 老倪: "有人在看这一格" 的心跳 —— AOI 两格靠它决定是否顶到设备上限连续触发
             _AOI_VIEW_TS[name] = time.time()
+            # 🔴 2026-12-03 线程泄漏根因修复 (实测 4.9 天堆到 1121 个 process_request_thread,
+            #   主线程抢 GIL 抢到 165% CPU ⇒ 8791/8793 HTTP 全超时, 页面打不开):
+            #   本格**没有帧**(jpg None, 如产线网卡不在位时的 arm/aoi_*)或**帧不动**(seq 不变)时,
+            #   循环只在 _STOP.wait 里空转, 一次都不写 wfile ⇒ 永远触发不了 BrokenPipeError
+            #   ⇒ 客户端(关页面/断网/探活 curl)走后线程永久挂住。必须自己探对端:
+            #   ① 每 2s 用 select+MSG_PEEK 看对端是否已关 ② 硬上限 600s(浏览器会自动重连, 用户无感)
+            _now = time.time()
+            if _now - _t_conn > 600.0:
+                break
+            if _now - _t_probe > 2.0:
+                _t_probe = _now
+                try:
+                    if _sel.select([self.connection], [], [], 0)[0]:
+                        if self.connection.recv(1, _sock.MSG_PEEK) == b"":
+                            break
+                except (ConnectionResetError, OSError):
+                    break
+                except Exception:                                          # noqa: BLE001
+                    pass
             jpg, seq, ts, src_ts, raw_kb = _get(name)
             if jpg is None or seq == last_seq:
                 _STOP.wait(0.004)
