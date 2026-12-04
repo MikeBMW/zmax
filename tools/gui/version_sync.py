@@ -8,7 +8,7 @@ from datetime import datetime
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
     QGroupBox, QTextEdit, QTableWidget, QTableWidgetItem, QHeaderView,
-    QMessageBox, QScrollArea
+    QMessageBox, QScrollArea, QCheckBox
 )
 from PyQt5.QtCore import Qt, pyqtSignal, QThread, QTimer
 from PyQt5.QtGui import QFont
@@ -39,7 +39,7 @@ def _run_git(args, cwd, timeout=30):
 # 🌐 2026-12-04 老倪: 「把版本同步服务做到 550C 上, 点版本同步标签页就自动同步」
 #   机制: 550C 上跑一个**裸 git 中转库**(dumb HTTP), 各机把 zmaxsync 当远端 fetch,
 #   远端 tag 比本地新 → ff-only 合并。不覆盖未提交改动, 不破坏本地分支。
-HUB_GIT = os.environ.get("ZMAX_SYNC_HUB") or "http://10.163.149.123:8081/zmax_sync/zmax.git"
+HUB_URL = os.environ.get("ZMAX_SYNC_HUB") or "http://10.163.149.123:8081/zmax_sync"
 HUB_REMOTE = "zmaxsync"
 
 
@@ -53,7 +53,11 @@ def _ver_tuple(v: str):
 
 
 class HubSyncThread(QThread):
-    """后台线程: 从 550C 版本中转拉最新, 能 ff 就 ff。**不弹窗、不动未提交文件**。"""
+    """后台线程: 调 tools/zmax_sync_client.py 从中转取最新源码包并覆盖(先备份)。
+
+    为什么不在 GUI 里手搓 HTTP: 客户端是**纯标准库 CLI**, 同一份代码在 550C(无 git)/Mac/Windows
+    都能跑, 也能单独 `python tools/zmax_sync_client.py --apply` 复现/排障 —— GUI 只负责调度与显示。
+    """
     result_ready = pyqtSignal(dict)
 
     def __init__(self, repo_path, auto: bool = False):
@@ -62,69 +66,42 @@ class HubSyncThread(QThread):
         self.auto = auto
 
     def run(self):
-        r = {"ok": False, "msg": "", "local": "", "remote": "", "merged": False, "hub": HUB_GIT}
+        import json as _json
+        import subprocess as _sp
+        import sys as _sys
+        r = {"ok": False, "msg": "", "local": "", "remote": "", "merged": False, "hub": HUB_URL}
         try:
-            url, rc = _run_git(["remote", "get-url", HUB_REMOTE], self.repo_path)
-            if rc != 0:
-                _run_git(["remote", "add", HUB_REMOTE, HUB_GIT], self.repo_path)
-            elif url.strip() != HUB_GIT:
-                _run_git(["remote", "set-url", HUB_REMOTE, HUB_GIT], self.repo_path)
-
-            out, rc = _run_git(["fetch", HUB_REMOTE, "--tags", "--prune"], self.repo_path, timeout=90)
-            if rc != 0:
-                tail = (out or "").splitlines()[-1] if out else "unknown"
-                r["msg"] = "❌ 中转不可达 (%s) — 检查 550C 上 zmax-sync-hub 服务/网络" % tail[:80]
+            client = os.path.join(self.repo_path, "tools", "zmax_sync_client.py")
+            if not os.path.isfile(client):
+                r["msg"] = "❌ 本机缺少 tools/zmax_sync_client.py (版本太旧, 请手动 git pull 一次)"
                 return self.result_ready.emit(r)
-
-            ls, _ = _run_git(["ls-remote", "--tags", HUB_REMOTE], self.repo_path, timeout=60)
-            tags = set()
-            for line in ls.splitlines():
-                if "refs/tags/v" in line:
-                    tags.add(line.split("refs/tags/")[1].replace("^{}", "").strip())
-            if not tags:
-                r["msg"] = "❌ 中转里没有版本 tag"
+            args = [_sys.executable, client, "--root", self.repo_path, "--hub", HUB_URL,
+                    "--apply" if self.auto else "--check"]
+            pr = _sp.run(args, capture_output=True, text=True, timeout=600)
+            payload = {}
+            for line in (pr.stdout or "").strip().splitlines()[::-1]:
+                line = line.strip()
+                if line.startswith("{") and line.endswith("}"):
+                    try:
+                        payload = _json.loads(line)
+                        break
+                    except Exception:
+                        continue
+            if not payload:
+                _tail = " ".join(((pr.stderr or pr.stdout or "")[-160:]).split())
+                r["msg"] = "❌ 同步客户端无输出 (rc=%s): %s" % (pr.returncode, _tail)
                 return self.result_ready.emit(r)
-            r["remote"] = max(tags, key=_ver_tuple)
-
-            lt, _ = _run_git(["describe", "--tags", "--abbrev=0"], self.repo_path)
-            r["local"] = lt or "?"
-            if lt and _ver_tuple(r["local"]) >= _ver_tuple(r["remote"]):
-                r["ok"] = True
-                r["msg"] = "✅ 已是最新 (%s)" % r["local"]
-                return self.result_ready.emit(r)
-
-            dirty, _ = _run_git(["status", "--porcelain"], self.repo_path)
-            ndirty = len([x for x in dirty.strip().splitlines() if x.strip()])
-            if ndirty:
-                r["msg"] = "⚠️ 本地有 %d 个未提交改动 ⇒ 不自动合并 (先 commit/push 再来)" % ndirty
-                return self.result_ready.emit(r)
-
-            sym, _ = _run_git(["ls-remote", "--symref", HUB_REMOTE, "HEAD"], self.repo_path, timeout=60)
-            rbr = ""
-            for line in sym.splitlines():
-                if line.startswith("ref:"):
-                    rbr = line.split("refs/heads/")[-1].strip()
-                    break
-            cands = [rbr] if rbr else []
-            cands += ["main", "master"]
-            merged_ref = ""
-            out, rc = "", 1
-            for b in cands:
-                if not b:
-                    continue
-                out, rc = _run_git(["merge", "--ff-only", "%s/%s" % (HUB_REMOTE, b)], self.repo_path, timeout=120)
-                if rc == 0:
-                    merged_ref = b
-                    break
-            if rc != 0:
-                r["msg"] = "⚠️ 无法快进合并 (本地已分叉): %s" % (out or "").splitlines()[-1][:100] if out else "⚠️ 合并失败"
-                return self.result_ready.emit(r)
-
-            new_tag, _ = _run_git(["describe", "--tags", "--abbrev=0"], self.repo_path)
-            r.update(ok=True, merged=True, local=new_tag or r["remote"],
-                     msg="✅ 已同步到 %s (ff-only · %s)" % (new_tag or r["remote"], merged_ref))
+            r["local"] = payload.get("from") or ""
+            r["remote"] = payload.get("to") or ""
+            r["ok"] = bool(payload.get("ok"))
+            r["merged"] = bool(payload.get("written"))
+            r["msg"] = payload.get("msg") or ""
+            if payload.get("written"):
+                r["msg"] += " · 备份: %s" % payload.get("backup", "")
+            if payload.get("backup"):
+                r["backup"] = payload["backup"]
             return self.result_ready.emit(r)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:                                            # noqa: BLE001
             r["msg"] = "❌ 同步异常: %r" % (e,)
             return self.result_ready.emit(r)
 
@@ -298,7 +275,7 @@ class VersionSyncWidget(QWidget):
         hub_layout = QVBoxLayout()
         hub_layout.setSpacing(8)
 
-        self.hub_label = QLabel("中转: %s" % HUB_GIT)
+        self.hub_label = QLabel("中转: %s" % HUB_URL)
         self.hub_label.setFont(QFont("Consolas", 9))
         self.hub_label.setStyleSheet(f"color:{C_DIM}; border:none; background:transparent;")
         self.hub_label.setWordWrap(True)
@@ -490,7 +467,7 @@ class VersionSyncWidget(QWidget):
 
     # ── 🌐 550C 版本中转: 一键/自动同步 ────────────────────────────────
     def _hub_sync(self, auto: bool = False):
-        """从 550C 裸库拉最新; 远端更新且本地干净 ⇒ ff-only 合并。"""
+        """从中转拉最新源码包并覆盖本机代码(客户端先备份); auto=True 时真覆盖。"""
         if getattr(self, "_hub_busy", False):
             return
         self._hub_busy = True
@@ -498,7 +475,7 @@ class VersionSyncWidget(QWidget):
             self.hub_btn.setEnabled(False)
             self.hub_status.setText("⏳ 正在连接 550C 中转…%s" % ("（打开本页自动触发）" if auto else ""))
             self.hub_status.setStyleSheet(f"color:{C_BLUE}; padding:10px; background:{C_BG}; border:1px solid {C_BORDER}; border-radius:6px;")
-            self._log("🌐 连接中转 %s (auto=%s)" % (HUB_GIT, auto))
+            self._log("🌐 连接中转 %s (auto=%s)" % (HUB_URL, auto))
             self._hub_thread = HubSyncThread(self.repo_path, auto=auto)
             self._hub_thread.result_ready.connect(self._on_hub_result)
             self._hub_thread.start()
