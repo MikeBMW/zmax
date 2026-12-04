@@ -251,6 +251,34 @@ tau = np.clip(tau, -tau_lim, tau_lim)
 
 ---
 
+## 律 9: 把"成本"当第 11 维 (商业物理流形) —— 三个必踩的量纲坑
+
+落地件: `src/lerobot/manifold/core/manifold11d.py` + `tools/verify_manifold11d.py` (25 项断言),
+节点 `ss_mani11`。报价卡热读 `data/database/zmax/manifold11d_weights.json` (预设
+baseline / 1.6T 高价值 / 赶交期 / 夜间无人), 也可从节点 `in4` 端口直接收 dict;
+接进执行链前要同时在 `engine_gate.ALLOWED_ENGINES` 里放行该 `src_engine`, 否则 action 被闸拒发
+(节点局部依然一切正常, 只有下游收不到动作)。
+
+`X11=[x,y,z,t|fx,fy,fz,σn,σt,c|C]`, `G11=blkdiag(G4,G6)⊕g_C`, 成本势
+`V_cost=½C̃²+k_b·softplus²(k_s(C̃-1))`, 报价卡 `W_time/W_scrap/W_wear` 由业务 Agent 热下发。
+
+| 坑 | 症状 (测试全绿但引擎是假的) | 正确写法 |
+|---|---|---|
+| 权重直接乘进成本 | `W_scrap=100` ⇒ C 放大 100 倍 ⇒ `C>budget` 恒成立 ⇒ 每拍误止损 | 权重是**相对重要性**: `C_w=3·(w/Σw)·[Ct,Cs,Cw]`; 三项相等时 `C_w==C_yuan`; 另存 `C_yuan` 做预算/对账 |
+| 一个状态耦合两个力轴 | `v=ρ√(g₃₃gᵢᵢ)` 各轴各来一次 ⇒ `Σv²/gᵢᵢ=2ρ²g₃₃>g₃₃` ⇒ 非正定 (cond=1e304) | 分摊 `v=ρ√(g₃₃gᵢᵢ/n)`; 11 维量纲跨度 1e10, 正定判据用 **Cholesky** + `eig_min>-1e-9·eig_max`, 别直读 `eig_min>0` |
+| 端口只认 `{"value":x}` | 裸 dict 端口全变 `None` ⇒ 力/公差恒 0 ⇒ 报废概率恒地板值 ⇒ 仲裁/止损永不触发 (却全绿) | `if "value" in d: return d["value"] else return d` |
+
+**报废概率形状**: `p=max(p0, σ(40(uf-1)+tol项+conf项))`, `p0=0.002` 地板 —— 地板以下导数为 0,
+否则"正常接触"也有成本梯度 ⇒ 引擎一路回撤 (与律 6 的 `violation_error` 同根)。
+力到允许值 ⇒ 50%, 超 10% ⇒ >90%, 这才是止损线 2% 有区分度的唯一口径。
+
+**自然梯度判据别再自证**: 二次型下 `-G⁻¹(GΔX) ≡ -ΔX` 是恒等式, 写成断言永远假绿。
+要么让 `g_C` 随利用率变 (`×(1+99u⁴)`), 要么直接判 **H 的解析梯度** (物理 + 成本项) 偏离 -ΔX:
+成本开了 ⇒ `‖ng+ΔX‖>1e-4`; `W≡0` ⇒ `<1e-9` (零回归同一行代码两用)。
+
+**止损口径**: `p>p_max` 或 `C_yuan>1.15·budget` ⇒ 回撤到安全驻留点 (轴向 -3mm), 记账
+`avoided=price·(p-p_max)`; 300 件模拟实测: 账面 4.13 元/件, 避免损失 32,577 元, 净收益 +31,339 元。
+
 ## 5. A/B 四臂 + 六判据 (证明"这个约束有用"的标准形状)
 
 四臂**只改一个开关**, 这样每条判据都能归因到单个机制:

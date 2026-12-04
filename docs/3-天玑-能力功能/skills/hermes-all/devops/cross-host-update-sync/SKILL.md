@@ -131,6 +131,61 @@ find skills -name SKILL.md | wc -l                             # 必须 ≥ 覆�
 
 **先读 CHANGELOG 再定清单。** 不读就盖, 现象是「服务还在跑但行为变了」——最难查的一类。
 
+## 7. 版本号 + 工程库的对齐验收 (在目标机上做)
+
+三件套判定, 任一不过都不许说「已对齐」:
+
+```bash
+python3 tools/zmax_sync_client.py --check          # ① 代码版本
+python3 tools/engineering_db.py check              # ② 统一工程库
+QT_QPA_PLATFORM=offscreen env -u PYTHONPATH <pyqt-venv>/bin/python tools/verify_param_center.py   # ③ 参数中心页面
+```
+
+- **① 不会假绿**: 客户端拉 `<hub>/version.json` 失败就 return 2「中转不可达」; 判据是真的远端比对。
+  页面侧「🔀 版本同步」只是 `subprocess` 调同一个 CLI (`version_sync.py` 取 payload.from/to), 所以 CLI 通过 ≈ **该页**同源; 但要目检仍须有 GUI 进程。
+- **① 只管「代码版本」, 不等于用户看到的号**: 服务站首页那行版本是 JS 实时 `GET /agent/VERSION` (agent 发布物版本);
+  架构图版本来自 `tools/gen_arch_map.py` (曾写死); Windows 在役控制台是冻结 exe, 号编译进二进制。
+  大屏 8799 的号读 `VERSION.txt` 首行(`dashboard_server._local_version`), 而那是部署戳(`deploy_to_dzmax.sh` 写死旧号)、常年陈旧
+  ⇒ 改成热读 `update_checker.CURRENT_VERSION` 并回写戳; 控制台窗口里的号则是**进程启动时**读的, 不同步代码就刷新不掉(见下条)。
+  ⇒ 代码同步完他打开页面仍是旧号时, 不要重跑同步也不要解释 —— 按显示面逐个修, 清单与重建配方见
+  技能 `zmax-release-versioning` 里的「版本显示面清单」。
+- **② check 红项只有 `drift ['canvas']`** = 库 `built_at` 早于画布源 mtime (同步/画布页在 build 之后又写过)。源齐 (`⑧b 19 个来源全在`) 才 `build`;
+  build 幂等: `params/param_links/calib_params/canvas_nodes/modules/functions/interfaces` 前后必须一致, `param_events` 不清空。
+- **② 期望数以源为准, 不认旧文案**: `canvas_links` 提示词里写 227, 实际源 `state_space_obs.json` 的 `links` 长度 226
+  ⇒ 报 226 + 注明「期望 227 已过时」, 别为了凑数造点。build 后 params 变少 = 源不全 ⇒ 立即用备份回滚。
+- **③ 需要带 PyQt5 的 venv**, 常见三个都不能用: `gui-venv311` 是软链到 `external/lerobot-smolvla-lew/` (常断)、
+  `venv550c` 无 PyQt5、`train_venv` 的 accelerate 循环 import 炸。可用 `gsxpu-venv` (有 PyQt5 + hf)。
+  缺 `huggingface_hub` 的报错是「解释器不对」, 不是工程坏了。
+- **③ 第④项「真改一次」会写库台账**: `param_events` 每次 +~5 条 (msg 带 `(备份 …bak_<ts>)`), 代码常量写 `nodes/library.py` 后还原。
+  跑前备份 db; 跑后必须 `diff -q library.py library.py.bak_<ts>` 证明已还原, 并在报告里显式写明测试留痕条数 —— 台账里混进测试事件老倪会问。
+- **路径软链不是 bug**: 550C 上 `/home/ubuntu -> /home/intel`、`/home/ubuntu/zmax -> /home/intel/zmax_550c`,
+  脚本里写死 `/home/ubuntu/zmax` 仍指向同一棵树。先 `readlink -f` 确认同源再下「版本混用」结论。
+
+## 8. `--apply` 之后: 服务跑在哪棵树 · 数据面有没有跟上
+
+代码同步完成 ≠ 目标机行为跟上。两个必查：
+
+```bash
+# ① 每个在听端口实际用的代码树
+for pid in $(ss -ltnp | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u); do
+  echo "$(echo $pid) $(readlink /proc/$pid/cwd) $(tr '\0' ' ' </proc/$pid/cmdline | cut -c1-60)"
+done | grep -v '<主树>'
+
+# ② unit 里写死的旧路径
+systemctl cat <unit> | grep -E 'WorkingDirectory|PYTHONPATH|ExecStart'
+```
+
+- 落在 `zmax_sync` / `zmax_map` / `zmax_550a` 这类旧副本目录的服务，**重启前先把 unit 改到主树**
+  （备份 unit → 改路径 → `daemon-reload` → restart → 回读 `/health` 的 version）。只 restart 不改 unit，
+  只是把旧树重新拉起一遍，用户下次打开还是旧号。
+- 🔴 **`data/` 与 `config/`(软链) 按设计不同步** ⇒ 画布节点表、参数库、产品档位都可能一边有、一边没。
+  判据：两边各自读 `flows/state_space_obs.json` 的 node id 集合做差（`nodes`/`links` 计数也要报），
+  缺的是新功能、多的是本地专有节点 ⇒ **合并**（只加缺的节点+连线，保留本地节点），备份后再写，
+  写完跑 `engineering_db.py build` + `check`。整文件覆盖会把对方独有的节点删掉，而画布是用户天天看的东西。
+  合并配方（四元组为准 · 扇出合法 · function_notes 按节点名补齐 · GUI 无文件监听要重载）见技能
+  `state-space-canvas-engineering` 的 `references/cross-machine-canvas-union.md`，脚本即 `tools/canvas_union.py`。
+- 清理旧副本目录前先确认没有 unit/进程引用它（上面的 ① 就是取证）；不确定就只改引用，不删目录。
+
 ## Pitfalls
 | 坑 | 症状 | 修法 |
 |---|---|---|
@@ -143,3 +198,10 @@ find skills -name SKILL.md | wc -l                             # 必须 ≥ 覆�
 | rsync 远端路径带 `{a,b}` | `link_stat ... failed`, 部分文件静默没传 | 逐行清单文件, 别用花括号 |
 | 只看 rsync 退出码就宣布完成 | 文件在但内容是旧的 | md5 逐文件对 + `py_compile`/`json.load` |
 | 把位姿/链路断了当成本次同步失败 | 报告里混两件事 | 同步判据只看文件内容; 链路另算(见 related skill) |
+| CLI 说「已是最新」就宣布完成 | 用户打开服务站/控制台仍显示旧版本, 感觉「你根本没同步」 | 版本有多个显示面(页面接口 `/agent/VERSION`、生成器常量、发布包、冻结 exe); 用 `sudo tail /var/log/nginx/<站点>.log` 看页面真正请求了什么, 再逐面修+逐面回读(清单见技能 `zmax-release-versioning`) |
+| 同步完 `update_checker` 已是新号, 用户打开控制台还是旧号 | 那个进程是在同步前起的, 读的是旧代码/旧号 | 看 `ps -o lstart= -p <pid>` 与 `readlink /proc/<pid>/cwd`; 确认旧了就用 `kill -9` 停(跳过 closeEvent 自动存档)再后台重起, 窗口约 8s 后出现, 截图核对标题版本 |
+| 只改发布物的 VERSION 文本 | 页面变新号, 但用户按新包装完仍是旧内容 | 重建发布物本身(打包内容从当前代码树/现役技能全量覆盖) + sha256 校验 + 包内文件回读 |
+| 同步完只看 `--check` 绿 | 代码新了, 但目标机上某些服务仍自报旧号 | 服务可能跑在**旧副本树**: `readlink /proc/<pid>/cwd` + `systemctl cat <unit>` 的 `WorkingDirectory/PYTHONPATH`, 指向旧目录就改到主树再 `daemon-reload` + restart(§8) |
+| 以为 `zmax_sync_client --apply` 能把两台机弄成一样 | 画布/参数/节点定义两边不一致, 新节点在目标机上不存在 | 客户端按设计**永不写 `data/` `config/`(软链)** ⇒ 画布源 `flows/state_space_obs.json` 不动。比 node id 集合, 缺的**合并**进去(不覆盖本地特有节点), 不要整文件盖(§8) |
+| 目标机没有 `tools/zmax_sync_client.py` | 同步无从开始 | 它是纯标准库单文件, 直接从源机 `scp` 过去即可, 不要为它装依赖 |
+| 合并完画布就宣布完成 | 判据 ⑦b 红(新节点无描述) 且用户窗口里还是旧图 | 补 `function_notes.json` 的 `notes_by_name`(按节点名) 再 build; GUI 无文件监听, 要「加载 JSON」(Ctrl+Shift+L) 或重开控制台才能看到 |

@@ -124,6 +124,20 @@ stat -c %y <真值文件>                 # 文件龄 >10s 就当没有位姿（
 给网口配上同网段地址后仍 `No route to host`（ARP 无回应）⇒ 那根线**根本不在产线网段**，
 别再反复改 IP：现场换口，或直接用下面的兜底通道。
 
+### 判「不在线」而不是「我看不到」——本机 ping 不通不构成证据
+
+你本来就在另一个网段，本机不通只说明你没路由。用户问「X 是不是不在线」时，三条全做才算结论（全程在跳板机跑）：
+
+```bash
+ssh <跳板> 'ping -c2 -W1 <IP>'                                       # ① 跳板侧也不通
+ssh <跳板> 'ip neigh show <IP>'                                      # ② 无条目 / FAILED = 连 ARP 都没回应
+ssh <跳板> 'python3 <全段扫 22/8793/8797/8799 的脚本>'                # ③ 全段没有别的 IP 冒出同端口
+```
+
+- ①②③ 都空 ⇒ 真不在线（断电/拔线/没开机）；只有 ① 不通而 ③ 有别的 IP 开同端口 ⇒ 那是**换地址了**，别去机房找网线。
+- 🔴 全段扫描会往邻居表灌几百条 `FAILED` 残留，扫完 `sudo ip neigh flush dev <iface>`，再用 `ip neigh show` 回读「只剩真实设备（REACHABLE + MAC）」并把这行贴给用户当证据。
+- 汇报把「连接项」与「下游文件/服务是否陈旧」分开写，不要用一句「机器人连上了」盖住链路上半段真坏的那一环。
+
 ## 🔴 ROS 话题上可能挂着第二个发布者：`echo --once` 会取到错的
 同一个 `/robot/tcp_pose` 上可以同时有**真机驱动(≈50Hz) 和一个残留节点**（仿真壳、旧进程、别的机器的桥）。
 `ros2 topic echo --once` 取的是“谁先发”，于是同一条命令能给出相差近 200mm 的两套位姿，**而且各自都自洽**
@@ -192,7 +206,30 @@ fetch /status → [x,y,z,rx,ry,rz] → rpy→quat(ZYX) → 写 tmp → os.replac
   日志照打“已中继 N 次”, 而 `/home/<user>/...` 那份一动不动 —— 极容易当“中继没生效”去改代码。
   一律写死绝对路径或从 env 传 (`ZMAX_POSE_OUT`), 不要指望 `~`。
 - 🔴 中继不能只在文件不存在时写、也不能带自己的小缓存; 真值的时间戳必须来自**本次**读到的那一帧。
-- 判据顺序固定: 先 `stat` 文件龄 + `drift` 与桥比对, 再看下游日志 —— 倒着查会把中继问题当执行器问题。
+- 判据顺序固定: 先 `stat` 文件龄 + `drift` 与桥比对, 再看下游日志 —— 倒着查会把中继问题当执行器问题.
+
+### 中继「active 却不写」= 先看它请求的是哪个端口
+
+`systemctl is-active` 回 active 只证明 while 循环活着: 端点写错时它每 2s 失败一次、`except` 里打印,
+而 unit 的 `StandardOutput=null` 把输出吞掉 ⇒ 表面完全健康、`NRestarts=0`, 目标文件 mtime 却停在几天前
+(实测 `latest.json` 冻在 417.9 小时前, 而 unit active)。三条定式, 按序, 全程不动服务、不下发:
+```bash
+stat -c '%y %n' <真值文件>                                  # ① 文件到底多旧
+grep -n 'BRIDGE\|PORT\|ZMAX_.*URL' <中继脚本> | head        # ② 它默认请求哪个地址(实测 http://127.0.0.1:39071, 已废端口)
+ZMAX_BRIDGE_URL=http://127.0.0.1:<活桥> ZMAX_POSE_OUT=/tmp/pose_try.json \
+  timeout 6 python3 <中继脚本>                              # ③ 换源试跑, 写到临时文件不碰真值
+```
+③ 的判据三条全中才算修好: 写出了文件 + `src` 标注换成新源 + 数值与 `/status` 的 `endInRef` **逐位相同**。
+
+- 🔴 **优先用本机的转发口, 不写对端 IP**: 对端 `:39061` 通也可以, 但本机已有 200 的转发口(实测 8821,
+  `conn_ts`/`endInRef` 与直连同源) ⇒ 写 `127.0.0.1:8821`, 少一条对网段直连的依赖。
+- 修法用 **drop-in 改 env**, 不改主 unit 的 `ExecStart`(已有 `zz-*.conf` 时主 unit 改动不生效):
+  写 `/etc/systemd/system/<unit>.d/bridge-<port>.conf`, `Environment=ZMAX_BRIDGE_URL=...` +
+  **绝对路径** `ZMAX_POSE_OUT=...`, 再 `systemctl show -p Environment` 回读确认进了 unit。
+- 🔴 **重启要用户点名**: drop-in 到位只报「已就位, 重启才生效」, 把 `sudo systemctl restart <unit>` 交给他敲;
+  别为了"让它现在新鲜"擅自重启, 也别手动写一次真值文件冒充修复(2Hz 刷新仍靠服务)。
+- 汇报口径: 连接项(ping/端口/power/mode/位姿 Hz/相机 fps)与"下游文件仍陈旧"**分开写**,
+  不许用"机器人连上了"一句盖住链路上半段真坏的那一环。
 
 ## 从 ROS 话题全速采真值 (48Hz 只读记录器)
 

@@ -275,8 +275,39 @@ cd ~/zmax && ./gui-venv311/bin/python tools/feishu_send.py --text "【标题】�
 - 发之前先自查每个数字的出处: 报告里的 commit sha/文件体积/目录是否存在, 用 `git log --oneline -3`、`ls -l` 校一遍再发 ——
   并行 session 会把 HEAD 往前推, 拿记忆里的号写进群就是假汇报。
 
-## 改完号的判据：只认「五处一致」，不认 integrity_check 全绿
+## 显示面：用户看到的号可能不在仓库里（「开启后还是旧版」）
 
+`bump_version.py` 只覆盖**仓库内**的位置。用户说「开启 zmax 还是旧号」时，先别重跑 bump、也别解释，
+按显示面逐层查（详表与重建配方：`references/version-display-surfaces.md`）：
+
+1. **源**：`update_checker.CURRENT_VERSION` / `VERSION.md` 首条。
+2. **派生页面/清单**：`tools/gen_arch_map.py` 这类生成器里写死的 `"version": "5.50.x"`；改它读真源后
+   **重新生成**，再核 `arch_map.stats` 与 `engineering_db.py check` 的节点/连线数同源。
+3. **发布物**：8888 服务站首页那行版本是 JS 实时 `GET /agent/VERSION` —— 要修的是**agent 包本身**
+   （重打 tar+sha256+发布），只改 VERSION 文本或只改 html 都是假修。
+4. **冻结 exe**：Windows 在役控制台把号编译进二进制，源码已是新号它也显示旧号；只能在那台机器上
+   走「版本同步」/重打包，汇报时如实写，不把「源码新」说成「它新」。
+5. **进程/窗口还活着的那份旧代码**：改完号用户说「打开还是旧号」，先看那个界面所属 pid 的启动时间：
+   `ps -o lstart= -p <pid>` 早于本次同步/改号时间 ⇒ 它加载的是旧代码，改多少文件都不会变。
+   定位窗口归属 `xdotool search --onlyvisible --pid <pid>`，重起后**截图回读**窗口里的版本串（源码 grep 不算证据）。
+6. **写死在盘上的「部署戳」文件**：`VERSION.txt` 这类由 `deploy_to_dzmax.sh` 写一次就再不更新的戳，
+   会被 dashboard/大屏类服务当成本机版本读（实测大屏 `local_version` 一直报旧号，而代码/接口全是新号）。
+   修法是**改读取逻辑**：那个函数优先读 `update_checker.CURRENT_VERSION`、退而读戳；只重写戳不改逻辑，下版照样陈旧。
+7. **systemd unit 跑的不是那棵树**：文件已是新号、进程却自报旧号时，先看 unit 的
+   `WorkingDirectory` / `ExecStart` / `Environment=PYTHONPATH` 指向哪份代码 —— 旧副本目录(如 `…/zmax_sync/`)
+   里也能 active，看着完全正常。修法: 三处路径改到规范树 → `daemon-reload` → `restart` →
+   回读该服务自己的 `/health` 里的 version。判据不是 `systemctl is-active`，是它吐出来的版本串。
+
+**怎么知道页面到底读什么**：看它自己发出的请求，比 grep html 可靠 ——
+`sudo tail -40 /var/log/nginx/<站点>.log` 里会出现 `GET /agent/VERSION?t=...`、`GET /agent/manifest.json`
+这类运行时取数；html 里的号可能只是初始占位（实测 5 处匹配全是占位，真正显示的值来自接口）。
+
+**发布物里的“包大小/构建时间”也常是写死的**，本轮之后一律动态化：大小用 `fetch(tar.gz,{method:'HEAD'})`
+的 `content-length`，时间读 `manifest.built`，否则改完包又留一个旧数字在页脚。
+重建/发布一步到位：`scripts/rebuild_agent_pack.sh`（版本号自动取 `update_checker`，含删旧包、
+首页换号、`/agent/VERSION` + 下载 + sha256 + 包内 config 四道验收）。
+
+## 改完号的判据：只认「五处一致」，不认 integrity_check 全绿
 `tools/ci/integrity_check.py` 里那条 **"stack addWidget 顺序不一致"** 是长期假红：
 页面改成懒加载后，AST 在 `__init__` 里取不到 `self.stack.addWidget(<PageClass>)`
 （实参是 `_ph` 占位 widget），实测 **v5.50.752 / HEAD 都是"实际前11个 []"，命中 0**。

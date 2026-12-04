@@ -154,6 +154,43 @@ ss -s | head -2                                              # TIME_WAIT/孤儿�
   如实写进报告, 别用「已修复」盖过去。
 - 报告口径: 「RAM 22.1G→19.2G · 显存 7430→4780MiB · available 9.1→12.0G · 产物 mtime 仍在推进」四组数字。
 
+## 1h. 「太卡了」但 CPU 空闲 87% ⇒ 先查「零客户端的渲染服务」, 不是算力/IO
+
+32 核机上 load 6 看着高, 但四个数一次取完就能排除算力与 IO:
+```bash
+mpstat 1 2 | tail -1                  # %idle 85+ ⇒ 没人在算
+vmstat 1 3 | tail -3                  # si/so=0 且 wa=0 ⇒ 没在换页、没在等盘
+ps -eo stat,comm | awk '$1 ~ /D/'      # 空 ⇒ 没有卡在 IO 的进程
+free -h                                # 内存在换页时 swap 那一行先看
+```
+四条都干净 ⇒ 用户说的卡是**画面在动 + 远控在编码**: 渲染类单元(AR 渲染/场景渲染/帧渲染)
+即使**一个客户端都没有**也在持续出帧, ToDesk/RDP 每帧都要编码 ⇒ 远控手感钝, 而机器指标全绿。
+```bash
+for p in <渲染端口…>; do n=$(ss -tn state established "( sport = :$p )" | tail -n +2 | wc -l); echo "$p 活跃连接 $n"; done
+# 0 条 ⇒ 没人看, 停掉(它们是 systemd 单元; 按本机规矩: 只可停, 重启等用户点名)
+sudo systemctl stop <unit…>; systemctl is-active <unit…>
+```
+- 停完**在报告里给出重启命令**并写明"要你点名我才起", 不要自己起回来。
+- 同一轮常一起做的三件(按此顺序): ①杀掉上次 GUI 留下的**重复常驻子进程**(每个 ~2.4G, 判据见 §1g)
+  ②大日志轮转到尾部 20MB ③`swapoff -a && swapon -a` 回收交换(先验 MemAvailable > swap 已用)。
+- 实测形态: 双份模型预加载(4.8G) + swap 5.8G ⇒ 可用只剩 5.8G; 处理完 可用 14G / swap 0, load 6.0→4.9。
+
+**应用日志不在 `/var/log`, logrotate 管不到**: 运行日志散在 `<repo>/zmax_data/**/*.log` 与 `<repo>/logs/`,
+实测一份技能调用日志 3 小时涨到 **7.2G**(另有 4 份 70~95MB) ⇒ 装一条小时级瘦身, 比写 logrotate 简单,
+也不会踩"重复 stanza 把整文件跳过"的坑:
+```bash
+sudo tee /usr/local/bin/zmax_log_guard.sh >/dev/null <<'EOF'
+#!/bin/bash
+find <repo>/zmax_data <repo>/logs -type f -name "*.log" -size +200M | while read -r f; do
+  tail -c 52428800 "$f" > "$f.tmp" && mv -f "$f.tmp" "$f"
+done
+EOF
+sudo chmod +x /usr/local/bin/zmax_log_guard.sh
+printf '#!/bin/sh\n/usr/local/bin/zmax_log_guard.sh\n' | sudo tee /etc/cron.hourly/zmax-log-guard >/dev/null
+```
+- 用 `tail -c … > tmp && mv` 而非 `truncate -s 0`: 既保留最近上下文, 又对 `O_APPEND` 进程安全(下一行从新文件尾继续写)。
+- 判据: `df -h /` 的 used 真下降 + 先 `sudo lsof <log>` 确认没被进程占着(占着也能这么换, 但要知道是谁)。
+
 ## 2. DNS "清理"
 ```bash
 resolvectl status | grep -E "Current DNS|DNS Servers"      # 先看解析链 (127.0.0.53 → 上游)
@@ -1477,6 +1514,7 @@ OCR 会把同屏其它窗口的文字一起抓进来 ⇒ 只能说"抓到 X 字�
 | 用户说"帮我装 X"就直接下安装包 | 装了第二份/版本冲突, 其实早就装过 | 先 `dpkg -s` + `which` + 桌面入口查; 已装 ⇒ 直接启动 + 就绪核查 |
 | 拿"进程在"当"应用可用" | 报成功但窗口根本没起 | 复核窗口(`wmctrl -l` / `xdotool search --name`), 不是 `pgrep` |
 | 设备被生产服务占着却报"硬件坏了" | 误判摄像头/串口故障 | `sudo fuser -v /dev/*` + `lsof` 找占用者 + `v4l2-ctl -d <dev> --info` 认卡名; 报冲突并请示, 不擅停生产服务; **让出 + 防再占的定式见 `zmax-live-video-stream` 的「显式关闭档」节**(停止服务很可能是白停: cron 守卫每 5 分钟会把它拉回来) |
+| 报"卡"只清缓存/日志, 不看零客户端的渲染服务 | 机器 idle 87% / wa 0 / 无 D 态, 却一直卡: 渲染单元无客户端仍出帧, 远控每帧编码 | 先取 idle·wa·D态三个数排除算力与 IO(§1h); 再按端口 `ss -tn state established` 找 0 连接的服务停掉, 只停并给出重启命令 |
 | 用户说"电脑卡/鼠标延迟"就只查 CPU + 磁盘 | 报"机器不忙、没到瓶颈"却解释不了拖动卡 | 查 `nvidia-smi pmon -c 1 -s u` 的按进程 sm% —— CUDA 常驻吃满时桌面合成只剩个位数 (见 §1b) |
 | 用 `ps -eo pcpu` 报"谁在吃 CPU" | 数值是生命周期均值, 刚重启的实例被低估、老进程历史尖峰一直背着 | 采两次 `/proc/<pid>/stat` 的 utime+stime 求增量, 总和换算成核数(见 §1c) |
 | 拿后台窗口的 CPU 当优化前后对比 | GUI 在后台不重绘, 同一进程 22% vs 前台 120%, 降幅是假的 | 同一可见页面下前后各采一次; 判据 `xdotool getactivewindow getwindowname`; 拿不到就明说 |

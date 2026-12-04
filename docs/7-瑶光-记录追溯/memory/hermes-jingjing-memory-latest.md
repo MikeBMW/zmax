@@ -1,10 +1,10 @@
-远程: 23段须USB+静态.100(无DHCP); WLAN(10.163)抢23路由⇒ping通TCP闭;在位corp intel@10.163.149.123; 位姿550C:8811隧道; 39071废
+远程: 23段须USB+静态.100(无DHCP); WLAN(10.163)抢23路由⇒ping通TCP闭; intel@10.163.149.123; 位姿550C:8811隧道
 §
 分层: L5造数据/L4认知/L3调度/L2检测; SigLIP768d+四头; from-scratch崩
 §
 交付前自跑通;改文件回读;答≤两行;常驻静音
 §
-L5=DeepSeek短提示+小JSON(timeout≥300); L4=INTACT直驱, 反归一化按ckpt训练集; L2收口闸逐轴corr<0.5 veto
+L5=DeepSeek短提示+小JSON(timeout≥300); L4=INTACT直驱,反归一用ckpt集; L2收口闸逐轴corr<0.5 veto
 §
 🔴工具内存≈8G超OOM;同刻仅一模型进程
 §
@@ -16,7 +16,7 @@ YOLO=软链yolo_peg_live.pt; 瓶颈=数据; 相机独占⇒同进程
 §
 真机: rt后必下电; move_*不下电; 30s勿重发; collision=False; 段表带abs_mm; 550C不在执行链
 §
-引擎L2/L3/L4+Qwen,势场喂obs[0:3]; H-JEPA-MR+SE3阻抗(u=+Kξ−Bξ̇+F_d); A~E=se3_layers
+引擎=L2/L3/L4+Qwen,势场喂obs[0:3]; H-JEPA-MR+SE3阻抗(u=+Kξ−Bξ̇+F_d); A~E=se3_layers; 11D=10D+成本C(ss_mani11)
 §
 真源calib.json→zmax_params.py; 训练=joint_train_all.py --only L4,L3,L2; L5规划器/safety=ss/{planner,safety}.py; INTACT须常驻
 §

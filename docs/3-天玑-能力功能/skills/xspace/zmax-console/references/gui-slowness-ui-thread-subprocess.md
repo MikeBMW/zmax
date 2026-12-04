@@ -1,8 +1,10 @@
-# GUI 慢/卡顿: UI 线程被自己堵住（子进程 / 大 JSONL / 全盘 du 三类）
+# GUI 慢/卡顿: UI 线程被自己堵住（子进程 / 大 JSONL / 全盘 du / 重绘四类）
 
 ## 症状
 点画布节点（右键菜单）、翻页一顿一顿；但 `curl http://127.0.0.1:8799/` 仍然 <1ms。
 ⇒ **不是服务慢、也不是机器不行**，是 Qt 事件循环被堵住。用户此时问“GUI 怎么还是这么慢”，不要拿负载数字回他。
+若症状是**整个窗口完全不动**（第四个类型），先 `ps` 看主线程 CPU 再看 py-spy 栈，别先去查机器负载——
+实测此时 load 5.9/32 核、CPU 空闲 87%，机器根本不忙。
 
 先取证再改：**一次 profile 定乾坤**，不要靠猜。
 ```bash
@@ -95,16 +97,68 @@ for _ in range(3):
     t = time.time(); w.reload(); print('reload %.4fs · traj=%d' % (time.time()-t, len(w.traj)))
 PY
 ```
+⚠️ 不是所有模块都能这样测：`import simulink_module` 会在模块级跑单线程闸，打印
+`🔓 单线程闸: 未启用…` 后**直接退出进程**（exit 0、无 traceback）。遇到「import 后静默 exit 0」
+不要怀疑代码写坏了 —— 这类模块只能 `python -m py_compile` + 真机启动后 py-spy/帧率验证；
+想量单个绘制函数，就把函数绑到一个只用到 `self.<cache>` 的假对象上，拿 QImage 作 device 计时。
 改完代码也要说清：**用户当前进程跑的是旧代码，需重开控制台才生效**（别答“已修好”）。
 
 ---
 
 ## 第三类: 常驻循环里的全盘 `du`
 
+### 判据
 `tools/dds/publisher.py` 每 3s 调 `hardware_view.disk()`，内部 `du -sm /home/ubuntu/zmax`：
 单次 2.1s / 260GB，等于连轴转。修法 = 容量口径换 `shutil.disk_usage()`，目录体积 `du` 退到
 **600s TTL + 后台线程**（首拍返回旧值，不阻塞采集）；采集侧实测 0.001s。
 凡「每 N 秒采集」+「扫目录/扫进程」的组合，一律先假设它是热点。
+
+---
+
+## 第四类: 重绘路径每帧 O(视口格子) —— `drawBackground` 逐点 `drawPoint`
+
+### 判据
+窗口**完全不响应**（不是「慢」，是点不动、打不了字），但进程还活着：
+```bash
+ps -o pid,stat,pcpu,etime -p $(pgrep -f 'studio.py')   # STAT 含 R, 主线程 70~100% 常驻
+sudo py-spy dump --pid <pid> --nonblocking
+# 主线程 active+gil, 栈只有一行热点: drawBackground (simulink_module.py) ← main
+```
+栈里只有绘制函数、没有任何阻塞调用 = 既不是死锁也不是子进程，是**重绘太贵**。
+
+### 机制
+`drawBackground` 用双重 for 循环逐点 `painter.drawPoint(x, y)` 画网格：开销 = 视口内格子数。
+画布缩到 0.1 倍时一屏 ≈ 224×156 ≈ 3.5 万次 `drawPoint`，叠上 300ms 的 hover 轮询定时器
+（`_hover_timer` 反复触发重绘）⇒ 主线程 100% 画背景，Qt 事件循环饿死 ⇒ 控制台假死。
+缩放越小越死，所以现象是「一缩小就卡」。
+
+### 修法: 缓存点位图 + `drawTiledPixmap`（开销与视口/缩放无关）
+```python
+grid = 40
+sc = float(painter.transform().m11()) or 1.0      # 当前缩放
+step = grid * sc
+if step < 4:
+    return                                         # 点距 <4 屏幕像素看不清, 直接不画
+while step < 8 and grid < 4000:                    # 过密则合并为稀疏网格
+    grid *= 2; step = grid * sc
+key = (pal["canvas"], pal["grid"], grid)          # __init__: self._grid_pm_cache = {}
+pm = self._grid_pm_cache.get(key)
+if pm is None:
+    dpr = painter.device().devicePixelRatioF()
+    pm = QPixmap(int(grid * dpr), int(grid * dpr)); pm.setDevicePixelRatio(dpr)
+    pm.fill(QColor(pal["canvas"]))
+    p2 = QPainter(pm); p2.setPen(QPen(QColor(pal["grid"]), 1)); p2.drawPoint(0, 0); p2.end()
+    self._grid_pm_cache[key] = pm
+painter.drawTiledPixmap(rect, pm, QPointF(-int(rect.left()) % grid, -int(rect.top()) % grid))
+```
+- 先 `fillRect` 底色再平铺点图；`-int(rect.left()) % grid` 保证滚动时网格不跳。
+- 通则: `paintEvent`/`drawBackground` 里任何「按场景坐标循环」的画法（大网格、点阵、逐点虚线）
+  都要改成贴图/QPixmap 缓存；缓存 key 带主题色与格子大小。
+- 不用 `lru_cache` 存 QPixmap（Qt 对象绑 GUI 线程，跨线程回收会崩）。
+
+### 验收
+`python -m py_compile` + 真机启动后 `ps -o pcpu` 主线程从 ~75% 降到个位数、缩放/滚动不掉帧。
+按运行纪律**只停不起**，并告知「当前进程还是旧代码，重开才生效」。
 
 ---
 
@@ -119,4 +173,7 @@ PY
 
 ## 边界
 - 只停不起：用户说「你都重启好」= 授权重启 GUI 与该流服务；但 **8797 / 8793 挂着真动授权和 AR 页面，不要顺手重启**。
-- 修改常驻进程后要明确告知「重启才生效」，并等用户点头再重启。
+- 改了常驻进程要明确告知「重启才生效」，并等用户点头再重启。
+- **杀 `studio.py` 会留下它的子进程 `tools/model_autoload.py`（常驻 ~2.4G）**：控制台被关/kill 后必须
+  `pgrep -af "studio.py|model_autoload"` 复核并把孤儿一起 kill。每重开一次多一份 2.4G，
+  两份以上机器就开始换页，用户感知为「整个系统都卡」——先数实例数，>1 全是废的。

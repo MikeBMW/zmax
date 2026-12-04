@@ -24,7 +24,7 @@
     "patch_count": 14,
     "patch_generation": 14,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 6,
     "view_count": 6
   },
@@ -44,7 +44,7 @@
     "view_count": 35
   },
   "aoi-imaging-chain-selection": {
-    "archived_at": null,
+    "archived_at": "2026-12-04T09:58:06.128097+00:00",
     "created_at": "2026-10-30T01:48:46.437607+00:00",
     "created_by": "agent",
     "first_seen_at": null,
@@ -55,7 +55,7 @@
     "patch_count": 0,
     "patch_generation": 0,
     "pinned": false,
-    "state": "stale",
+    "state": "archived",
     "use_count": 0,
     "view_count": 0
   },
@@ -218,7 +218,7 @@
     "view_count": 16
   },
   "autonomous-exploration-trajectory": {
-    "archived_at": null,
+    "archived_at": "2026-12-04T09:58:06.546964+00:00",
     "created_at": "2026-10-25T22:12:17.384257+00:00",
     "created_by": "agent",
     "first_seen_at": null,
@@ -229,7 +229,7 @@
     "patch_count": 1,
     "patch_generation": 1,
     "pinned": false,
-    "state": "stale",
+    "state": "archived",
     "use_count": 2,
     "view_count": 2
   },
@@ -346,7 +346,7 @@
     "patch_count": 11,
     "patch_generation": 11,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 7,
     "view_count": 7
   },
@@ -536,7 +536,7 @@
     "patch_count": 25,
     "patch_generation": 25,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 20,
     "view_count": 20
   },
@@ -545,16 +545,16 @@
     "created_at": "2026-11-27T06:15:59.015174+00:00",
     "created_by": "agent",
     "first_seen_at": null,
-    "last_patched_at": null,
-    "last_reused_patch_generation": 0,
-    "last_used_at": null,
-    "last_viewed_at": null,
-    "patch_count": 0,
-    "patch_generation": 0,
+    "last_patched_at": "2026-12-04T12:05:36.640418+00:00",
+    "last_reused_patch_generation": 9,
+    "last_used_at": "2026-12-04T12:04:58.942031+00:00",
+    "last_viewed_at": "2026-12-04T12:04:58.938204+00:00",
+    "patch_count": 11,
+    "patch_generation": 11,
     "pinned": false,
     "state": "active",
-    "use_count": 0,
-    "view_count": 0
+    "use_count": 6,
+    "view_count": 6
   },
   "cross-venv-model-canvas-node": {
     "archived_at": null,
@@ -684,16 +684,16 @@
     "created_at": "2026-10-19T00:39:32.805461+00:00",
     "created_by": "agent",
     "first_seen_at": null,
-    "last_patched_at": "2026-11-25T04:50:24.289706+00:00",
-    "last_reused_patch_generation": 11,
-    "last_used_at": "2026-11-25T04:50:10.706878+00:00",
-    "last_viewed_at": "2026-11-25T04:50:10.695441+00:00",
-    "patch_count": 13,
-    "patch_generation": 13,
+    "last_patched_at": "2026-12-04T11:53:07.816673+00:00",
+    "last_reused_patch_generation": 15,
+    "last_used_at": "2026-12-04T11:53:00.268577+00:00",
+    "last_viewed_at": "2026-12-04T11:53:00.265842+00:00",
+    "patch_count": 16,
+    "patch_generation": 16,
     "pinned": false,
     "state": "active",
-    "use_count": 9,
-    "view_count": 9
+    "use_count": 11,
+    "view_count": 11
   },
   "design-md": {
     "archived_at": null,
@@ -914,7 +914,7 @@
     "patch_count": 20,
     "patch_generation": 20,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 14,
     "view_count": 14
   },
@@ -955,7 +955,7 @@
     "patch_count": 26,
     "patch_generation": 15,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 63,
     "view_count": 63
   },
@@ -1016,7 +1016,7 @@
     "patch_count": 62,
     "patch_generation": 62,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 35,
     "view_count": 35
   },
@@ -1032,7 +1032,7 @@
     "patch_count": 2,
     "patch_generation": 2,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 1,
     "view_count": 1
   },
@@ -1064,7 +1064,7 @@
     "patch_count": 22,
     "patch_generation": 22,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 14,
     "view_count": 14
   },
@@ -1108,7 +1108,7 @@
     "patch_count": 14,
     "patch_generation": 14,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 18,
     "view_count": 18
   },
@@ -1210,7 +1210,7 @@
     "view_count": 11
   },
   "gnome-desktop-launchers": {
-    "archived_at": null,
+    "archived_at": "2026-12-04T09:58:07.095653+00:00",
     "created_at": "2026-09-05T21:26:48.193617+00:00",
     "created_by": "agent",
     "last_patched_at": "2026-10-17T00:54:34.849927+00:00",
@@ -1220,7 +1220,7 @@
     "patch_count": 7,
     "patch_generation": 7,
     "pinned": false,
-    "state": "stale",
+    "state": "archived",
     "use_count": 9,
     "view_count": 9
   },
@@ -1603,12 +1603,12 @@
     "patch_count": 1,
     "patch_generation": 1,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 1,
     "view_count": 1
   },
   "judge-image-rigid-body-rectify": {
-    "archived_at": null,
+    "archived_at": "2026-12-04T09:58:07.509811+00:00",
     "created_at": "2026-10-13T22:56:50.467889+00:00",
     "created_by": "agent",
     "first_seen_at": null,
@@ -1619,7 +1619,7 @@
     "patch_count": 12,
     "patch_generation": 12,
     "pinned": false,
-    "state": "stale",
+    "state": "archived",
     "use_count": 7,
     "view_count": 7
   },
@@ -1767,16 +1767,16 @@
     "archived_at": null,
     "created_at": "2026-09-23T22:56:45.495766+00:00",
     "created_by": "agent",
-    "last_patched_at": "2026-11-27T06:25:26.721072+00:00",
-    "last_reused_patch_generation": 168,
-    "last_used_at": "2026-12-03T12:53:19.459501+00:00",
-    "last_viewed_at": "2026-12-03T12:53:19.451343+00:00",
-    "patch_count": 168,
-    "patch_generation": 168,
+    "last_patched_at": "2026-12-04T12:53:54.630264+00:00",
+    "last_reused_patch_generation": 170,
+    "last_used_at": "2026-12-04T13:31:48.484257+00:00",
+    "last_viewed_at": "2026-12-04T13:31:48.476716+00:00",
+    "patch_count": 170,
+    "patch_generation": 170,
     "pinned": false,
     "state": "active",
-    "use_count": 131,
-    "view_count": 131
+    "use_count": 135,
+    "view_count": 135
   },
   "linux-network-perf-boot": {
     "archived_at": null,
@@ -1836,7 +1836,7 @@
     "patch_count": 69,
     "patch_generation": 69,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 65,
     "view_count": 65
   },
@@ -1895,7 +1895,7 @@
     "patch_count": 38,
     "patch_generation": 38,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 34,
     "view_count": 34
   },
@@ -1927,7 +1927,7 @@
     "patch_count": 72,
     "patch_generation": 72,
     "pinned": false,
-    "state": "stale",
+    "state": "active",
     "use_count": 49,
     "view_count": 49
   },
@@ -1970,30 +1970,30 @@
     "first_seen_at": null,
     "last_patched_at": null,
     "last_reused_patch_generation": 0,
-    "last_used_at": "2026-11-28T14:55:59.060729+00:00",
-    "last_viewed_at": "2026-11-28T14:55:59.057743+00:00",
+    "last_used_at": "2026-12-04T13:44:55.800909+00:00",
+    "last_viewed_at": "2026-12-04T13:44:55.798773+00:00",
     "patch_count": 0,
     "patch_generation": 0,
     "pinned": false,
     "state": "active",
-    "use_count": 11,
-    "view_count": 11
+    "use_count": 13,
+    "view_count": 13
   },
   "manifold-potential-field-design": {
     "archived_at": null,
     "created_at": "2026-10-21T00:33:50.111067+00:00",
     "created_by": "agent",
     "first_seen_at": null,
-    "last_patched_at": "2026-11-24T04:19:17.854227+00:00",
-    "last_reused_patch_generation": 14,
-    "last_used_at": "2026-11-24T01:00:42.685149+00:00",
-    "last_viewed_at": "2026-11-24T01:00:42.669360+00:00",
-    "patch_count": 17,
-    "patch_generation": 17,
+    "last_patched_at": "2026-12-04T13:46:29.984163+00:00",
+    "last_reused_patch_generation": 19,
+    "last_used_at": "2026-12-04T13:45:06.692987+00:00",
+    "last_viewed_at": "2026-12-04T13:45:06.689948+00:00",
+    "patch_count": 20,
+    "patch_generation": 20,
     "pinned": false,
     "state": "active",
-    "use_count": 13,
-    "view_count": 13
+    "use_count": 16,
+    "view_count": 16
   },
   "manifold-sphere-geometry": {
     "archived_at": null,
@@ -2145,7 +2145,7 @@
     "view_count": 10
   },
   "motion-smoothness-replay": {
-    "archived_at": null,
+    "archived_at": "2026-12-04T09:58:07.927200+00:00",
     "created_at": "2026-10-29T07:52:40.074155+00:00",
     "created_by": "agent",
     "first_seen_at": null,
@@ -2156,7 +2156,7 @@
     "patch_count": 9,
     "patch_generation": 9,
     "pinned": false,
-    "state": "stale",
+    "state": "archived",
     "use_count": 7,
     "view_count": 7
   },
@@ -2349,7 +2349,7 @@
     "view_count": 0
   },
   "offline-target-deployment": {
-    "archived_at": null,
+    "archived_at": "2026-12-04T09:58:08.267138+00:00",
     "created_at": "2026-11-03T06:31:11.417281+00:00",
     "created_by": "agent",
     "first_seen_at": null,
@@ -2360,7 +2360,7 @@
     "patch_count": 8,
     "patch_generation": 8,
     "pinned": false,
-    "state": "stale",
+    "state": "archived",
     "use_count": 6,
     "view_count": 6
   },
@@ -2538,7 +2538,7 @@
     "patch_count": 13,
     "patch_generation": 13,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 9,
     "view_count": 9
   },
@@ -2569,7 +2569,7 @@
     "patch_count": 14,
     "patch_generation": 14,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 24,
     "view_count": 24
   },
@@ -2734,15 +2734,15 @@
     "created_at": "2026-09-05T02:12:10.732764+00:00",
     "created_by": "agent",
     "last_patched_at": "2026-11-25T04:56:34.483294+00:00",
-    "last_reused_patch_generation": 77,
-    "last_used_at": "2026-11-25T04:56:09.858411+00:00",
-    "last_viewed_at": "2026-11-25T04:56:09.849535+00:00",
+    "last_reused_patch_generation": 79,
+    "last_used_at": "2026-12-04T14:05:23.147163+00:00",
+    "last_viewed_at": "2026-12-04T14:05:23.143829+00:00",
     "patch_count": 79,
     "patch_generation": 79,
     "pinned": false,
     "state": "active",
-    "use_count": 117,
-    "view_count": 117
+    "use_count": 118,
+    "view_count": 118
   },
   "pyqt5-distribution": {
     "archived_at": null,
@@ -2765,14 +2765,14 @@
     "created_by": "agent",
     "last_patched_at": "2026-11-20T05:05:27.137712+00:00",
     "last_reused_patch_generation": 68,
-    "last_used_at": "2026-12-04T00:17:43.922739+00:00",
-    "last_viewed_at": "2026-12-04T00:17:43.914782+00:00",
+    "last_used_at": "2026-12-04T13:22:16.789697+00:00",
+    "last_viewed_at": "2026-12-04T13:22:16.783512+00:00",
     "patch_count": 87,
     "patch_generation": 68,
     "pinned": false,
     "state": "active",
-    "use_count": 144,
-    "view_count": 144
+    "use_count": 145,
+    "view_count": 145
   },
   "python-debugpy": {
     "archived_at": null,
@@ -2896,7 +2896,7 @@
     "view_count": 14
   },
   "real-machine-skill-solidification": {
-    "archived_at": null,
+    "archived_at": "2026-12-04T09:58:09.237918+00:00",
     "created_at": "2026-09-19T11:17:37.603153+00:00",
     "created_by": "agent",
     "last_patched_at": "2026-11-01T08:42:13.399713+00:00",
@@ -2906,7 +2906,7 @@
     "patch_count": 16,
     "patch_generation": 16,
     "pinned": false,
-    "state": "stale",
+    "state": "archived",
     "use_count": 15,
     "view_count": 15
   },
@@ -3139,16 +3139,16 @@
     "created_at": "2026-10-25T02:04:49.177797+00:00",
     "created_by": "agent",
     "first_seen_at": null,
-    "last_patched_at": "2026-11-28T20:30:32.081380+00:00",
-    "last_reused_patch_generation": 20,
-    "last_used_at": "2026-11-28T20:30:21.019897+00:00",
-    "last_viewed_at": "2026-11-28T20:30:21.011971+00:00",
-    "patch_count": 21,
-    "patch_generation": 21,
+    "last_patched_at": "2026-12-04T11:22:51.523738+00:00",
+    "last_reused_patch_generation": 22,
+    "last_used_at": "2026-12-04T11:21:53.438499+00:00",
+    "last_viewed_at": "2026-12-04T11:21:53.436156+00:00",
+    "patch_count": 23,
+    "patch_generation": 23,
     "pinned": false,
     "state": "active",
-    "use_count": 28,
-    "view_count": 28
+    "use_count": 30,
+    "view_count": 30
   },
   "robot-sim-mujoco-rendering": {
     "archived_at": null,
@@ -3348,7 +3348,7 @@
     "patch_count": 9,
     "patch_generation": 9,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 9,
     "view_count": 9
   },
@@ -3408,7 +3408,7 @@
     "patch_count": 16,
     "patch_generation": 16,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 14,
     "view_count": 14
   },
@@ -3429,7 +3429,7 @@
     "view_count": 56
   },
   "sim-to-real-trajectory-following": {
-    "archived_at": null,
+    "archived_at": "2026-12-04T09:58:09.720264+00:00",
     "created_at": "2026-10-18T09:26:15.665188+00:00",
     "created_by": "agent",
     "first_seen_at": null,
@@ -3440,7 +3440,7 @@
     "patch_count": 11,
     "patch_generation": 11,
     "pinned": false,
-    "state": "stale",
+    "state": "archived",
     "use_count": 9,
     "view_count": 9
   },
@@ -3461,16 +3461,16 @@
     "archived_at": null,
     "created_at": "2026-08-10T06:47:53.341421+00:00",
     "created_by": "agent",
-    "last_patched_at": "2026-11-20T12:37:32.049919+00:00",
-    "last_reused_patch_generation": 35,
-    "last_used_at": "2026-11-20T12:21:42.282435+00:00",
-    "last_viewed_at": "2026-11-20T12:21:42.271872+00:00",
-    "patch_count": 142,
-    "patch_generation": 37,
+    "last_patched_at": "2026-12-04T14:05:33.333208+00:00",
+    "last_reused_patch_generation": 37,
+    "last_used_at": "2026-12-04T14:05:28.032812+00:00",
+    "last_viewed_at": "2026-12-04T14:05:28.029925+00:00",
+    "patch_count": 143,
+    "patch_generation": 38,
     "pinned": false,
     "state": "active",
-    "use_count": 160,
-    "view_count": 160
+    "use_count": 161,
+    "view_count": 161
   },
   "sketch": {
     "archived_at": null,
@@ -3497,7 +3497,7 @@
     "patch_count": 24,
     "patch_generation": 24,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 14,
     "view_count": 14
   },
@@ -3567,7 +3567,7 @@
     "patch_count": 54,
     "patch_generation": 54,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 33,
     "view_count": 33
   },
@@ -3591,16 +3591,16 @@
     "archived_at": null,
     "created_at": "2026-09-26T07:11:40.302992+00:00",
     "created_by": "agent",
-    "last_patched_at": "2026-11-24T05:36:57.520952+00:00",
-    "last_reused_patch_generation": 287,
-    "last_used_at": "2026-11-24T05:36:50.155888+00:00",
-    "last_viewed_at": "2026-11-24T05:36:50.151428+00:00",
-    "patch_count": 289,
-    "patch_generation": 289,
+    "last_patched_at": "2026-12-04T15:43:50.599281+00:00",
+    "last_reused_patch_generation": 334,
+    "last_used_at": "2026-12-04T15:42:41.433945+00:00",
+    "last_viewed_at": "2026-12-04T15:42:41.430728+00:00",
+    "patch_count": 335,
+    "patch_generation": 335,
     "pinned": false,
     "state": "active",
-    "use_count": 250,
-    "view_count": 250
+    "use_count": 297,
+    "view_count": 297
   },
   "state-space-node-middleware": {
     "archived_at": null,
@@ -3661,7 +3661,7 @@
     "patch_count": 58,
     "patch_generation": 58,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 41,
     "view_count": 41
   },
@@ -3767,7 +3767,7 @@
     "patch_count": 0,
     "patch_generation": 0,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 0,
     "view_count": 0
   },
@@ -3814,7 +3814,7 @@
     "view_count": 24
   },
   "tree-reorg-reference-integrity": {
-    "archived_at": null,
+    "archived_at": "2026-12-04T09:58:10.197471+00:00",
     "created_at": "2026-11-01T04:48:16.265651+00:00",
     "created_by": "agent",
     "first_seen_at": null,
@@ -3825,12 +3825,12 @@
     "patch_count": 4,
     "patch_generation": 4,
     "pinned": false,
-    "state": "stale",
+    "state": "archived",
     "use_count": 2,
     "view_count": 2
   },
   "unattended-job-orchestration": {
-    "archived_at": null,
+    "archived_at": "2026-12-04T09:58:10.631664+00:00",
     "created_at": "2026-09-12T00:42:04.646073+00:00",
     "created_by": "agent",
     "last_patched_at": "2026-10-28T23:06:52.364618+00:00",
@@ -3840,7 +3840,7 @@
     "patch_count": 25,
     "patch_generation": 25,
     "pinned": false,
-    "state": "stale",
+    "state": "archived",
     "use_count": 37,
     "view_count": 37
   },
@@ -3855,7 +3855,7 @@
     "patch_count": 22,
     "patch_generation": 22,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 42,
     "view_count": 42
   },
@@ -3876,7 +3876,7 @@
     "view_count": 23
   },
   "upstream-framework-provenance": {
-    "archived_at": null,
+    "archived_at": "2026-12-04T09:58:11.090918+00:00",
     "created_at": "2026-11-02T13:30:23.186085+00:00",
     "created_by": "agent",
     "first_seen_at": null,
@@ -3887,7 +3887,7 @@
     "patch_count": 1,
     "patch_generation": 1,
     "pinned": false,
-    "state": "stale",
+    "state": "archived",
     "use_count": 0,
     "view_count": 0
   },
@@ -3934,7 +3934,7 @@
     "patch_count": 29,
     "patch_generation": 29,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 23,
     "view_count": 23
   },
@@ -3950,7 +3950,7 @@
     "patch_count": 13,
     "patch_generation": 13,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 20,
     "view_count": 20
   },
@@ -4038,7 +4038,7 @@
     "patch_count": 126,
     "patch_generation": 126,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 81,
     "view_count": 81
   },
@@ -4054,7 +4054,7 @@
     "patch_count": 13,
     "patch_generation": 13,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 9,
     "view_count": 9
   },
@@ -4150,14 +4150,14 @@
     "first_seen_at": null,
     "last_patched_at": null,
     "last_reused_patch_generation": 0,
-    "last_used_at": "2026-11-28T00:32:41.938342+00:00",
-    "last_viewed_at": "2026-11-28T00:32:41.935551+00:00",
+    "last_used_at": "2026-12-04T10:33:31.474286+00:00",
+    "last_viewed_at": "2026-12-04T10:33:31.472044+00:00",
     "patch_count": 0,
     "patch_generation": 0,
     "pinned": false,
     "state": "active",
-    "use_count": 2,
-    "view_count": 2
+    "use_count": 4,
+    "view_count": 4
   },
   "zmax-aoi-service": {
     "archived_at": null,
@@ -4165,14 +4165,14 @@
     "created_by": null,
     "last_patched_at": "2026-11-18T01:41:21.851054+00:00",
     "last_reused_patch_generation": 84,
-    "last_used_at": "2026-11-24T10:48:21.780351+00:00",
-    "last_viewed_at": "2026-11-24T10:48:21.776545+00:00",
+    "last_used_at": "2026-12-04T10:07:41.166131+00:00",
+    "last_viewed_at": "2026-12-04T10:07:41.163100+00:00",
     "patch_count": 84,
     "patch_generation": 84,
     "pinned": false,
     "state": "active",
-    "use_count": 191,
-    "view_count": 191
+    "use_count": 192,
+    "view_count": 192
   },
   "zmax-ar-traj-8797": {
     "archived_at": null,
@@ -4224,16 +4224,16 @@
     "archived_at": null,
     "created_at": "2026-07-30T00:19:10.879390+00:00",
     "created_by": "agent",
-    "last_patched_at": "2026-11-28T20:30:12.047834+00:00",
-    "last_reused_patch_generation": 923,
-    "last_used_at": "2026-11-28T20:29:49.194158+00:00",
-    "last_viewed_at": "2026-11-28T20:29:49.187683+00:00",
-    "patch_count": 1575,
-    "patch_generation": 925,
+    "last_patched_at": "2026-12-04T13:44:10.110595+00:00",
+    "last_reused_patch_generation": 935,
+    "last_used_at": "2026-12-04T13:43:59.981953+00:00",
+    "last_viewed_at": "2026-12-04T13:43:59.979327+00:00",
+    "patch_count": 1586,
+    "patch_generation": 936,
     "pinned": false,
     "state": "active",
-    "use_count": 1716,
-    "view_count": 1716
+    "use_count": 1721,
+    "view_count": 1721
   },
   "zmax-coordination-architecture": {
     "archived_at": null,
@@ -4337,7 +4337,7 @@
     "patch_count": 6,
     "patch_generation": 6,
     "pinned": false,
-    "state": "active",
+    "state": "stale",
     "use_count": 9,
     "view_count": 9
   },
@@ -4564,14 +4564,14 @@
     "first_seen_at": null,
     "last_patched_at": "2026-10-28T23:47:53.593351+00:00",
     "last_reused_patch_generation": 5,
-    "last_used_at": "2026-11-15T15:13:29.658825+00:00",
-    "last_viewed_at": "2026-11-15T15:13:29.651770+00:00",
+    "last_used_at": "2026-12-04T12:14:12.164735+00:00",
+    "last_viewed_at": "2026-12-04T12:14:12.162111+00:00",
     "patch_count": 5,
     "patch_generation": 5,
     "pinned": false,
     "state": "active",
-    "use_count": 38,
-    "view_count": 38
+    "use_count": 40,
+    "view_count": 40
   },
   "zmax-product-eval-baseline-gate": {
     "archived_at": null,
@@ -4625,16 +4625,16 @@
     "created_at": "2026-10-18T09:53:13.796426+00:00",
     "created_by": "agent",
     "first_seen_at": null,
-    "last_patched_at": "2026-11-25T04:50:33.836415+00:00",
-    "last_reused_patch_generation": 57,
-    "last_used_at": "2026-11-25T04:50:26.510910+00:00",
-    "last_viewed_at": "2026-11-25T04:50:26.502857+00:00",
-    "patch_count": 59,
-    "patch_generation": 59,
+    "last_patched_at": "2026-12-04T12:15:10.437566+00:00",
+    "last_reused_patch_generation": 73,
+    "last_used_at": "2026-12-04T12:15:04.618870+00:00",
+    "last_viewed_at": "2026-12-04T12:15:04.616009+00:00",
+    "patch_count": 74,
+    "patch_generation": 74,
     "pinned": false,
     "state": "active",
-    "use_count": 82,
-    "view_count": 82
+    "use_count": 92,
+    "view_count": 92
   },
   "zmax-scene-engineering": {
     "archived_at": null,
