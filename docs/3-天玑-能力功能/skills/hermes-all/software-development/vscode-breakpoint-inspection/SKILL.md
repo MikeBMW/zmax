@@ -277,6 +277,35 @@ xdotool windowactivate $(wmctrl -l | awk '/mfdbg/{print $1}') && sleep 2 && xdot
 - 插入锚点/改代码后**行号整体偏移**: 报行号前重新 `grep -n '<目标语句>' <file>`, 不许复用上一轮行号
   (实测同一句 `return u, f"阶段 {st}{tag}"` 在插入 14 行锚点后从 573 变成 587, 他按 573 点红点自然不进)。
 
+## 一·七、"逐行单步" vs "一直跑到结束": 两种诉求, 两套驱动
+
+他说"不是 F5 到断点"时, 要的是**每一行源码停一次**, 不是继续到断点 —— 别再用断点 + F5 糊弄:
+- 配置里加 `"stopOnEntry": true` ⇒ 会话一起来就停在第一行, 不用先下任何断点。
+- 之后用 `F10`(Step Over) 推: `for i in $(seq 1 N); do xdotool key --clearmodifiers F10; sleep 1.0; done`。
+- **步数别靠猜**: 让被调试脚本每步往 `/tmp/<tag>_step.log` 追加一行、结束写 `DONE`, 驱动写成
+  `while ! grep -q DONE /tmp/<tag>_step.log; do xdotool key --clearmodifiers F10; sleep 1.0; done` —— 程序自然结束即停按, 不会多按/少按。
+- ⚠️ **实际节拍不等于 sleep 值**: xdotool + 调试器开销实测 ~0.1~0.8s/次。先跑 30 秒数一次真实吞吐(节点/秒), 再用实测值反推另一侧(画布/日志)的间隔; 拿标称 1.0s 假设两条线同步, 实测会差出十几个节点。
+- 🔴 **开跑前先 `ctrl+shift+p → Remove All Breakpoints`**: 残留红点会让长跑在第 N 步静默停住, 日志停止增长、看着像卡死(实测停在技能实现的 `def clamp` 上, 前 69 个节点正常, 第 70 个再无输出)。诊断只需看一眼编辑器停在哪个文件。
+- 要"一次跑完全部节点"而不是逐行: 同样先清断点, 再用 `F5` 跑到底; 两种模式别混在同一个会话里, 中途切换先 `shift+F5` 重起。
+- 🔴 **「走遍每个节点」= 真执行节点实现, 不是只解析注册表的驱动**: 只打印 `registry.match_node(name)` 的 stepper 会被当场否("step86 debug循环")。
+  他要的是与画布双击**同一条派发链** `runtime.execute_node_logic(module, node)` 真调算法, 且日志行带真实结果(检测数/mAP/位姿/产物路径);
+  占位或推导出来的数字等于没跑。
+  ```python
+  class _StubModule:                    # execute_node_logic 的最小契约
+      _trace_nodes = False
+      def _log(self, m): print("    ·", m, flush=True)
+  order, names = canvas["exec"]["order"], canvas["exec"]["names"]   # 顺序与命名都取自画布
+  node = dict(by_name[nm]); node["name"] = nm
+  runtime.execute_node_logic(_StubModule(), node, label=nid)
+  ```
+- 🔴 **每节点超时保护: 主线程 + 守卫式 SIGALRM, 别用线程看门狗**: 节点里常有 Qt/锁/ctypes, 丢进 worker 线程 `join(timeout)` 会真卡住
+  (主线程等锁); 而裸 `signal.alarm` + handler 里直接 `raise` 会在**保护区外**(日志、except 分支)抛到顶, 把整轮打死。
+  定式: `_GUARD["on"]` 只在调用前后置 True, handler 内 `if not _GUARD["on"]: return`, `finally` 里复位并 `alarm(0)`;
+  `except _Timeout` 记 timeout 后继续下一个节点, 不中断整轮。
+- 批量跑节点前先 `socket.setdefaulttimeout(3)`(与画布单步同口径), 否则一个远端不可达节点会把整轮无限挂住。
+- **训练段启动前做两项预检**, 否则白等: ①GPU 空闲 ≥ 该层门槛(实测 8GB 卡 L4/L3 要 6000MB, 控制台+引擎常占 4.5~4.8GB ⇒ 要先关 GUI);
+  ②数据集文件真存在(`<cache>/datasets/<name>.h5`; 缺了训练脚本报 `FileNotFoundError: Cannot resolve '<name>'`)。预检不过就直接报, 别让它掉进几百秒的等 GPU 循环。
+
 ## 二、自证停住(唯一可信证据)
 ```bash
 pgrep -f '<script 名>'                 # debugpy 起的是孙进程: adapter → launcher → <hash> script.py, 取最后一个

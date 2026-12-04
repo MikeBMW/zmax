@@ -131,6 +131,29 @@ VSCode 侧只注入键盘、不动鼠标 (用户红线):
 - 起错立刻 `Shift+F5` 停; 用状态栏配置名核对 (如 `🔢 86节点单步驱动`)。
 - 结束判据看脚本自己写的 `DONE` 行, 不要靠「按键次数」猜 (会丢键, 停在 81/86)。
 
+## 6b. 「真跑」86 节点 (只打印 match_node 的驱动会被否掉)
+
+用户要的是「所有代码逻辑都要运行, 真正走遍每个节点」—— 只做 `registry.match_node(name)` + 打印的驱动
+会被当场判成「不是 step86 debug循环」。真跑形态 (`tools/ss_run86_real.py`) 三条硬约束:
+
+1. **逐节点走真派发链**: `runtime.execute_node_logic(mod_stub, node, label=nid)` (与画布双击/单步同一条),
+   `mod_stub` 只需 `_trace_nodes = False` 和 `_log(msg)` (转 print + 追加日志)。
+   实测 86 个节点真执行约 20 秒, 日志里能看到真数字 (检测框数/3D 点/群反演残差), 不是占位输出。
+2. 🔴 **超时只能用「主线程 + 守卫式 SIGALRM」**:
+   ```python
+   _GUARD = {"on": False}
+   def _alarm(s, f):
+       if _GUARD["on"]: raise _Timeout()          # 保护区外惰性忽略, 不炸外层
+   # 调用处: _GUARD["on"]=True; signal.alarm(4); try: fn() finally: _GUARD["on"]=False; signal.alarm(0)
+   ```
+   - 线程看门狗 (`Thread` + `join(4)`) **会把节点搬到非主线程** → Qt/单例锁/引擎状态阻塞, 第 ~70 个节点起无输出,
+     看着像卡死; 节点实现默认按主线程写。
+   - 裸 `signal.alarm` + 无守卫 handler 会在保护区**外**抛 `_Timeout` 直接终止整轮 (traceback 落在 `_alarm` 行)。
+3. **开头 `socket.setdefaulttimeout(3)`**, 与画布单步同口径; 否则远端模型服务不可达时挂死不返回。
+
+训练段 (晚上模式) 不是本脚本干的事: 接 `tools/joint_train_all.py --only L4,L3,L2`,
+它自己的数据/显存前置门见 `zmax-policy-training-eval`。
+
 ## 7. 无鼠标驱动控制台 (hide 侧栏 / 按需单步)
 
 在 `studio.py` 的 `_poll_nav_cmd` elif 链里加两条命令, 之后一律用 `printf '…\n' > /tmp/zmax_nav_cmd` 驱动:
