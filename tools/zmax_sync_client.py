@@ -162,11 +162,16 @@ def main() -> int:
         src = os.path.join(tmpdir, "src")
         os.makedirs(src, exist_ok=True)
         safe_extract(tgz, src)
-        # git archive 会带一层前缀目录 ⇒ 归一
-        entries = os.listdir(src)
-        if len(entries) == 1 and os.path.isdir(os.path.join(src, entries[0])) \
-                and not os.path.exists(os.path.join(src, entries[0], "tools")):
-            src = os.path.join(src, entries[0])
+        # git archive --prefix=zmax-src/ 会带一层前缀目录 ⇒ 归一(以 tools/ 为锚, 别用"条目数=1"猜)
+        def _normalize(d):
+            if os.path.isdir(os.path.join(d, "tools")):
+                return d
+            subs = [x for x in os.listdir(d) if os.path.isdir(os.path.join(d, x))]
+            if len(subs) == 1 and os.path.isdir(os.path.join(d, subs[0], "tools")):
+                return os.path.join(d, subs[0])
+            return d
+        src = _normalize(src)
+        out["src_root"] = os.path.basename(src) or "."
 
         stamp = time.strftime("%Y%m%d_%H%M%S")
         backup = os.path.join(root, "_synced_bak_%s" % stamp)
@@ -195,6 +200,15 @@ def main() -> int:
                     written += 1
                 except OSError:
                     pass
+        now_ver = local_version(root)
+        if ver_tuple(now_ver) < ver_tuple(remote):
+            out.update(ok=False, written=written, skipped=skipped, backup=backup if written else "",
+                       to=remote,
+                       msg="❌ 写完自验失败: 本地仍报 %s (期望 %s) —— 多半是解包前缀没归一"
+                           % (now_ver, remote))
+            print(json.dumps(out, ensure_ascii=False))
+            return 5
+        out["verified"] = now_ver
         out.update(ok=True, written=written, skipped=skipped, backup=backup if written else "",
                    to=remote,
                    msg="✅ 已同步 %s → %s (写入 %d 个文件, 跳过 %d 个二进制/数据)" % (
