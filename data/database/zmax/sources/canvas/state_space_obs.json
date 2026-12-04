@@ -2405,7 +2405,7 @@
      "工程库": "data/database/zmax/zmax_engineering.db"
     },
     "cfg_snapshot": {
-     "loaded_at": "2026-11-25 13:33:36",
+     "loaded_at": "2026-11-28 12:56:12",
      "files_total": 8,
      "files_ok": 8,
      "orders": 12,
@@ -2469,24 +2469,24 @@
      "口径": "一个状态空间工程承载全部任务; 任务=配方段子集+参数覆盖"
     },
     "source_symbol": "def main",
-    "cfg_loaded_at": "2026-11-25 13:33:36",
+    "cfg_loaded_at": "2026-11-28 12:56:12",
     "cfg_files": [
      {
       "name": "总工程文件",
       "rel": "data/database/zmax/zmax_space.proj",
-      "sha256": "b4ca16c4db16b03f",
+      "sha256": "94f62e40c999a308",
       "exists": true
      },
      {
       "name": "任务绑定",
       "rel": "config/ss_task_binding.json",
-      "sha256": "8b38bc3e43677264",
+      "sha256": "86e41d0bc0173aef",
       "exists": true
      },
      {
       "name": "任务配置",
       "rel": "config/tasks/tasks.json",
-      "sha256": "adc204ee4fe93f5d",
+      "sha256": "0bcf25acf1c5e41a",
       "exists": true
      },
      {
