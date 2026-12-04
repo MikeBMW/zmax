@@ -188,6 +188,35 @@ ps -eo pid,ppid,pcpu,etime,args --no-headers | awk '$2==<服务pid>'   # 对上�
   名额满时**新连接被拒/排队**, 表象是「打开页面白屏好久」; 整机 load 冲到 14(8 核)而 CPU 还空闲 70%。
 - 验收: 关掉客户端后 3s 内 `CLOSE-WAIT` 归零 + 子进程数回到 1; 只看「端口还在听」不算。
 
+#### 🔴 线程模型下更阴的一种: **无帧那格从不写 wfile ⇒ BrokenPipe 永不触发 ⇒ 线程永久挂住** (2026-12-03 实测)
+
+`ThreadingHTTPServer` + MJPEG 时, 上面三件套(硬上限/flush/finally)只救得了"**有帧**在推"的格。
+若该格**当前没有帧**(相机没插/上游网卡不在位/源关着)或**帧不动**(seq 不变), 循环走的是
+`if jpg is None or seq == last_seq: wait(0.004); continue` —— **一次都不写 wfile** ⇒
+永远等不到 `BrokenPipeError` ⇒ 客户端(关页面/断网/探活 curl)走了,**线程留在原地**。
+
+- 实测形态: `cam_live_stream.py`(8791/8793) 跑 **4.9 天**堆到 **1121 个 `process_request_thread`**,
+  主线程卡在 `accept` 抢 GIL 抢到 **165% CPU**, 而 `8791/` `8793/station` 全部 **HTTP 000 超时**;
+  端口还 LISTEN(`ss` 看得到) ⇒ 极易误判成"服务在"或"网卡问题"。当晚正好产线网卡不在位,
+  arm/aoi_* 这几格常年无帧 ⇒ 泄漏加速。
+- 判据(两条都要): ①`ls /proc/<pid>/task | wc -l` 上千 ②**按线程启动时间分桶**
+  (读 `/proc/<pid>/task/*/stat` 第22字段 → 公式 `now-(btime+start/100)`): 全部 >2 天 = **持续泄漏**,
+  不是某个事件短时爆增。③`py-spy dump` 里栈底是 `process_request_thread → finish_request → do_GET → _mjpeg → wait`。
+- 修法(已落地 `cam_live_stream._mjpeg`): 在 ``continue`` **之前**主动探对端 + 硬上限:
+  ```python
+  _now = time.time()
+  if _now - _t_conn > 600.0: break                      # 硬上限, 浏览器自动重连
+  if _now - _t_probe > 2.0:
+      _t_probe = _now
+      try:
+          if _sel.select([self.connection], [], [], 0)[0]:
+              if self.connection.recv(1, _sock.MSG_PEEK) == b"": break   # 对端已关
+      except (ConnectionResetError, OSError): break
+  ```
+  ⚠️ 用 `select`+`MSG_PEEK`, **不要改成 setblocking(False)** —— 非阻塞 socket 上接着 `wfile.write` 会半截丢帧。
+- 验收(硬判据, 别只看端口 200): 对**无帧那格**连 10 次再断开 → 线程数应 `105 → 106 → 7s 后回 105`;
+  旧版是 `105 → 115` 且永不回落。修完 1121 → 105。
+
 ## 铁律 3b: 客户端取帧泵自己就是一道硬顶 —— 先量节拍, 别先怪相机/带宽
 服务端 `/stats` 报的 fps 是**源**的帧率, **不是用户眼睛看到的帧率**; 浏览器端的轮询节拍常低一个量级。
 - 量法(**在页面里跑**, 不是读 `/stats`):
