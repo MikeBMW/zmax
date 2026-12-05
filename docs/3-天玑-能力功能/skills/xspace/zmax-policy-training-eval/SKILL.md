@@ -190,7 +190,24 @@ head 随机), 用户能立刻在 `return actions` 断点看真实张量, 不必�
 `resize_images_to` 传 **tuple** (list[int] 让 draccus 报 `Couldn't encode 128`);
 `state_dim` 要显式给 (默认 2, 不给 state_encoder 报 shape 不符); preprocessor/postprocessor
 从 **state_dim 相同** 的 donor ckpt 借 (state 段口径一致即可复用)。判定: `action_dim/state_dim/
-unnorm_out/grip_index/len(action_min)` 全对 + `model.safetensors` 存在。
+`unnorm_out/grip_index/len(action_min)` 全对 + `model.safetensors` 存在。
+
+**已有旧口径 ckpt 时: 复制+改维度比重新构建快, 但只能动 action 键** —— 把 4 维 ckpt 变成 7 维
+(老倪口径「只要接口能对上就行」) 的定式, 三步都不能省:
+1. **config 两个字段都要改**: 只改 `action_dim` 不够 —— policy 构造读的是
+   `output_features["action"]["shape"]`(`self.action_dim = self.action_feature.shape[0]`), 不改它模型仍按 4 维建头。
+2. **目标形状以 `model.state_dict()` 为准, 但只重建键名含 `action` 的张量**: 先建出目标模型拿 tgt,
+   再 `for k,t in tgt.items(): if k in sd and sd[k].shape==t.shape: keep; elif "action" in k: randn_like(t)`。
+   实测 4→7 维要改 6 个张量 (`action_encoder.layer1` / `action_decoder.layer2.weight+bias` /
+   `le_world_model.action_encoder.patch_embed.weight+bias+embed.0`)。
+   🔴 **绝对不能对全部键重建**: 模型的 state_dict 比 ckpt 多约 200 条 VLM 键(vision 权重不在 ckpt 里,
+   建模型时从 HF 缓存拉), 一律重建 = 把预训练 VLM 换成随机权重 —— 加载照样 OK、推理照样出数,
+   但主干已经废了, 而且从报错里看不出来。
+3. **归一化统计量也要跟着扩**: `policy_preprocessor_*normalizer*.safetensors` 与
+   `policy_postprocessor_*unnormalizer*.safetensors` 里末维为 4 的 mean/std 补到 7(新维补 0/1),
+   否则只在反归一化一步炸。
+   验收: `加载 OK · 参数量不变 · act_shape [7]` + `sys.settrace` 行数不减 (实测 7822 行),
+   并在交付时明说「接口对、能力等于随机」, 不能包装成“已训好”。
 
 **ckpt 目录交接口径**: 别手工 `mkdir checkpoints/last` —— 训练到第 N 步要把 `000N50` 改名成
 `last` 时报 `FileExistsError: [Errno 17] File exists`。要交接就先训出编号目录再

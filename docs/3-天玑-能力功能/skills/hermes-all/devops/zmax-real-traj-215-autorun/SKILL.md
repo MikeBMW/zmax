@@ -1111,6 +1111,11 @@ curl -s 127.0.0.1:8797/api/robot_state             # estop=False · op=idle · p
 curl -s 127.0.0.1:8797/api/arm/step_traj/status    # running/cursor/done
 python -c "..."  对比 tcp_out/latest.json 的 joint 与 frames[0]['j']   # 每轴差 ≤2° 才算"已回初始位置"
 ```
+- 🔴 **说“我没动机器人”之前先枚举派单循环三件**: 画布/回放循环(`ss_canvas_loop.py` · `traj_loop.py` · `RealTrajFlow`)会自己持续派单,
+  与你正在调的调试会话/断点毫无关系。实测一边在调后端断点, 臂却在走 —— 真因是 `ss_canvas_loop.py` 一直在回放 traj215,
+  日志 `📤 派单 n=1 start=59 speed=40.0 dwell=120ms · 第 14 轮 · 游标 59/215` 才是铁证, 而此时“本轮没调 move_rel”也是事实。
+  定式: 动手前 `pgrep -af 'ss_canvas_loo[p]|traj_loo[p]|arm_step_[t]raj'` 清场; 被质问“谁让你动的”先 `tail` 这类循环日志找
+  `派单/action[…]` 行再回答, 不要拿“我没发指令”当结论 —— 端口/进程干净不等于臂不会动。
 - 🔴 **引擎可能不在你的入口里跑**: GUI 看门狗会拉起 `tools/ss_canvas_loop.py`(PPID=1), 与 `start.py` **并行** tick 同一张画布 ——
   两套 10Hz 各写各的状态, 页面上数字会跳、断点也不命中。现在两个入口共用 `flock(/tmp/zmax_start.lock)`:
   `start.py` 持锁时被拉起的引擎会打印 `⛔ 已有工程入口在运行(pid=…)` 并退出 3, 这是**正常保护**, 不是崩溃。

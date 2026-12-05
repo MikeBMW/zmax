@@ -115,7 +115,9 @@ _, obs = world.envs.reset(seed=42)      # ★ reset 返回 (None, info) — 观�
 - 独立工程: `/home/ubuntu/INTACT-JEPA` 自己的 `.venv` (上面 1~4 节的官方 eval 路径)
 - **仓库内运行时** (引擎/控制台用): `zmax_data/stable-wm-cache/checkpoints/intact_l4_current/{config.json, weights.pt→…weights_epoch_N.pt}`
   入口 `from lerobot.policies.intact.service import get_service` (内部 `IntactNode`) —— 在 `gui-venv311` 里可直接跑,
-  **不需要** INTACT-JEPA 那个 venv。
+  **不需要** INTACT-JEPA 那个 `.venv` 当解释器(权重加载/推理都能在 py3.11 进程内完成, 见第 8 节)。
+  但「不用那个 venv 的 python」≠「什么都不用装」: gui-venv311 里缺 hydra/omegaconf/stable_pretraining/
+  stable_worldmodel, 直接 import 会 ModuleNotFoundError —— 依赖处理见第 8 节, 别据第 7 节这句话跳过那一步。
 
 一次真推理后 `svc.node.runtime.last_latent` 给出 5 个潜表示 (各 `(1,192)`, config: `jepa.JEPA` · ViT-tiny(224², patch14)
 · `ARPredictor(num_frames=3, 192→192)` · `intent_mode=goal_displacement`):
@@ -155,7 +157,57 @@ before action normalization` ⇒ **predictor 没有有效动作可前推** (且 
 (/`set_latent_provider`): provider=None 时逐位回到内建 PCA(零回归), 维度不符必须报错不静默截断,
 `project()/step()` 返回值带 `z_source` 供核对。单步耗时实测 0.5~0.8s (policy=direct 零搜索), GPU 需 ≥~1GB 空闲。
 
-## 8. 纪律
+## 8. 进程内运行 (不启 worker, 单线程工程里逐行看模型代码)
+
+用户会直接要求「INTACT 也放进状态空间工程里, 为什么要单独 worker? 要整合」。可行且已验证:
+`gui-venv311`(py3.11, torch 2.7) 进程内加载官方 `paper_runtime` 模型, `act()` 同进程执行,
+进程表里**没有** `intact_worker.py` 子进程。实测: 加载 8s · `trained=True dims={action_dim:25,history_size:3,img_size:224}` ·
+`node_intact` 14.3s 出 chunk (8,25)。
+
+三道坎, 缺一条就报 InstantiationException / ModuleNotFoundError(症状很像"模型坏了", 其实是解析到了错的模块):
+
+1. **依赖搬进独立目录, 不改引擎 venv**。`pip install --no-deps --target tools/intact_inproc_libs hydra-core
+   omegaconf stable_pretraining stable_worldmodel`, 再按 import 报错逐个从 INTACT venv 的 site-packages
+   `cp -r` 补齐传递依赖(实测还缺 antlr4/loguru/rich/tqdm/lancedb-pydantic 链/overrides/deprecation/
+   torchmetrics/lightning_utilities/timm/requests_cache/url_normalize/cattrs)。写成循环脚本最省事:
+   反复 import → 抓 `ModuleNotFoundError` 的模块名 → 先从 INTACT venv 拷同名包, 没有才 pip `--no-deps` → 重试,
+   十几次内收敛。
+2. **lancedb 打桩**。它只被 `stable_worldmodel.data.formats.lance` 用, 推理路径用不到, 但它会拖进
+   pydantic/requests_cache 一整条重链。用 `sys.meta_path` 插一个 finder, 对 `lancedb` 及其子模块返回
+   `is_package=True` 的桩模块。**不要用 `ModuleType.__getattr__` 返回任意对象那种土办法** —— 它会让
+   `inspect` 拿到函数当 `__file__` 用, 报 `AttributeError: 'function' object has no attribute 'endswith'`。
+3. **jepa / module 影子模块必须先清再显式导入**。这是最费时的一条: 仓库根
+   `external/INTACT-JEPA/jepa.py` 是旧版(没有 `inverse_actor` 参数), `paper_runtime/jepa.py` 才被 ckpt 的
+   `_target_: jepa.JEPA` 期望。`sys.path` 里只要出现仓库根(worker 模块 import 时会自己塞进去), 或
+   `sys.modules` 里已经有先导入的 `jepa`/`module`, hydra 就解析到旧类, 报
+   `InstantiationException: JEPA.__init__() got an unexpected keyword argument 'inverse_actor'`
+   (full_key 可能是 `inverse_actor`, 别被 key 名带偏 —— 真正错的是 JEPA 类)。正确顺序:
+   ```python
+   sys.path.insert(0, PAPER)                      # 只留 paper_runtime
+   while INTACT_REPO in sys.path: sys.path.remove(INTACT_REPO)   # 仓库根必须在 import worker 之后再清一次
+   spec = importlib.util.spec_from_file_location("iw", "tools/intact_worker.py"); w = ...; spec.loader.exec_module(w)
+   while INTACT_REPO in sys.path: sys.path.remove(INTACT_REPO)
+   sys.modules.pop("module", None); import module      # paper_runtime/module.py
+   sys.modules.pop("jepa", None);   import jepa        # paper_runtime/jepa.py
+   ```
+   自证: `inspect.signature(jepa.JEPA.__init__)` 里有 `inverse_actor`, 且 `jepa.__file__` 指向 paper_runtime。
+
+接入点: `src/lerobot/policies/intact/runtime/model_adapter.py` 的 `start()` / `get_action()` 各加一条
+`ZMAX_INTACT_INPROC=1` 分支(`start` 里 `get_runtime(...)`, `get_action` 里同进程 `rt.act(fin,fout,horizon)`),
+`info()` 回 `inproc: true / worker_alive: false` 作为证据。env 门控而不是默认切换, 出问题能一键退回子进程桥。
+
+**判"模型到底跑没跑"的秒级办法**: 引擎里同一节点 2 秒返回、日志一行 INTACT 都没有 ⇒ 大概率是
+`ensure_ready()` 的 early-return, 不是模型慢。把同一个实现函数(`node_intact_dec({...})` 或 `node_intact`)
+在进程外单独调一次: 真跑会是 14~16 秒并打出 `u_ff` / `l4_cond` / chunk 形状; 2 秒就是没调用模型。
+两条耗时差 5 倍以上, 比读日志快。
+
+权重口径的坑: `task=optical_insert` 期望
+`$STABLEWM_HOME/checkpoints/recovery_delta_full_optical_insert_s3072/weights_epoch_5.pt`,
+HF 资产包 `INTACT-JEPA/INTACT` 里**没有**这个路径 ⇒ 解包后仍 trained=False。此时别拿 cube 权重冒充
+optical_insert(动作维 25 vs 4, 语义不同), 要么找到正式权重, 要么在汇报里写清"cross-task 权重、口径不符"。
+
+## 9. 纪律
+
 - 每次改动都要**同口径 A/B**(同 seed、每臂独立进程) + 零回退验证(`tools/verify_fiber_zero_regression.py`)
 - L3 档逐位 hash 不可当判据(CPU bf16 FP 非确定, 已复现 3 次) → 判据用"新代码未进 + 结构不变 + L2 逐位相同"
 - 单次评估不作结论: metaworld 布局跨进程漂移 ⇒ 多 seed 多重复

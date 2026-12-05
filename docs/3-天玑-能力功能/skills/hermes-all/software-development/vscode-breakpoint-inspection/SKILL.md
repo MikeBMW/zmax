@@ -65,7 +65,11 @@ pdb / debugpy 的基础用法见已装的 `python-debugpy`; 本文只补两件�
   这类的共用键, 按“第一次出现”插新键会插进**另一条配置**(实测把 `ZMAX_LLM_OFF` 误加到了前端 GUI 那条),
   看着改成功、跑的却是另一条。定式: 用**只在该块出现的锚**(如 `"ZMAX_ORCH": "1",`、`"program": "…/start.py"`),
   改完把每条配置的 `name + 关键 env` 逐个打印出来核(JSON `json.load` 后遍历), 而不是 `grep -c` 数量。
-- 必填: `"type": "python"`, `"request": "launch"`, `"program": <绝对路径>`, `"justMyCode": false`, `"console": "integratedTerminal"`, `env` 带门控变量; 配置名加个显眼前缀(如 `🧪 断点 · …`)方便唯一匹配。
+- 必填: `"type": "python"`, `"request": "launch"`, `"program": <绝对路径>`, `"console": "integratedTerminal"`, `env` 带门控变量; 配置名按角色取 (`后端工程 · 调度状态机` / `单步 86 节点`), 别叫「断点」。
+- 🔴 **`justMyCode` 默认 `true`**: 设 `false` 时首次 `import setuptools/stable_pretraining` 就会把单步送进第三方包 ——
+  实测停在 `site-packages/_distutils_hack/__init__.py::DistutilsMetaFinder.find_spec`(第 107 行 `spec_for_{fullname}`),
+  用户只会问「我在哪里？」。`true` 时 `src/**` 与工作区内 `external/**` 的断点照样命中, 只是不再钻进 site-packages。
+  只有他明确要看库内部(如 torch 内部算子)才改回 `false`, 并在回复里说明会停进 `_distutils_hack` 这类导入钩子。
 - 起会话(**别用裸 F5**: 它复用上次用过的配置, 可能是个又重又无关的 GUI 配置):
   ```bash
   DISPLAY=:0 wmctrl -a "Visual Studio Code"; sleep 1
@@ -222,6 +226,12 @@ xdotool windowactivate $(wmctrl -l | awk '/mfdbg/{print $1}') && sleep 2 && xdot
      `无目标(只报可用性)` 并 `return`, 函数**末尾**那几行(出段表后的 status/print/return)永远执行不到。
      这不是断点问题: 先让该端口拿到值(按代码设计把技能分线到 in4..in11, 代码注释里通常已写明分线理由),
      再谈断点。诊断动作: `grep -a '<早退日志字样>' <log> | tail -3` —— 每拍都是早退字样即命中此因。
+  ⑫ **debugpy 定不到就改用“哨兵写日志”定位, 不要再猜断点**: 把门控那行临时改成
+     `open('/tmp/zbrk.log','a').write('%s:%d\n' % (__file__, <行号或函数名>))`, 用**真实入口**跑一轮,
+     日志里出现的行就是实际执行路径。实测一次就定死 INTACT 链: `intact_worker.py:219(Runtime.act)` →
+     `jepa.py:648(get_action)` → `47(encode)×2` → `324(rollout_one_step)×8` → `77(predict)×8`,
+     证明断点位置全对、问题在调试会话侧。判据: 哨兵日志有、DAP/py-spy 看不到停 ⇒ 查会话(旧字节码/旧进程/端口),
+     反之哨兵也没有 ⇒ 函数根本未被调用。验完立刻换回门控 `debugpy.breakpoint()`, **哨兵不能留在源码里**。
   如实说清是哪一条, 并给出下一步(重起 / 删触发器 / 由他按 F5)。
 - 🔴 **断点"永远不进"先查: 是不是另一个进程在替你跑同一个循环?** 常驻工程常被 GUI 看门狗/服务管理器托管 ——
   他的 F5 会话只是个空壳, 10Hz 循环跑在**别的 pid** 里(实测 `ss_canvas_loop.py` PPID=1, kill 掉 12s 内自动重生一个新的)。

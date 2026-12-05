@@ -121,6 +121,11 @@ pydevd 醒来后要 `Ctrl+F10` 才真正继续(debugpy 1.8+ 没有"忽略断点�
    按名字搜 `def <name>(` 会撞车 —— `run` / `node_*` 在多个文件重名, 第一版撞出 175 个函数并写坏了一个文件。
 2. **用 ast 定位插入点**: 找到 `(name, lineno)` 对应的 FunctionDef, 取 `body[0]`(是 docstring 就取 `body[1]`),
    按它的 `col_offset` 缩进插入 `import debugpy as _zbrk; _zbrk.breakpoint()  # ZMAX-INJECT`。
+   纯文本按行插时别用“`def x(` 且该行以 `:` 结尾”做判据 —— 多行签名和带行尾注释的签名都会漏:
+   `def forward(self, batch: dict):  # type: ignore[override]`、`def get_action(\n  self, info, ...\n):`
+   实测一版脚本对 11 个目标只插进 6 个, `forward` / 多行 `get_action` 全被跳过, 用户以为断点没生效。
+   正确: 命中 `def <name>(` 后一直往后找到签名收尾的 `:` 那一行再插, 或直接用 ast 的 `body[0].lineno`。
+   插完按 `grep -c '<marker>' <file>` 逐个对表核对数量, 再 `py_compile`。
 3. **逐文件 `py_compile`, 任一失败立刻全量回滚**; 收工只需删带 marker 的行(action=`revert`)。
 4. **在跑起来的前 1~2 个节点上先自证“真的进了实现体”**, 不要开跑就等 80 分钟:
    `grep '实现内逐行' <trace.log> | grep -oE 'src/lerobot/[a-z_/0-9]+\.py' | sort -u | wc -l` ——
@@ -174,11 +179,35 @@ for d in middleware/nodes/impl policies engineering tools; do
   ② 后台跑起来后 `touch` 停止文件, 输出 `STOP file @ tick N` 且进程已退。没有这两行就当没修。
 - **循环计数必须每拍自增**: 只在"真的发了键"时才 `i++` 会让跳过分支变成死循环 (写脚本时踩过: MAX=3 跑成 180s 超时)。
 - **监督/轮询的前台调用 ≤30 秒**: 长 `sleep` 期间 CLI 没有提示符、不读键盘, 用户除 Ctrl+C 外没有入口; 分段看日志即可。
+- **F5 在"没暂停"时发 = 重启调试会话, 单实例闸直接把旧进程 SIGTERM 掉**。表现: 长单步跑到一半进程凭空消失,
+  界面也没了, 日志尾是 `📴 收到信号 15 → 正常关闭界面后退出`; 看进程表已经换了个新 pid。机制: VSCode 里 F5 是
+  `paused ? continue : start-or-restart` —— 步进器为了跳过簿记循环盲发 F5, 一旦那一拍进程其实在自由运行,
+  就起了第二个实例, 单实例锁杀掉旧的。实测两次长跑都这样死在第 42 和 65 个节点。
+  规则: 发 F5 前先证明**真在暂停**（`py-spy dump` 主线程栈里有 `do_wait_suspend` / pydevd 帧）;
+  没有暂停帧就只等待不发键; 一个会话只按**一次** F5 启动, 之后全用 F10/F11。中断后汇报要给
+  “跑到第 n/N 个节点 / 多少行” + 信号来源, 不要只说"断了"。
 - **F5 用的是"上次用过的配置", 不是命令面板里高亮的那个**。选错会起第二个 GUI/服务 (多一个大窗口)。
   正确: `Ctrl+Shift+P` → "Debug: Select and Start Debugging" → 输配置名过滤 → 回车; 事后用状态栏配置名 +
   调试终端里的实际命令行双重核对。
 - **开跑前 "Remove All Breakpoints"**。遗留断点可能藏在某个实现文件深处, 跑到第 N 个对象静默冻住,
   看起来像脚本超时机制失效。判据: 同一脚本 headless 20 秒跑完, 调试会话却停在同一行一分钟不动 ⇒ 先怀疑断点。
+- **遗留的「函数断点」不在代码里, 在 VSCode 的 workspaceStorage**: 用户报"又停在 `node_dsvl` 这个 def 上"
+  但他从没在这行点过红点, 就是函数断点(按函数名触发, 停在该函数第一行)还留着。查/清不用碰他的鼠标:
+  ```bash
+  W=~/.config/Code/User/workspaceStorage/*/state.vscdb
+  python3 -c "import sqlite3,sys;c=sqlite3.connect(sys.argv[1]);
+  [print(k,v[:300]) for k,v in c.execute(\"select key,value from ItemTable where key like '%breakpoint%'\")]" <db>
+  ```
+  `debug.functionbreakpoint` 是函数断点数组, `debug.breakpoint` 是文件断点数组(常见残留 `engine/runtime.py`)。
+  先 `cp state.vscdb state.vscdb.bak_<hhmmss>` 再 `update ItemTable set value=b'[]' where key='debug.functionbreakpoint'`
+  (文件断点则过滤掉不需要的 uri 后回写), 然后让用户在命令面板执行 **Reload Window** 让 VSCode 重读;
+  在跑的会话要先 `Shift+F5` 再 `F5`。别去代码里找原因 —— 代码里那行确实没有 `breakpoint()`。
+  **只清表 + Reload Window 往往不够**: VSCode 退出/重载时会把**内存里的断点表原样写回** state.vscdb,
+  现场表现是"我明明清了, 他还是停在 `node_dsvl`"。可靠顺序(不碰鼠标、不按键):
+  ① 按 `ps -eo pid,cmd | awk '$2=="/usr/share/code/code"'` 取全部 pid → `kill -TERM`; ② 等进程数归 0
+  (不归 0 再 `kill -KILL`); ③ 进程全退后再清 `debug.functionbreakpoint` / `debug.breakpoint`;
+  ④ 重新起 VSCode; ⑤ **启动后立刻再读一次表**, 必须是 `[]` 才算成功 —— 这一步不能省, 否则下一轮又回来。
+  先跟用户说一句"VSCode 会关一下再开", 他看到的"窗口怎么死了"就是这个动作, 别让他以为是你弄崩了。
 - **每个对象的超时用主线程 + 守卫式 SIGALRM**, 不要子线程看门狗: 对象实现常带 GUI/原生库状态,
   挪到子线程会卡在锁上; SIGALRM 又可能"区外投递"炸到顶层。写法: 全局 `G={'on':False}`, handler 里
   `if G['on']: raise Timeout`, 调用前置 True + `signal.alarm(n)`, `finally` 置 False + `alarm(0)`。
@@ -186,6 +215,9 @@ for d in middleware/nodes/impl policies engineering tools; do
 - **长子进程用 `capture_output=True` 会整段无输出**, 看起来像卡死; 要进度就 `-u` 直通日志。
 - **不要抢用户鼠标、不要改用户窗口**: 联动一律走命令通道/键盘; 桌面定位窗口先取"可见"窗 id
   (`wmctrl -l | grep <标题>`), `xdotool search | head -1` 可能命中隐藏旧窗, 后续 resize/截图全是假象。
+  **`xdotool windowactivate`(把窗拉起来) 和 `code --reuse-window --goto <文件>`(把窗里内容换掉) 都算"改窗口"**:
+  只要用户说过"窗口我调好了"或"你别自己调窗口", 这两个动作一个都不要做 —— 他要的是他自己排的几何和标签不变,
+  哪怕只是 raise 一次也会被当场点出来。要看代码就给路径/行号或快照文件, 不替他打开。
 - **“影子进程”不成立**: 想“调试一个进程跑代码、另一个进程显示画布”时, 工程自带的常驻引擎有单实例闸
   (`/tmp/zmax_start.lock` 被入口持有即让位退 3; `touch /tmp/zmax_engine_yield` 后所有从属引擎退 4)。
   后果是第二个 `ss_canvas_loop.py` **静默退出、终端一行输出都没有**, 看起来像“跑起来了但不生效”;
@@ -197,12 +229,145 @@ for d in middleware/nodes/impl policies engineering tools; do
   —— 日志看起来像 X11 抢不到焦点, 实际是一行 NameError, 白查半小时。规则: 发键/取栈/抢焦点任一步失败时,
   日志打 `SKIP(原因: 异常类型: message)`, 且**跑起来 20 秒内必须能证明在前进**(行数增量 > 0);
   20 秒零前进就先 `py_compile` + 手工跑一次最小分支, 不要调参重试。
+- **画布自动单步没有“停止”命令, `ss_step 0` 反而会重启它**。`autostep_go(ms)` 先 `_as_timer.stop()` 再把
+  `_ss_step_idx` 归 0, 而 `if ms:` 为假时**沿用旧的 `ZMAX_AUTOSTEP_MS`** ⇒ `echo "ss_step 0" > /tmp/zmax_nav_cmd`
+  等于“从第 1 个节点重新走一轮”。tick 里也没有 `ss_step.stop` 之类的外部刹车。
+  用户说“我都停止了, 画布别动了”时: 只能①等它走到 86/86 自然停(1s/节点 ≈ 86s, 直接报剩余秒数), 或②由用户
+  `Shift+F5`/重启控制台; 自己 pkill 会连前端一起杀掉。**以后除非他明确要自动播放, 不要再发 `ss_step`** ——
+  发了就没有干净的停法, 这条要先讲清楚再发。
 - **步进间隔 ≠ 行速**: 把 interval 从 1000ms 调到 200ms 只会让“等待”变短, 每拍真正的成本是
   `py-spy dump`(~0.3s) + 发键确认(~0.15s) → 实测仍在 0.5~1.2 行/秒。向用户汇报一律给**实测行/秒 + 剩余 ETA**,
   不要按 interval 承诺“5 行/秒”; 要更快只能降取栈频率(会进错实现), 这个取舍要讲出来让他定。
 - **用户说“禁止抢我的鼠标/焦点”之后, 不要再每拍重试抢窗**。抢焦点会把焦点从他正在打字的窗口抽走;
   一旦被明确禁止, 正解只剩路线三(工程自带 trace)/路线四(插桩)—> 或直接 headless 跑批出证据,
   并在汇报里写“没碰焦点/鼠标”。不要靠 `windowactivate` 硬跑, 也不要解释成“技术限制”继续干。
+
+## 用户说「不用你单步了, 我自己调试」时交付什么
+
+别再按键、别再起步进器。交付三件套, 让他自己 F5 就停在模型代码里:
+1. **代码级断点**, 不是 UI 断点: 在模型的真实前向链路上插 `import debugpy as _zdbg; _zdbg.breakpoint()  # <marker>`,
+   只挑前向那几个函数 (示例: `jepa.encode/predict/get_action/rollout_one_step/rollout`、
+   `modeling_intact.forward/select_action/predict_action_chunk/predict_intent`、`service.ensure_ready/run_once`)。
+   代码级断点跨会话保留、不依赖鼠标点黄条; 没有调试器 attach 时 `breakpoint()` 是 no-op, 所以留着也能 headless 跑验收。
+2. **单节点入口脚本**: 一个几十行脚本, 直接调那个节点的实现函数 (如 `node_intact_dec({...})`) 并打印
+   `trained / chunk_shape / u_ff / l4_cond_dim / weight / reason`, 让他不用跑完 86 个节点才走到模型。
+3. **一条专用 launch 配置** (`justMyCode: false` + 进程内/权重 env), 名字直说用途 (如 `🎯 INTACT 单节点 (停在 forward)`)。
+   **同时把 env 里的 `ZMAX_DEBUG_BREAK` 删掉**(或只留一个能匹配目标节点名的子串): 它为 `1` 时调度入口
+   `execute_node_logic()` 会对**每个节点**执行 `debugpy.breakpoint()`, 用户按 F5 每次都回到调度器同一行
+   (`runtime.py` 那行), 自己的模型断点被淹没 —— 反馈原话就是「怎么点 F5 总回到这一行」。
+   代码级断点不需要这个 env; 用户报"总是停同一行"先查 launch 的 env, 不要去翻代码。
+
+验收和交接:
+- headless 跑一次入口脚本: 出结果 (实测 8.3s / `chunk_shape=[8,25]` / `u_ff=[...]` / `l4_cond_dim=192`) 就说明链路通;
+- 明确给还原命令 (`python3 tools/intact_add_breaks.py revert`, 按 marker 删行), 并说明之前的通用插桩已全撤、
+  目标文件 `git diff` 为空;
+- 语义没到位的地方如实说: 例 `weight=0.0`(`intent_norm≈0` → 不注入) 是模型给的意图增量≈0, 代码路径通但不等于功能生效;
+  用户允许造假输入时再加 `*_NOISE_*` 开关, 汇报里标注“噪声输入, 只验代码路径”。
+- 节点实现里服务是**进程内单例**: 首次调用 8s 加载、第二次 0.1s。看到 0.1s 不要判成“没跑模型”, 看返回的
+  `trained / chunk_shape` 有没有真值。
+
+### 断点“没停”先证明“这行到底执行没执行”, 再回头调调试器
+把断点临时换成一行落盘 (`open("/tmp/zbrk.log","a").write(f"{__file__}:{lineno}\n")`), headless 跑一遍,
+命中记录就是**行级可达性证据**:
+```
+intact_worker.py:219          ← Runtime.act
+jepa.py:648                   ← get_action
+jepa.py:47  ×2                ← encode
+jepa.py:324 ×8                ← rollout_one_step(vec8 循环)
+jepa.py:77  ×8                ← predict
+```
+拿到这种记录就能直接对用户说“断点位置没问题, 是可会话/绑定问题”, 不用再猜; 也顺手验证了循环次数
+(`×8` = horizon)。测完把那行换回 `breakpoint()` 守卫, 别把落盘留在热路径里。
+
+### 旧口径权重卡住链路时: 造「接口对、权重假」的 ckpt, 不要拿低维硬顶
+用户说“造个假的 ckpt, 只要接口对得上就行”时按 `references/fake-ckpt-interface.md` 做。两条最容易吃亏的:
+- 决定维度的字段不止 `action_dim`: `configuration_*.py` 里常是 `action_dim = action_feature.shape[0]`,
+  真正要改的是 `output_features.action.shape`; 只改 `action_dim` 会在加载时报 size mismatch。
+- **不要“模型缺的键全补随机值”**: 缺的那批通常是 VLM 主干(命名不同、运行时从 HF 加载), 补进去等于把预训练权重换成噪声;
+  只重写名字含 `action` 且形状不符的少量张量。汇报必须写明“主干真、action 头随机、能力≈随机, 不给真机下指令”。
+
+## 前后端必须分开: 调后端节点别重启控制台前端
+
+用户会说「状态空间的代码是运行后端的逻辑节点, 你怎么每次还重启控制台前端, 要分开」。正确交付是一个**纯后端入口**:
+`tools/ss_backend_run.py` —— 读画布 `exec.order`(86 个), 逐个调 `runtime.execute_node_logic(stub_mod, node, label=...)`,
+`stub_mod` 只带 `_log` / `_trace_nodes` / `_ss_out`, **不建 Qt、不开窗口、不动用户的控制台**。
+支持 `--only 名称子串`(只跑某类节点, 如 INTACT) 和 `--loop N`。
+
+配套: `launch.json` 只留**一条**配置(`🔬 状态空间 · 后端节点 (无前端)`, `program` 指这个脚本), 其余全删;
+用户嫌配置多时要备份后重写成单配置(`.vscode/launch.json.bak_multi`), 别一条条手删。
+现成脚本随技能发: `scripts/ss_backend_run.py`(画布 exec.order + 桩 module + `--only/--loop`)。
+env 里带齐 `ZMAX_SINGLE_THREAD=1` / `ZMAX_INTACT_INPROC=1` / `INTACT_*` / `SS_L3_CK` / `SS_L3_ALLOW_DIM`,
+他按一次 F5 就停在节点实现和模型 forward, 整个控制台前端不受影响。
+
+**但当用户要的是“我单步跑时画布上 86 个节点跟着走”时, 这条配置必须反过来 `program` 指 `tools/gui/studio.py`**:
+`ss_backend_run.py` 是纯后端, **不会高亮画布**; 只有 studio.py 进程里才有画布。这种场景的做法是
+**把唯一那条配置改名 + 换 program**(例如 `后端工程 · 调度状态机`), 而不是再新增一条 —— 用户早就定了“只保留一条”。
+画布高亮跟的是 `exec.order` 里的 id, 所以改了节点 id/编号 (见技能 state-space-canvas-engineering 的分层改名)
+就要重启控制台才看得到新号, 别以为是改名没生效。
+
+**起 studio.py 不等于画布会自己走**: 画布默认静止, 只有 `ss_step <ms>` 命令 (或启动时的 `ZMAX_AUTOSTEP_MS`) 才推进。
+用户按 F5 起来看到画布不动, 先答这条机制 —— `printf 'ss_step 1000\n' > /tmp/zmax_nav_cmd` 它就依次高亮;
+不要让他怀疑配置或改名坏了。反过来说, 发 `ss_step` 之前必须先讲清"发了就没有干净的停法"(见坑: `ss_step 0` 反而重启一轮)。
+
+### 用户要「停入口, 我自己单步 / F5 连续」时: 加第二条配置 + `stopOnEntry`
+他可能先要"只留一条", 后来又明确要"你在程序入口停下来, 我既能单步也能 F5 连续" —— 这时**允许两条并存**:
+画布那条 (`program` = `tools/gui/studio.py`) 不动, 另加一条纯后端 (`program` = `tools/ss_backend_run.py`), 只改两处:
+```json
+{"name": "🐾 单步 86 节点 (后端调度状态机)", "program": "/…/tools/ss_backend_run.py",
+ "stopOnEntry": true, "justMyCode": false, "console": "integratedTerminal",
+ "env": {"ZMAX_SINGLE_THREAD": "1", "SS_L3_CK": "…", "INTACT_*": "…"}}
+```
+`stopOnEntry` 由 VSCode 自己在第一行停住, **不需要 `ZMAX_DEBUG_BREAK`、不需要任何按键注入**, 之后 F10 逐行 /
+F5 连跑全由他控制。两种"停"别混: `stopOnEntry` 只在入口停一次; `ZMAX_DEBUG_BREAK=1`(或节点名子串) 是每进一个节点
+在 `execute_node_logic()` 停一次 —— 后者会和模型断点抢, 用户抱怨"总回同一行"时先查它。
+运动节点仍被 `is_motion_node()` 默认跳过; 调试时**不要**设 `ZMAX_ALLOW_MOTION=1`。
+
+### 后端入口必须默认屏蔽运动节点 (否则"只读审计"会把机械臂跑起来)
+86 个节点里含执行器/夹爪/安全阈/动作调制, 逐个真跑会**派单下发动作**。无头入口(审计/调试)一律先过一道名单:
+```python
+MOTION_WORDS = ("执行器","夹爪","actuator","gripper","robot_act","安全阈","safety",
+                "动作调制","move","轨迹下发","派单")
+def is_motion_node(name): return any(w in str(name or "").lower() for w in MOTION_WORDS)
+def _allow_motion(): return os.environ.get("ZMAX_ALLOW_MOTION") == "1"
+```
+循环里 `if is_motion_node(name) and not _allow_motion(): print(...跳过...); continue`。
+只有明确要动机械臂时才 `ZMAX_ALLOW_MOTION=1`。
+
+### 重启控制台/换调试配置之前, 先查有没有在跑的派单循环
+`ss_canvas_loop.py` 这类画布循环会**无人值守地按轨迹派单**(日志形如 `📤 派单 n=1 start=59 speed=40.0 · 第 N 轮` +
+`🎯 action[traj215] x=... y=... z=...`), 它才是"机器人自己动了"的真凶, 与调试会话无关。
+开工前必查: `pgrep -af "ss_canvas_loop|派单|dispatch"`; 要动控制台/调试会话前再查一次, 有就先停(`pkill -f "ss_canvas_loo[p]"`)并核实位姿与关节速度
+(`curl -s http://127.0.0.1:39071/status` → `endInRef` / `jointVel` 全 0 = 静止)。
+汇报要给事实链: 哪个进程、哪条日志、第几轮、停掉后进程数 0 + 位姿未变; 不要只说"我没动".
+
+## 两个必被追问的问题: 「怎么这么慢」「前端呢, 你怎么关掉了」
+
+**慢: 先量机器, 别先改代码。** 执行串行步进/单节点入口前, 先看谁在吃 CPU 和 GPU:
+```bash
+ps -eo pid,pcpu,rss,comm --sort=-pcpu | head -6
+for p in <top pids>; do tr '\0' ' ' < /proc/$p/cmdline | cut -c1-110; done
+nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader
+```
+GPU 利用率个位数而若干常驻服务各占 100%~350% ⇒ 慢在 **CPU 被常驻服务吃掉**, 与步进器/模型代码无关。
+实测一台工位机上 `tcp_ar_server` 345% + `ss_engine_loop --hz 10` 128% + `arm_yolo_stream` 125% +
+`ar_scene_render_server` 104% ≈ 7 个核, 用户每一次点击都卡。汇报格式: 逐条列 "进程名 + CPU%" + 一句
+"瓶颈在 CPU, GPU 只用了 x%", 再问要不要停**非关键**的后台渲染/推流 —— 他可能正在看的页面(AR/底图/引擎循环)
+不要擅停; 破坏性操作先留旧环境。
+
+**前端没了: 十有八九是调试会话重启风暴把它 SIGTERM 掉的, 不是我关的。**
+排查顺序: `pgrep -af studio.py` → `wmctrl -l | grep -i xspace` → `tail /tmp/studio_launch.log`
+(出现 `📴 收到信号 15 → 正常关闭界面后退出` 就是被 F5 重启风暴杀掉的)。
+重启要用**脱离 VSCode 的独立进程**, 否则下一次 F5 又会连带杀掉它:
+```bash
+cd <repo>/tools/gui && ZMAX_PRODUCT=<档位> ZMAX_BOOT_PAGE=simulink PYTHONPATH=<repo>/src DISPLAY=:0 \
+  <repo>/gui-venv311/bin/python studio.py > /tmp/studio_launch.log 2>&1   # background + persist_on_release
+```
+验收三条: 进程在(`pgrep -af studio.py` 有新 pid) · 窗口出现(`wmctrl -l | grep -i xspace` 有标题) ·
+日志出现 `🗄 工程库已同步: state_space_obs · 节点 N · 连线 M`。启动后不要再 activate 它。
+
+**launch.json 被用户改成前端配置时会误导诊断。** 用户报"F5 总停在别的地方"或"模型断点不进"时, 先看那条配置的
+`program`: 指 `tools/gui/studio.py` 就是**起前端**, 模型断点要等画布真的跑到那个节点才命中(或在画布里点该节点 ▶运行);
+指 `tools/ss_backend_run.py` 才是纯后端。别在代码里找原因 —— 配置本身决定了他会停在哪。
 
 ## 口径
 - **汇报一轮单步跑, 必须分三段讲清, 不要笼统说"跑完了"**: ①哪部分是真执行(真实派发入口 → 真实实现函数);
@@ -215,3 +380,31 @@ for d in middleware/nodes/impl policies engineering tools; do
   且跨调试会话保留 —— 是可以用的第三条路；但用键盘批量加 60+ 个时命令面板有竞态(部分输入落进编辑器),
   要批量就走路線四的源码插桩, 手工只加少数几个时才用函数断点。
 - 汇报时给用户看的是: 当前第几个对象、每秒一行、ETA、以及双日志证据; 不要罗列过程。
+- **用户说「所有模型都要跑」时, 先给 headless 跑批证据, 再谈单步**。单步只能证明"代码被执行", 不能证明每个模型真出结果。
+  写一个不碰屏幕的脚本按顺序调每个模型的**真实入口**(YOLO → ultralytics 预测真帧; SmolVLA →
+  `engineering/nodes/smolvla_lew_l3.infer`; INTACT → `node_intact` / 进程内 Runtime), 每个模型落
+  `ok / ms / 输出形状 / err` 到 `reports/models_full_run/<ts>/report.json`。失败要直说(如 "7 维 ckpt 从未训练出来,
+  不能拿低维权重顶"), 不要用包装层跑通冒充模型跑通。
+- **他问「这几个模型是真实调用么？要真正推理、训练」时, 一个模型一句证据, 分四档说清**:
+  ①权重真+前向真 (给权重路径/输出形状/耗时/算法执行行数); ②接口真、权重假 (随机头 → 能力≈随机);
+  ③包装层跑通、模型一行没进 (报告里 0 行); ④这条执行链上根本没调它。一趟里三个模型往往落在不同档,
+  一句"都跑了"糊过去下一句必被追问。另外「加载了真实训练权重」≠「现场训练」, 两个词不要混用; 缺维度/缺任务口径时直说靠训练或造假 ckpt 解决。
+- **`policies/` 行数为 0 不许当"步进器没进框架"结案**。先按目录数命中, 再查三处"模型根本没被调用"的拦截点:
+  ①权重口径不符 → 在 `_load_policy` 处熔断(如 ckpt `action_dim=4` 而节点要 7);
+  ②节点提前返回(如 `INTACT 意图退化 (intent_norm≈0) → w=0, 不注入`, trained=True 但 forward 不再往下走);
+  ③这些模块的 `run/plan` 在这条 `exec.order` 链上**根本没被调用**(不是断点没设);
+  ④**桩 module 让节点实现提前返回**: 无头入口给的是只带 `_log/_trace_nodes/_ss_out` 的空壳, 节点实现发现缺真实观测
+  (`_ss_out` / 引擎句柄 / 画布数据源) 就 early-return 只回包装层结果 —— 实测同一份 86 节点审计: 节点实现 1375 行 / 19269 次调用,
+  而 YOLO/SmolVLA/INTACT 全是 0 行。这时先补**真实状态源**(DataWorld 帧 / `state_space_sim.last_io`)再谈"模型没接",
+  不要拿桩跑出来的 0 行当结论, 也不要把"代码在跑"当成"模型在跑"。
+  实测: 2542 拍里 `policies/` 只有 73 行(yolo_3d), intact/smolvla/left_right 全 0 —— 三条全是上面这种拦截, 与调试器无关。
+- **用 `sys.settrace` 数「算法代码执行行数」给出硬证据** (不靠 VSCode, 也不靠"加载成功"):
+  在 call 事件里只对 `policies/`、`paper_runtime/`、`flow_matching`、`smolvla/` 这些目录返回行回调,
+  按 `(文件, 行号)` 去重计数。实测 INTACT 8193 行(`jepa.py` 193 / `module.py` 260 / `service.py` 203, 11.6s 出 `u_ff`),
+  SmolVLA 7815 行(`modeling_smolvla_lew.py` 242 / `action_head.py` 213 / `world_model_le.py` 160, 出 `act`)。
+  两个已踩过的指针坑: ① `SS_L3_CK` 要给到 `checkpoints/<step>/pretrained_model`(step 目录本身没 config.json →
+  `ParsingError: Expected a dict with a 'type' key`); ② 旧口径 4 维 ckpt 需 `SS_L3_ALLOW_DIM=4` 才肯加载,
+  否则在加载处直接熔断(`action_dim=4 应为 7`) —— 汇报里写明“旧口径权重, 只为验证代码路径”。
+  输入可以先造假(39 维噪声)先把链路跑通 —— 但汇报必须标清楚"观测是噪声, 只验代码路径"。
+  模型卡在跨 venv 子进程里(调试器停不到)时的进程内加载配方: `references/in-process-model-loader.md`
+  (vendored 依赖目录 / meta_path 桩 / `sys.modules` 影子 `jepa`·`module` / 不改引擎 venv)。
