@@ -5,7 +5,13 @@ description: Use when 跑 INTACT-JEPA 官方权重/评测, 或接画布 INTACT �
 
 # INTACT-JEPA 官方评测与画布节点集成
 
-本机路径: `/home/ubuntu/INTACT-JEPA` (独立 `.venv` py3.10 + torch2.6+cu124, **与 gui-venv311 隔离**)。
+本机路径: `/home/ubuntu/zmax/external/INTACT-JEPA` (独立 `.venv` py3.10 + torch2.6+cu124, **与 gui-venv311 隔离**)。
+路径以桥为准: `src/lerobot/policies/intact/runtime/model_adapter.py` 的 `DEFAULT_REPO`(= `$INTACT_REPO`,
+默认 `<repo>/external/INTACT-JEPA`), **不要拿 `~/zmax/.venv` 判断能不能跑** —— 那是空壳目录(连 pip 都没有),
+查它会得出"INTACT venv 坏了、模型跑不了"的错误结论。自证一条:
+```bash
+cd /home/ubuntu/zmax/external/INTACT-JEPA && .venv/bin/python -c "import stable_worldmodel, torch; print(torch.__version__, torch.cuda.is_available())"
+```
 官方能力: 零搜索 direct 控制器 (免 CEM, 每步 ~0.13ms, 5 次前向), 4 域 pusht/reacher/cube/tworoom。
 
 ## 0. ⚠️ INTACT_POLICY 指针目录必须"恰好一个 .pt" (2026-09-23 实证, 症状=trained=False 零动作)
@@ -91,6 +97,10 @@ _, obs = world.envs.reset(seed=42)      # ★ reset 返回 (None, info) — 观�
 - 跨 venv: worker 子进程桥 (GUI py3.11 ↔ INTACT py3.10); 白名单透传字段时**别把 z_pred 丢掉**(曾导出了没人收到)
 - 数据源: `set_data_source("official", task="cube")` → `$LOCAL_DATASET_DIR/datasets/<file>.h5`; 或 `l4_episode`
 - 诚实机制: `trained=False` + reason 时**拒绝返回零动作**(stub 被 selftest 拒)
+- **节点代码在哪**: 画布 `intact`/`ss_yolo`/`ss_vlm` 这些节点的实现函数体**不在** `middleware/nodes/impl/`,
+  而在 `src/lerobot/policies/{intact,yolo_3d,smolvla_lew}/` 与 `tools/intact_sw_optical_bridge.py`。
+  要给模型代码下断点/单步, 必须按路径单独插桩(见技能 debugger-line-stepping-ui-sync 的 `scripts/ss_inject_paths.py`),
+  只按 NODE_LOGIC 注册表插桩等于一行都不覆盖(实测 policies/ 0 行, 用户会直接问"一个模型都没看到")
 - 自检: `PYTHONPATH=src python -m lerobot.manifold.intact_node.selftest`
 - 实测: chunk (8,10) · `candidate_sequences=0`(零搜索) · intent_norm≈0.48 · latency ~0.8s 首步
 
