@@ -309,18 +309,64 @@ env 里带齐 `ZMAX_SINGLE_THREAD=1` / `ZMAX_INTACT_INPROC=1` / `INTACT_*` / `SS
 用户按 F5 起来看到画布不动, 先答这条机制 —— `printf 'ss_step 1000\n' > /tmp/zmax_nav_cmd` 它就依次高亮;
 不要让他怀疑配置或改名坏了。反过来说, 发 `ss_step` 之前必须先讲清"发了就没有干净的停法"(见坑: `ss_step 0` 反而重启一轮)。
 
+**headless 后端要画布跟随, 不能靠“后端画”, 要靠命令通道**: 在 studio.py 里加 `ss_hl <编号>`(高亮+滚动)与
+`ss_fit`(回全图), 后端每节点写一行 `ss_hl <自己的 id>` 再 sleep `ZMAX_BE_PACE_MS`(默认 1000, 且要放在
+“跳过运动节点”判断之前, 否则被跳节点一闪而过)。画布上显示的编号来自**工程库** `zmax_engineering.db` 的
+`canvas_nodes.params.code`, 不是 JSON 的 `id`; 两者错位就是“21 直接跳到 443”。改名/改号与同步动作者的完整做法:
+`references/backend-canvas-follow-and-sync-actors.md`。
+
 ### 用户要「停入口, 我自己单步 / F5 连续」时: 加第二条配置 + `stopOnEntry`
 他可能先要"只留一条", 后来又明确要"你在程序入口停下来, 我既能单步也能 F5 连续" —— 这时**允许两条并存**:
 画布那条 (`program` = `tools/gui/studio.py`) 不动, 另加一条纯后端 (`program` = `tools/ss_backend_run.py`), 只改两处:
 ```json
 {"name": "🐾 单步 86 节点 (后端调度状态机)", "program": "/…/tools/ss_backend_run.py",
- "stopOnEntry": true, "justMyCode": false, "console": "integratedTerminal",
+ "stopOnEntry": true, "justMyCode": true, "console": "integratedTerminal",
  "env": {"ZMAX_SINGLE_THREAD": "1", "SS_L3_CK": "…", "INTACT_*": "…"}}
 ```
 `stopOnEntry` 由 VSCode 自己在第一行停住, **不需要 `ZMAX_DEBUG_BREAK`、不需要任何按键注入**, 之后 F10 逐行 /
 F5 连跑全由他控制。两种"停"别混: `stopOnEntry` 只在入口停一次; `ZMAX_DEBUG_BREAK=1`(或节点名子串) 是每进一个节点
 在 `execute_node_logic()` 停一次 —— 后者会和模型断点抢, 用户抱怨"总回同一行"时先查它。
 运动节点仍被 `is_motion_node()` 默认跳过; 调试时**不要**设 `ZMAX_ALLOW_MOTION=1`。
+
+**`justMyCode` 取 `true`, 不要 `false`。** 逐行单步时 `false` 会把调用栈带进 `site-packages`:
+首次 `import setuptools` 就落进 `_distutils_hack/__init__.py` 的 `DistutilsMetaFinder.find_spec`,
+用户看到的是一堆陌生代码, 会问「我在哪里？」。改 `true` 后工作区内的 `src/lerobot/**`、`external/**` 断点照样命中;
+确实要进三方库时临时改回, 或加 `"skipFiles": ["**/site-packages/**"]`。
+
+### 代码级 `breakpoint()` 残留 ⇒ 全轮跑到那个节点就停 (用户: 「32 节点怎么停止了」)
+临时插在模型前向里的 `breakpoint()` 守卫在**挂调试器时照样命中**, 而 32 号恰是模型节点 ⇒ 用户看着“跑到 32 就不动了”。
+要一路跑完 86 节点就先关掉它们, 别让他一个个按 F5:
+```bash
+for f in external/INTACT-JEPA/paper_runtime/jepa.py src/lerobot/middleware/nodes/impl/intact.py; do
+  # 把 "import sys as _zs; (_zs.gettrace() …) and breakpoint()" 整行换成 pass  # [ZMAX-BRK 已关闭]
+done
+```
+关完逐个 `py_compile`, 并把重开入口告诉用户 (`tools/intact_add_breaks.py`)。汇报口径: “是我之前按你要求加的
+INTACT 断点, 一共 6 处, 已关闭; 要再看随时重开” —— 不要说成“节点卡死”。
+
+### 执行器/机械臂动作必须挂在“执行器节点”上, 不能逐节点推
+用户会一眼看出不一致: 「画布节点一个一个运行, 都还没运行到输出, 左臂怎么就动了」。原因只有一个 —— 驱动写在
+**每个节点之后**。正确口径 (实测用户认可):
+- 动作只在 `⚙️ 动作执行器` / `🤖 机器人执行器` 这两个节点上推进, 前面 70 个节点一律不动;
+- 每个执行器节点走 `ZMAX_LARM_STEPS_NODE`(默认 8) 步、每步间隔 `ZMAX_LARM_TICK_S`(默认 0.25s), 一走访完两处 ≈ 一个往复;
+- 仿真臂走 `POST 127.0.0.1:8797/api/larm/cmd {"tipz": mm}`, 真机节点仍被 `is_motion_node()` 跳过 —— 两条别混;
+- **不要**另起一个自由跑的往复进程 (30 周期 loop): 画布/代码停住时它还在动, 用户立刻判定“不一致”。
+验证: `grep '🦾 执行器节点' ` 只应出现在 71/77 两个节点前后, 且 seq 单调递增; 前面节点一条都不许有。
+11D 流形驱动与门控的接线: `references/actor-and-manifold-sync.md`。
+
+### 三态判别: 停在入口 / 已退出 / 卡在某节点
+用户问「现在到哪了」「怎么不动了」时先判态, 不要猜:
+```bash
+ps -eo pid,cmd | grep ss_backend_run | grep -v grep     # 有进程 = 会话还活着
+tail -2 /tmp/ss_hl.log                                  # 最后一条 (序号 编号) = 停在第几个节点
+sudo <venv>/bin/py-spy dump --pid <debuggee> | sed -n '4,14p'
+```
+- 栈里是 `_do_wait_suspend` + `<module> (ss_backend_run.py)` ⇒ **停在入口等 F5**(`stopOnEntry`), 不是卡死。
+- **进程表里没有 `ss_backend_run` ⇒ 这轮已经退出**, 不是暂停; 说“停住了”会误导, 要说清“会话已结束、要不要重跑”。
+- 停在某节点很久: 用 `ss_hl.log` 的序号回查节点名, 再 `--only "<该节点名>"` 单独复跑, 区分“节点自己挂”与“环境慢”。
+- `exit=124` 是外层 `timeout` 杀掉的, 不是节点故障 —— 用户会把“停在 432”当成卡住, 汇报必须说明是被截断。
+- 日志刷出成百上千行同一句(如 `[action] i=59/215 …` 重复) = 该节点内部在等一个永不满足的到位条件,
+  不是死循环代码; 定位到节点后给它加超时上限(默认 15s, 超时返回“未到位”), 不要长期靠外部 timeout 兜底。
 
 ### 后端入口必须默认屏蔽运动节点 (否则"只读审计"会把机械臂跑起来)
 86 个节点里含执行器/夹爪/安全阈/动作调制, 逐个真跑会**派单下发动作**。无头入口(审计/调试)一律先过一道名单:
