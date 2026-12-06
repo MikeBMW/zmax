@@ -72,6 +72,10 @@ nvidia-smi pmon -c 1 -s u | tail -n +3      # 按进程看 sm%: 谁在吃 + 桌�
 4. **回收 swap 前先看装得下**: `awk '/MemAvailable/' /proc/meminfo` 必须 > swap 已用, 然后
    `sudo swapoff -a && sudo swapon -a` (实测 3.9G 换回内存用 15.8s, MemAvailable 18.7G→14.7G)。
    报数写「swap 已用 X G → 0」, 不写「清理了一下」。
+   🔴 **swap 已用很大（> 可用内存的一半）时不要跑 `swapoff -a`**: 它要把每一页换回 RAM，过程中 MemAvailable 反而先跌，
+   内存一紧内核就把 **swapoff 自己** OOM 掉（实测 swap 12.2G、available 15.8G 看着够，结果 `swapoff` 被 Killed、
+   load 冲到 86、swap 只回收一半，机器比之前更卡）。定式：swap 已用 ≲ 4G 且 MemAvailable ≥ 2×swap 才回收；
+   否则**改成减内存占用源**（见下一条常驻大戸），并在报告里直说“swap 回收被内核中断，未做完”。
 5. **GPU 只看瞬时**: `nvidia-smi pmon -c 1 -s u`; 无 CUDA 争用时再查核显 —
    `sudo dmesg -T --since "2 hours ago" | grep -iE "i915|fence|GPU hang|reset"` 应为空(有 `Fence expiration` = 桌面停止重绘)。
 6. **归属不明确时直说**: 「机器现在 3.3 核/32 核、无 GPU 故障、swap 已清零 ⇒ 剩下的卡顿不在 CPU, 需要你指一个具体动作(拖窗/切页/点按钮)我再拆」。
@@ -1529,5 +1533,6 @@ OCR 会把同屏其它窗口的文字一起抓进来 ⇒ 只能说"抓到 X 字�
 | 为 bench 在常驻栈上再跑一套全节点 tick | 整机硬停、内核无任何记录, 事后只能靠日志 mtime 定责 | 起 bench 前 `free -m` + `ps -eo pid,rss,args --sort=-rss` 量常驻栈(基线 ≈14G/31G); `available<6G` 或单进程 RSS>8G 不启动; 全节点 bench 与常驻引擎栈不同时跑 (见 §9d-3) |
 | `cat` 一个二进制/媒体文件去核内容 | 一次 `cat x.mp4` 把 2.7M 字符灌进上下文，后面几轮全被挤掉，而真正要看的只有 40 字节 | 核文件用 `ls -l` / `file` / `stat -c%s` / `ffprobe`；要看头部用 `xxd -l 64`；只 cat 文本与 json，媒体文件一律不 cat（
 | 杀了服务 4 秒它自己回来 / "重启"后端口还是老 pid | GUI 看门狗或 cron keepalive 按**原参数**拉起；新起的实例绑不上端口，老的继续服务 ⇒ 用户以为重启了，跑的还是旧代码 | 判"重启生效"只认 `ss -ltnp \| grep <端口>` 的持有 pid + `ps -o lstart= -p <pid>` 启动时间；要真重启先停托管方(unit/keepalive)再起，或 kill 后确认**新 pid 接管端口**再报成功 |
+| 某个单元吃 20%+ CPU / 几个 G 内存，但业务上那个服务“不该有活” | 它在 **crash-loop**：`Restart=always` 下崩溃→重启无限循环，CPU 烧在反复加载/重建上（实测 `sam3-seg.service` NRestarts=135、2.6G、26% CPU，而机器只是“变慢了”） | 先 `systemctl show -p NRestarts -p Restart --value <unit>`：NRestarts 上百且 `Restart=always` ⇒ 是循环不是负载。`sudo systemctl stop` 后还要 `disable`（否则下次被业务触发/开机又回来）；停前先看 `ppid` 是不是 systemd，别把它当业务进程 kill 了 |
 
 > 📄 2026-09-24 完整实测数字/命令/产出路径: `references/2026-09-24-baseline.md`

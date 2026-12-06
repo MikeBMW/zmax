@@ -69,6 +69,9 @@ metadata:
   这样页面在设备不动时也有内容，不会看起来像挂掉。
 - 公差环/阈值线用虚线画，并注明是否各向异性（径向 0.3mm 与轴向 6mm 差 20 倍，画一个环会误导）。
 - 页面文案给一句「现在在动什么」，不堆参数名。
+- **尺寸标注类页（三视图/轴测/工程图）**：单位一律写在标注文字里（`长 545 mm`），网格/比例尺也打印出来；
+  薄件（厚 10mm 的板）不要用旋转的竖排文字标厚度 —— 文字会挤成一团或被右边界裁掉，
+  改成右侧水平写「厚 10 mm」，并在布局时**先给这段文字预留宽度**（可用宽 = 面板宽 − 2×内边距 − 86）。
 
 ## 让用户自己改清单（输入名称 / 删行）—— 清单必须搬到 DOM，不能画在 canvas 里
 
@@ -160,6 +163,10 @@ ss -ltnp | grep :PORT                                                       # �
 | 阈值写在前端 | 换采样率/设备后判据全错 | 阈值放 `/api/state` 一起返回，页面只渲染不重算 |
 | 刷新整页重载 | 画面闪、轨迹断 | 只替换数字节点 + 重绘 canvas，不 `location.reload()` |
 | 端口被同仓别的脚本硬编码占用 | 你新起的页面把别人昨天的页面顶掉了，用户说「找回来」 | 起服务前先 `grep -rn "<端口>" --include=*.py --include=*.service --include=*.sh .` 看既有占用者（仓里常有 mock/临时服务写死同一端口）；新页面一律用没被引用的端口 |
+| 用户点名的端口被**系统服务**占着（代理/DNS/转发） | 新服务 bind 失败或用户打开却是 `400 Bad Request` + `Via: 1.1 tinyproxy` | 先 `sudo ss -ltnp \| grep ':<端口> '` 看属主进程再动工。属主是无关系统服务（如 tinyproxy 占 8888）时：① 查有没有消费方（`grep -rn '127.0.0.1:<端口>' ~/.bashrc ~/.profile /etc/environment <repo> -r`、`gsettings get org.gnome.system.proxy.http port`）② 把该服务挪到冷门端口（改配置前先 `cp` 备份、重启后 `grep '^Port'` 回读 + `is-active`）③ 再起自己的服务。挪动必须在汇报里点名「谁的端口被我改了、新端口是多少」 |
+| 多面板画布页里**后面的面板空白**（HTTP 200、前面几个正常） | 首屏 `drawTop/drawIso` 有内容，`drawFront/drawSide` 一片空；手动在控制台调一次绘制函数就出来了 | 一次性 `drawAll()` 在布局落定前跑：后两块的 canvas 尺寸还是 0 ⇒ 画了等于没画。别靠 `setTimeout` 叠延时，改成**每个 canvas 各自挂 ResizeObserver**、尺寸 >20px 才画：
+`function bind(id,fn){const cv=document.getElementById(id);const run=()=>{const r=cv.getBoundingClientRect(); if(r.width>20&&r.height>20) fn();}; if('ResizeObserver' in window) new ResizeObserver(run).observe(cv); requestAnimationFrame(run); setTimeout(run,120);}`，
+然后 `bind('cTop',drawTop); bind('cIso',drawIso); …`。验收：新开标签页**不做任何点击**，四块都有像素（截图或 `getImageData` 计数 >0） |
 | 交出去的 URL 是根路径 | 用户打开是 `no route` / 404，而页面其实活得好好的 | 服务的页面常在子路由（`/follow`）而 `/` 直接 404。交 URL 前逐个探：`for p in / /<page> /api/...; do curl -s -o /dev/null -w "$p %{http_code}\n" http://host:PORT$p; done`，只有 200 且正文是 HTML 才算 |
 | 页面「丢了」= 临时静态服务没了，不是页面被删 | 重启后昨天那个 `http://host:PORT/xxx.jpg` 404 | 用 `python -m http.server --directory /tmp` 起的服务随重启/清理就没了；**文件本体还在** `zmax_data/<domain>/`。复活 = 重新挂那个目录（`--directory`），不要重做页面 |
 | 新 canvas 的 id 与页内已有元素撞名 | `document.getElementById('phase').getContext is not a function`；绘图函数 `return` 掉，画布空白但页面其它数字正常 | 页里常已有同名**文本节点**（如 `#phase` 是 S¹ 读数的 span）。加画布前先 `grep -o 'id="[^"]*"' <page>.html | sort | uniq -d` 看重复，取新名（`phcanvas`）；`$("id")` 缓存也一并改 |

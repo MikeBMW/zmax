@@ -72,6 +72,15 @@ metadata:
    一次定位多处用重复 `-g`(`code -r -g /abs/a.py:311 -g /abs/a.py:346 -g /abs/b.py:196`), 窗口标题只显示当前那个
    ⇒ 回复里必须**逐条列 绝对路径:行号 + 该行是什么函数/职责**, 让他能直接复制跳转; 只回"已打开"等于没交付。
    提问是"某段数据从哪来/在哪转换"时, 行号选在**转换发生的那一行**(如编码/投影/融合调用处), 不要笼统给文件头。
+10. 🔴 **按 F5 没反应 / 断点永远不停, 先查 Python 扩展到底有没有激活** —— 大仓(含 `venv*` / 数据集 / 权重 / `outputs`)
+   里 `ms-python.python` 会在启动时 `Timed out while searching for 'workspaceContains' pattern` 后**放弃激活**;
+   现象是 F5 不发调试请求、`pgrep -af "debugpy/(launcher|adapter)"` 一个进程都没有, 人会一路怀疑断点/代码。
+   取证: 看 VSCode 的 exthost 日志里这条 `Timed out while searching for 'workspaceContains'`, 与正常情况下
+   `ExtensionService#_doActivateExtension ms-python.python … activationEvent: 'onLanguage…'` 对比。
+   修法: `.vscode/settings.json` 加 `search.exclude` + `files.watcherExclude`(排除 `**/venv*` `**/outputs` `**/datasets`
+   `**/*.pt` `**/*.mp4` `**/zmax_data` 等) → 重启 VSCode, 再确认那条 `_doActivateExtension` 出现。
+   减的是**扫描量**, 不是工作区根 —— 砍根会立刻换来「原来的代码怎么都看不到了」(本节第 2 条)。
+   判型前先跑一次 `ps -eo pid,lstart,args | grep -E "debugpy/(launcher|adapter)"`: 没有进程就与断点无关。
 
 ## 用户接着会问的两件事 (先备好)
 - **怎么打开这个工作区**: 桌面 `Z-MAX工程.desktop`(`Exec=/usr/bin/code <工作区文件>`) / `code <工作区文件>` /
