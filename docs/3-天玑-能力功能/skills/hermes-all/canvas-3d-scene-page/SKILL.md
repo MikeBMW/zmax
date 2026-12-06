@@ -679,6 +679,24 @@ if p == "/station/x/echo":        # POST {boxes:[[x1,y1,x2,y2],...]}
 - 🔴 **这类页的「铺没铺满 / 压没压字」先在 `browser_console` 里按页面同一套 `pad/s` 重算再改代码**：
   一次取回 `{s,bh,ph,gap,rowY[],bottomOfLast,chassisBottom}`，用数字判断留白是否合理。
   截图缩放后目测行位置会骗人（同一版既被判成「铺满」又被判成「底部大空白」，白改一轮）。
+- **「能都插满 800G 光模块吗」⇒ 页面要能画满配形态，并把口径拆清**：加一个 `?fill=1|0` 开关，
+  `fill=1` 逐口画金色模块面板 + 拉环、页头铭牌写 `72/72 插满`，`fill=0` 回到空笼口做对照。
+  汇报必须分开「物理口数 × 速率」（72 × 800G = 57.6 Tbps）与厂商的 breakout 表述（OSFP 800G 口可拆 2×400G，
+  所以「144×800G」是拆分口径，不是 144 个 800G 物理口），再给满载功耗量级（单口光模块 15~20 W ⇒ 72 口 1.1~1.4 kW）。
+  把营销数字当物理口数复述，这个用户会当场追问到底。
+- **高瘦件（机架/柜体，高:宽 ≈ 2.3:1）不要塞 2×2**：2×2 里面板被高度卡死、俯视图又浪费宽度。
+  改三列 `1fr .92fr .92fr`，**主视与轴测各跨两行**（`#pFr{grid-row:span 2} #pIso{grid-row:span 2}`），
+  俯视与左视在中列上下叠；每格不少于 ~300×180 px，尺寸线仍在各自 pad 内。
+- 🔴 **凡是半径/宽度由「两个量相减」算出来的地方都要防负**：`(fanTop-yb)*0.42` 正负号搞反时
+  `arc()` 抛 `IndexSizeError`，**该面板只画到抛错那一行**（后面的立柱/层板/标注全没了），而控制台只有一条空 message 的 exception。
+  定式 `Math.max(3, Math.min(Math.abs(a-b)*k, limit))`；排错在 `browser_console` 里 `try{drawX()}catch(e){e.message}`
+  一次拿到 `radius provided (-14.5) is negative`，比看截图猜快得多。
+- **侧视图的 FRONT / REAR 标签放框内两角**（FRONT 贴左下、REAR 右上）：深 560 在窄面板里只缩到 ~85 px，
+  两个标签都放框外同一行会连成 `FRONTREAR`。
+- **图注不写在机箱/框体内部**：层板排到接近下沿时，框内的铭牌/气流说明必然压住最后一排；
+  说明一律放面板外（`h-9` 一行），框内只留必要标签。
+- **N 个面板的「复制整图」按实际面板网格排版**：`ids` 与 `pos` 两个数组一一对应（2×2 用 4 个坐标、
+  `cv.width=cw*2+pad*3`）；加面板只改 `ids` 不补 `pos`，拼图上会出现空白格。加页后回读 `im.naturalWidth` 与按钮文案。
 
-一页的模块骨架、helper 清单、路由/`?param=` 映射写法与已交付八页（tray / pan / table / eeprom / gripper / operator / rack / switch）的真源对照表：
+一页的模块骨架、helper 清单、路由/`?param=` 映射写法与已交付十页（tray / pan / table / eeprom / gripper / operator / rack / switch / bi）的真源对照表：
 `references/space-three-view-pages.md`。
