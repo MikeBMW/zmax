@@ -316,6 +316,77 @@ xdotool windowactivate $(wmctrl -l | awk '/mfdbg/{print $1}') && sleep 2 && xdot
 - **训练段启动前做两项预检**, 否则白等: ①GPU 空闲 ≥ 该层门槛(实测 8GB 卡 L4/L3 要 6000MB, 控制台+引擎常占 4.5~4.8GB ⇒ 要先关 GUI);
   ②数据集文件真存在(`<cache>/datasets/<name>.h5`; 缺了训练脚本报 `FileNotFoundError: Cannot resolve '<name>'`)。预检不过就直接报, 别让它掉进几百秒的等 GPU 循环。
 
+## 一·八、重模型节点(torch/INTACT/JEPA)在调试器下会把进程打死
+
+现象: 长跑固定停在**同一个重模型节点**(实测第 32 号 INTACT), 用户说「又卡住 / debug 又退出了」, 且 `ps` 里进程**已经不存在** ——
+那不是暂停, 是进程被 abort 掉了。判据只有一条: 开跑前 `faulthandler.enable(open('/tmp/ss_fatal.log','a'), all_threads=True)`
+并在 `__main__` 外层包一层 `try/except BaseException` 写同一文件; 复现一次看头部:
+
+```
+Fatal Python error: Aborted        ← 不是 Python 异常, except 抓不到
+栈: debugpy/pydevd 内部 … → intact_worker.py:2xx act → model_adapter.get_action
+    → node.step → service.run_once → intact.py node_intact
+```
+
+根因: pydevd 的 tracing 钻进 torch/`_pydevd_bundle` 的 C 扩展时 abort。**实测结论: 进程内没有任何开关能救** ——
+`sys.settrace(None)` 临时摘 tracing、`PYDEVD_USE_FRAME_EVAL=NO`、`PYDEVD_USE_CYTHON=NO`、`OMP/MKL_NUM_THREADS=1`
+全部试过，仍在同一个节点 abort。可行的只有两条：
+
+0. **调试会话下跳过重模型节点，真推理走不带调试器的命令行**（推荐，链路仍能走完、栈仍完整）：
+   守卫用 **env 判据**，不要用 `sys.gettrace()`（VSCode 下可能为 None，守卫静默不生效）：
+   ```python
+   _dbg = (sys.gettrace() is not None) or ("pydevd" in sys.modules) or \
+          str(os.environ.get("ZMAX_DEBUG_SESSION", "0")) in ("1", "true", "yes")
+   if _dbg and str(os.environ.get("ZMAX_INTACT_UNDER_DBG", "skip")) == "skip":
+       return <空结果, 标 skipped_under_debugger>      # 要让用户知道是跳过不是算出来
+   ```
+   launch env 里一次性给全：`ZMAX_DEBUG_SESSION=1` + `ZMAX_INTACT_UNDER_DBG=skip` +
+   `ZMAX_SMOLVLA_UNDER_DBG=skip` + `ZMAX_VLM_UNDER_DBG=skip`（每个模型一个开关，因为它们是不同入口）。
+   🔴 **守卫要下在每一个模型入口**：`service.ensure_ready`（加载权重）与 `service.run_once`（推理）是两条独立路径，
+   只拦一条仍会 abort；节点实现（`intact.py` / `intact_dec` / `ss_lora_l3.py` / `ss_vlm.py`）直接调模型的也要各自加。
+   🔴 **插守卫别用文档字符串下标定位**：按 `"""` 搜索插代码会插进相邻函数的 docstring 里，`py_compile` 通过但守卫永不执行
+   （症状：以为修好了，仍在同一节点 abort）。用函数体第一条真实语句做锚，写完 `grep -n` 回读确认它在目标函数体内。
+1. **把模型放子进程**（要“单步 + 真推理”同时成立时唯一的办法）：会话不再被 torch 打死，代价是调用栈在模型边界断开。
+
+2. `"subProcess": false` —— 否则 VSCode 会自动 attach 到模型拉起的子进程（日志里 `attach … Subprocess 70xxxx`），
+   几秒后主会话一起结束，看着就像“跑到某节点 debug 退出”。
+
+3. ⚠️ **先做对照组再动代码**: 同一份 env 用命令行跑全链路 `exit 0`, 而调试器下固定死在同一节点 ⇒ 结论是“调试器 × torch”,
+   不是节点算法坏了。另外两个假死因要先排除：节点在等外部状态（如 `sw_intact` 轮询 `model_calls`，上限写死 300s ⇒
+   真像卡死，给它一个 `ZMAX_SW_WAIT_S=8` 这类 env 限时）；调试下 `signal.alarm` 看门狗与 debugpy 信号冲突 ⇒ 超时保护里先
+   `if sys.gettrace() is not None or "pydevd" in sys.modules: return fn()` 跳过看门狗。
+
+⚠️ **同一份 env 用命令行跑是对照组**: `python tools/<runner>.py` 86 节点全跑完 exit 0,
+而调试器下固定死在第 32 号 ⇒ 结论是"调试器 × torch", 不是节点算法坏了。先做这个对照再动代码。
+
+⚠️ **别给调试会话配 SIGALRM 看门狗**: `signal.alarm` 与 debugpy 自己的信号处理冲突, 会把会话带崩。
+定式: 超时保护里先判 `if sys.gettrace() is not None or "pydevd" in sys.modules: return fn()` —— 调试下跳过看门狗,
+命令行下照常生效。
+
+## 一·九、让 callstack 看得见“整条流水线”（嵌套钩子链）
+
+用户说「callstack 看不到 86 个节点的调用关系」时，平铺 `for i, node in enumerate(seq)` 的栈永远只有 1 层 —— 要改成
+**嵌套钩子链**：每层先跑本节点，再调下一层，本层不返回。做法、命名坑、断点编号、验证脚本都在
+`references/callstack-visible-hook-chain.md`。
+关键三条先记住：
+- 钩子必须是**真实文件里的真函数**（由脚本从画布顺序生成），`exec` 生成的函数在栈里显示 `<string>`，点不进源码。
+- 钩子名只能用 ASCII 字母数字/下划线/CJK 表意字；`str.isalnum()` 会放过 `⑥`、全角括号，`-` 也非法 ⇒ 生成即 `SyntaxError`。
+- 断点下在钩子文件的各个 `def` 行，面板就按 `node_01_…`…`node_86_…` 列出，用户可自己勾选。
+
+### 往断点面板批量写条目（用户要“看得见、自己能开关”）
+断点真源是 `workspaceStorage/<ws>/state.vscdb` 的 `debug.breakpoint`，值是 JSON 数组，元素形状：
+```json
+{"id":"<uuid>","enabled":true,
+ "location":{"uri":{"$mid":1,"path":"/abs/file.py","scheme":"file"},
+             "range":{"start":{"line":N,"character":0},"end":{"line":N,"character":0}}}}
+```
+- `line` 是 **0-based**（源码行号 -1）；`sqlite3` CLI 可能没装，用 Python `sqlite3` 模块。
+- 写前 `cp state.vscdb state.vscdb.bak_<时间>`；写后**必须 `Developer: Reload Window`** 才进面板。
+- 批量写 86 条、只 `enabled:true` 用户要停的那几条（常见是第 1 与最后一条），其余留着停用——他会自己勾，
+  不要每次重新问。
+- 代码里注入的 `debugpy.breakpoint()` **不会出现在面板**，且多点注入会放大 abort 风险 ⇒ 面板方案优先。
+- 不要停在 `execute_node_logic` 的 `ctx = {"module": module, ...}` 包装层（用户明确不要），要停节点实现或钩子行。
+
 ## 二、自证停住(唯一可信证据)
 ```bash
 pgrep -f '<script 名>'                 # debugpy 起的是孙进程: adapter → launcher → <hash> script.py, 取最后一个
@@ -355,6 +426,17 @@ self.named, self.named_units = named, {s.name: s.unit for s in SEGMENTS}
   无论怎么继续都到不了目标行 —— 那几处源码里并没有门控 breakpoint, 是**存在窗口状态里的红点**。
   诊断 = py-spy 栈顶一直是别的函数; 清法 = `ctrl+shift+p` → 输 `Remove All Breakpoints` → Return,
   然后重新 F5/继续, 栈顶应立刻变成目标函数。清完要告诉他"你自己再点回来即可"(那是他的断点, 别默默删掉不吭声)。
+  **要程序化清干净(他不在跟前的场景)**: 断点存在 `~/.config/Code/User/workspaceStorage/*/state.vscdb` 的
+  `ItemTable` 里(`debug.breakpoint` / `debug.functionbreakpoint`), 每个打开过的工程目录各一份 —— 只清当前工程那份不够。
+  ```python
+  for p in glob.glob('/home/<u>/.config/Code/User/workspaceStorage/*/state.vscdb'):
+      c = sqlite3.connect(p); shutil.copy2(p, p+'.bak')
+      c.execute("delete from ItemTable where key in ('debug.breakpoint','debug.functionbreakpoint')"); c.commit()
+  ```
+  删完**必须重启 VSCode**(数据库只在加载工作区时读一次), 重启前先 `pkill -f '/usr/share/code/code'`;
+  重启后用同一条 SQL 回读确认 0 条(`debug.exceptionbreakpoint` 里 `enabled:false` 的条目留着无害)。
+  同理, 源码里自己插过的 `breakpoint()` 也要一起关掉 —— 实测 `jepa.py` 5 处 + 节点壳 1 处留着,
+  即使编辑器红点清空, 长跑仍固定停在那个节点。
 - **「编辑器怎么又跳回 X.py 了」不一定是跑位**, 两种都正常: ①他在**调用栈面板点了上一层帧**(点回最上面那条即回到算法);
   ②入口函数 `return` 完成后调试器**必然**回到调用点。唯一判据是 `py-spy dump` 的**栈顶帧**: 栈顶仍是算法帧
   (`_do_wait_suspend → do_wait_suspend → <算法函数>`) 就说明没跑位, 直接把栈贴给他, 别顺着"是不是跳回去了"去改代码。

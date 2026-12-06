@@ -344,6 +344,46 @@ done
 关完逐个 `py_compile`, 并把重开入口告诉用户 (`tools/intact_add_breaks.py`)。汇报口径: “是我之前按你要求加的
 INTACT 断点, 一共 6 处, 已关闭; 要再看随时重开” —— 不要说成“节点卡死”。
 
+### 断点清了还死在同一模型节点 ⇒ 关掉 `subProcess` 自动 attach (调试会话直接退出)
+现象: 断点表清空、代码里 6 处 `breakpoint()` 也关了, F5 跑到模型节点(如 32 号 INTACT)会话**直接结束**,
+不是停在黄行、不是报错框 —— 用户原话“又停止了, 而且 debug 退出了”。
+- 证据在调试器扩展日志(`~/.config/Code/logs/<ts>/window*/exthost/ms-python.debugpy/Python Debugger.log`):
+  出现 `createDebugAdapterDescriptor: request='attach' name='Subprocess 700355'` 后紧跟会话终止 ⇒ VSCode
+  **自动 attach 了模型/torch 拉起的子进程**, 主会话被带崩。
+- 修: 每条 launch 配置都加 `"subProcess": false` (与 `justMyCode: true` 并存, 后者不能替代)。
+- **判别器先跑**: 把 launch 里同一份 env 原样喂给 headless 入口(`env | python tools/ss_backend_run.py`),
+  能 86/86 `exit 0` 且耗时正常 ⇒ 节点代码没问题, 全部嫌疑在调试器侧(断点 / subProcess / justMyCode),
+  不要再去节点实现里找 bug。四步顺序: headless 通过 → 清断点表 → 关代码 `breakpoint()` → `subProcess: false`。
+- 清完断点表复查时, `select ... where key like 'debug.%breakpoint%'` 仍会列出十几条
+  `debug.exceptionbreakpoint`(内容 `enabled:false`) —— 那是禁用态噪声不生效, 判据只看
+  `debug.breakpoint` / `debug.functionbreakpoint` 为 `[]`, 别把它当成没清干净又折腾一轮。
+
+### 模型节点在调试器里把整个进程 abort ⇒ 用 env 显式跳过, 别靠 `sys.gettrace()` 探测
+现象: 断点关了、`subProcess: false` 也加了, F5 跑到模型节点(INTACT 32 号)整个 Python 进程 abort,
+VSCode 显示"debug 退出了"; 堵住 32 号之后, 36 号(走 `service.run_once` 的另一条路径)又崩一次,
+用户原话「还是 32 卡死 / 这次卡死在 36」—— 病根不是节点逻辑, 是 pydevd 与 torch C 扩展同进程。
+
+取证: 入口先 `faulthandler.enable(open("/tmp/ss_fatal.log", "a"), all_threads=True)`,
+崩溃后头一行是 `Fatal Python error: Aborted`, 栈全在 `debugpy/_vendored/pydevd`, 最深业务帧是模型的
+`act` / `get_action`。看到这个组合就别再试 `justMyCode` / `skipFiles` / `OMP_NUM_THREADS=1` / 摘 tracing ——
+全都救不了。
+
+修法 (显式开关, 不靠运行时探测):
+- **`sys.gettrace()` 在 debugpy 下可能是 None**, 探测不到就永远不跳过 —— 必须由 launch 配置显式下 env:
+  每条配置都加 `ZMAX_DEBUG_SESSION=1` + `ZMAX_INTACT_UNDER_DBG=skip`;
+  守卫条件写成 `(gettrace() is not None) or ("pydevd" in sys.modules) or ZMAX_DEBUG_SESSION`。
+- **模型的每条入口都要堵, 一处不够**: 节点实现 (`nodes/impl/intact.py`) 与
+  `policies/<model>/service.py::run_once` 是两条独立路径; 只堵节点实现, 下一个模型节点照样崩。
+- 跳过时返回**结构化占位** (`trained=None`, `policy='skipped_under_debugger'`, 空 `chunk_shape`)
+  并 `log("🐞 调试器下跳过 …")`; 下游会记一条"推理失败/未训练"但不崩, 86 节点链路能走完。
+- 真推理留给不挂调试器的命令行 (或 `ZMAX_INTACT_UNDER_DBG=run` 复现崩溃路径);
+  汇报必须分清"调试会话里跳过"和"模型没接/没训练", 不要把跳过当功能缺失。
+- 同一个进程里的 `signal.alarm` 看门狗也要在调试器下整体旁路 (debugpy 自己也用信号, 抢信号会把会话带崩):
+  `if sys.gettrace() is not None or "pydevd" in sys.modules: return fn()`。
+
+验收: `ZMAX_DEBUG_SESSION=1 python tools/ss_backend_run.py --only "INTACT"` 应全部 `0.0xs` 跑完,
+整轮 `exit 0` + `第 1 轮完成: N 节点执行成功`; 之后用户按 F5 应能越过 32/36 继续到 86。
+
 ### 执行器/机械臂动作必须挂在“执行器节点”上, 不能逐节点推
 用户会一眼看出不一致: 「画布节点一个一个运行, 都还没运行到输出, 左臂怎么就动了」。原因只有一个 —— 驱动写在
 **每个节点之后**。正确口径 (实测用户认可):
@@ -366,7 +406,11 @@ sudo <venv>/bin/py-spy dump --pid <debuggee> | sed -n '4,14p'
 - 停在某节点很久: 用 `ss_hl.log` 的序号回查节点名, 再 `--only "<该节点名>"` 单独复跑, 区分“节点自己挂”与“环境慢”。
 - `exit=124` 是外层 `timeout` 杀掉的, 不是节点故障 —— 用户会把“停在 432”当成卡住, 汇报必须说明是被截断。
 - 日志刷出成百上千行同一句(如 `[action] i=59/215 …` 重复) = 该节点内部在等一个永不满足的到位条件,
-  不是死循环代码; 定位到节点后给它加超时上限(默认 15s, 超时返回“未到位”), 不要长期靠外部 timeout 兜底。
+  不是死循环代码; 定位到节点后给它加超时上限, 不要长期靠外部 `timeout` 兜底(外层 timeout 会把整轮截断,
+  用户看到的是“停在 432”)。无头入口的做法是**每个节点包一层 `signal.alarm`**:
+  `ZMAX_NODE_TIMEOUT_S`(默认 20) 到点抛自定义异常, 捕到就 `print("[%d/%d] ⏱ 超时跳过 ...")` 然后 continue;
+  主线程 + `finally: alarm(0)` 恢复旧 handler, 不引线程(550B 单线程)。验收: 设 `ZMAX_NODE_TIMEOUT_S=2` 跑一轮,
+  应是 `exit 0` + `第 1 轮完成: N 节点执行成功`, 而不是外层 timeout 的 `exit=124`。
 
 ### 后端入口必须默认屏蔽运动节点 (否则"只读审计"会把机械臂跑起来)
 86 个节点里含执行器/夹爪/安全阈/动作调制, 逐个真跑会**派单下发动作**。无头入口(审计/调试)一律先过一道名单:

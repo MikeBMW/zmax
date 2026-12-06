@@ -349,6 +349,51 @@ _do_wait_suspend → step (scheduler_fsm.py:251) → advance (cognition.py:403)
 5. 验收（全离线、零运动）：正常 4 维原样 · NaN ⇒ 6 维 215 点 · 跳变（`over_rate`）⇒ 也回 215 点 · 开关关 ⇒ 4 维零。
    四个分支都要打印对照，只跑通一路就宣布完成 = 假交付。
 
+## 86 节点单步：callstack 必须看得到 86 层
+
+（可照抄的实现：`references/ss86-callstack-and-breakpoints.md` —— 钩子链生成器、断点库写入、进化循环骨架。）
+
+平铺 `for i, node in enumerate(seq)` 在 VSCode 里只有一层栈 —— 用户会直接质问「callstack 怎么看不到节点调用关系」。
+改成**嵌套钩子链**：第 i 个节点的钩子调用完第 i+1 个之后才返回。
+
+- `exec` 逆向生成 86 个具名函数 `node_01_<节点名>` … `node_86_<节点名>`，函数体是 `_step(i)` + `return node_{i+1}_…(i+1)`；最后一层直接 return
+- 验收：末节点处数帧（`sys._getframe` 往上走），实测 **91 层**（86 钩子 + main/入口）；日志打 `🧱 调用栈深度: N 层`
+- 每轮 `chain(1)` 的 86 层全部返回，才进入下一轮；`--loop N` 就是这个语义
+- 生成器与验收代码：`references/ss86-callstack-and-breakpoints.md`
+
+🔴 **函数名必须是合法标识符**：节点名里有 `⑥`、`（`、`·`、`Z-MAX`。`str.isalnum()` 对 `⑥` 返回 True 但它不能做标识符，`-` 也不行 ⇒ `SyntaxError: invalid character '⑥'` / `expected '('`。过滤只留 ASCII 字母数字 + `_` + CJK 汉字（`\u4e00`–`\u9fff`），其余换 `_`，再用索引前缀保证唯一。
+
+## 调试器 + torch = abort（按真实调用路径补闸）
+
+`Fatal Python error: Aborted`、栈全在 pydevd，用户侧表现是「卡在 32/36 节点」「debug 退出了」。**不是节点逻辑坏**，是 pydevd 跟 torch C 扩展一起挂。
+判定点要沿**实际调用路径**逐个补，漏一个就还炸：
+
+- `policies/intact/service.py::ensure_ready`（先加载权重，最先炸）
+- `policies/intact/service.py::run_once`（闸必须插在**函数体第一行**；插到别的函数里等于没插——这是“修了还崩”的典型原因）
+- `nodes/impl/intact.py::node_intact`
+
+用 env 判定（`ZMAX_DEBUG_SESSION=1` + `ZMAX_INTACT_UNDER_DBG=skip`），**不要**只靠 `sys.gettrace()`——VSCode 下它常为 None，判断不中就等于没防护。叠加 `PYDEVD_USE_FRAME_EVAL=NO`、`PYDEVD_USE_CYTHON=NO`、`OMP/MKL_NUM_THREADS=1`、`KMP_DUPLICATE_LIB_OK=TRUE`、`subProcess:false`、`justMyCode:true`。
+另一个非崩溃的“卡死”：`sw_intact` 轮询 `model_calls` 干等 300s ⇒ `ZMAX_SW_WAIT_S` 限上限（8s）。
+
+## 断点进面板，不注入代码
+
+用户要「在 BREAKPOINTS 面板看到、自己勾选」。两条路只有一条能用：
+
+- ❌ 往上百个函数里插 `debugpy.breakpoint()`：面板看不到、无法逐条启停，还叠加 abort
+- ✅ 直接写 `workspaceStorage/<hash>/state.vscdb` 的 `debug.breakpoint`（JSON 数组；`line` 0-based；`uri{$mid,path,scheme:"file"}`）
+
+- 节点实现的 `file/line` 取 `lerobot.engineering.registry.NODE_LOGIC`（`{match, fn, doc, module, file, line}`）；**`middleware/nodes/impl/shared_runtime.py` 里的同名 dict 是空的**，导错模块就是 0 命中
+- 86 条全写、**只启用最后一条**，其余留给用户勾 —— 这是他要的默认态
+- 写前备份库，写后 `Developer: Reload Window` 才会重读
+- 外部位置节点（记忆流形/相空间/十维梯度流）实现在 `tools/`，映射不上是正常的，要如实说明
+
+## 模型节点“真跑”的判据（他会逐个追问）
+
+- **默认口径写进入口**：`os.environ.setdefault` 钉住 `INTACT_TASK`、`INTACT_POLICY`（cube 权重）、`SS_L3_CK`；否则命令行跑会回落默认 `pusht` 权重名 → `Cannot resolve 'recovery_delta_full_pusht_s3072'`，节点看着“跑过了”其实没加载
+- 只打一行说明就 `return True` 的节点是空壳：必须改成真调模型（`smolvla_lew_l3.build_obs39()` + `infer()`）并打印 `trained / action_dim / 动作向量 / 耗时` 才算数
+- **首调只起后台加载**：VLM 编码器第一次返回「后台加载 ~15s」，第二轮才出 `z∈R960`（~862 token）；验证要同一进程调两次（中间隔 20s+），别在第一轮判失败
+- 日志取宽高用 PIL 的 `.size` —— 传进来的 `img` 可能是路径字符串，`img.shape` 会 `'str' object has no attribute 'shape'`
+
 ## 证据必须出现在**他的屏幕**上
 文件日志、`ss_live/*.json`、py-spy 栈都**不算证据**——他只看 VSCode。原话：“你的证据没有用，我看着 vscode，没有变化”。
 所以要么让进程**打印到他终端**（派单处已加 `print("📤 派单 n=… start=…")`），要么让**调试器真的停住**

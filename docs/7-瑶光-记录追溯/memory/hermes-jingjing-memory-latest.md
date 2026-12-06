@@ -38,7 +38,7 @@ GPU掉载=每步CPU>计算→静音日志+workers↑
 §
 运动安全: 速度1~1000mm/s;前置idle+automatic; 腿上限须重容器; 清79免授权;新点位老倪先做;碰撞先agent_all_stop; 插入力SFP18/QSFP60/DD90N; 台账INCIDENT-INDEX.md; 两腿:轨迹MoveAbsJ/笛卡尔move_rel
 §
-AR=8797(systemd;8793与Intel8816皆裸进程无自启);轨迹cursor=N+1⇔frames[N]⇔页#N;底图8791+D435@Orin8794;AOI位姿8793/guide_move→8797/move_rel;k勿用pitch换算;规整图裁剪跟随看不出移动
+AR=8797(systemd;8793/8816裸进程无自启);cursor=N+1⇔frames[N]⇔页#N;底图8791+D435@Orin8794;AOI位姿8793/guide_move→8797/move_rel;k勿用pitch换算
 §
 任务7=AR·L5进化;场景=ss_scene_switch.py;色标=sig_scene_tags.py
 §
@@ -52,16 +52,16 @@ AR=8797(systemd;8793与Intel8816皆裸进程无自启);轨迹cursor=N+1⇔frames
 §
 tool0读heartbeat.pose.flange(禁手推R,y差251mm);precheck扣连杆半径(肘r78)+<20mm FAIL
 §
-同步: hub=550C 192.168.23.70:8888(产线口;10.163.149.123 WiFi段不通);落地=/home/intel/zmax_550c;模型只留550C;技能本机333超集;550C unit含User=intel须跑zmax_unit_port.sh
+同步: hub=550C 192.168.23.70:8888(产线口;WiFi段不通);落地=/home/intel/zmax_550c;模型只留550C;技能本机333超集;550C unit须跑zmax_unit_port.sh
 §
 新版必跑canvas_selfheal; 打包红线=软链解引用(cp -L)否则Win画布崩; Win补丁每版同步
 §
 状态空间100D=55+45缓冲; 段表11.28s/件=319UPH; 900需AOI并行
 §
-调试断点:decide每拍advance+meta;fsm:181必过,252需证据;n_feature仿真须关
+断点:decide每拍advance;fsm181必过252需证据;n_feature关. 单步86:INTACT调试器下必skip(pydevd+torch abort),sw_wait8s,画布ss_hl
 §
 8797僵尸pid⇒busy;flow游标跟align回退;段在容器⇒CHUNK=1
 §
 action=真值pose+u·dt(重锚)+u[3]夹爪;无真值不出位姿;Intel非git⇒rsync
 §
-7任务=reports/fullflow7/<ts>/;专利20件
+7任务=reports/fullflow7/;专利20件
