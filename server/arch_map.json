@@ -1,6 +1,6 @@
 {
  "schema": "zmax.archmap.v1",
- "version": "5.50.786",
+ "version": "5.50.787",
  "source": {
   "canvas": "flows/state_space_obs.json",
   "node_map": "src/lerobot/engineering/node_map.json",
