@@ -2,13 +2,13 @@
   "ok": true,
   "version": "5.50.787",
   "tag": "v5.50.787",
-  "commit": "d3a38136a4818b0d11b283011cf0e434df228661",
-  "commit_short": "d3a38136",
-  "commit_time": "2026-12-07 08:40",
-  "commit_subject": "feat(space+deploy): COC 料笼 10x4 三视图 · space 清单页 14 项 · 升级包生成器 make_update_bundle (v5.50.787 / 550C:8888/update)",
+  "commit": "cd1394574aa66df61da3aab7fa4536c6accbeab1",
+  "commit_short": "cd139457",
+  "commit_time": "2026-12-07 08:41",
+  "commit_subject": "chore(update): 升级页统计口径 (数据改 GB) 重新生成 v5.50.787",
   "branch": "main",
-  "dirty_files": 251,
-  "generated_at": "2026-12-07 08:41:33",
+  "dirty_files": 247,
+  "generated_at": "2026-12-07 08:42:09",
   "source_host": "ubuntu",
   "repo": "zmax (MikeBMW/zmax)",
   "counts": {
@@ -220,14 +220,14 @@
       "file": "skills.zip",
       "bytes": 12698704,
       "n": 2983,
-      "sha256": "b5ef04bf5528fd5328dd50ab42d7d3ca0706e4b0e0b184584ba6df347f85a1ce",
+      "sha256": "f8fab398f9ecd24d8ab6b3a8987f9370a5a32c3cfad371c159c7151f241cdd41",
       "what": "技能库 + 记忆 (软链已解引用)"
     },
     {
       "file": "data_core.zip",
-      "bytes": 324308,
+      "bytes": 324371,
       "n": 11,
-      "sha256": "6c973ca4f817bd619ef0112d07baaefa41b69dcf7aab280007e293316d9e8add",
+      "sha256": "07264f0fa7425efdfc1537c589ba87d5e687f129787a7a9fd767f8ba9df86c9c",
       "what": "关键小数据 (点位/标定/ss_live/CPM记忆/服务清单)"
     }
   ],
