@@ -43,7 +43,10 @@ ITEMS = [
 ]
 
 
-def html() -> str:
+def html(base: str = "") -> str:
+    """base: 外部可达前缀 (如 http://10.163.149.123:8888)，用于「复制全部链接」。
+    空串时退回本机默认 BASE —— 页面本身一律用相对路径 /space/xx，反代/改端口都不漂。"""
+    full = (base or BASE).rstrip("/")
     rows = "\n".join(
         f"""  <tr>
     <td class="n">{i+1:02d}</td>
@@ -54,7 +57,7 @@ def html() -> str:
         <a class="b g" href="/space/{k}.json" target="_blank">JSON</a></td>
   </tr>""" for i, (k, nm, dim, src) in enumerate(ITEMS))
 
-    links = "\\n".join(f"{BASE}/space/{k}" for k, *_ in ITEMS)
+    links = "\\n".join(f"{full}/space/{k}" for k, *_ in ITEMS)
     return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <title>space · 三视图清单 ({len(ITEMS)})</title>
@@ -92,7 +95,7 @@ def html() -> str:
 </style></head><body>
 <header>
   <h1>space · 三视图清单</h1>
-  <span class="sub">{len(ITEMS)} 个页面 · 全部在 <code>http://127.0.0.1:8888/space/…</code> · 每页右键可复制图片，JSON 为参数接口</span>
+  <span class="sub">{len(ITEMS)} 个页面 · 全部在 <code>{full}/space/…</code> · 每页右键可复制图片，JSON 为参数接口</span>
   <button class="btn" id="bc">📋 复制全部链接</button>
 </header>
 <main>
@@ -103,8 +106,8 @@ def html() -> str:
   </tbody>
 </table>
 <p class="sub" style="margin-top:18px">
-  说明：页面都是裸进程 <code>tools/space_tray_server.py</code> 提供（非 systemd），重启脚本
-  <code>/tmp/start_space_tray.sh</code>；每页地址可带参数覆盖尺寸，例如
+  说明：页面由 <code>tools/space_tray_server.py</code> 现算（同一份代码两端都跑；550C 走 systemd
+  <code>zmax-space-8817</code> + nginx 8888 反代，Windows 裸进程直占 8888）；每页地址可带参数覆盖尺寸，例如
   <code>/space/bi?layers=24&amp;pitch=62</code>、<code>/space/switch?cols=36&amp;rows=2</code>。
 </p>
 </main>
@@ -118,7 +121,7 @@ function showBox(){{
 }}
 document.getElementById('bc').onclick = function(){{
   const el=document.getElementById('bc');
-  const done=(ok)=>{{ el.textContent = ok ? '✅ 已复制 13 条' : '⚠️ 已展开，Ctrl+C 复制';
+  const done=(ok)=>{{ el.textContent = ok ? `✅ 已复制 {len(ITEMS)} 条` : '⚠️ 已展开，Ctrl+C 复制';
                     setTimeout(()=>el.textContent='📋 复制全部链接', 2600); }};
   if(navigator.clipboard && navigator.clipboard.writeText){{
     navigator.clipboard.writeText(LINKS).then(()=>done(true)).catch(()=>{{ showBox(); done(false); }});
@@ -127,7 +130,7 @@ document.getElementById('bc').onclick = function(){{
 document.getElementById('lx').onclick = function(){{ document.getElementById('lbx').style.display='none'; }};
 </script>
 <div id="lbx">
-  <h3>13 条链接（已全选，Ctrl+C 复制；或右键复制）</h3>
+  <h3>{len(ITEMS)} 条链接（已全选，Ctrl+C 复制；或右键复制）</h3>
   <textarea id="ltx" readonly></textarea>
   <button id="lx">关闭</button>
 </div>

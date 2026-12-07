@@ -564,7 +564,8 @@ class H(BaseHTTPRequestHandler):
         if p in ("/", "/index.html", "/space", "/space/", "/space/index.html", "/space/list"):
             try:
                 import space_index_page as _IX
-                return self._send(200, _IX.html())
+                host = self.headers.get("Host") or ""
+                return self._send(200, _IX.html("http://" + host if host else ""))
             except Exception as e:                                  # noqa: BLE001
                 return self._send(500, "space index: %s" % e, "text/plain")
         if p in ("/space/list.json", "/space/api/list"):

@@ -1,0 +1,13 @@
+[Unit]
+Description=Z-MAX space pages (14 items) on 8817
+After=network.target
+
+[Service]
+User=intel
+WorkingDirectory=/home/intel/zmax_550c/tools
+ExecStart=/usr/bin/python3 -u /home/intel/zmax_550c/tools/space_tray_server.py --port 8817 --host 0.0.0.0
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
