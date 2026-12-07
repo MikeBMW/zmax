@@ -1,0 +1,265 @@
+{
+  "ok": true,
+  "version": "5.50.787",
+  "tag": "v5.50.787",
+  "commit": "6052127a85f18364c10908ae46f68e44810a9348",
+  "commit_short": "6052127a",
+  "commit_time": "2026-12-07 02:06",
+  "commit_subject": "sync: Hermes 技能+记忆同步 (2026-12-07) — zmax-console 全家 + 关键技能 + 记忆备份",
+  "branch": "main",
+  "dirty_files": 251,
+  "generated_at": "2026-12-07 08:39:18",
+  "source_host": "ubuntu",
+  "repo": "zmax (MikeBMW/zmax)",
+  "counts": {
+    "py": 75194,
+    "doc": 25262,
+    "skills": 2643,
+    "data": 1804961
+  },
+  "services": [
+    {
+      "id": "cam_live",
+      "name": "工位总览 · 相机六路",
+      "port": 8793,
+      "host": "station",
+      "script": "cam_live_stream.py"
+    },
+    {
+      "id": "tcp_ar",
+      "name": "AR 3D · 位姿桥",
+      "port": 8797,
+      "host": "station",
+      "script": "tcp_ar_server.py"
+    },
+    {
+      "id": "dashboard",
+      "name": "产品大屏 · 全局汇总",
+      "port": 8799,
+      "host": "station",
+      "script": "dashboard_server.py"
+    },
+    {
+      "id": "ar_scene",
+      "name": "AR 场景渲染",
+      "port": 8802,
+      "host": "station",
+      "script": "ar_scene_render_server.py"
+    },
+    {
+      "id": "agent_hub",
+      "name": "Agent 中枢",
+      "port": 8794,
+      "host": "station",
+      "script": "agent_hub.py"
+    },
+    {
+      "id": "arm_yolo",
+      "name": "臂相机 YOLO 叠加流",
+      "port": 8898,
+      "host": "station",
+      "script": "arm_yolo_stream.py"
+    },
+    {
+      "id": "orin_pose",
+      "name": "Orin 位姿中继",
+      "port": 8796,
+      "host": "station",
+      "script": "orin_pose_relay.py"
+    },
+    {
+      "id": "orin_mjpeg",
+      "name": "Orin MJPEG 取流",
+      "port": 8798,
+      "host": "station",
+      "script": "orin_mjpeg_server.py"
+    },
+    {
+      "id": "ss_infer",
+      "name": "状态空间本地推理",
+      "port": 8810,
+      "host": "station",
+      "script": "ss_local_infer_server.py"
+    },
+    {
+      "id": "peg_pose",
+      "name": "插拔位姿服务",
+      "port": 8806,
+      "host": "station",
+      "script": "peg_pose_server.py"
+    },
+    {
+      "id": "se3_geom",
+      "name": "SE3 几何服务",
+      "port": 8804,
+      "host": "station",
+      "script": "se3_geom_server.py"
+    },
+    {
+      "id": "cy_slice",
+      "name": "Calabi-Yau 流形切片",
+      "port": 8805,
+      "host": "station",
+      "script": "cy_slice_server.py"
+    },
+    {
+      "id": "fw_render",
+      "name": "前馈渲染服务",
+      "port": 8803,
+      "host": "station",
+      "script": "fw_render_server.py"
+    },
+    {
+      "id": "l2_watch",
+      "name": "L2 过程监控",
+      "port": 8807,
+      "host": "station",
+      "script": "l2_watch_server.py"
+    },
+    {
+      "id": "mod_overlay",
+      "name": "模块叠加服务",
+      "port": 8808,
+      "host": "station",
+      "script": "mod_overlay_server.py"
+    },
+    {
+      "id": "ros_depth",
+      "name": "ROS 深度流",
+      "port": 8809,
+      "host": "station",
+      "script": "ros_depth_stream.py"
+    },
+    {
+      "id": "cam_guard",
+      "name": "相机流守卫",
+      "port": 0,
+      "host": "station",
+      "script": "cam_stream_guard.py"
+    },
+    {
+      "id": "hw_upload",
+      "name": "硬件数据上载中继",
+      "port": 8811,
+      "host": "station",
+      "script": "hw_upload_relay.py"
+    },
+    {
+      "id": "relay_train",
+      "name": "训练中继",
+      "port": 8813,
+      "host": "station",
+      "script": "relay_train.py"
+    },
+    {
+      "id": "ws_chat",
+      "name": "对话 WebSocket",
+      "port": 8814,
+      "host": "station",
+      "script": "ws_chat_server.py"
+    },
+    {
+      "id": "gs_render",
+      "name": "3DGS 实时渲染推流",
+      "port": 8816,
+      "host": "intel",
+      "script": "gs_render_stream_intel.py"
+    },
+    {
+      "id": "intel_cam",
+      "name": "Intel 相机中继",
+      "port": 8901,
+      "host": "intel",
+      "script": ""
+    },
+    {
+      "id": "intel_relay",
+      "name": "Intel 中继",
+      "port": 39053,
+      "host": "intel",
+      "script": ""
+    },
+    {
+      "id": "intel_pose",
+      "name": "Intel 位姿真值中继",
+      "port": 0,
+      "host": "intel",
+      "script": "arm_pose_relay_intel.py"
+    },
+    {
+      "id": "orin_cam",
+      "name": "Orin 相机帧",
+      "port": 8792,
+      "host": "orin",
+      "script": ""
+    },
+    {
+      "id": "orin_ctrl",
+      "name": "Orin 位姿/控制桥",
+      "port": 39061,
+      "host": "orin",
+      "script": ""
+    },
+    {
+      "id": "aoi_gold",
+      "name": "AOI 金手指检测",
+      "port": 10082,
+      "host": "aoi",
+      "script": ""
+    },
+    {
+      "id": "aoi_surface",
+      "name": "AOI 表面检测",
+      "port": 10083,
+      "host": "aoi",
+      "script": ""
+    }
+  ],
+  "payloads": [
+    {
+      "file": "skills.zip",
+      "bytes": 12698704,
+      "n": 2983,
+      "sha256": "8eea3a67cb91702d029a176eb2ef90a5bc55e8e59ba1f1e8608d9b014247567b",
+      "what": "技能库 + 记忆 (软链已解引用)"
+    },
+    {
+      "file": "data_core.zip",
+      "bytes": 324244,
+      "n": 11,
+      "sha256": "6b12d838676c903fd653a6df3120410416f68a414aac2e643e01fc57bd35f1c8",
+      "what": "关键小数据 (点位/标定/ss_live/CPM记忆/服务清单)"
+    }
+  ],
+  "nodes86": {
+    "saved_at": "2026-12-06 09:03:50",
+    "total": 86,
+    "layers": {
+      "1": 8,
+      "2": 30,
+      "3": 4,
+      "4": 23,
+      "5": 21
+    },
+    "last_run": [
+      "[08:54:07]    视频文件 (0): 尚未产出",
+      "[86/86] 🎬 插拔渲染视频 (从 Z-MAX 引擎取出 · 实况窗) · 0.00s · bool",
+      "第 1 轮完成: 80 节点执行成功, 63.5s"
+    ]
+  },
+  "steps_windows": [
+    "1) 断开 550C 以外的写入; 备份 D:\\zmax → D:\\zmax_bak_<日期>",
+    "2) cd D:\\zmax && git fetch --tags && git checkout v5.50.787 && git pull --ff-only",
+    "3) 解压 update\\skills.zip → 覆盖 技能库; update\\data_core.zip → 覆盖 data_core 对应路径",
+    "4) python tools/canvas_selfheal.py  (新版必跑: 画布节点/接线自检)",
+    "5) 启动控制台: D:\\ZMAX启动控制台.bat, 逐页确认 服务灯/相机/AOI/位姿 全绿"
+  ],
+  "verify": [
+    "sha256sum -c SHA256SUMS",
+    "curl http://192.168.23.70:8888/update.json"
+  ],
+  "rollback": [
+    "git checkout v5.50.786",
+    "恢复 D:\\zmax_bak_<日期>"
+  ]
+}

@@ -404,3 +404,7 @@ docs_manifest_win_*.sha256
 # 2026-11-26: 一次性 GitHub token 落地文件 (用完即删, 绝不入库)
 .git-token
 .git-credentials
+
+# 升级包产物 (2026-12-07): 只提交说明页/清单/脚本, zip 走 550C:8888/update
+deploy/update/**/*.zip
+deploy/update/**/SHA256SUMS
