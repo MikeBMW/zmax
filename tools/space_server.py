@@ -2,9 +2,9 @@
 # -*- coding: utf-8 -*-
 """space 服务 — 三视图清单 + 14 个设备页 (独立服务)
 
-老倪: 「参照 8797/tray, 重新建立一个 8888 服务, 路径 space/tray, 将左盘 长545 宽380 的盘
+建站需求: 「参照 8797/tray, 重新建立一个 8888 服务, 路径 space/tray, 将左盘 长545 宽380 的盘
        单独画上, 要有三视图和轴视图」
-2026-12-08 老倪: 「这个服务改名成 space_server」→ 原 space_tray_server.py 改名为 space_server.py
+2026-12-08 服务改名: 原 space_tray_server.py → space_server.py
 
 启动: python tools/space_server.py --port 8888        (Windows / 本机直占)
       python tools/space_server.py --port 8817        (550C: nginx 8888 反代 /space/ 到这里)
@@ -573,9 +573,11 @@ class H(BaseHTTPRequestHandler):
         if p in ("/space/list.json", "/space/api/list"):
             try:
                 import space_index_page as _IX
-                rows = [{"key": k, "name": nm, "size": dim, "src": src,
+                rows = [{"key": k, "name": nm, "size": dim,
+                         "structure": struct, "created": created,
+                         "src": struct,          # 旧字段名保留, 语义同 structure
                          "page": "/space/" + k, "json": "/space/" + k + ".json"}
-                        for k, nm, dim, src in _IX.ITEMS]
+                        for k, nm, dim, struct, created in _IX.ITEMS]
                 return self._send(200, json.dumps({"ok": True, "n": len(rows), "items": rows},
                                                   ensure_ascii=False),
                                   "application/json; charset=utf-8")
