@@ -1,13 +1,13 @@
 Z-MAX 升级说明 v5.50.787 (tag v5.50.787)
 ============================================================
-提交      : 6052127a85f18364c10908ae46f68e44810a9348 (2026-12-07 02:06)
-说明      : sync: Hermes 技能+记忆同步 (2026-12-07) — zmax-console 全家 + 关键技能 + 记忆备份
-生成      : 2026-12-07 08:39:18 @ ubuntu
-规模      : 75194 py / 25262 文档 / 2643 技能 / 1804961 数据 / 28 服务
+提交      : d3a38136a4818b0d11b283011cf0e434df228661 (2026-12-07 08:40)
+说明      : feat(space+deploy): COC 料笼 10x4 三视图 · space 清单页 14 项 · 升级包生成器 make_update_bundle (v5.50.787 / 550C:8888/update)
+生成      : 2026-12-07 08:41:33 @ ubuntu
+规模      : 5781 py / 6468 文档 / 2643 技能 / 127.9 GB 数据 / 28 服务
 
 随包: skills.zip (技能+记忆) / data_core.zip (关键小数据) / SHA256SUMS
-  - skills.zip       12.1 MB  2983 个  sha256=8eea3a67cb91702d
-  - data_core.zip     0.3 MB    11 个  sha256=6b12d838676c903f
+  - skills.zip       12.1 MB  2983 个  sha256=b5ef04bf5528fd53
+  - data_core.zip     0.3 MB    11 个  sha256=6c973ca4f817bd61
 
 Windows 步骤:
   1) 断开 550C 以外的写入; 备份 D:\zmax → D:\zmax_bak_<日期>

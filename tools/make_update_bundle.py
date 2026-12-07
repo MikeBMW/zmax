@@ -151,7 +151,7 @@ def build(out: str, version: str) -> dict:
         "py": sum(count_files(os.path.join(REPO, d), [".py"]) for d in code_dirs),
         "doc": sum(count_files(os.path.join(REPO, d), [".md", ".docx", ".pdf", ".pptx", ".xlsx"]) for d in code_dirs),
         "skills": sum(len(fs) for _, _, fs in os.walk(os.path.join(REPO, "docs/skills"))) if os.path.isdir(os.path.join(REPO, "docs/skills")) else 0,
-        "data": count_files(os.path.join(REPO, "zmax_data")),
+        "data_gb": round(dir_size(os.path.join(REPO, "zmax_data")) / float(1 << 30), 1),
     }
 
     # ── skills.zip (技能+记忆) ───────────────────────────────────────────────
@@ -300,7 +300,7 @@ color:var(--tx);border-radius:6px;cursor:pointer}}
     <b>提交</b><div class="mono">{m['commit']}</div>
     <b>提交说明</b><div>{m['commit_subject']}</div>
     <b>分支 / 未提交</b><div>{m['branch']} · 工作区改动 {m['dirty_files']} 个（已在包内体现，如需干净基线请以 tag 为准）</div>
-    <b>代码/文档/技能/数据</b><div>{m['counts']['py']} py · {m['counts']['doc']} 文档 · {m['counts']['skills']} 技能文件 · {m['counts']['data']} 数据文件</div>
+    <b>代码/文档/技能/数据</b><div>{m['counts']['py']} py · {m['counts']['doc']} 文档 · {m['counts']['skills']} 技能文件 · {m['counts']['data_gb']} GB 数据</div>
     <b>服务</b><div>{len(m['services'])} 个（见下表）</div>
   </div>
 </section>
@@ -387,9 +387,9 @@ def readme(m: dict) -> str:
     L.append("提交      : %s (%s)" % (m["commit"], m["commit_time"]))
     L.append("说明      : %s" % m["commit_subject"])
     L.append("生成      : %s @ %s" % (m["generated_at"], m["source_host"]))
-    L.append("规模      : %d py / %d 文档 / %d 技能 / %d 数据 / %d 服务"
+    L.append("规模      : %d py / %d 文档 / %d 技能 / %.1f GB 数据 / %d 服务"
              % (m["counts"]["py"], m["counts"]["doc"], m["counts"]["skills"],
-                m["counts"]["data"], len(m["services"])))
+                m["counts"]["data_gb"], len(m["services"])))
     L.append("")
     L.append("随包: skills.zip (技能+记忆) / data_core.zip (关键小数据) / SHA256SUMS")
     for p in m["payloads"]:

@@ -2,20 +2,20 @@
   "ok": true,
   "version": "5.50.787",
   "tag": "v5.50.787",
-  "commit": "6052127a85f18364c10908ae46f68e44810a9348",
-  "commit_short": "6052127a",
-  "commit_time": "2026-12-07 02:06",
-  "commit_subject": "sync: Hermes 技能+记忆同步 (2026-12-07) — zmax-console 全家 + 关键技能 + 记忆备份",
+  "commit": "d3a38136a4818b0d11b283011cf0e434df228661",
+  "commit_short": "d3a38136",
+  "commit_time": "2026-12-07 08:40",
+  "commit_subject": "feat(space+deploy): COC 料笼 10x4 三视图 · space 清单页 14 项 · 升级包生成器 make_update_bundle (v5.50.787 / 550C:8888/update)",
   "branch": "main",
   "dirty_files": 251,
-  "generated_at": "2026-12-07 08:39:18",
+  "generated_at": "2026-12-07 08:41:33",
   "source_host": "ubuntu",
   "repo": "zmax (MikeBMW/zmax)",
   "counts": {
-    "py": 75194,
-    "doc": 25262,
+    "py": 5781,
+    "doc": 6468,
     "skills": 2643,
-    "data": 1804961
+    "data_gb": 127.9
   },
   "services": [
     {
@@ -220,14 +220,14 @@
       "file": "skills.zip",
       "bytes": 12698704,
       "n": 2983,
-      "sha256": "8eea3a67cb91702d029a176eb2ef90a5bc55e8e59ba1f1e8608d9b014247567b",
+      "sha256": "b5ef04bf5528fd5328dd50ab42d7d3ca0706e4b0e0b184584ba6df347f85a1ce",
       "what": "技能库 + 记忆 (软链已解引用)"
     },
     {
       "file": "data_core.zip",
-      "bytes": 324244,
+      "bytes": 324308,
       "n": 11,
-      "sha256": "6b12d838676c903fd653a6df3120410416f68a414aac2e643e01fc57bd35f1c8",
+      "sha256": "6c973ca4f817bd619ef0112d07baaefa41b69dcf7aab280007e293316d9e8add",
       "what": "关键小数据 (点位/标定/ss_live/CPM记忆/服务清单)"
     }
   ],
