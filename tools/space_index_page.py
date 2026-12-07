@@ -106,7 +106,7 @@ def html(base: str = "") -> str:
   </tbody>
 </table>
 <p class="sub" style="margin-top:18px">
-  说明：页面由 <code>tools/space_tray_server.py</code> 现算（同一份代码两端都跑；550C 走 systemd
+  说明：页面由 <code>tools/space_server.py</code> 现算（同一份代码两端都跑；550C 走 systemd
   <code>zmax-space-8817</code> + nginx 8888 反代，Windows 裸进程直占 8888）；每页地址可带参数覆盖尺寸，例如
   <code>/space/bi?layers=24&amp;pitch=62</code>、<code>/space/switch?cols=36&amp;rows=2</code>。
 </p>

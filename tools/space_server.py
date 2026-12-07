@@ -1,0 +1,613 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""space 服务 — 三视图清单 + 14 个设备页 (独立服务)
+
+老倪: 「参照 8797/tray, 重新建立一个 8888 服务, 路径 space/tray, 将左盘 长545 宽380 的盘
+       单独画上, 要有三视图和轴视图」
+2026-12-08 老倪: 「这个服务改名成 space_server」→ 原 space_tray_server.py 改名为 space_server.py
+
+启动: python tools/space_server.py --port 8888        (Windows / 本机直占)
+      python tools/space_server.py --port 8817        (550C: nginx 8888 反代 /space/ 到这里)
+页面: http://127.0.0.1:8888/space/      清单 (14 项)
+      http://127.0.0.1:8888/space/tray  单页; /space/tray.json 参数接口
+      /healthz 健康检查
+"""
+import argparse
+import json
+import math
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+DEF = {"name": "左盘", "L": 545.0, "W": 380.0, "T": 10.0,
+       "gx": 10, "gy": 3, "sw": 36.0, "sh": 42.0, "px": 49.0, "py": 124.0}
+
+
+def spec_from_qs(qs):
+    s = dict(DEF)
+    for k in ("L", "W", "T", "sw", "sh", "px", "py"):
+        if k in qs:
+            try:
+                s[k] = float(qs[k][0])
+            except ValueError:
+                pass
+    for k in ("gx", "gy"):
+        if k in qs:
+            try:
+                s[k] = max(1, int(qs[k][0]))
+            except ValueError:
+                pass
+    s.pop("grid", None)
+    s["count"] = s["gx"] * s["gy"]
+    return s
+
+
+HTML = r"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>space/tray · 左盘 三视图 + 轴测</title>
+<style>
+ :root{--bg:#ffffff;--pn:#ffffff;--ln:#d7dde5;--tx:#151a21;--dim:#5c6672;--cy:#0b7f8b;--or:#b4530a}
+ *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--tx);
+   font:13px/1.5 system-ui,"Noto Sans CJK SC",sans-serif}
+ header{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--ln);background:#fbfcfd}
+ h1{font-size:15px;margin:0;font-weight:600}
+ .tag{font-size:12px;color:var(--dim)}
+ .val{color:var(--cy);font-variant-numeric:tabular-nums}
+ .wrap{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:10px;padding:10px;
+   height:calc(100vh - 52px)}
+ .p{background:var(--pn);border:1px solid var(--ln);border-radius:8px;position:relative;overflow:hidden;box-shadow:0 1px 2px rgba(16,24,40,.04)}
+ .p h2{position:absolute;left:10px;top:8px;margin:0;font-size:12px;color:var(--dim);font-weight:500;z-index:2}
+ canvas{display:block;width:100%;height:100%}
+</style></head><body>
+<header>
+  <h1>space/tray · <span id="nm">左盘</span></h1>
+  <span class="tag">长 <span class="val" id="vL"></span> mm × 宽 <span class="val" id="vW"></span> mm × 厚 <span class="val" id="vT"></span> mm</span>
+  <span class="tag" id="vG"></span>
+</header>
+<div class="wrap">
+  <div class="p"><h2>俯视图 (TOP, 545×380)</h2><canvas id="cTop"></canvas></div>
+  <div class="p"><h2>轴测图 (ISO 30°)</h2><canvas id="cIso"></canvas></div>
+  <div class="p"><h2>主视图 (FRONT)</h2><canvas id="cFr"></canvas></div>
+  <div class="p"><h2>左视图 (SIDE)</h2><canvas id="cSd"></canvas></div>
+</div>
+<script>
+const Q = new URLSearchParams(location.search);
+const S = {L:+Q.get('L')||545, W:+Q.get('W')||380, T:+Q.get('T')||10,
+           gx:+Q.get('gx')||10, gy:+Q.get('gy')||3,
+           sw:+Q.get('sw')||36, sh:+Q.get('sh')||42,
+           px:+Q.get('px')||49, py:+Q.get('py')||124};
+const N = S.gx*S.gy;
+nm.textContent = '左盘';
+vL.textContent=S.L; vW.textContent=S.W; vT.textContent=S.T;
+vG.textContent='槽位 '+N+' 个 ('+S.gx+'行×'+S.gy+'列) · 槽位 '+S.sw+'×'+S.sh+' mm · 节距 '+S.px+'×'+S.py+' mm';
+document.title = 'space/tray · 左盘 '+S.L+'×'+S.W+' · '+N+' 槽位';
+
+const CSS = getComputedStyle(document.documentElement);
+const C = k => CSS.getPropertyValue(k).trim();
+
+function setup(id){
+  const cv=document.getElementById(id), dpr=Math.min(devicePixelRatio||1,2);
+  const r=cv.getBoundingClientRect();
+  cv.width=Math.max(2,r.width*dpr|0); cv.height=Math.max(2,r.height*dpr|0);
+  const g=cv.getContext('2d'); g.scale(dpr,dpr);
+  g.clearRect(0,0,r.width,r.height);
+  return {g, w:r.width, h:r.height};
+}
+function arrow(g,x1,y1,x2,y2){
+  g.beginPath(); g.moveTo(x1,y1); g.lineTo(x2,y2); g.stroke();
+  const a=Math.atan2(y2-y1,x2-x1), s=5;
+  [[x1,y1,a],[x2,y2,a+Math.PI]].forEach(([x,y,ang])=>{
+    g.beginPath(); g.moveTo(x,y);
+    g.lineTo(x+s*Math.cos(ang-0.4), y+s*Math.sin(ang-0.4));
+    g.lineTo(x+s*Math.cos(ang+0.4), y+s*Math.sin(ang+0.4));
+    g.closePath(); g.fill();
+  });
+}
+function dimH(g,x1,x2,y,label){
+  g.strokeStyle=C('--or'); g.fillStyle=C('--or'); g.lineWidth=1;
+  arrow(g,x1,y,x2,y);
+  g.font='12px ui-monospace,monospace'; g.textAlign='center'; g.textBaseline='bottom';
+  g.fillText(label,(x1+x2)/2,y-5);
+}
+function dimV(g,y1,y2,x,label){
+  g.strokeStyle=C('--or'); g.fillStyle=C('--or'); g.lineWidth=1;
+  arrow(g,x,y1,x,y2);
+  g.save(); g.translate(x-6,(y1+y2)/2); g.rotate(-Math.PI/2);
+  g.font='12px ui-monospace,monospace'; g.textAlign='center'; g.textBaseline='bottom';
+  g.fillText(label,0,0); g.restore();
+}
+function plate(g,x,y,w,h,{fill='#eaf3f5',stroke='#0b7f8b',lw=1.6,radius=6}={}){
+  g.beginPath();
+  g.moveTo(x+radius,y); g.arcTo(x+w,y,x+w,y+h,radius); g.arcTo(x+w,y+h,x,y+h,radius);
+  g.arcTo(x,y+h,x,y,radius); g.arcTo(x,y,x+w,y,radius); g.closePath();
+  g.fillStyle=fill; g.fill(); g.strokeStyle=stroke; g.lineWidth=lw; g.stroke();
+}
+/* 槽位中心 (盘坐标, 原点在盘中心) */
+/* 槽位中心 (与 8797/tray 左盘同源: 槽 36×42, 行距 49, 列距 124, 整组居中) */
+function slotCenters(){
+  const spanX=(S.gx-1)*S.px, spanY=(S.gy-1)*S.py;
+  const x0=-spanX/2, y0=-spanY/2;
+  const out=[];
+  for(let j=0;j<S.gy;j++) for(let i=0;i<S.gx;i++)
+    out.push({n:j*S.gx+i+1, x:x0+i*S.px, y:y0+j*S.py});
+  return out;
+}
+/* ---------- 俯视图 ---------- */
+function drawTop(){
+  const {g,w,h}=setup('cTop');
+  const pad=54, aw=w-pad*2, ah=h-pad*1.7;
+  const s=Math.min(aw/S.L, ah/S.W), pw=S.L*s, ph=S.W*s;
+  const x=(w-pw)/2, y=(h-ph)/2+8;
+  // 网格底纹 50mm
+  g.strokeStyle='rgba(90,110,130,.22)'; g.lineWidth=1;
+  for(let mm=0;mm<=S.L;mm+=50){const gx=x+mm*s; g.beginPath(); g.moveTo(gx,y); g.lineTo(gx,y+ph); g.stroke();}
+  for(let mm=0;mm<=S.W;mm+=50){const gy=y+mm*s; g.beginPath(); g.moveTo(x,gy); g.lineTo(x+pw,gy); g.stroke();}
+  plate(g,x,y,pw,ph);
+  /* ---- 30 个槽位 ---- */
+  {
+    const X=mm=>x+(mm+S.L/2)*s, Y=mm=>y+(mm+S.W/2)*s;
+    const cw=S.sw*s, ch=S.sh*s, rr=Math.min(3,cw*0.08);
+    g.textAlign='center'; g.textBaseline='middle';
+    slotCenters().forEach(c=>{
+      const cx=X(c.x)-cw/2, cy=Y(c.y)-ch/2;
+      g.beginPath();
+      g.moveTo(cx+rr,cy); g.arcTo(cx+cw,cy,cx+cw,cy+ch,rr);
+      g.arcTo(cx+cw,cy+ch,cx,cy+ch,rr); g.arcTo(cx,cy+ch,cx,cy,rr); g.arcTo(cx,cy,cx+cw,cy,rr);
+      g.closePath();
+      g.fillStyle='rgba(37,99,235,.07)'; g.fill();
+      g.strokeStyle='rgba(37,99,235,.8)'; g.lineWidth=1.2; g.stroke();
+      g.strokeStyle='rgba(11,127,139,.45)'; g.lineWidth=0.8;
+      g.beginPath(); g.rect(cx+cw*0.16, cy+ch*0.22, cw*0.68, ch*0.56); g.stroke();
+      if(cw>11 && ch>5){
+        g.fillStyle='#2563eb'; g.font=Math.max(7,Math.min(11,cw*0.42)|0)+'px ui-monospace,monospace';
+        g.fillText(c.n, cx+cw/2, cy+ch/2);
+      }
+    });
+  }
+  // 槽位网格(可选, 示意)
+  if(S.grid){
+    const cw=pw/S.gx, ch=ph/S.gy, m=Math.min(cw,ch)*0.12;
+    g.strokeStyle='rgba(180,83,10,.75)'; g.lineWidth=1.2; g.fillStyle='rgba(180,83,10,.10)';
+    for(let i=0;i<S.gx;i++)for(let j=0;j<S.gy;j++){
+      const rx=x+i*cw+m, ry=y+j*ch+m;
+      g.beginPath(); g.rect(rx,ry,cw-2*m,ch-2*m); g.fill(); g.stroke();
+    }
+  }
+  // 中心线
+  g.strokeStyle='rgba(70,85,100,.45)'; g.setLineDash([9,5,2,5]); g.lineWidth=1;
+  g.beginPath(); g.moveTo(x+pw/2,y-14); g.lineTo(x+pw/2,y+ph+14); g.stroke();
+  g.beginPath(); g.moveTo(x-14,y+ph/2); g.lineTo(x+pw+14,y+ph/2); g.stroke();
+  g.setLineDash([]);
+  // 标注
+  dimH(g,x,x+pw,y+ph+30,'长 '+S.L+' mm');
+  dimV(g,y,y+ph,x+pw+28,'宽 '+S.W+' mm');
+  g.fillStyle=C('--dim'); g.font='11px ui-monospace,monospace'; g.textAlign='left';
+  g.fillText('50 mm 网格 · 比例 1:'+(1000/s).toFixed(0), x, y-14);
+}
+/* ---------- 主视图 ---------- */
+function drawFront(){
+  const {g,w,h}=setup('cFr');
+  const pad=56, aw=w-pad*2-86, ah=h*0.55;
+  const s=Math.min(aw/S.L, ah/Math.max(S.T,1));
+  const pw=S.L*s, ph=Math.max(6,S.T*s);
+  const x=(w-pw)/2, y=h*0.52;
+  plate(g,x,y,pw,ph,{fill:'#eaf3f5',radius:3});
+  dimH(g,x,x+pw,y+ph+34,'长 '+S.L+' mm');
+  // 板太薄, 厚度标注放右侧水平写 (旋转文字会挤在一起)
+  g.strokeStyle=C('--or'); g.fillStyle=C('--or'); g.lineWidth=1;
+  g.beginPath(); g.moveTo(x+pw+6,y); g.lineTo(x+pw+16,y);
+  g.moveTo(x+pw+6,y+ph); g.lineTo(x+pw+16,y+ph); g.stroke();
+  g.font='12px ui-monospace,monospace'; g.textAlign='right'; g.textBaseline='middle';
+  g.fillText('厚 '+S.T+' mm', w-12, y+ph/2);
+  g.fillStyle=C('--dim'); g.font='11px ui-monospace,monospace'; g.textAlign='center';
+  g.fillText('正视 (沿 -Y 看) · 板厚 '+S.T+' mm', w/2, y+ph+62);
+}
+/* ---------- 左视图 ---------- */
+function drawSide(){
+  const {g,w,h}=setup('cSd');
+  const pad=56, aw=w-pad*2-86, ah=h*0.55;
+  const s=Math.min(aw/S.W, ah/Math.max(S.T,1));
+  const pw=S.W*s, ph=Math.max(6,S.T*s);
+  const x=(w-pw)/2, y=h*0.52;
+  plate(g,x,y,pw,ph,{fill:'#eaf3f5',radius:3});
+  dimH(g,x,x+pw,y+ph+34,'宽 '+S.W+' mm');
+  // 板太薄, 厚度标注放右侧水平写 (旋转文字会挤在一起)
+  g.strokeStyle=C('--or'); g.fillStyle=C('--or'); g.lineWidth=1;
+  g.beginPath(); g.moveTo(x+pw+6,y); g.lineTo(x+pw+16,y);
+  g.moveTo(x+pw+6,y+ph); g.lineTo(x+pw+16,y+ph); g.stroke();
+  g.font='12px ui-monospace,monospace'; g.textAlign='right'; g.textBaseline='middle';
+  g.fillText('厚 '+S.T+' mm', w-12, y+ph/2);
+  g.fillStyle=C('--dim'); g.font='11px ui-monospace,monospace'; g.textAlign='center';
+  g.fillText('左视 (沿 +X 看) · 板厚 '+S.T+' mm', w/2, y+ph+62);
+}
+/* ---------- 轴测图 ---------- */
+function drawIso(){
+  const {g,w,h}=setup('cIso');
+  const c=Math.cos(Math.PI/6), sn=Math.sin(Math.PI/6);
+  const P=(x,y,z)=>[ (x-y)*c, (x+y)*sn - z ];            // 等轴测投影(mm 单位)
+  const L=S.L,W=S.W,T=S.T;
+  const pts=[].concat(...[[0,0,0],[L,0,0],[L,W,0],[0,W,0],[0,0,T],[L,0,T],[L,W,T],[0,W,T]].map(p=>[P(...p)]));
+  const xs=pts.map(p=>p[0]), ys=pts.map(p=>p[1]);
+  const minx=Math.min(...xs),maxx=Math.max(...xs),miny=Math.min(...ys),maxy=Math.max(...ys);
+  const s=Math.min((w-90)/(maxx-minx),(h-90)/(maxy-miny));
+  const ox=(w-(maxx-minx)*s)/2-minx*s, oy=(h-(maxy-miny)*s)/2-miny*s+6;
+  const M=p=>{const q=P(...p); return [ox+q[0]*s, oy+q[1]*s];};
+  const E=[[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+  // 顶面
+  g.beginPath(); [4,5,6,7].map(i=>M([[0,0,0],[L,0,0],[L,W,0],[0,W,0],[0,0,T],[L,0,T],[L,W,T],[0,W,T]][i])).forEach((p,i)=>i?g.lineTo(...p):g.moveTo(...p));
+  g.closePath(); g.fillStyle='rgba(11,127,139,.13)'; g.fill();
+  g.strokeStyle='#0b7f8b'; g.lineWidth=1.6;
+  E.forEach(([a,b])=>{const p=M([[0,0,0],[L,0,0],[L,W,0],[0,W,0],[0,0,T],[L,0,T],[L,W,T],[0,W,T]][a]),
+                        q=M([[0,0,0],[L,0,0],[L,W,0],[0,W,0],[0,0,T],[L,0,T],[L,W,T],[0,W,T]][b]);
+                      g.beginPath(); g.moveTo(...p); g.lineTo(...q); g.stroke();});
+  // 槽位(顶面等轴测投影)
+  slotCenters().forEach(c0=>{
+    const x0=L/2+c0.x-S.sw/2, y0=W/2+c0.y-S.sh/2;
+    const q=[[x0,y0,T],[x0+S.sw,y0,T],[x0+S.sw,y0+S.sh,T],[x0,y0+S.sh,T]].map(p=>M(p));
+    g.beginPath(); q.forEach((p,i)=>i?g.lineTo(...p):g.moveTo(...p)); g.closePath();
+    g.fillStyle='rgba(37,99,235,.16)'; g.fill();
+    g.strokeStyle='rgba(37,99,235,.85)'; g.lineWidth=0.9; g.stroke();
+    const mid=M([x0+S.sw/2, y0+S.sh/2, T]);
+    if(S.sw*s>12 && S.sh*s>4){
+      g.fillStyle='#2563eb'; g.font='9px ui-monospace,monospace';
+      g.textAlign='center'; g.textBaseline='middle'; g.fillText(c0.n, mid[0], mid[1]);
+    }
+  });
+  // 尺寸线
+  g.strokeStyle=C('--or'); g.fillStyle=C('--or'); g.lineWidth=1;
+  const a=M(0,0,0), b=M(L,0,0); arrow(g,a[0],a[1],b[0],b[1]);
+  g.font='12px ui-monospace,monospace'; g.textAlign='center'; g.textBaseline='bottom';
+  g.fillText('L '+L,(a[0]+b[0])/2,(a[1]+b[1])/2-6);
+  const d=M(L,W,0), e=M(L,0,0); arrow(g,d[0],d[1],e[0],e[1]);
+  g.fillText('W '+W,(d[0]+e[0])/2+10,(d[1]+e[1])/2-4);
+  const f=M(L,0,0), hh=M(L,0,T); arrow(g,f[0],f[1],hh[0],hh[1]);
+  g.fillText('T '+T,(f[0]+hh[0])/2-12,(f[1]+hh[1])/2);
+  g.fillStyle=C('--dim'); g.font='11px ui-monospace,monospace'; g.textAlign='left'; g.textBaseline='top';
+  g.fillText('等轴测 30° · '+L+'×'+W+'×'+T+' mm · 槽位 '+N+' 个', 12, h-20);
+}
+function drawAll(){drawTop();drawIso();drawFront();drawSide();}
+addEventListener('resize',()=>{clearTimeout(window._t);window._t=setTimeout(drawAll,120);});
+/* 每个 canvas 用 ResizeObserver: 首帧高度为 0 时自动等布局落定再画 */
+function bind(id, fn){
+  const cv=document.getElementById(id);
+  if(!cv) return;
+  const run=()=>{const r=cv.getBoundingClientRect();
+                 if(r.width>20&&r.height>20) fn();};
+  if('ResizeObserver' in window) new ResizeObserver(run).observe(cv);
+  requestAnimationFrame(run); setTimeout(run,120); setTimeout(run,500);
+}
+bind('cTop',drawTop); bind('cIso',drawIso);
+bind('cFr',drawFront); bind('cSd',drawSide);
+</script></body></html>"""
+
+
+class H(BaseHTTPRequestHandler):
+    server_version = "space-tray/1.0"
+
+    def log_message(self, fmt, *a):                       # 安静
+        pass
+
+    def _send(self, code, body, ctype="text/html; charset=utf-8"):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        p = u.path.rstrip("/") or "/"
+        qs = parse_qs(u.query)
+        if p in ("/space/tray", "/space/tray.html", "/tray"):
+            try:                       # 页面与几何真源: tools/space_tray_page.py (8797 MOD30 同源)
+                import space_tray_page as _P
+                return self._send(200, _P.TRAY_HTML)
+            except Exception:
+                return self._send(200, HTML)
+        if p in ("/space/tray.json", "/space/api/tray"):
+            try:
+                import space_tray_page as _P
+                sp = dict(_P.SPEC)
+                for k in ("Lx", "Ly", "T", "mX", "mY", "gap"):
+                    if k in qs:
+                        sp[k] = float(qs[k][0])
+                for k in ("nX", "nY"):
+                    if k in qs:
+                        sp[k] = int(qs[k][0])
+                sp["count"] = sp["nX"] * sp["nY"]
+                sp["block_mm"] = [round(sp["nX"] * sp["mX"] + (sp["nX"] - 1) * sp["gap"], 1),
+                                  round(sp["nY"] * sp["mY"] + (sp["nY"] - 1) * sp["gap"], 1)]
+                return self._send(200, json.dumps(sp, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception:
+                return self._send(200, json.dumps(spec_from_qs(qs), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+        if p in ("/space/gripper", "/space/gripper.html", "/gripper"):
+            try:
+                import space_gripper_page as _G
+                return self._send(200, _G.GRIPPER_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "gripper page: %s" % e, "text/plain")
+        if p in ("/space/gripper.json", "/space/api/gripper"):
+            try:
+                import space_gripper_page as _G
+                sp = dict(_G.SPEC)
+                _map = {"W": "W", "D": "D", "H": "H", "fW": "fingerW", "fD": "fingerD",
+                        "fL": "fingerL", "ST": "stroke", "M": "mass_kg"}
+                for qk, sk in _map.items():
+                    if qk in qs:
+                        try:
+                            sp[sk] = float(qs[qk][0])
+                        except ValueError:
+                            pass
+                sp["total_H"] = sp["H"] + sp["fingerL"]
+                return self._send(200, json.dumps(sp, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, str(e), "text/plain")
+        if p in ("/space/eeprom", "/space/eeprom.html", "/eeprom"):
+            try:
+                import space_eeprom_page as _E
+                return self._send(200, _E.EEPROM_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "eeprom page: %s" % e, "text/plain")
+        if p in ("/space/eeprom.json", "/space/api/eeprom"):
+            try:
+                import space_eeprom_page as _E
+                sp = dict(_E.SPEC)
+                _map = {"Lx": "Lx", "Ly": "Ly", "Lz": "Lz", "sW": "sockW", "sH": "sockH",
+                        "sD": "sockDepth", "mL": "modL", "mW": "modW", "mH": "modH"}
+                for qk, sk in _map.items():
+                    if qk in qs:
+                        try:
+                            sp[sk] = float(qs[qk][0])
+                        except ValueError:
+                            pass
+                sp["insert"] = min(sp["sockDepth"], sp["modL"])
+                sp["protrude"] = round(sp["modL"] - sp["insert"], 1)
+                return self._send(200, json.dumps(sp, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, str(e), "text/plain")
+        if p in ("/space/table", "/space/table.html", "/table"):
+            try:
+                import space_table_page as _TB
+                return self._send(200, _TB.TABLE_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "table page: %s" % e, "text/plain")
+        if p in ("/space/table.json", "/space/api/table"):
+            try:
+                import space_table_page as _TB
+                sp = dict(_TB.SPEC)
+                for k in ("L", "Dd", "T", "H", "leg", "inset", "brace"):
+                    if k in qs:
+                        try:
+                            sp[k] = float(qs[k][0])
+                        except ValueError:
+                            pass
+                return self._send(200, json.dumps(sp, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, str(e), "text/plain")
+        if p in ("/space/pan", "/space/pan.html", "/pan"):
+            try:
+                import space_pan_page as _PN
+                return self._send(200, _PN.PAN_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "pan page: %s" % e, "text/plain")
+        if p in ("/space/pan.json", "/space/api/pan"):
+            try:
+                import space_pan_page as _PN
+                sp = dict(_PN.SPEC)
+                for k in ("L", "W", "H", "wall", "floor", "vertN", "horizN", "horizCols", "mL", "mW", "mH"):
+                    if k in qs:
+                        try:
+                            sp[k] = float(qs[k][0])
+                        except ValueError:
+                            pass
+                return self._send(200, json.dumps(sp, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, str(e), "text/plain")
+        if p in ("/space/operator", "/space/operator.html", "/operator"):
+            try:
+                import space_operator_page as _OP
+                return self._send(200, _OP.OPERATOR_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "operator page: %s" % e, "text/plain")
+        if p in ("/space/operator.json", "/space/api/operator"):
+            try:
+                import space_operator_page as _OP
+                sp = dict(_OP.SPEC)
+                for k in ("H", "headH", "shY", "shW", "waistY", "waistW", "hipY", "hipW", "crotch", "kneeY", "ankleY", "footL", "chestD", "waistD", "hipD"):
+                    if k in qs:
+                        try:
+                            sp[k] = float(qs[k][0])
+                        except ValueError:
+                            pass
+                return self._send(200, json.dumps(sp, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, str(e), "text/plain")
+        if p in ("/space/rack", "/space/rack.html", "/rack"):
+            try:
+                import space_rack_page as _RK
+                return self._send(200, _RK.RACK_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "rack page: %s" % e, "text/plain")
+        if p in ("/space/rack.json", "/space/api/rack"):
+            try:
+                import space_rack_page as _RK
+                sp = dict(_RK.SPEC)
+                for k in ("L", "W", "H", "plate", "post", "postInset", "casterD", "casterInset", "lip"):
+                    if k in qs:
+                        try:
+                            sp[k] = float(qs[k][0])
+                        except ValueError:
+                            pass
+                return self._send(200, json.dumps(sp, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, str(e), "text/plain")
+        if p in ("/space/switch", "/space/switch.html", "/switch"):
+            try:
+                import space_switch_page as _SW
+                return self._send(200, _SW.SWITCH_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "switch page: %s" % e, "text/plain")
+        if p in ("/space/switch.json", "/space/api/switch"):
+            try:
+                import space_switch_page as _SW
+                sp = dict(_SW.SPEC)
+                for k in ("W", "D", "H", "U", "cols", "rows", "pw", "ph"):
+                    if k in qs:
+                        try:
+                            sp[k] = float(qs[k][0])
+                        except ValueError:
+                            pass
+                return self._send(200, json.dumps(sp, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, str(e), "text/plain")
+        if p in ("/space/bi", "/space/bi.html", "/bi"):
+            try:
+                import space_bi_page as _BI
+                return self._send(200, _BI.BI_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "bi page: %s" % e, "text/plain")
+        if p in ("/space/bi.json", "/space/api/bi"):
+            try:
+                import space_bi_page as _BI
+                sp = dict(_BI.SPEC)
+                for k in ("W", "D", "H", "layers", "pitch", "firstZ", "bw", "bd"):
+                    if k in qs:
+                        try:
+                            sp[k] = float(qs[k][0])
+                        except ValueError:
+                            pass
+                return self._send(200, json.dumps(sp, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, str(e), "text/plain")
+        if p in ("/space/chamber", "/space/chamber.html", "/chamber"):
+            try:
+                import space_chamber_page as _CB
+                return self._send(200, _CB.CHAMBER_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "chamber page: %s" % e, "text/plain")
+        if p in ("/space/chamber.json", "/space/api/chamber"):
+            try:
+                import space_chamber_page as _CB
+                sp = dict(_CB.SPEC)
+                for k in ("inW", "inD", "inH", "wall", "door", "winW", "winH", "winZ", "fanD", "fans"):
+                    if k in qs:
+                        try:
+                            sp[k] = float(qs[k][0])
+                        except ValueError:
+                            pass
+                return self._send(200, json.dumps(sp, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, str(e), "text/plain")
+        if p in ("/space/bipcb", "/space/bipcb.html", "/bipcb"):
+            try:
+                import space_bipcb_page as _BP
+                return self._send(200, _BP.BIPCB_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "bipcb page: %s" % e, "text/plain")
+        if p in ("/space/bipcb.json", "/space/api/bipcb"):
+            try:
+                import space_bipcb_page as _BP
+                return self._send(200, json.dumps(_BP.SPEC, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, str(e), "text/plain")
+        if p in ("/space/arm", "/space/arm.html", "/arm"):
+            try:
+                import space_arm_page as _AR
+                return self._send(200, _AR.ARM_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "arm page: %s" % e, "text/plain")
+        if p == "/space/arm/urdf.json":
+            try:
+                import space_arm_page as _AR
+                return self._send(200, json.dumps(_AR.get_urdf(), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(502, json.dumps({"ok": False, "err": str(e)}),
+                                  "application/json; charset=utf-8")
+        if p == "/space/arm/pose.json":
+            try:
+                import space_arm_page as _AR
+                return self._send(200, json.dumps(_AR.get_pose(), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(502, json.dumps({"ok": False, "err": str(e)}),
+                                  "application/json; charset=utf-8")
+        if p in ("/space/cart", "/space/cart.html", "/cart"):
+            try:
+                import space_cart_page as _CT
+                return self._send(200, _CT.CART_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "cart page: %s" % e, "text/plain")
+        if p in ("/space/cart.json", "/space/api/cart"):
+            try:
+                import space_cart_page as _CT
+                return self._send(200, json.dumps(_CT.SPEC, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, str(e), "text/plain")
+        if p in ("/", "/index.html", "/space", "/space/", "/space/index.html", "/space/list"):
+            try:
+                import space_index_page as _IX
+                host = self.headers.get("Host") or ""
+                return self._send(200, _IX.html("http://" + host if host else ""))
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "space index: %s" % e, "text/plain")
+        if p in ("/space/list.json", "/space/api/list"):
+            try:
+                import space_index_page as _IX
+                rows = [{"key": k, "name": nm, "size": dim, "src": src,
+                         "page": "/space/" + k, "json": "/space/" + k + ".json"}
+                        for k, nm, dim, src in _IX.ITEMS]
+                return self._send(200, json.dumps({"ok": True, "n": len(rows), "items": rows},
+                                                  ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, str(e), "text/plain")
+        if p in ("/space/coc", "/space/coc.html", "/coc"):
+            try:
+                import space_coc_page as _COC
+                return self._send(200, _COC.COC_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "coc page: %s" % e, "text/plain")
+        if p in ("/space/coc.json", "/space/api/coc"):
+            try:
+                import space_coc_page as _COC
+                return self._send(200, json.dumps(_COC.SPEC, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, str(e), "text/plain")
+        if p == "/healthz":
+            return self._send(200, json.dumps({"ok": True, "svc": "space_tray"}), "application/json")
+        return self._send(404, "404")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=int(os.environ.get("SPACE_TRAY_PORT", 8888)))
+    ap.add_argument("--host", default="0.0.0.0")
+    a = ap.parse_args()
+    srv = ThreadingHTTPServer((a.host, a.port), H)
+    print("space/tray → http://127.0.0.1:%d/space/tray  (%s)" % (a.port, a.host), flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
