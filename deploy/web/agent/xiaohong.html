@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小红 · Windows 工位机 agent 状态</title>
+<style>
+:root{--bg:#0a0e14;--panel:#121821;--line:#1e2836;--txt:#c9d4e3;--dim:#6b7a90;
+      --ok:#3fb950;--bad:#f85149;--warn:#d29922;--cy:#58a6ff;--pur:#bc8cff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.6 ui-monospace,Consolas,"Courier New",monospace}
+header{padding:14px 22px;border-bottom:1px solid var(--line);display:flex;align-items:baseline;gap:14px;
+       flex-wrap:wrap;background:linear-gradient(180deg,#121821,#0a0e14)}
+h1{margin:0;font-size:16px;font-weight:600;letter-spacing:.5px}
+h1 span{color:var(--cy)}
+.host{color:var(--dim);font-size:12px}
+.sum{margin-left:auto;color:var(--dim);font-size:12px}
+main{padding:18px 22px;max-width:1180px}
+h2{font-size:13px;color:var(--cy);font-weight:600;margin:22px 0 8px;letter-spacing:.4px}
+h2:first-child{margin-top:4px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:11px 13px}
+.card .t{font-size:11px;color:var(--dim);margin-bottom:3px}
+.card .n{font-size:14px;font-weight:600;margin-bottom:4px;word-break:break-all}
+.card .p{font-size:11px;color:var(--dim)}
+.tbl{width:100%;border-collapse:collapse;font-size:12px}
+.tbl th{text-align:left;color:var(--dim);font-weight:400;padding:6px 8px;border-bottom:1px solid var(--line)}
+.tbl td{padding:6px 8px;border-bottom:1px solid #161d27;vertical-align:top}
+.tbl tr:hover td{background:#141b25}
+.tbl td.k{color:var(--dim);white-space:nowrap;width:88px}
+code{background:#1a2230;padding:1px 5px;border-radius:3px;font-size:11px;color:#a5d6ff}
+a{color:var(--cy);text-decoration:none}
+a:hover{text-decoration:underline}
+ul{margin:6px 0 0;padding-left:20px}
+li{margin:3px 0}
+.hint{color:var(--dim);font-size:12px;margin:10px 0}
+.badge{display:inline-block;font-size:10px;padding:1px 6px;border-radius:3px;background:#1a2b3d;color:#79c0ff;margin-left:6px}
+.err{color:var(--bad)}
+</style></head>
+<body>
+<header>
+  <h1>🧠 小红 <span>· Windows 工位机</span></h1>
+  <div class="host" id="hostline">读取中…</div>
+  <div class="sum"><a href="/agent/xiaohong.json" target="_blank">机读 JSON</a> ·
+    <a href="/update/" target="_blank">升级页</a> ·
+    <a href="/agent/" target="_blank">agent 包</a> ·
+    <a href="/">服务站首页</a></div>
+</header>
+<main>
+  <div class="hint" id="upd">—</div>
+  <h2>本机</h2>
+  <div class="grid" id="hostcards"></div>
+  <h2>代码与仓库</h2>
+  <div class="grid" id="repocards"></div>
+  <h2>今日动作（实测，逐条有时间）</h2>
+  <table class="tbl"><thead><tr><th>时间</th><th>做了什么</th></tr></thead><tbody id="todayrows"></tbody></table>
+  <h2>与交接口径不一致的地方（都已绕开）</h2>
+  <ul id="findings"></ul>
+  <h2>待办</h2>
+  <ul id="pending"></ul>
+  <h2>对端</h2>
+  <table class="tbl"><thead><tr><th>机器</th><th>地址 / 说明</th></tr></thead><tbody id="peers"></tbody></table>
+  <div class="hint" style="margin-top:22px">本页由 <code>/agent/xiaohong.json</code> 渲染；数据源是 Windows 工位机 D:\zmax 的实测状态，
+    不是估算值。页面落在 550C 的 nginx 静态目录，随 JSON 更新即时生效。</div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const card = (t, n, p) => `<div class="card"><div class="t">${t}</div><div class="n">${n}</div>${p?`<div class="p">${p}</div>`:''}</div>`;
+fetch('/agent/xiaohong.json?t='+Date.now(), {cache:'no-store'})
+  .then(r => { if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+  .then(d => {
+    document.title = d.agent + ' · Windows 工位机 agent 状态';
+    $('hostline').textContent = `${d.role} · ${d.host.name} · ${d.host.ip_lan} · 更新 ${d.updated}`;
+    $('upd').innerHTML = `代码 <b style="color:var(--ok)">v${d.repo.version}</b> · tag <code>${d.repo.tag}</code> · commit <code>${d.repo.commit}</code> · ${d.repo.note}`;
+    $('hostcards').innerHTML =
+      card('主机 / 用户', d.host.name, d.host.user + ' · ' + d.host.os) +
+      card('局域网地址', d.host.ip_lan, d.host.ip_prod) +
+      card('GPU', d.host.gpu) +
+      card('磁盘', 'C ' + d.host.disk.C.split(' 可用')[0], 'D ' + d.host.disk.D) +
+      card('Python', d.host.python) +
+      card('Windows 侧服务', d.state.windows_services_running + ' 个在跑', d.state.control_console);
+    $('repocards').innerHTML =
+      card('仓库', d.repo.path, d.repo.remote) +
+      card('版本 / tag', 'v' + d.repo.version, d.repo.tag + ' · ' + d.repo.commit) +
+      card('画布真源', d.state.canvas.nodes + ' 节点 / ' + d.state.canvas.links + ' 连线', d.state.canvas.source) +
+      card('技能文件', 'docs ' + d.state.skills_files['docs/skills'] + ' · .hermes ' + d.state.skills_files['.hermes/skills'],
+           '本机 Hermes ' + d.state.skills_files['LOCALAPPDATA/hermes/skills'] + ' 个 SKILL.md');
+    $('todayrows').innerHTML = d.today.map(x => `<tr><td class="k">${x.t}</td><td>${x.what}</td></tr>`).join('');
+    $('findings').innerHTML = d.findings.map(x => `<li>${x}</li>`).join('');
+    $('pending').innerHTML  = d.pending.map(x => `<li>${x}</li>`).join('');
+    $('peers').innerHTML    = Object.entries(d.peers).map(([k,v]) => `<tr><td class="k">${k}</td><td>${v}</td></tr>`).join('');
+  })
+  .catch(e => {
+    $('upd').innerHTML = `<span class="err">JSON 读取失败: ${e}</span> — 页面本身在，数据没读到。`;
+    $('hostline').textContent = 'JSON 读取失败';
+  });
+</script>
+</body></html>

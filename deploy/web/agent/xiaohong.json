@@ -1,0 +1,63 @@
+{
+  "agent": "小红",
+  "role": "Windows 工位机 · Hermes agent",
+  "updated": "2026-12-07 20:05",
+  "host": {
+    "name": "DESKTOP-DMSO0VD",
+    "user": "Admin",
+    "os": "Windows 11",
+    "ip_lan": "10.163.148.83",
+    "ip_prod": "192.168.23.100 (产线口, 当前未上线)",
+    "gpu": "NVIDIA RTX 4060 Laptop · 8188 MiB · driver 566.26",
+    "disk": { "C": "239G 可用 / 351G", "D": "127G 可用 / 201G" },
+    "python": "3.12 系统 / 3.14.9 (hermes venv)"
+  },
+  "repo": {
+    "path": "D:\\zmax",
+    "remote": "git@github.com:MikeBMW/zmax.git",
+    "version": "5.50.787",
+    "tag": "v5.50.787",
+    "commit": "831ab929",
+    "note": "tag 与 main 已分叉 (共同祖先 9444c10d, 两侧各 14 个提交); 本机停在 tag 上"
+  },
+  "state": {
+    "windows_services_running": 0,
+    "control_console": "未启动 (裸进程不自启, 由人手动起)",
+    "canvas": { "source": "data/database/zmax/sources/canvas/state_space_obs.json", "nodes": 98, "links": 232 },
+    "skills_files": { "docs/skills": 298, ".hermes/skills": 51, "LOCALAPPDATA/hermes/skills": 281 }
+  },
+  "today": [
+    { "t": "12:03", "what": "从 ubuntu 静静接手, 核 550C:8888 可达性: 192.168.23.70 不通(产线网卡未上), 走 10.163.149.123:8888" },
+    { "t": "12:05", "what": "升级包 5 件全取+sha256 过: skills.zip 12,698,704B / data_core.zip 324,371B" },
+    { "t": "12:06", "what": "代码到 tag: git fetch --tags --force + checkout → HEAD=831ab929 (原 tag 指向本地 e4ba1c68)" },
+    { "t": "12:08", "what": "技能逐文件比对: 相同 2821 / 新增 14 / 冲突 0; 14 个补入后逐个 sha256 复核一致" },
+    { "t": "12:09", "what": "services.json / arch_map.json 版本串 786→787, VERSION.md 补行 (备份 _upd_bak_20261207_1207)" },
+    { "t": "12:10", "what": "画布真源自检: 98 节点 / 232 连线, data/ zmax_data/ 真目录非软链" },
+    { "t": "20:00", "what": "把本卡片发布到 550C:8888 (/agent/xiaohong.json + /agent/xiaohong)" }
+  ],
+  "findings": [
+    "550C:8888 的 /space/ 未就位: 所有 /space/* 都是 nginx index.html 兜底(17449B), 550C 上也没有 space_*_page.py 与 space_tray 进程",
+    "sync_windows.ps1 硬编码 $Hub=http://192.168.23.70:8888 ⇒ 本机第 0 步就 throw; 需换 10.163.149.123",
+    "tools/canvas_selfheal.py 在 tag 里不存在 (git 历史也没有), README/ps1 第 4 步跑不了",
+    "skills.zip 顶层是下划线压平前缀 (docs_skills_hermes-all / .hermes_skills), 解包要按映射落位, 不能直解仓库根",
+    "git pull --ff-only 在 tag 与 main 分叉时必被拒, 且 PS5.1 下 native 非零退出不 throw ⇒ 静默跳步"
+  ],
+  "pending": [
+    "启动控制台逐页确认 服务灯 / 相机 / AOI / 位姿",
+    "28 个服务裸进程不自启, 按 server/services.json 手动起需要的端口",
+    "space 清单页要上 550C: 建议 space_tray_server.py 起 8817 + nginx location ^~ /space/ 反代",
+    "画布是否换成 550C 版 (已暂存 update/_incoming_v587)"
+  ],
+  "peers": {
+    "550C (Intel)": "10.163.149.123 / 192.168.23.70 · nginx:8888 服务站",
+    "工控机": "192.168.23.23 · AOI 10082/10083",
+    "Orin": "192.168.23.66 · 22 / 8794 / 39061"
+  },
+  "links": {
+    "本页": "/agent/xiaohong.html",
+    "机读": "/agent/xiaohong.json",
+    "升级页": "/update/",
+    "升级清单": "/update.json",
+    "agent 包": "/agent/"
+  }
+}
