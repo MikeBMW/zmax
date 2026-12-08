@@ -1,8 +1,10 @@
-# sync_windows.ps1 — Z-MAX 同步升级到 v5.50.787 (生成于 2026-12-07 08:39:18)
+# sync_windows.ps1 — Z-MAX 同步升级到 v5.50.787 (生成于 2026-12-08 08:26:08)
 # 用法: 右键"使用 PowerShell 运行", 或在 D:\zmax 下执行:
 #   powershell -ExecutionPolicy Bypass -File .\update\sync_windows.ps1
+param(
+  [string]$Hub = $(if ($env:ZMAX_HUB) { $env:ZMAX_HUB } else { "http://192.168.23.70:8888" })
+)
 $ErrorActionPreference = "Stop"
-$Hub     = "http://192.168.23.70:8888"
 $Version = "v5.50.787"
 $Repo    = if ($env:ZMAX_REPO) { $env:ZMAX_REPO } else { "D:\zmax" }
 $Stamp   = Get-Date -Format "yyyyMMdd_HHmm"
@@ -56,10 +58,21 @@ Write-Host "技能已解到 $Repo\update\_skills (按需合并到 docs\skills / 
 Set-Location $Repo
 python tools\canvas_selfheal.py
 
-# 5) 服务清单提示
+# 5) 全量目录(机器读): 服务 + space 页 + 包地址 + 校验值
 Write-Host ""
-Write-Host "服务应全部起来 (端口):" -ForegroundColor Cyan
-$man.services | ForEach-Object { Write-Host ("  {0,-12} {1,6}  {2}" -f $_.id, $_.port, $_.name) }
+$cat = $null
+try { $cat = (Invoke-WebRequest -UseBasicParsing "$Hub/agent/catalog.json").Content | ConvertFrom-Json }
+catch { Write-Warning "catalog 不可用(服务端还没这条路由): $($_.Exception.Message)" }
+if ($cat) {
+  Write-Host ("目录: v{0} · 服务 {1} 个 · space 页 {2} 个 · 包 {3} 个 · 生成 {4}" -f `
+    $cat.version, $cat.counts.services, $cat.counts.space, $cat.counts.payloads, $cat.generated_at) -ForegroundColor Cyan
+  Write-Host "服务 (id / 端口 / 直连):"
+  $cat.services | ForEach-Object { Write-Host ("  {0,-12} {1,6}  {2}  {3}" -f $_.id, $_.port, $_.url, $_.name) }
+  Write-Host ("space 页: " + (($cat.space | ForEach-Object { $_.key }) -join ", "))
+} else {
+  Write-Host "服务应全部起来 (端口):" -ForegroundColor Cyan
+  $man.services | ForEach-Object { Write-Host ("  {0,-12} {1,6}  {2}" -f $_.id, $_.port, $_.name) }
+}
 Write-Host ""
 Write-Host "启动控制台: $Repo\ZMAX启动控制台.bat" -ForegroundColor Green
 Write-Host "回滚: git checkout v5.50.786 ; 备份在 $Bak" -ForegroundColor Yellow
