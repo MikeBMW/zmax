@@ -16,8 +16,95 @@ import argparse
 import json
 import math
 import os
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CTYPES = {
+    ".html": "text/html; charset=utf-8", ".json": "application/json; charset=utf-8",
+    ".zip": "application/zip", ".md": "text/plain; charset=utf-8",
+    ".ps1": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8",
+    ".sh": "text/plain; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml",
+}
+
+
+def latest_update_dir():
+    """deploy/update/ 下版本号最大的目录 (升级页 + 包)"""
+    root = os.path.join(REPO, "deploy", "update")
+    if not os.path.isdir(root):
+        return None
+
+    def key(n):
+        m = re.match(r"v?(\d+)\.(\d+)\.(\d+)$", n)
+        return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
+
+    ds = [d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)) and key(d) != (0, 0, 0)]
+    return os.path.join(root, max(ds, key=key)) if ds else None
+
+
+def listening_ports():
+    """本机实际在听的 TCP 端口 (现算, 用于核对注册表是否陈旧)"""
+    ports = set()
+    for f in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(f) as fh:
+                for line in fh.read().splitlines()[1:]:
+                    p = line.split()
+                    if len(p) > 3 and p[3] == "0A":            # 0A = LISTEN
+                        ports.add(int(p[1].split(":")[1], 16))
+        except OSError:
+            pass
+    return sorted(ports)
+
+
+def catalog(host_hdr):
+    """机器可读目录: 服务清单 + space 页 + 升级包 + 校验值 (Windows/手机都能一次读全)"""
+    base = ("http://" + host_hdr) if host_hdr else ""
+    d = latest_update_dir()
+    man = {}
+    if d:
+        fp = os.path.join(d, "manifest.json")
+        if os.path.isfile(fp):
+            try:
+                man = json.load(open(fp, encoding="utf-8"))
+            except Exception:                               # noqa: BLE001
+                man = {}
+    svc = man.get("services") or []
+    live = set(listening_ports())
+    for s in svc:
+        s["listening_here"] = (s.get("port") or 0) in live
+    loc = man.get("local_services") or []
+    space = man.get("space") or []
+    if not space:
+        try:
+            import space_index_page as _IX
+            space = [{"key": k, "name": nm, "size": dim, "structure": struct, "created": created,
+                      "page": "/space/" + k, "json": "/space/" + k + ".json"}
+                     for k, nm, dim, struct, created in _IX.ITEMS]
+        except Exception:                                   # noqa: BLE001
+            space = []
+    eps = man.get("endpoints") or {"page": "/update/", "manifest": "/update/manifest.json",
+                                   "catalog": "/agent/catalog.json", "space_index": "/space/",
+                                   "space_json": "/space/list.json"}
+    payloads = [{"file": p.get("file"), "bytes": p.get("bytes"), "n": p.get("n"),
+                 "sha256": p.get("sha256"), "url": base + "/update/" + str(p.get("file"))}
+                for p in (man.get("payloads") or [])]
+    return {
+        "ok": True, "base": base,
+        "version": man.get("version"), "tag": man.get("tag"),
+        "commit": man.get("commit"), "commit_short": man.get("commit_short"),
+        "commit_time": man.get("commit_time"), "commit_subject": man.get("commit_subject"),
+        "generated_at": man.get("generated_at"), "source_host": man.get("source_host"),
+        "counts": {"services": len(svc) + len(loc), "space": len(space), "payloads": len(payloads)},
+        "listening_here": sorted(live),
+        "notes": man.get("notes") or [],
+        "services": svc, "local_services": loc, "space": space, "payloads": payloads,
+        "endpoints": {k: (base + v if isinstance(v, str) and v.startswith("/") else v)
+                      for k, v in eps.items()},
+        "counts_repo": man.get("counts") or {},
+    }
+
 
 DEF = {"name": "左盘", "L": 545.0, "W": 380.0, "T": 10.0,
        "gx": 10, "gy": 3, "sw": 36.0, "sh": 42.0, "px": 49.0, "py": 124.0}
@@ -300,10 +387,58 @@ class H(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def _serve_update(self, rel):
+        """deploy/update/<最新版>/ 下的静态文件 (升级页 + 包 + 校验)"""
+        d = latest_update_dir()
+        if not d:
+            return self._send(404, "no update bundle", "text/plain")
+        rel = (rel or "").strip("/") or "index.html"
+        fp = os.path.normpath(os.path.join(d, rel))
+        if not fp.startswith(d + os.sep) or not os.path.isfile(fp):
+            return self._send(404, "404", "text/plain")
+        ctype = CTYPES.get(os.path.splitext(fp)[1].lower(), "application/octet-stream")
+        if os.path.basename(fp).upper().startswith("SHA256SUMS"):
+            ctype = "text/plain; charset=utf-8"
+        try:
+            body = open(fp, "rb").read()
+        except OSError as e:
+            return self._send(500, "read %s: %s" % (rel, e), "text/plain")
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def do_GET(self):
         u = urlparse(self.path)
         p = u.path.rstrip("/") or "/"
         qs = parse_qs(u.query)
+        if p in ("/agent/catalog.json", "/agent/catalog", "/catalog.json"):
+            try:
+                return self._send(200, json.dumps(catalog(self.headers.get("Host") or ""),
+                                                  ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "catalog: %s" % e, "text/plain")
+        if p in ("/agent/services.json", "/agent/services"):
+            try:
+                c = catalog(self.headers.get("Host") or "")
+                return self._send(200, json.dumps({"ok": True, "version": c["version"],
+                                                   "n": c["counts"]["services"],
+                                                   "services": c["services"] + c["local_services"]},
+                                                  ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "services: %s" % e, "text/plain")
+        if p == "/update":
+            return self._serve_update("index.html")
+        if p.startswith("/update/"):
+            return self._serve_update(p[len("/update/"):])
+
         if p in ("/space/tray", "/space/tray.html", "/tray"):
             try:                       # 页面与几何真源: tools/space_tray_page.py (8797 MOD30 同源)
                 import space_tray_page as _P
