@@ -151,6 +151,11 @@ def build(out: str, version: str) -> dict:
     short = sh("git log -1 --format='%h'")
     when = sh("git log -1 --format='%ad' --date='format:%Y-%m-%d %H:%M'")
     subject = sh("git log -1 --format='%s'")
+    # 在别的树里出页(如 worktree)时, 用线上真实提交覆盖, 避免页里写一个远端不存在的 sha
+    if os.environ.get("ZMAX_COMMIT_SHA"):
+        head = os.environ["ZMAX_COMMIT_SHA"].strip()
+        short = head[:8]
+        subject = os.environ.get("ZMAX_COMMIT_SUBJECT") or subject
     branch = sh("git rev-parse --abbrev-ref HEAD")
     dirty = sh("git status --porcelain | wc -l")
 
