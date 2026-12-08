@@ -2,20 +2,20 @@
   "ok": true,
   "version": "5.50.787",
   "tag": "v5.50.787",
-  "commit": "d6e561952655537ed4ca325c52c2faa9faec396a",
-  "commit_short": "d6e56195",
-  "commit_time": "2026-12-08 08:26",
-  "commit_subject": "升级页与包按上一条提交重新生成 (manifest 的 commit 指向代码提交 4c74fcc6)",
-  "branch": "tmp-pub",
-  "dirty_files": 4,
-  "generated_at": "2026-12-08 08:26:49",
+  "commit": "46713cebab2c6001de5aaf5c8b2aa25b3ed24149",
+  "commit_short": "46713ceb",
+  "commit_time": "2026-12-08 07:17",
+  "commit_subject": "升级页/清单按修好后的生成器重出 (payload sha 与线上 zip 字节一致)",
+  "branch": "main",
+  "dirty_files": 243,
+  "generated_at": "2026-12-08 08:27:23",
   "source_host": "ubuntu",
   "repo": "zmax (MikeBMW/zmax)",
   "counts": {
-    "py": 4006,
-    "doc": 6250,
-    "skills": 2630,
-    "data_gb": 0.0
+    "py": 5783,
+    "doc": 6473,
+    "skills": 2643,
+    "data_gb": 64.9
   },
   "notes": [
     "space 服务改名: tools/space_server.py (旧名 space_tray_server.py 保留 18 行转发壳, 550C 旧 unit 不断)",
@@ -476,18 +476,33 @@
       "file": "skills.zip",
       "bytes": 12698704,
       "n": 2983,
-      "sha256": "e25bb3e4963ab23f84c9b6926a75c28208464432a67ccecfe9f83f3be01ec2c2",
+      "sha256": "0ed3f49612e901e3f18ad197cee64a2a8827c6b37d30e39b13d7617344a80ac2",
       "what": "技能库 + 记忆 (软链已解引用)"
     },
     {
       "file": "data_core.zip",
-      "bytes": 324406,
+      "bytes": 324402,
       "n": 11,
-      "sha256": "57dec1df3f464e6a3390f14fc8dbebedfa5896544f46270303a1c8372859d522",
+      "sha256": "01d718629218c0b81bd74d04b979a7b1966a90e2b6ef14cdea4213295ad4fd89",
       "what": "关键小数据 (点位/标定/ss_live/CPM记忆/服务清单)"
     }
   ],
-  "nodes86": {},
+  "nodes86": {
+    "saved_at": "2026-12-06 09:03:50",
+    "total": 86,
+    "layers": {
+      "1": 8,
+      "2": 30,
+      "3": 4,
+      "4": 23,
+      "5": 21
+    },
+    "last_run": [
+      "[08:54:07]    视频文件 (0): 尚未产出",
+      "[86/86] 🎬 插拔渲染视频 (从 Z-MAX 引擎取出 · 实况窗) · 0.00s · bool",
+      "第 1 轮完成: 80 节点执行成功, 63.5s"
+    ]
+  },
   "steps_windows": [
     "1) 断开 550C 以外的写入; 备份 D:\\zmax → D:\\zmax_bak_<日期>",
     "2) cd D:\\zmax && git fetch --tags && git checkout v5.50.787 && git pull --ff-only",

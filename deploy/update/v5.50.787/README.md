@@ -1,9 +1,9 @@
 Z-MAX 升级说明 v5.50.787 (tag v5.50.787)
 ============================================================
-提交      : d6e561952655537ed4ca325c52c2faa9faec396a (2026-12-08 08:26)
-说明      : 升级页与包按上一条提交重新生成 (manifest 的 commit 指向代码提交 4c74fcc6)
-生成      : 2026-12-08 08:26:49 @ ubuntu
-规模      : 4006 py / 6250 文档 / 2630 技能 / 0.0 GB 数据 / 28 服务
+提交      : 46713cebab2c6001de5aaf5c8b2aa25b3ed24149 (2026-12-08 07:17)
+说明      : 升级页/清单按修好后的生成器重出 (payload sha 与线上 zip 字节一致)
+生成      : 2026-12-08 08:27:23 @ ubuntu
+规模      : 5783 py / 6473 文档 / 2643 技能 / 64.9 GB 数据 / 28 服务
 
 本轮增量:
   - space 服务改名: tools/space_server.py (旧名 space_tray_server.py 保留 18 行转发壳, 550C 旧 unit 不断)
@@ -18,8 +18,8 @@ Z-MAX 升级说明 v5.50.787 (tag v5.50.787)
   GET /update/manifest.json 本页清单(含 notes/services/space/endpoints)
 
 随包: skills.zip (技能+记忆) / data_core.zip (关键小数据) / SHA256SUMS
-  - skills.zip       12.1 MB  2983 个  sha256=e25bb3e4963ab23f
-  - data_core.zip     0.3 MB    11 个  sha256=57dec1df3f464e6a
+  - skills.zip       12.1 MB  2983 个  sha256=0ed3f49612e901e3
+  - data_core.zip     0.3 MB    11 个  sha256=01d718629218c0b8
 
 Windows 步骤:
   1) 断开 550C 以外的写入; 备份 D:\zmax → D:\zmax_bak_<日期>
