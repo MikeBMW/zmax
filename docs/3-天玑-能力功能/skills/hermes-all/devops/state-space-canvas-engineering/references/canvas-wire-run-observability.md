@@ -13,6 +13,25 @@
 - **「画布里有几个节点」的口径 = 运行中的 studio 打印的节点数**，不是某个 JSON 文件的行数。
   `data/database/…/canvas/` 那份会被 studio 回写而漂移（实测两份 100 vs 97，拿它判会得出"节点丢了"的假结论）；
   漂了就重跑幂等接线脚本，别手改回去。
+- **节点逻辑在、画布上没有 = 引擎代码空转**：`library.py` 有 `node_<id>` + `_index.py` 有映射，但画布 JSON 里
+  `grep <node_id>` 为空（连线也没有）⇒ 画布跑到这段不执行，自检再绿也不算在役。
+  判别三步：① 画布查 id；② `_index.py` / `library.py` 查注册；③ `canvas/*.bak_*` 里查历史——备份里有、当前没有
+  就是某次画布整理删的（常见残留：只剩一条指向它的悬空线）。
+  修法：仓库一般自带 `tools/wire_<feature>_canvas.py`（幂等 upsert + 自动 `.bak_wire_<ts>`，LIVE 与 flows 两份都写），
+  直接跑它；不要手写 JSON 补节点，也不要凭备份整份回滚（备份的节点数比当前多，回滚会把别的改动一起退掉）。
+- 实例（10D 流形）：97 节点/226 线 → 99/234（+2 节点、+6 条 10D 线、+2 条断头），`params 1027 / param_links 2448`
+  **不变**；备份侧 `bak_band_*` 100/240 两节点都在、`bak_cfgimport_*` 只剩一条悬空线 ⇒ 确证是被画布整理删的，不是没做。
+- **节点算“接回来”的唯一判据是真跑一次 fn**（import 成功、引擎 selftest 全绿、`node_map` 搜得到都不算）：
+  ```python
+  o  = L.node_ss_mani10({"in1": {"value": X10}})                  # 吃裸数组
+  o2 = L.node_ss_mani_flow({"in1": {"value": o["X10"]}, "in3": {"value": 30}})
+  ```
+  看三件：① 出 X10/action6/gate/util（状态向量+动作+门控）；② action 与意图量的偏差可解释（实测意图 −0.8mm、
+  QP 放行 −0.799mm = 只微调，不是恒零空跑）；③ `ss_live/mani10_live.json` / `mani_flow_live.json` 读回同一个数。
+  落盘读不到 = 手动调通但没接进运行链。
+- 入参形状错了会 `TypeError`：传 `{"value": {"X10": [...]}}` 不行，引擎节点要 `in1.value` 就是数组；
+  报错先读节点里 `_val(ctx, "in1")` 的取键，别改节点去适配你的调用。
+- `steps_to_tol=None` 就是步数内没到容差：连 `V`/`monotone`/`viol_max` 一起报，别写成“已收敛”。
 
 ## 2. 幂等 upsert：重复执行不叠节点/连线
 
@@ -51,6 +70,13 @@ if LK["id"] not in ids:
 - 双击节点的自定义行为都挂在 `SimCanvas.on_node_activated` 的**前置分支**（按 `node["name"]` 认，GUI 内存节点不带 id），
   排在 `source`/`verif`/`viz` 这些会抢先拦截的分支之前；典型用法是双击开内嵌网页窗口，
   实现与 snap 浏览器坑见 `zmax-console/references/studio-opening-web-pages.md`。
+
+- 节点入口函数在 `src/lerobot/engineering/nodes/library.py`（`node_<key>`），**不在** `middleware/nodes/n_*.py`——
+  后者是注册后的包装，`dir()` 里没有 `node*` 函数，在那里找入口会白找。批量验证用 `_index.py` 的 key → 模块映射确认。
+- 跑这些节点要用**带 `huggingface_hub` 的 venv**（如 `venv550c` / `gsxpu-venv`）；系统 python3 import 画布节点链会
+  在 `huggingface_hub.constants` 处失败，那是解释器不对，不是工程坏了。
+- 引擎层先行自检比画布更快拿到数字：`manifold10d.selftest()` / `flow10d.selftest_flow()` 直接返回
+  `ok/cond/QP 违反/各向异性/步耗时/梯度 rel 误差`；先跑它，再跑节点，两者数字应一致（节点只是取 ctx 再调引擎）。
 
 ## 5. 新节点必须自己落盘，否则用户「看不见」
 
@@ -96,3 +122,16 @@ def _live(obj, name, payload, hz=2.0):
 - 只验证节点逻辑时用 CPU 起 GUI：`CUDA_VISIBLE_DEVICES= bash tools/gui/restart_studio.sh`（子进程继承，YOLO 落 CPU），
   不必去抢显存、也不必停别人的服务。
 - 真要停服务腾显存：**只停不擅自重启**，报出停的是哪个 pid/unit、腾出多少 MiB、以及恢复命令，让用户点头。
+
+## 8. 画布改完必须把工程库一起对齐（否则判据红）
+
+- 顺序固定：接线脚本 → `python3 tools/engineering_db.py build` → `check`。跳过 build 时库还是旧节点数，
+  `⑤b 功能 N == 画布功能节点 N` 直接红。
+- 新增节点会让 **⑦b 功能点描述** 掉到 `N-2/N`：描述的**唯一依据是 `data/database/zmax/function_notes.json`
+  的 `notes_by_name`（按节点名精确匹配）**，直接 `UPDATE functions SET note_work=…` 会在下一次 build 被
+  `DROP TABLE functions` 冲掉。往 `notes_by_name` 加 `{work, pain, state}` 再 build；内容从节点 docstring 与
+  自检数字里取，别写宣传话术（禁词表会命中）。
+- build 后第一次 check 报 `⑥ 漂移 ['canvas']`，先**原样重跑一次 build 再 check**：画布与 build 同秒写盘时会
+  出现一次性 sha 竞态（实测重跑即绿），不要看到 drift 就怀疑源不全或去回滚备份。
+- 报数口径：`canvas_nodes / canvas_links / modules / functions` 一并给，并说明 `params`、`param_links` 有没有变——
+  只加节点不该改参数总数，数变了就是源被动过。

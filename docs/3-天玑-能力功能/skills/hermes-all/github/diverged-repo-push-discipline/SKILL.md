@@ -36,6 +36,9 @@ trigger: "Use when `git push` is rejected non-fast-forward, when the same repo i
    - 远端文件集 ∧ **你未推提交的文件集** —— 有交集 = rebase 时你的提交会重放到别人改过的同一文件上, **必冲突**。
    ⚠️ 只查第一个交集会误判"安全": 实测工作树里没有任何别人碰过的文件(patch-id 也对得上),
    但本地未推提交里有与远端同一域的文件, `pull --rebase` 照样在那边冲突 ⇒ 两个集合都空才叫安全。
+   🔴 求交集别用 `comm -12 <(git diff --name-only …) <(git show --name-only …)` 直接比: 含中文的路径默认被
+   `core.quotePath` 转义成 `\344\270\255`，两侧引号/转义不一致时 `comm` 会报“无交集”——假安全结论。
+   用 `git -c core.quotePath=false diff --name-only`（或加 `-z` 用 NUL 分隔）再比。
 2. 🔴 **工作树里有另一个任务的未提交改动时, 不做 `pull --rebase`** —— 带 `-c rebase.autoStash=true` 也一样:
    它会把**本地所有未推提交**一条条重放到远端头上, 一旦在无关文件上冲突, 两个任务就被卷成一团,
    而冲突文件根本不是你的。
@@ -59,11 +62,31 @@ trigger: "Use when `git push` is rejected non-fast-forward, when the same repo i
    cd <repo> && git worktree remove /tmp/push-<task> --force && git branch -D tmp-<task>
    git fetch -q origin && git reset --hard -q origin/main
    ```
+   🔴 推完要**回读远端确认**，不能只看 `git push` 的退出码：弱网下 `fetch` 会超时，本地 ref 停在旧位置，
+   `git log origin/main` 看不到刚推的提交，容易误判"没推上去"。直接问托管端：
+   ```bash
+   curl -s -H "Authorization: Bearer $T" https://api.github.com/repos/<owner>/<repo>/commits/main \
+     | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["sha"][:8], d["commit"]["message"][:60])'
+   ```
+   T 从 `~/.git-credentials` 或 `git config --get remote.origin.url` 取；sha 对上 worktree 里那条提交才算落地。
    🔴 `reset --hard` 前必须 `git diff --name-only HEAD origin/main` **只列出你那条提交的文件** —— 列出别的文件
    就说明本地还有远端没有的内容, 此时不许 reset (会丢失)。
    为什么用 worktree 而不是就地 rebase: ①**不动正在跑的常驻服务**读的那棵工作树 (现场常驻进程/引擎就从这里 import);
    ② cherry-pick 只重放一条, 不会把你其它未推提交一起卷进冲突。
-   cherry-pick 冲突 ⇒ `cherry-pick --abort` + 回 6 如实报, 别手工解 (两个任务会混进一个提交)。
+   cherry-pick 冲突 ⇒ 先看冲突标记再决定：
+   - `DU <file>`（deleted by us, updated by them）= **远端从来没有这个文件**，它只在你某条未推的 ADD 提交里。
+     别手工解：`cherry-pick --abort`，回 worktree 里**先 cherry-pick 那条 ADD 提交，再 cherry-pick 修复提交**
+     (两条与远端的文件集都空时依次重放，最后一次 push)。
+     判存在性用 `git cat-file -e origin/main:<path>` —— `git log --diff-filter=D origin/main -- <path>` 会把本地提交
+     混进来，输出里出现自己的 hash 就是"远端没有它"，不是"远端删了它"。
+     - `CONFLICT (modify/delete): deleted in HEAD and modified in <你的提交>` = **远端删了这个文件**（典型：
+       `docs/**/skills/hermes-all/**` 这类同步镜像被上游重组）。正确解是**接受删除**：`git rm -qf <那些路径>`
+       → `git -c core.editor=true cherry-pick --continue`；别把自己的旧拷贝加回去 —— 镜像是上游生成物，
+       加回去等于把已废弃的文件复活，下次同步又炸。
+     - 🔴 输出里出现 `hint: run "git cherry-pick --abort"` 就是**冲突且没落地**: 此刻 `git log -1` 仍停在原地基，
+       紧接着的 `git push` 要么 non-fast-forward、要么推了个空，而你还以为“已推”。push 前 `git log -1` 对一下
+       hash 是不是你那条（不是 `git status` 干净就算数）。
+   - 真的是两份内容分歧（两个任务混在一条提交里）⇒ `--abort` + 回 6 如实报，别手工解。
 6. **落不了就如实报**: 「已本地提交 · 未推 · 分歧 N/M · rebase 在 <别人的文件> 冲突已 abort 复原」
    是合格交付。不要为了推上去 merge 别人的半成品, 也不要用 `--force`。
 

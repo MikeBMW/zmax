@@ -12,16 +12,15 @@ metadata:
 
 # 状态空间画布工程 (改节点/连线/拓扑的安全做法)
 
-> references/: `canvas-ppt-reconciliation.md`(节点↔册子/计数/导入/合并/环) · `canvas-node-context-menu.md` · `canvas-log-noise.md` · `canvas-node-add-checklist.md` · `canvas-wire-run-observability.md`(接线/完备性/运行不跑节点图)
+> references/: canvas-ppt-reconciliation · canvas-node-context-menu · canvas-log-noise · canvas-node-add-checklist · canvas-wire-run-observability · cross-machine-canvas-union · canvas-node-code-coverage · canvas-cross-machine-node-sync · canvas-console-paint-perf · node-numbering-and-exec-order
 
 ## 🔴 「打开总工程」没反应/加载失败 = 画布文件是 Linux 软链 (Windows 每次新版复现)
 
-日志形态: `打开总工程: 跳过确认框 (选文件即确认) → 写盘…` 之后**没有** `界面回填 切画布tab=True`。
-根因: Linux 仓库里 `flows/state_space_obs.json` 是软链
-(`flows/… -> ../src/lerobot/engineering/flows/… -> data/database/zmax/sources/canvas/…`)，
-打包/同步到 Windows 后软链要么断要么**自指**
-(实测 `canvas/state_space_obs.json -> ../../../../data/…/canvas/state_space_obs.json` 指回自己 ⇒
-`Too many levels of symbolic links`)，GUI 读不到 ⇒ 加载失败。
+日志形态: `打开总工程: … → 写盘…` 之后没有 `界面回填 切画布tab=True`。
+根因: Linux 仓库里 `flows/state_space_obs.json` 是软链, 打包/同步到 Windows 后断链或**自指**
+(`Too many levels of symbolic links`) ⇒ GUI 读不到 ⇒ 加载失败。
+
+> 网格重排 (坐标/合行/落列) 与**整图重排铁律+回退**: `references/canvas-grid-layout.md` — 画布 137/240 条线在闭环里, 「所有连线右下」做不到; 重排前必读
 
 四个落点都必须**实体文件** (94 节点/222 连线, 纯 JSON 约 133KB):
 `<app>/_internal/flows/` · `<app>/_internal/src/lerobot/engineering/flows/` ·

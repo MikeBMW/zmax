@@ -1978,25 +1978,9 @@ MJPG.forEach(rec=>{ rec.im.onerror=()=>setTimeout(()=>{ rec.im.src=rec.url+'?t='
   const U=String(im.dataset.ext||'').replace(/^https?:\/\/[^\/]+/, location.protocol+'//'+location.hostname+':8898');
   const EVERY=parseInt(im.dataset.every||'600');
   im.classList.add('live');
-  /* 🛡 2026-12-04 现场(老倪: 「8799/station 还是没有图像」): 臂源在产线网不可达时, 原来每 600ms
-     一次取图会把同源 6 条连接吃满 ⇒ 状态轮询与中央相机格一起定格(实测 _busy 卡死 + 队列 234)。
-     改成: 单帧在飞才发下一帧; 失败退避到 4s; 4s 不来结果也算失败(不再挂死)。 */
-  let _armBusy=false;
-  const tick=()=>{ if(_armBusy) return; _armBusy=true;
-    /* 同快照格: 走 fetch → blob URL, 别让 <img> 卡在 Chrome 的图像队列里(skill: 2026-12-04 现场) */
-    const ctl=new AbortController(); let fin=false;
-    const end=(ok,url)=>{ if(fin) return; fin=true; _armBusy=false;
-      if(ok&&url){ const old=im.dataset.blob; im.src=url;
-        if(old&&old!==url){ try{URL.revokeObjectURL(old);}catch(e){} }
-        im.dataset.blob=url; }
-      setTimeout(tick, ok? EVERY : Math.max(EVERY,4000)); };
-    const to=setTimeout(()=>{ try{ctl.abort();}catch(e){} end(false); }, 5000);
-    fetch(U+'?t='+Date.now(),{cache:'no-store',signal:ctl.signal})
-      .then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status); return r.blob(); })
-      .then(b=>{ clearTimeout(to); end(true, URL.createObjectURL(b)); })
-      .catch(()=>{ clearTimeout(to); end(false); });
-  };
-  tick();
+  const tick=()=>{ im.src=U+'?t='+Date.now(); };
+  im.onerror=()=>setTimeout(tick,1200);
+  tick(); setInterval(tick, EVERY);
 })();
 /* 🔴 2026-10-12 老倪: 「金手指窗口的整版原图，怎么变成金手指的判据图了？别串台了」
    根因: 用户点 [判据图|整板原图] 换源后, 这里仍拿**初始**那条 url 与它的帧序号判活
@@ -2019,19 +2003,6 @@ setInterval(()=>{
     if(++rec.still>=2){ rec.im.src=rec.url+'?t='+Date.now(); rec.still=0; }
   });
 }, 6000);
-/* 🛡 2026-12-04: 源无帧时不要一直占着 MJPEG 长连接 —— 同源 6 条名额会被"两路空流 + 臂取图"吃满,
-   于是状态轮询和中央相机快照全排队(实测页面提示"状态已 44s 没更新")。离线就摘 src 释放连接,
-   等 /stats 说它 online 且 frames_served>0 再接回去。 */
-setInterval(()=>{
-  const st=window.__stats||{};
-  MJPG.forEach(rec=>{
-    const v=(rec.key&&st[rec.key])||st[rec.im.id.replace(/^i_/,'')]; if(!v) return;
-    const off=(v.online===false)||((v.frames_served||0)===0);
-    const has=!!rec.im.getAttribute('src');
-    if(off && has){ try{ rec.im.removeAttribute('src'); }catch(e){} }
-    else if(!off && !has){ rec.im.src=rec.url+'?t='+Date.now(); rec.seen=-1; rec.still=0; }
-  });
-}, 5000);
 document.querySelectorAll('#gview button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('#gview button').forEach(x=>x.classList.remove('on'));
   b.classList.add('on');
@@ -2058,34 +2029,14 @@ if(_a82) _a82.onchange=async()=>{
 };
 setInterval(()=>{
   const t=Date.now();
-  if(_q.length>4) return;   /* 🛡 一个格子最多占 1 条排队, 队列永不膨胀 */
-  const p=SNAPS.filter(x=>x.due<=t && !x.busy).sort((a,b)=>a.due-b.due)[0];
+  const p=SNAPS.filter(x=>x.due<=t).sort((a,b)=>a.due-b.due)[0];
   if(!p) return;
-  /* 🛡 2026-12-04: 按"每格同时在飞一条"占位 —— 原来 due 只在 onload/onerror 里推进,
-     一帧卡住(或慢到看门狗)就每 250ms 把它再排一次 ⇒ 队列暴涨(实测 286 条)。 */
-  p.busy=true;
   _enq(done=>{
     const u=p.url+'?t='+Date.now();
-    /* 🛡 2026-12-04(现场「还是没有图像」): 改用 fetch → blob URL。
-       实测同一 URL: <img> 请求 12s+ 仍 pending(Chrome 的图像加载队列在同源连接紧张时会被挂住),
-       而 fetch 0.5s 返回 200/34KB ⇒ 快照格因此永远不出图。fetch 走普通请求队列, 拿到字节再塞 blob: 显示。
-       5s 看门狗兜底, 保证 _busy 一定被释放(原来会永久卡住)。 */
-    const ctl=new AbortController();
-    let fin=false;
-    const end=ok=>{ if(fin) return; fin=true; p.busy=false;
-      if(!ok){ p.due=Date.now()+Math.max(3000,p.every); p.miss++; }
-      done(); };
-    const to=setTimeout(()=>{ try{ctl.abort();}catch(e){} end(false); }, 5000);
-    fetch(u,{cache:'no-store',signal:ctl.signal})
-      .then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status); return r.blob(); })
-      .then(b=>{ if(fin) return;
-        const bu=URL.createObjectURL(b), old=p.im.dataset.blob;
-        p.im.src=bu;
-        if(old&&old!==bu){ try{URL.revokeObjectURL(old);}catch(e){} }
-        p.im.dataset.blob=bu;
-        p.due=Date.now()+p.every; p.miss=0;
-        clearTimeout(to); end(true); })
-      .catch(()=>{ clearTimeout(to); end(false); });
+    const pre=new Image();
+    pre.onload=()=>{ p.im.src=u; p.due=Date.now()+p.every; p.miss=0; done(); };
+    pre.onerror=()=>{ p.due=Date.now()+Math.max(3000,p.every); p.miss++; done(); };
+    pre.src=u;
   });
 }, 250);
 /* 键盘: 方向键 = X/Y 点动, PgUp/PgDn = Z, A/B/C(+Shift 反向) = 绕轴旋转 */

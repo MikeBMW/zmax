@@ -1,0 +1,19 @@
+[Unit]
+Description=Z-MAX SE(3) 分层几何看板 (8815: 位置ℝ³·姿态S³·轴S²·滚转S¹·相位S¹, 只读)
+Documentation=file:/home/ubuntu/zmax/services/registry.json
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/zmax
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -u /home/ubuntu/zmax/tools/se3_geom_server.py --port 8815
+Restart=always
+RestartSec=5
+StandardOutput=append:/var/log/zmax-se3-board.log
+StandardError=append:/var/log/zmax-se3-board.log
+
+[Install]
+WantedBy=multi-user.target

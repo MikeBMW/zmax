@@ -64,6 +64,12 @@ ZMAX_ROOT=$HOME/<repo> ~/bin/zmax_sync.sh status
 所以**真要同步那步仍需要对中枢免密**; 没 key 的节点先让中枢把公钥写进 `authorized_keys`。
 验证分发通道: `curl -s -o /dev/null -w '%{http_code} %{size_download}B\n' http://<hub>:8888/zmax_sync.sh` 要 200 且字节数对。
 
+**中枢不可达时给另一台机的单文件交付**: 已推到 origin 的东西直接走
+`https://raw.githubusercontent.com/<owner>/<repo>/<branch>/<path>` —— 它不依赖内网链路, Windows 上
+`curl.exe -O <raw-url>` 就能拿; 交付前用 `curl -s -o /tmp/x -w '%{http_code} %{size_download}B\n' <raw-url>`
+回读并比字节(与本地 `wc -c` 一致才算发布成功)。8888 静态目录(`/agent/<name>/`)
+作为内网兜底, 两者都放不误; 只要有两端都能用的证据, 别在这一步纠缠哪条路“更正统”。
+
 ## 写同步脚本本身的两个坑
 
 - 🔴 **`while read` 循环里调 `ssh` 会吃掉剩余行**: ssh 不读 stdin 时会把 heredoc/清单里的后续行吞掉 ⇒

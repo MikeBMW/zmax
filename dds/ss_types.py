@@ -569,39 +569,3 @@ class SSForceLayer(IdlStruct, typename="zmax::SSForceLayer"):
     age_s: float64 = -1.0              # 真源帧龄 s
     src: str = ""                      # 真源文件.字段 (逐项可对账)
     note: str = ""
-
-
-@dataclass
-class SSState10D(IdlStruct, typename="zmax::SSState10D"):
-    """10 维流形引擎每 tick (只读观测): 4 宏观[x,y,z,t] + 6 隐藏[fx,fy,fz,σt,σn,c]
-
-    G 对角按 10 项**展平**成标量 (信号分析可直接取 ds.zmax/ss_state10d.g_sigma_t);
-    源 = agent harness 写的 zmax_data/ss_live/state10d_<station>.json。
-    force_available=0 时**不得**据此判 contact / insert_done (无真力就不装懂)。
-    """
-    ts: float64 = 0.0
-    station: str = ""
-    plan_id: str = ""
-    phase: str = ""
-    mode: str = ""                      # 度规档 fast/accurate/safe
-    stage: str = ""                     # free/contact/insert_done/unknown_force
-    trust_tier: str = ""                # normal/cautious/hold/veto
-    stop: int32 = 0
-    mode_changed: int32 = 0
-    force_available: int32 = -1         # -1 未上报 / 0 无真力 / 1 有真力
-    speed_scale: float64 = -1.0
-    damping: float64 = -1.0
-    V: float64 = -1.0
-    cond_G: float64 = -1.0
-    g_xyz: float64 = -1.0
-    g_t: float64 = -1.0
-    g_fx: float64 = -1.0
-    g_fy: float64 = -1.0
-    g_fz: float64 = -1.0
-    g_sigma_t: float64 = -1.0
-    g_sigma_n: float64 = -1.0
-    g_c: float64 = -1.0
-    g_n: int32 = 0                      # G 对角实际长度 (应为 10)
-    frame_age_s: float64 = -1.0
-    source: str = ""
-    note: str = ""

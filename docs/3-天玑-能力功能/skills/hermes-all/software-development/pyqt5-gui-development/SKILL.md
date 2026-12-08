@@ -309,6 +309,34 @@ PyQt5 桌面控制台/画布类 GUI 的开发和调试通用指南。覆盖 WSLg
 - 验收按**多档窗口**各量一次 (`1067x860 / 1067x1120 / 1200x1120`): 断言兄弟块 `bottom_y <= 视口高`,
   别只在默认尺寸下看一眼就宣布修好。
 
+### 17e. 「收不干净 / 隐藏了还占一条」= 收起时留在布局里的**展开条/占位控件**在吃宽度
+- 机制: `sidebar.setVisible(False)` 只是让侧栏不可见, 但若收起的实现是"隐藏主体 + 显示一条 ▶ 展开条",
+  而这条 ▶ 是 `root.addWidget(...)` 进同一个 QHBoxLayout 的, 它就永久占着 12~16px:
+  用户拖到尽头也还有一条, 报"无法全部隐藏"。判据: 收起后 `stack.width() != central.width()` 即有东西在占宽;
+  `grep -n "addWidget(<展开条>)"` 找到那行就结案。
+- 修法: 收起 = `sidebar.setVisible(False)`, **布局里一个控件都不留** (展开入口走菜单/快捷键/verb, 见下)。
+  若确实需要边缘可点的入口, 展开键做成**浮层** —— `QPushButton("▶", central)`(子控件, 不进任何布局) +
+  `setFixedSize(12,56)` + 收起时 `move(0, (central.height()-h)//3)`、`raise_()`、`show()`; `resizeEvent` 里重摆;
+  这样它不占布局宽, 但会盖住内容左缘 12px。
+- 必须同时给"第二入口", 否则浮层一旦被页面内容盖住就再也打不开: 视图菜单项 + 快捷键(如 Ctrl+B) +
+  命令通道 verb(见下), 三处都调同一个 `_toggle_sidebar()`。
+- **默认做真 0px**, 不做折中: 老倪说「要全部隐藏」= 布局里什么都不留, 展开只靠 视图菜单 + 快捷键 + 命令通道 verb。
+  浮层 ▶ 覆盖内容左缘约 12px, 只在他没提"全部"时才算解答; 他一旦追问"还是无法全部隐藏"就撤掉浮层。
+- **右侧栏同款收放** (面板是 QSplitter 的子控件时): `w.setVisible(False)` ⇒ QSplitter 自动把整条宽度让给另一侧,
+  真 0px 且手柄一起消失。收起前记宽度用 `splitter.sizes()[1]`, **不要用 `w.width()`** —— 它在收起过程中会变 0,
+  记下来的"原宽"就是 0, 展开时等于没宽。
+- 面板自己的 `setMinimumWidth` 只留头部行宽度 (下拉 + 两三个按钮 ≈ 240): 内容已在 QScrollArea 里,
+  窄了只会出横滚。拿"表的最小内容宽"当面板下限 (实测写过 580) = 用户报「又拖不窄了」的直接原因。
+- 🔴 **展开必须延后落宽度**: `setVisible(True)` 同一拍调 `setSizes()` 会被 QSplitter 按"隐藏期间记的 0 宽"覆盖
+  ⇒ 面板回来了但宽 0, 看上去完全没回来 (日志写着"已展开", 截图里没有)。做法: 抽出 `_apply_panel_sizes()`
+  先调一次, 再 `QTimer.singleShot(60, …)` + `singleShot(200, …)` 各补一次; 判据断言 `width() >= 记下的宽`,
+  只断 `isVisible()` 会假绿。
+- 收起按钮放在**面板自己的头部**时 (用户要的"跟左侧栏一样加个按钮"), 按钮会跟着面板一起消失 ⇒ 必须同时给
+  菜单项 + 快捷键 (如 Ctrl+Shift+B) + 命令通道 verb 三条外部入口, 否则收进去就再也打不开。
+- 验收(不抢鼠标、不手拖): 给 GUI 命令通道加一个 verb 做收放 (`elif line == "sidebar": _oneshot(self, 200, self._toggle_sidebar)`),
+  然后 `printf 'sidebar\n' > <命令文件>` → `scrot` → 裁剪左缘区域 → 断言竖排侧栏消失且内容从 x=0 起排; 再发一次断言恢复。
+  比 xdotool 坐标拖拽可靠一个量级, 且可重复。
+
 ### 18. 「反应非常慢 / 点一下要等」= 先 py-spy dump 定主线程栈, 别猜机器慢 (2026-10-17 实测)
 - **判据顺序 (30 秒出结论)**: ①`ps -o pid,pcpu,nlwp,etime -p <pid>` 看主进程 %CPU 与 **TIME+ / elapsed 比例** — 接近 1.0 就是"自始就在烧一个核"(与"某次点击后变慢"完全不同的病); ②`top -H -b -n1 -p <pid>` 看哪个线程热(通常 MainThread 99.9%, 其它 sleeping); ③**连打 8 次 `py-spy dump --pid <pid>`(间隔 0.4s) 只取 MainThread 前 6 行** —— 8/8 同一条栈才算定死, 单次采样会被一次偶发回调骗; ④`py-spy record -d 6 -f raw` 的 leaf frame 分布**分散时不要采信**(json/socket/subprocess 各 1~3% = 你在看一堆无关定时器), 递归栈才是热点; ⑤应用日志增速也能量: `wc -c <log>` 隔 5s 再量, 增长 0 = 卡在主线程而非日志刷屏。
 - **本机 py-spy 在 Hermes 自带工具目录**(`which py-spy` 指到 `~/.hermes/tools/...`), 读别的进程要 `sudo`; `py-spy top` 需 tty(非交互会 `Not a tty`), 用 `dump` 循环代替。
@@ -566,9 +594,24 @@ for _s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
   判据: `visible == True` · `y()` 是个位数(在顶部工具栏行) · `width() > 0` · `click_path` 里 URL/键/profile 三个参数逐位正确。
 - 🔴 **探针结果必须写文件, 不要靠 print**: 这类大模块 import 期会自己重定向/吞 stdout(实测整个脚本只回一行模块横幅, 你以为没跑)。
   写成 `/tmp/*.json` 再读, 或重定向到文件。
+- 🔴 **量某个面板/栏的最小宽, 只构造那个子控件, 不要离屏建整个主窗口**: 大型主窗口带着 DDS/WebEngine/原生线程,
+  离屏构造经常直接 `Fatal Python error: Segmentation fault`(连第一条 print 都来不及)。只建目标控件(如 `ModelTreeDock(stub)`)
+  就能量到 `minimumSizeHint()` 与双向 `setSizes`, 十秒出结论; 需要端到端行为时改走**线上实例 + 命令通道 verb**(见 §17e)。
 - 🔴 **不要为了验证去重启/关掉正在跑的 GUI**: 他正在用, 且 `closeEvent` 会拿内存里的旧画布回写文件(会把刚加的东西冲掉)。
   离屏探针是零风险的那条路; 验完只需告诉他"重开控制台才加载新代码", 并把 `ps -o lstart= -p <pid>` 与改的文件 `stat -c %y`
   两个时间一起给——比一句"你重启一下"有说服力。
+
+### 29b. 用户点名要重启时的标准动作 (改完 UI 才生效)
+1. **先取原工作目录与启动行**: `ss -ltnp | grep :<port>` 或 `pgrep -f "<entry>.py"` → 读 `/proc/<pid>/cwd` 与 `tr '\0' ' ' < /proc/<pid>/cmdline`。
+   入口常是相对路径 (`python studio.py`), 而文件在 `tools/gui/` ⇒ 在仓库根起会报
+   `can't open file '<root>/studio.py'`; **必须 cd 到原来的 cwd**。
+2. **先停后起, 起要脱离**: `kill -TERM <pid>` → 轮询 `kill -0` 等它真退 (不候就用 -9: PyQt 关不掉时会撞 §28) →
+   `cd <原cwd> && DISPLAY=:0 QT_QPA_PLATFORM=xcb ZMAX_BOOT_PAGE=<原值> setsid -f <venv>/bin/python <entry>.py >>/tmp/<app>_launch.log 2>&1 </dev/null`。
+   用 `setsid -f` 而不是 `&` —— 终端工具会拒掉 `&` 后台化, 且 `&` 起的子进程随会话退。
+3. **验收三件**: ① 新 pid 的 `ps -o lstart=` 晚于被改文件的 `stat -c %y` (= 新代码真的进了进程);
+   ② 启动日志里那行 `启动计时…主窗口已显示`(或等价就绪行) 出现且无 traceback; ③ `wmctrl -l` 有窗口标题。
+4. 重启前先 `py_compile` 目标文件; 重启后若首屏/侧栏排版不对, 先看是不是落盘布局(QSettings/ui_layout)
+   恢复出的旧尺寸, 再判是不是新代码的问题。
 
 ## 改动纪律: 只改用户指的那一处 (做多了 = 被退回重做)
 - 用户说「增加 X 列 / 改 Y」就**只改那一处**。在同一个控件里顺手塞新模式、波形、附加页 —— 哪怕技术上更好,

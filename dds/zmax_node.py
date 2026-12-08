@@ -29,15 +29,14 @@ from zmax_types import DeployCommand, HardwareState, Heartbeat, TrainProgress   
 try:
     from ss_types import (SSState, SSAction, SSInfer, SSCanvasNode, SSMacro, SSNodes,
                           SSCalib, SSDiag, SSTest, SSPlan, SSEnergy, SSEnergyLayer,
-                          SSState10D, SSDrivingTorque, SSConfigNames, SSManifoldStep, SSMetaTask, SSMetaPred,
+                          SSDrivingTorque, SSConfigNames, SSManifoldStep, SSMetaTask, SSMetaPred,
                           SSStage, SSActionChunk, SSSkillPhys, SSForceLayer)
     _SS_TOPICS = {
         "ss_state": SSState, "ss_action": SSAction, "ss_infer": SSInfer,
         "ss_canvas": SSCanvasNode, "ss_macro": SSMacro, "ss_nodes": SSNodes,
         "ss_calib": SSCalib, "ss_diag": SSDiag, "ss_test": SSTest,
         "ss_plan": SSPlan,          # 🧭 MoveIt plan-only 轨迹镜像 (老倪 2026-09-29)
-        "ss_energy": SSEnergy,      # ⚡ 流形引擎能量层
-        "ss_state10d": SSState10D,  # 🧭 10D 引擎每 tick (三档切换/G 对角/裁决, 只读)      # ⚡ 流形引擎能量层 (发动机类比: 功率/转速/扭矩/能量/效率)
+        "ss_energy": SSEnergy,      # ⚡ 流形引擎能量层 (发动机类比: 功率/转速/扭矩/能量/效率)
         "ss_torque": SSDrivingTorque,  # 🔧 驱动扭矩 T_drive = M·(−∇Φ) (老倪 2026-10-13)
         "ss_cfg_names": SSConfigNames,  # 🧮 主参数节点已加载的配置名称 (老倪 2026-10-14, 5s, 字符串)
         "ss_engine": SSManifoldStep,   # 🧮 流形引擎每周期输出 (常驻回路, 老倪 2026-10-14)
@@ -78,7 +77,6 @@ QOS_CLASS = {
     "link_value": "beat", "ss_action": "beat", "ss_infer": "beat", "ss_state": "beat",
     "ss_canvas": "state", "ss_macro": "state", "ss_nodes": "state",
     "ss_calib": "state", "ss_diag": "beat", "ss_test": "state",
-    "ss_state10d": "beat",   # 🧭 每 tick 高频 → beat (帧龄看载荷 frame_age_s)
     "ss_energy": "state",   # ⚡ 每轮聚合量 → state(latch, 新订阅者立刻拿到最新一轮)
     # 🔧 驱动扭矩 T_drive=M·(−∇Φ): 高频逐帧驱动力 (10Hz 实测数据通道) → beat (低延迟, 丢帧无妨)
     "ss_torque": "beat",

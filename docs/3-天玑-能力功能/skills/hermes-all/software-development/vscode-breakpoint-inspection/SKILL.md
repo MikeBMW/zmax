@@ -65,7 +65,11 @@ pdb / debugpy 的基础用法见已装的 `python-debugpy`; 本文只补两件�
   这类的共用键, 按“第一次出现”插新键会插进**另一条配置**(实测把 `ZMAX_LLM_OFF` 误加到了前端 GUI 那条),
   看着改成功、跑的却是另一条。定式: 用**只在该块出现的锚**(如 `"ZMAX_ORCH": "1",`、`"program": "…/start.py"`),
   改完把每条配置的 `name + 关键 env` 逐个打印出来核(JSON `json.load` 后遍历), 而不是 `grep -c` 数量。
-- 必填: `"type": "python"`, `"request": "launch"`, `"program": <绝对路径>`, `"justMyCode": false`, `"console": "integratedTerminal"`, `env` 带门控变量; 配置名加个显眼前缀(如 `🧪 断点 · …`)方便唯一匹配。
+- 必填: `"type": "python"`, `"request": "launch"`, `"program": <绝对路径>`, `"console": "integratedTerminal"`, `env` 带门控变量; 配置名按角色取 (`后端工程 · 调度状态机` / `单步 86 节点`), 别叫「断点」。
+- 🔴 **`justMyCode` 默认 `true`**: 设 `false` 时首次 `import setuptools/stable_pretraining` 就会把单步送进第三方包 ——
+  实测停在 `site-packages/_distutils_hack/__init__.py::DistutilsMetaFinder.find_spec`(第 107 行 `spec_for_{fullname}`),
+  用户只会问「我在哪里？」。`true` 时 `src/**` 与工作区内 `external/**` 的断点照样命中, 只是不再钻进 site-packages。
+  只有他明确要看库内部(如 torch 内部算子)才改回 `false`, 并在回复里说明会停进 `_distutils_hack` 这类导入钩子。
 - 起会话(**别用裸 F5**: 它复用上次用过的配置, 可能是个又重又无关的 GUI 配置):
   ```bash
   DISPLAY=:0 wmctrl -a "Visual Studio Code"; sleep 1
@@ -116,6 +120,8 @@ md5sum .vscode/launch.json .vscode/launch*.json*    # 与某个 backup 完全一
 ```
 典型来源是 GUI 右键"打开 VSCode"按**内置模板**重写(本项目 `tools/gui/simulink_module.py::_vscode_launch_cfg`);
 只手改 launch.json 会被下一次点击抹掉 ⇒ 要让配置长期存在, 必须同时改模板生成器, 并在回复里点明这条红线。
+🔴 **反复被回灌时把文件设成只读**: 写好后 `chmod 444 .vscode/launch.json`(留备份), 下次要改先 `chmod 644` —— 覆写会**显式失败**而不是悄悄把 3 条配置换成 2 条;
+用户下一次会问「单步配置哪去了」, 你要能立刻答“被回灌了 + 已恢复 + 已加锁”。恢复后必须回读配置名列表报给他。
 ```bash
 D=/home/<user>/.hermes/cache/scratch/mfdbg        # 只要一个文件夹 + 一条配置, 不放代码
 mkdir -p $D/.vscode && cat > $D/.vscode/launch.json <<'JSON'
@@ -222,6 +228,12 @@ xdotool windowactivate $(wmctrl -l | awk '/mfdbg/{print $1}') && sleep 2 && xdot
      `无目标(只报可用性)` 并 `return`, 函数**末尾**那几行(出段表后的 status/print/return)永远执行不到。
      这不是断点问题: 先让该端口拿到值(按代码设计把技能分线到 in4..in11, 代码注释里通常已写明分线理由),
      再谈断点。诊断动作: `grep -a '<早退日志字样>' <log> | tail -3` —— 每拍都是早退字样即命中此因。
+  ⑫ **debugpy 定不到就改用“哨兵写日志”定位, 不要再猜断点**: 把门控那行临时改成
+     `open('/tmp/zbrk.log','a').write('%s:%d\n' % (__file__, <行号或函数名>))`, 用**真实入口**跑一轮,
+     日志里出现的行就是实际执行路径。实测一次就定死 INTACT 链: `intact_worker.py:219(Runtime.act)` →
+     `jepa.py:648(get_action)` → `47(encode)×2` → `324(rollout_one_step)×8` → `77(predict)×8`,
+     证明断点位置全对、问题在调试会话侧。判据: 哨兵日志有、DAP/py-spy 看不到停 ⇒ 查会话(旧字节码/旧进程/端口),
+     反之哨兵也没有 ⇒ 函数根本未被调用。验完立刻换回门控 `debugpy.breakpoint()`, **哨兵不能留在源码里**。
   如实说清是哪一条, 并给出下一步(重起 / 删触发器 / 由他按 F5)。
 - 🔴 **断点"永远不进"先查: 是不是另一个进程在替你跑同一个循环?** 常驻工程常被 GUI 看门狗/服务管理器托管 ——
   他的 F5 会话只是个空壳, 10Hz 循环跑在**别的 pid** 里(实测 `ss_canvas_loop.py` PPID=1, kill 掉 12s 内自动重生一个新的)。
@@ -277,6 +289,224 @@ xdotool windowactivate $(wmctrl -l | awk '/mfdbg/{print $1}') && sleep 2 && xdot
 - 插入锚点/改代码后**行号整体偏移**: 报行号前重新 `grep -n '<目标语句>' <file>`, 不许复用上一轮行号
   (实测同一句 `return u, f"阶段 {st}{tag}"` 在插入 14 行锚点后从 573 变成 587, 他按 573 点红点自然不进)。
 
+## 一·七、"逐行单步" vs "一直跑到结束": 两种诉求, 两套驱动
+
+他说"不是 F5 到断点"时, 要的是**每一行源码停一次**, 不是继续到断点 —— 别再用断点 + F5 糊弄:
+- 配置里加 `"stopOnEntry": true` ⇒ 会话一起来就停在第一行, 不用先下任何断点。
+- 之后用 `F10`(Step Over) 推: `for i in $(seq 1 N); do xdotool key --clearmodifiers F10; sleep 1.0; done`。
+- **步数别靠猜**: 让被调试脚本每步往 `/tmp/<tag>_step.log` 追加一行、结束写 `DONE`, 驱动写成
+  `while ! grep -q DONE /tmp/<tag>_step.log; do xdotool key --clearmodifiers F10; sleep 1.0; done` —— 程序自然结束即停按, 不会多按/少按。
+- ⚠️ **实际节拍不等于 sleep 值**: xdotool + 调试器开销实测 ~0.1~0.8s/次。先跑 30 秒数一次真实吞吐(节点/秒), 再用实测值反推另一侧(画布/日志)的间隔; 拿标称 1.0s 假设两条线同步, 实测会差出十几个节点。
+- 🔴 **开跑前先 `ctrl+shift+p → Remove All Breakpoints`**: 残留红点会让长跑在第 N 步静默停住, 日志停止增长、看着像卡死(实测停在技能实现的 `def clamp` 上, 前 69 个节点正常, 第 70 个再无输出)。诊断只需看一眼编辑器停在哪个文件。
+- 要"一次跑完全部节点"而不是逐行: 同样先清断点, 再用 `F5` 跑到底; 两种模式别混在同一个会话里, 中途切换先 `shift+F5` 重起。
+- 🔴 **「走遍每个节点」= 真执行节点实现, 不是只解析注册表的驱动**: 只打印 `registry.match_node(name)` 的 stepper 会被当场否("step86 debug循环")。
+  他要的是与画布双击**同一条派发链** `runtime.execute_node_logic(module, node)` 真调算法, 且日志行带真实结果(检测数/mAP/位姿/产物路径);
+  占位或推导出来的数字等于没跑。
+  ```python
+  class _StubModule:                    # execute_node_logic 的最小契约
+      _trace_nodes = False
+      def _log(self, m): print("    ·", m, flush=True)
+  order, names = canvas["exec"]["order"], canvas["exec"]["names"]   # 顺序与命名都取自画布
+  node = dict(by_name[nm]); node["name"] = nm
+  runtime.execute_node_logic(_StubModule(), node, label=nid)
+  ```
+- 🔴 **每节点超时保护: 主线程 + 守卫式 SIGALRM, 别用线程看门狗**: 节点里常有 Qt/锁/ctypes, 丢进 worker 线程 `join(timeout)` 会真卡住
+  (主线程等锁); 而裸 `signal.alarm` + handler 里直接 `raise` 会在**保护区外**(日志、except 分支)抛到顶, 把整轮打死。
+  定式: `_GUARD["on"]` 只在调用前后置 True, handler 内 `if not _GUARD["on"]: return`, `finally` 里复位并 `alarm(0)`;
+  `except _Timeout` 记 timeout 后继续下一个节点, 不中断整轮。
+- 批量跑节点前先 `socket.setdefaulttimeout(3)`(与画布单步同口径), 否则一个远端不可达节点会把整轮无限挂住。
+- **训练段启动前做两项预检**, 否则白等: ①GPU 空闲 ≥ 该层门槛(实测 8GB 卡 L4/L3 要 6000MB, 控制台+引擎常占 4.5~4.8GB ⇒ 要先关 GUI);
+  ②数据集文件真存在(`<cache>/datasets/<name>.h5`; 缺了训练脚本报 `FileNotFoundError: Cannot resolve '<name>'`)。预检不过就直接报, 别让它掉进几百秒的等 GPU 循环。
+
+## 一·八、重模型节点(torch/INTACT/JEPA)在调试器下会把进程打死
+
+现象: 长跑固定停在**同一个重模型节点**(实测第 32 号 INTACT), 用户说「又卡住 / debug 又退出了」, 且 `ps` 里进程**已经不存在** ——
+那不是暂停, 是进程被 abort 掉了。判据只有一条: 开跑前 `faulthandler.enable(open('/tmp/ss_fatal.log','a'), all_threads=True)`
+并在 `__main__` 外层包一层 `try/except BaseException` 写同一文件; 复现一次看头部:
+
+```
+Fatal Python error: Aborted        ← 不是 Python 异常, except 抓不到
+栈: debugpy/pydevd 内部 … → intact_worker.py:2xx act → model_adapter.get_action
+    → node.step → service.run_once → intact.py node_intact
+```
+
+根因: pydevd 的 tracing 钻进 torch/`_pydevd_bundle` 的 C 扩展时 abort。**实测结论: 进程内没有任何开关能救** ——
+`sys.settrace(None)` 临时摘 tracing、`PYDEVD_USE_FRAME_EVAL=NO`、`PYDEVD_USE_CYTHON=NO`、`OMP/MKL_NUM_THREADS=1`
+全部试过，仍在同一个节点 abort。可行的只有两条：
+
+0. **调试会话下跳过重模型节点，真推理走不带调试器的命令行**（推荐，链路仍能走完、栈仍完整）：
+   守卫用 **env 判据**，不要用 `sys.gettrace()`（VSCode 下可能为 None，守卫静默不生效）：
+   ```python
+   _dbg = (sys.gettrace() is not None) or ("pydevd" in sys.modules) or \
+          str(os.environ.get("ZMAX_DEBUG_SESSION", "0")) in ("1", "true", "yes")
+   if _dbg and str(os.environ.get("ZMAX_INTACT_UNDER_DBG", "skip")) == "skip":
+       return <空结果, 标 skipped_under_debugger>      # 要让用户知道是跳过不是算出来
+   ```
+   launch env 里一次性给全：`ZMAX_DEBUG_SESSION=1` + `ZMAX_INTACT_UNDER_DBG=skip` +
+   `ZMAX_SMOLVLA_UNDER_DBG=skip` + `ZMAX_VLM_UNDER_DBG=skip`（每个模型一个开关，因为它们是不同入口）。
+   🔴 **守卫要下在每一个模型入口**：`service.ensure_ready`（加载权重）与 `service.run_once`（推理）是两条独立路径，
+   只拦一条仍会 abort；节点实现（`intact.py` / `intact_dec` / `ss_lora_l3.py` / `ss_vlm.py`）直接调模型的也要各自加。
+   🔴 **插守卫别用文档字符串下标定位**：按 `"""` 搜索插代码会插进相邻函数的 docstring 里，`py_compile` 通过但守卫永不执行
+   （症状：以为修好了，仍在同一节点 abort）。用函数体第一条真实语句做锚，写完 `grep -n` 回读确认它在目标函数体内。
+1. **把模型放子进程**（要“单步 + 真推理”同时成立时唯一的办法）：会话不再被 torch 打死，代价是调用栈在模型边界断开。
+
+1b. **同接口噪声权重把它接回进程内**（既要“栈里能看到 forward”，又不要重打真权重时用）：照着模型真实调用面写一个极小 `nn.Module`
+   （实测 INTACT：`obs(64) → 128 → 64 → chunk·act(200) → reshape(8,25)`），随机权重落盘，用 env 切换（`ZMAX_INTACT_NOISE=1`），
+   在 `service.run_once` 的跳过判断**之后**走噪声分支，返回 `trained=True` 但 `source='noise_*'`。实测 0.03–0.17s，
+   栈里能看到 `run_once → predict_action_chunk → Forward → nn.Linear`。噪声权重只证明接口与调用链，**不能在回复里把它当推理结果**；
+   换真 ckpt 时接口不变。
+
+⚠️ **全部 skip 会让 callstack 只剩空壳节点** —— 用户会追问「policies 呢？intact 呢？yolo 呢？」。
+能用真权重的就真跑（SmolVLA ~13s、VLM 编码器都可在调试器下跑），只有会 abort 的那个才换成噪声/子进程；
+同时 `justMyCode:false`（否则库帧被过滤）与 `subProcess:false`。
+
+⚠️ **一轮跑完 exit 134 + `Aborted (core dumped)`** 是解释器析构 torch，不是任务失败：入口 `try/except` 包 `main()`，
+末尾 `sys.stdout.flush(); os._exit(rc)` 硬退，绕开析构。
+
+2. `"subProcess": false` —— 否则 VSCode 会自动 attach 到模型拉起的子进程（日志里 `attach … Subprocess 70xxxx`），
+   几秒后主会话一起结束，看着就像“跑到某节点 debug 退出”。
+
+3. ⚠️ **先做对照组再动代码**: 同一份 env 用命令行跑全链路 `exit 0`, 而调试器下固定死在同一节点 ⇒ 结论是“调试器 × torch”,
+   不是节点算法坏了。另外两个假死因要先排除：节点在等外部状态（如 `sw_intact` 轮询 `model_calls`，上限写死 300s ⇒
+   真像卡死，给它一个 `ZMAX_SW_WAIT_S=8` 这类 env 限时）；调试下 `signal.alarm` 看门狗与 debugpy 信号冲突 ⇒ 超时保护里先
+   `if sys.gettrace() is not None or "pydevd" in sys.modules: return fn()` 跳过看门狗。
+
+⚠️ **同一份 env 用命令行跑是对照组**: `python tools/<runner>.py` 86 节点全跑完 exit 0,
+而调试器下固定死在第 32 号 ⇒ 结论是"调试器 × torch", 不是节点算法坏了。先做这个对照再动代码。
+
+⚠️ **别给调试会话配 SIGALRM 看门狗**: `signal.alarm` 与 debugpy 自己的信号处理冲突, 会把会话带崩。
+定式: 超时保护里先判 `if sys.gettrace() is not None or "pydevd" in sys.modules: return fn()` —— 调试下跳过看门狗,
+命令行下照常生效。
+
+## 一·九、让 callstack 看得见“整条流水线”（嵌套钩子链）
+
+用户说「callstack 看不到 86 个节点的调用关系」时，平铺 `for i, node in enumerate(seq)` 的栈永远只有 1 层 —— 要改成
+**嵌套钩子链**：每层先跑本节点，再调下一层，本层不返回。做法、命名坑、断点编号、验证脚本都在
+`references/callstack-visible-hook-chain.md`。
+关键三条先记住：
+- 钩子必须是**真实文件里的真函数**（由脚本从画布顺序生成），`exec` 生成的函数在栈里显示 `<string>`，点不进源码。
+- 钩子名只能用 ASCII 字母数字/下划线/CJK 表意字；`str.isalnum()` 会放过 `⑥`、全角括号，`-` 也非法 ⇒ 生成即 `SyntaxError`。
+- 断点下在钩子文件的各个 `def` 行，面板就按 `node_01_…`…`node_86_…` 列出，用户可自己勾选。
+
+### 断点要停在“所有调用都还在栈上”的那一刻（下发前一行）
+用户要「在即将发出控制指令之前断住，从 callstack 看到所有调用」时，**下发动作必须写在本层最深处**
+（如钩子链里 `i == len(seq)` 的那层 `_step` 内），停在那里栈才是 `node_01…node_86 + main`（实测 91–92 层）；
+放在外层 `for` 循环里发，栈只有 `main → dispatch` 两层，用户会立刻回「看不到前面的节点」。
+- 两条要求会打架：「点继续马上看到手臂动」要求下发放外层早执行；「看到完整 86 层」要求放最深层。
+  **以栈深为先**，并在回复里明说“动作发生在这一轮 86 节点跑完之后”。
+- 自证栈深不靠猜：在那一行 `len(inspect.stack())` 或沿 `sys._getframe()` 向上打 `co_name`，报给用户“栈帧 92 层、顶→底 node_86…node_01”。
+- 面板里固定是「N 条节点断点（全 false，让他自己勾）+ 1 条开启的下发前断点」；写完把条数报出来并提醒 `Reload Window`。
+- 🔴 **“每周期只停一次”要靠代码结构保证，不能靠断点**：下发内部带重试（如流形单拍位移受限，要补拍到目标位移）时，
+  断点打在内层重试行会一个周期停 3~4 次。定式 = 把重试封进一个函数（`_larm_advance(fn, cm)`），断点打**它的调用行**，
+  用户按一次继续 = 抬一格 + 跑一整轮，不会再撞进重试里。
+
+### 往断点面板批量写条目（用户要“看得见、自己能开关”）
+断点真源是 `workspaceStorage/<ws>/state.vscdb` 的 `debug.breakpoint`，值是 JSON 数组。**元素形状有两代，写错代就永远不显示**：
+```json
+// 旧代（有的版本/旧文档这样写）—— 在新版 VSCode 里写进去面板照样空白
+{"id":"<uuid>","enabled":true,
+ "location":{"uri":{"$mid":1,"path":"/abs/f.py","scheme":"file"},
+             "range":{"start":{"line":N,"character":0},"end":{"line":N,"character":0}}}}
+
+// 现役（当前版本实际写的，照抄它自己存的条目）—— 顶层 uri + lineNumber，1-based
+{"id":"<uuid>","enabled":true,
+ "uri":{"$mid":1,"fsPath":"/abs/f.py","external":"file:///abs/f.py",
+        "path":"/abs/f.py","scheme":"file"},
+ "lineNumber":N}
+```
+- **不要靠猜格式**：先只读查一条 VSCode 自己存的断点（`select value from ItemTable where key='debug.breakpoint'`），
+  照它的键名写；用户已在编辑器里点过一个红点时这条最省事。
+- 🔴 **VSCode 运行期写库一定被覆盖**：断点表在内存里，退出/重载时用内存回写磁盘。必须 **先关窗口再写，写完再启动**：
+  ```bash
+  pkill -TERM -f "/usr/share/code/code"; sleep 3   # 还活着就 -KILL
+  python tools/<writer>.py                          # 关着写
+  nohup /usr/share/code/code --new-window <项目> >/tmp/vscode_start.log 2>&1 &
+  ```
+  写完立刻用同一条 SQL 回读条数（启动后再回读一次），报给用户“N 条 / 启用 M 条”才算交付。
+- 🔴 **`workspaceStorage/<hash>` 与工程目录的对应关系看 `workspace.json` 的 `folder`**，不是看最新修改时间：
+  没有 `workspace.json` 的多半是空窗口/临时窗口 —— 往那里写 86 条，用户面板里一条都看不到（本次就是这么白跑的）。
+  不确定就往**所有** `*/state.vscdb` 都写（保留各自原有条目，按 uri 去重），再让用户重载。
+- 写前 `cp state.vscdb state.vscdb.bak_<时间>`；`sqlite3` CLI 可能没装，用 Python `sqlite3` 模块。
+- 批量写 86 条、只 `enabled:true` 用户要停的那几条（常见是第 1 与最后一条），其余留着停用——他会自己勾，
+  不要每次重新问。
+- **面板实在写不进去时的兜底是代码级断点**：节点函数首行调 `_bp(N)`，实现为
+  `if "pydevd" not in sys.modules: return` + `ZMAX_BP_NODES`（如 `1,86`，`all` 全停）命中才 `breakpoint()`；
+  命令行跑完全空转。面板是 UI 状态（可被覆盖/版本相关），代码锚是确定的，两者一起给最稳。
+- 代码里注入的 `debugpy.breakpoint()` **不会出现在面板**，且多点注入会放大 abort 风险 ⇒ 面板方案优先。
+- 不要停在 `execute_node_logic` 的 `ctx = {"module": module, ...}` 包装层（用户明确不要），要停节点实现或钩子行。
+
+### 面板条目要能分辨是哪个节点 ⇒ 用**函数断点**，不要 N 条同文件行断点
+把 86 个节点都写成同一个钩子文件的行断点时，面板里只有「ss86_hooks.py」+ 行号，用户会说
+「断点也分不出来是哪个节点；重命名」——**行断点在 UI 里没有名字，函数断点有**（显示的正是函数名）。
+- 写 `debug.functionbreakpoint`，名字必须是**真实存在的模块级函数名**（钩子文件里 `def node_01_数据源…`），debugpy 按名字解析：
+  ```json
+  [{"id":"<uuid>","name":"node_01_数据源__AR场景___仿真__","enabled":false,
+    "condition":"","hitCondition":"","logMessage":""}]
+  ```
+- 用户说「单步就一个断点，停在模型推理函数内部」时：**函数断点全 `enabled:false`**，只留一条 `debug.breakpoint`
+  指向推理函数体内的语句（如 `predict_action_chunk` 里 `return m(torch.tensor(...))`）。停在那里栈是
+  `predict_action_chunk → run_once → node_intact → node_XX → … → main`，既唯一又在算法里。
+- 🔴 代码级 `_bp()` 的默认名单必须是 `none`（不要 `1,86`），否则「只有 1 个断点」会被隐式节点锚破坏；
+  launch env 里显式写 `ZMAX_BP_NODES=none`。
+- 🔴 **想让断点名字可读, 就改函数名而不是找个近似名**: 函数断点按名字精确匹配, 名字对不上就静默不停;
+  把目标函数改成表意名（如 `intact_model_inference`）并在文件末尾留 `predict_action_chunk = intact_model_inference`
+  保住原调用点, 面板里显示的就是「intact_model_inference」, 栈顶也是这个名字。改完先命令行真跑一次确认链路没断。
+- 三条一起给最稳：面板函数断点（他要看得见/能勾）+ 面板单条算法断点（他要停）+ 代码 `_bp()` 兜底（面板被覆盖时仍能停）。
+- 写完仍然**必须关着 VSCode 写、启动后回读**；回读口径报「函数断点 N 条 / 启用 M 条 + 文件断点 K 条」。
+
+### “单步驱动外部设备走一格”的循环（抬升/分步执行）
+- 一轮 = 一整个 86 节点链 + 一次动作，`--ramp-cm N` 跑 N 轮；动作下发放**最深层**（见上）。
+- 单拍位移受限时要补拍：把重试封进 `_larm_advance(fn, cm)`，断点打其调用行，用户按一次继续 = 走一格 + 跑一轮。
+- 调试会话一轮太慢时先量，不要归因于脚本：实测大头是 SmolVLA 13s、2D→3D 6.3s、触觉 4.6s、YOLO 4.2s、流形 3.7s；
+  再有一个 215 点回放的节点能吃 17s（用 `ZMAX_FAST=1` 跳过 + 单节点超时 5s，一轮 51s→19s）。
+- 模型都要在栈里时：能真跑的真跑（`ZMAX_SMOLVLA_UNDER_DBG=run` / `ZMAX_VLM_UNDER_DBG=run`），会 abort 的用同接口噪声权重
+  （`ZMAX_INTACT_NOISE=1`，0.03–0.17s，栈里仍能看到 `forward`）。skip 全部模型会让 callstack 只剩空壳节点，用户会当场追问。
+- **往复，不是单向**：抬升函数的方向参数要支持 ±（`rise=True` 上升到目标、`rise=-1` 下降到目标），
+  才能做 0→10cm→0 的往复；固定 `min(mm, cur+step)` 只会一直往上、到顶后不动。
+- **“推理 N 轮 + 训练 1 轮”闭环**：每轮先走 1cm 再跑整条 86 节点链，N 轮后调一次训练脚本（`SS_TRAIN_TIMEOUT_S` 给大值），
+  产物按周期落 `cycle_XXX.json`；测试时把超时压到几秒验闭环，别真等两小时。
+- 🔴 **他会问「单步和后端逻辑一样对不」**：同一套节点注册表 + 同一张画布顺序 + 同样嵌套栈 ⇒ 逻辑同；
+  差异只在四项：权重（占位/噪声 vs 正式 ckpt）、输入（快照 vs 实时）、运动（仿真 vs 真机）、`ZMAX_FAST` 跳回放。
+  直接给差异表并补一句“单步验证的是接线与调用链，不代表生产数值”，不要笼统答“一样”。
+
+### 用户手搬真机臂 → 另一侧臂跟随（示教/镜像，只读上行）
+用户会提「我操作右臂，你观察，用真实数据学习训练，实时驱动左臂」。可交付的最小闭环（实测通过）：
+- **位姿只读源**：本机 `GET http://127.0.0.1:39071/status` 的 `status.endInRef[:3]`（x,y,z，伴随 `jointVel`）。
+  `tcp_out/latest.json` 可能不存在/停止更新，不要把它当唯一源；抓不到就报“无位姿源”，不要伪造。
+- **三段式脚本一个文件**：`record`（30Hz 采样→jsonl）→ `train`（最小二乘拟合 `rz, vz, 1 → rz`，权重+lo/span/rmse 落 json）
+  → `live`（10Hz 预测并 `POST /api/larm/cmd {"z": mm}`）。
+- **自动切换**（他会要求“你自己判断”）：单进程 10Hz 轮询。判据只有一条分界：**读不到位姿** ⇒ 自主分支（复用 11D-CPM 往复）；**读到位姿就一直镜像**，右臂静止时左臂停在对应位置，不要自己往复。
+  `|Δz| > 4mm` 只是“这一段在动”的标志（用于攒样本）；`静止 > 3s` = 一段示教结束 → 追加存盘 + 重训。
+  🔴 **把“静止”当“无信号”是最容易交付错的写法**：他搬到位一停手，臂就自己摆起来，他会直接说「左臂没跟随」。
+  首段还没模型时必须给**绝对映射回退**（如右臂 z 0.05–0.45 m → 左臂 0–100 mm），比增量回退更稳（增量会因起步前 Δz 缺失而不动）；
+  只用拟合模型的条件要加闸（实测 `span > 0.02 m` 才用，行程太小时模型会把噪声放大成漂移）。
+- **冲突要提前说**：另一个“自主进化”进程也在驱同一只臂时会打架，二选一或给其中一个加 `ZMAX_LARM_AUTO=0` 让路。
+- **下发前先退播放态**：先 `POST {"play": false}` 再发 `z`，否则页面自己放轨迹盖住你的指令。
+- 🔴 **`z` 会被播放态覆盖，`tipz` 不会**：回执里出现 `st: "play:N"` 时，`POST {"z": 70}` 只被记下（`z=70`），`tipz` 仍卡在旧值不动；
+  改用 `POST {"tipz": 70}` 会**直接写位置并保持**（实测 20→90→45 全部到位）。做跟随/镜像一律发 `tipz`，`z` 只当“期望值”看。
+- `live` 前先 `cmd_larm(0)` 并打印 seq；验收看 `GET /api/larm/cmd` 的 `seq` 递增 + `tipz` 变化，而不是看进程还在不在。
+- 🔴 **先确认你发的端口就是他正看的那个页面**：同一套渲染服务常有多个实例各持自己的 `larm` 状态（实测页面在 `8788/go/ar3d/`，
+  而驱动代码写的是 `8797`，于是 8797 的 seq 一直涨、他屏上的左臂纹丝不动，他会说「你要同步啊」）。
+  页面里的 `fetch('/api/larm/cmd')` 是**相对它自己的 origin**，带路径前缀时真地址是 `/go/ar3d/api/larm/cmd`。
+  定式：从他给的 URL 反推 origin + 前缀，先 `curl` 拿一次 `seq`，跑 5 秒再拿一次，**两端 seq 递增且 tipz 有变化**才算真同步；
+  驱动脚本的 URL 用 env 覆盖（`R2L_LARM_URL`），别把端口写死。
+- 同一页面若回执 `st: "play:N"`，说明它在放轨迹动盖你的指令：先 `POST {"play": false}` 再发 `z`（更好是直接发 `tipz`，见上条）。
+- 🔴 **录完先验“这段到底有没有动”，再谈训练**: 落盘后立刻报 `span = ptp(位置)`；`span ≈ 0` 就别train、别报指标 ——
+  实测 1698 帧 / 120s、行程 `0.000 m`，线性模型 val RMSE 也是 `0.00000`，看着像完美拟合，实际是**他搬的时机在采集窗口之外**。
+  同一招还能判“位姿上报冻结”: 连续 3 次采样 6 位小数完全相同(=冻结/静止)，有微抖才是在上报。
+  指标口径固定三行: 样本数+行程 · train/val RMSE · **与“增量=0”平凡基线的对比**（不对比就没法说学到了东西）。
+- 🔴 **「停了还在动」按五个可能的源逐个排除，不要反复猜**（每次只用一条命令，结论写证据）：
+  1) 驱动总线（如 `/tmp/zmax_mani11.json`）mtime 是否停更 + `ps` 里有没有驱动进程 —— 两者都没有 ⇒ 不是你的会话在发；
+  2) 回执 `st: "play:N"` ⇒ 页面播放态，发 `{"play": false}`；
+  3) 页面上那个「状态空间」开关（说明原文就是“拨到开 = 三维双臂按 `ar_cmd.json` 走帧”）⇒ 它一开就自己播，只需拨回关；
+  4) **渲染服务自身的抖振**：`ar_scene_render_server.py` 的 `data.qpos[..] = base[0] + 0.003*sin(ph)`（左臂 ±3mm、50Hz 物理循环）⇒ 启动参数 `--no-jitter`；
+  5) 播放源文件还在 ⇒ 把 `ar_cmd*.json` 改成**静止帧**（`a == b`、`n=1`）或先挪成 `.off`（可逆，保留 `.bak`），文件没了就无处可播。
+  判“真静止”的唯一口径：**间隔 2 秒两次采样位置完全相同**；页面上看“慢下来”不算。
+- 🔴 **给 systemd 服务加 `--no-jitter` 这类参数时，drop-in 会被后排序的另一个 drop-in 取消**：`ExecStart=` 重置 + 新 `ExecStart=` 是按文件名排序依次应用的，
+  实测自己的 `no-jitter.conf` 被后面的文件盖掉，`systemctl show -p ExecStart` 里根本没有 `--no-jitter`，`is-active` 却正常。
+  定式：drop-in 命名 `zzz-<topic>.conf` 保证最后生效，改完 `daemon-reload` + `restart`，再验**运行中的进程命令行**
+  （`ps -eo args | grep -m1 <脚本> | grep -c <参数>`），不要拿 `is-active` 当时证据。
+
 ## 二、自证停住(唯一可信证据)
 ```bash
 pgrep -f '<script 名>'                 # debugpy 起的是孙进程: adapter → launcher → <hash> script.py, 取最后一个
@@ -310,12 +540,48 @@ self.named, self.named_units = named, {s.name: s.unit for s in SEGMENTS}
 - 提交前 `git grep -n 'breakpoint()'` 确认剩下的都是门控版本。
 
 ## 常见坑
+- 🔴 **F5 完全没反应、断点面板空白，先查 Python 扩展有没有激活**：工作区很大（venv、数据集、权重、outputs 都在仓里）时，
+  扩展的 `workspaceContains` 扫描会超时，`window1/exthost/exthost.log` 里写
+  `Not activating extension 'ms-python.python': Timed out while searching for 'workspaceContains' pattern` ⇒
+  **调试器整个不存在**：F5 无会话、面板里一条都不显示，看着像「断点没写进去」，实际跟断点无关。
+  判据两条：状态栏仍是 `Python extension loading…`；`ps` 里没有任何 `debugpy` 进程（按过 F5 也没有）。
+  修：`.vscode/settings.json` 的 `search.exclude` + `files.watcherExclude` 排除 `**/gui-venv*`、`**/venv*`、`**/zmax_data`、
+  `**/outputs`、`**/datasets`、`**/external`、`**/*.pt`、`**/*.mp4` 等重目录，重启窗口后日志应出现
+  `_doActivateExtension ms-python.python`；再看状态栏不再显示 loading，才算能按 F5。
+- 🔴 **面板只给几帧时，让断点自己把整条栈打到终端**：在断点所在的算法函数里内联一行
+  `if os.environ.get("ZMAX_CALLSTACK_DUMP") == "1": print("\n".join("%02d %-38s %s:%d" % (i, f.function, f.filename.split('/')[-1], f.lineno) for i, f in enumerate(inspect.stack()[1:])), file=sys.stderr)`，
+  用户要「在 callstack 里看到算法帧」时终端立刻给出 46~94 帧全链（86 节点钩子 + 模型 forward + run_once），
+  不依赖面板的库帧过滤/折叠；面板折叠与否都能自证，也顺手证明「流形引擎帧在最深处」这类分支问题
+  （INTACT 断点在 node_32、流形引擎在 node_86 的下发路径上，两者不是一条分支）。
+- 🔴 **重启自己的跟随/驱动 helper 不要用 `pkill -f <脚本名>`**: 模式串一旦出现在**你这条命令的命令行里**（`bash -c "… pkill -f r2r_sim_follow … r2r_sim_follow.py"`），
+  `pgrep -f` 会把你自己的 shell 也匹配进去 ⇒ 实测连续两次 `exit -9 / -15`，命令还没跑完就把调用方杀了（用 `[r]2r` 方括号技巧也救不了，因为同一行后半段仍含完整文件名）。
+  定式 = 写一个 3 行的 launcher 脚本（`setsid <venv>/python <tool> >log 2>&1 & echo $! > /tmp/<x>.pid`），停止用 `kill -9 $(cat /tmp/<x>.pid)`；
+  命令行里只出现脚本路径，不出现被管理的进程名。
+- 🔴 **停止调试后机件/仿真还在动**：先看驱动总线文件（如 `/tmp/zmax_mani11.json`）mtime 是否停更 + `ps` 有无驱动进程；
+  两者都没有 ⇒ 不是你的会话在发命令，是渲染端的**播放态/自抖**（`GET /api/larm/cmd` 回执 `st: "play:N"`），
+  用 `POST {"play": false}` 停；间隔 2 秒两次采样位置相同才算真静止，只看到它“慢下来”不能下结论。
 - **断点停在派发层**(`library.py` / `nodes.py` 这类壳) ⇒ 他一句话就否: 「怎么还在这个文件, 应该是算法里」。
   挪进算法层入口(见第一节), 派发层只留注释; 改完**重起会话**, 暂停中的旧会话还指着旧代码。
 - 🔴 **反复停在无关文件 = 编辑器里残留的旧断点, 不是你设的**: 实测每次 F5 先撞 `execution.py:168`、`atomic_skills.py:1609`,
   无论怎么继续都到不了目标行 —— 那几处源码里并没有门控 breakpoint, 是**存在窗口状态里的红点**。
   诊断 = py-spy 栈顶一直是别的函数; 清法 = `ctrl+shift+p` → 输 `Remove All Breakpoints` → Return,
   然后重新 F5/继续, 栈顶应立刻变成目标函数。清完要告诉他"你自己再点回来即可"(那是他的断点, 别默默删掉不吭声)。
+  **要程序化清干净(他不在跟前的场景)**: 断点存在 `~/.config/Code/User/workspaceStorage/*/state.vscdb` 的
+  `ItemTable` 里(`debug.breakpoint` / `debug.functionbreakpoint`), 每个打开过的工程目录各一份 —— 只清当前工程那份不够。
+  ```python
+  for p in glob.glob('/home/<u>/.config/Code/User/workspaceStorage/*/state.vscdb'):
+      c = sqlite3.connect(p); shutil.copy2(p, p+'.bak')
+      c.execute("delete from ItemTable where key in ('debug.breakpoint','debug.functionbreakpoint')"); c.commit()
+  ```
+  删完**必须重启 VSCode**(数据库只在加载工作区时读一次), 重启前先 `pkill -f '/usr/share/code/code'`;
+  重启后用同一条 SQL 回读确认 0 条(`debug.exceptionbreakpoint` 里 `enabled:false` 的条目留着无害)。
+  同理, 源码里自己插过的 `breakpoint()` 也要一起关掉 —— 实测 `jepa.py` 5 处 + 节点壳 1 处留着,
+  即使编辑器红点清空, 长跑仍固定停在那个节点。
+  🔴 **还有第三种: “调试器在场就停”的门控断点**, 它不看显式 env, 只判 `sys.gettrace()` / `"pydevd" in sys.modules`
+  (技能实现里的 `__ZMAX_BREAK_FIRST` 这类一次性锚)。表现是「我一按 F5 就停在某个技能文件里, 而面板里那条断点根本不在这」——
+  连清完红点也照停。先扫再跑, 不要用 F5 试: `grep -rn "gettrace\|in sys.modules.*pydevd\|breakpoint()" <算法/技能目录>`,
+  找到后用它的关闭 env 关掉(本项目 `ZMAX_CORRIDOR_BREAK_FIRST=0` 写进调试 launch 的 env), 并回读 `/proc/<pid>/environ`
+  确认真的传进调试进程。
 - **「编辑器怎么又跳回 X.py 了」不一定是跑位**, 两种都正常: ①他在**调用栈面板点了上一层帧**(点回最上面那条即回到算法);
   ②入口函数 `return` 完成后调试器**必然**回到调用点。唯一判据是 `py-spy dump` 的**栈顶帧**: 栈顶仍是算法帧
   (`_do_wait_suspend → do_wait_suspend → <算法函数>`) 就说明没跑位, 直接把栈贴给他, 别顺着"是不是跳回去了"去改代码。
@@ -329,6 +595,11 @@ self.named, self.named_units = named, {s.name: s.unit for s in SEGMENTS}
   `Failed to get process executable name / No such file or directory` = 这个 pid 已失效(会话已结束或拿到旧 pid), **重找 pid**, 别当成"py-spy 坏了"。
 - **重起会话前先杀干净**: `pkill -f 'launcher.*<prog>'`; 暂停中的旧会话不杀, 新一次 F5 会和它抢窗口/端口, 观察到的饼也是旧的。
 - **裸 F5 选错配置** ⇒ 起的是别的程序, 用户以为断点没生效。`ps -eo cmd | grep debugpy/launcher` 看它到底跑了哪个 `.py`, 别靠猜。
+  🔴 **他说「卡住了」时, 第一动作是确认跑的是哪条配置, 不是改代码**: `sudo py-spy dump --pid <debuggee>` 的栈里出现
+  `main (start.py:NN) → main (ss_canvas_loop.py:NN)` 就说明启动的是「后端工程 · 调度状态机」而不是单步入口 ——
+  它带着 `ZMAX_AUTO_TRAJ=1` 在**向真机派发轨迹**（日志 `📤 派单 … 游标 n/m`），既不会停在你的断点, 还会让机械臂动。
+  立即 `kill -TERM`（不退就 `-KILL`）并确认 `pgrep -af` 为空, 然后告诉他「你启动的是第三条配置」, 让他改选单步那条。
+  交付危险配置前先把 `ZMAX_AUTO_TRAJ` 关掉或删掉该配置, 别留一个一键动真机的 F5。
 - **改了 `.code-workspace` 的 `launch` 就以为 F5 会用** ⇒ 老窗口仍会起动它记住的那条(folder 级 `launch.json` 的选中项)。要确定性就用上面那条"单配置临时窗口"。
 - **用内置 `breakpoint()`** ⇒ 停在终端 Pdb, 编辑器没变成 Paused, 用户说"没停"。换 `debugpy.breakpoint()`。
 - **只有 `.vscode/launch.json` 而用户开的是 workspace 文件** ⇒ 选择器里找不到配置, F5 静默用了别的。

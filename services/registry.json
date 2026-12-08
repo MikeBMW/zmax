@@ -126,12 +126,12 @@
       "title": "SE(3) 分层几何看板",
       "desc": "全流程相位轨迹 251 点 / 26 states / 接真机几何",
       "kind": "page",
-      "health": "/health",
+      "health": "/healthz",
       "capabilities": [
         "geo.se3",
         "traj.phase"
       ],
-      "unit": null
+      "unit": "zmax-se3-board-8815.service"
     },
     {
       "name": "ar-render",

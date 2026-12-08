@@ -38,6 +38,30 @@ description: Z-MAX 插拔策略训练与评估管道 — 评估铁律(逐维norm
 看着像网络/离线开关问题, 实际是缓存路径错。**HF_HOME 一律写绝对路径**。
 ⚠️ 排错先看 `systemctl status <unit>` 的 `Failed with result 'oom-kill'`: 有 = 闸生效; 没有而机器死了 = 闸根本没套上。
 
+## joint_train_all 多层编排: 先过"数据 + 显存"两道门
+
+`tools/joint_train_all.py --only L4,L3,L2 --steps N --yolo-epochs M` 是**顺序**编排 (训完一层存盘再下一层),
+与真联合训练不同。它一启动就按层校验, 缺件是**秒级失败**, 不是"训练慢":
+
+| 层 | 必备数据/配置 | 显存门槛 |
+|---|---|---|
+| L4 INTACT | `<LOCAL_DATASET_DIR>/datasets/optical_insert_v6_disturb.h5` (名字必须带 `.h5`, `train.py` 按字面文件名解析) | 6000MB |
+| L3 SmolVLA | `outputs/train/smolvla_lew_v10/resume_cfg.json` **且** `data/datasets/smolvla_peg_v8_d1/` 有真数据 | 6000MB |
+| L2 YOLO | 检测标注集 | 4000MB |
+
+- **缺件形态**: 该层日志 `reports/joint_train_<ts>/L4.log` 尾部
+  `FileNotFoundError: Cannot resolve 'xxx.h5': not a local path or HF repo id`, 而外层只打 `L4 rc=1 7.8s`。
+  **先看该层日志, 别看编排器汇总**。
+- **显存门形态**: 反复打印 `… 等 GPU: 需 6000MB, 现空闲 XXXXMB (Ns)`, 默认等 `--gpu-wait 900`。
+  8GB 卡上控制台(~300MB)+引擎回路(~1.3GB)+分段服务(~2.3GB) 就吃掉 ~4.5GB ⇒ **训 L4/L3 前关 GUI**, 不够再停分段服务 (只停, 不自行重启)。
+- **显存够 ≠ 会训**: 释放后继续盯 GPU util 与产物目录是否长文件; 只有 `等 GPU` 字样消失且 util 上去才算真进 step。
+- 🔴 **只杀子进程腾显存无效**: 分段服务(sam3 ~2.3GB)与引擎回路都是控制台带起来的, 控制台一重启就把它们拉回来 ⇒ 要腾长时间显存就**关控制台本身**, 别在子进程上下功夫。
+- 开工前 30 秒自查: `ls $LOCAL_DATASET_DIR/datasets/*.h5` (只有 mm_v6/force_v6/cog_force 这类 ⇒ 插拔域数据从没造过) +
+  `test -f outputs/train/smolvla_lew_v10/resume_cfg.json` —— 别等 rc=1 再回来说缺数据。
+- 造数据链 (缺 v6 数据时): `tools/intact_insert_dataset_v5.py --seeds ... --disturb mixed --l2-skill-ctx 1 --success-only 1`(出 npz)
+  → `tools/intact_parts_to_h5.py --parts 'reports/optical_insert_v6_disturb_part*.npz' --out-name optical_insert_v6_disturb --dest <datasets> --skill-ctx`(出 h5) → 训练。
+  🔴 **放 300 seeds 之前先跑 1 个 seed 并确认真有 npz 落盘**: 采集器空转时日志会反复打同一帧、`success-only=1` 下产物为零, 白烧 CPU。
+
 ## 交付铁律 (老倪 2026-08-08 反复催"视频发我"/"说了多少次啦"/"别啰嗦")
 - 评估一出结果立刻生成视频并发送, 不要攒着最后发、不要只说不发。
 - 用户要视频时: 先发**已存在的成功视频** (MLP 插拔 / 官方专家), 再继续调试 —
@@ -166,7 +190,24 @@ head 随机), 用户能立刻在 `return actions` 断点看真实张量, 不必�
 `resize_images_to` 传 **tuple** (list[int] 让 draccus 报 `Couldn't encode 128`);
 `state_dim` 要显式给 (默认 2, 不给 state_encoder 报 shape 不符); preprocessor/postprocessor
 从 **state_dim 相同** 的 donor ckpt 借 (state 段口径一致即可复用)。判定: `action_dim/state_dim/
-unnorm_out/grip_index/len(action_min)` 全对 + `model.safetensors` 存在。
+`unnorm_out/grip_index/len(action_min)` 全对 + `model.safetensors` 存在。
+
+**已有旧口径 ckpt 时: 复制+改维度比重新构建快, 但只能动 action 键** —— 把 4 维 ckpt 变成 7 维
+(老倪口径「只要接口能对上就行」) 的定式, 三步都不能省:
+1. **config 两个字段都要改**: 只改 `action_dim` 不够 —— policy 构造读的是
+   `output_features["action"]["shape"]`(`self.action_dim = self.action_feature.shape[0]`), 不改它模型仍按 4 维建头。
+2. **目标形状以 `model.state_dict()` 为准, 但只重建键名含 `action` 的张量**: 先建出目标模型拿 tgt,
+   再 `for k,t in tgt.items(): if k in sd and sd[k].shape==t.shape: keep; elif "action" in k: randn_like(t)`。
+   实测 4→7 维要改 6 个张量 (`action_encoder.layer1` / `action_decoder.layer2.weight+bias` /
+   `le_world_model.action_encoder.patch_embed.weight+bias+embed.0`)。
+   🔴 **绝对不能对全部键重建**: 模型的 state_dict 比 ckpt 多约 200 条 VLM 键(vision 权重不在 ckpt 里,
+   建模型时从 HF 缓存拉), 一律重建 = 把预训练 VLM 换成随机权重 —— 加载照样 OK、推理照样出数,
+   但主干已经废了, 而且从报错里看不出来。
+3. **归一化统计量也要跟着扩**: `policy_preprocessor_*normalizer*.safetensors` 与
+   `policy_postprocessor_*unnormalizer*.safetensors` 里末维为 4 的 mean/std 补到 7(新维补 0/1),
+   否则只在反归一化一步炸。
+   验收: `加载 OK · 参数量不变 · act_shape [7]` + `sys.settrace` 行数不减 (实测 7822 行),
+   并在交付时明说「接口对、能力等于随机」, 不能包装成“已训好”。
 
 **ckpt 目录交接口径**: 别手工 `mkdir checkpoints/last` —— 训练到第 N 步要把 `000N50` 改名成
 `last` 时报 `FileExistsError: [Errno 17] File exists`。要交接就先训出编号目录再

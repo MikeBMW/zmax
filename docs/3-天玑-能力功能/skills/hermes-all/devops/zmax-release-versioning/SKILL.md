@@ -275,8 +275,74 @@ cd ~/zmax && ./gui-venv311/bin/python tools/feishu_send.py --text "【标题】�
 - 发之前先自查每个数字的出处: 报告里的 commit sha/文件体积/目录是否存在, 用 `git log --oneline -3`、`ls -l` 校一遍再发 ——
   并行 session 会把 HEAD 往前推, 拿记忆里的号写进群就是假汇报。
 
-## 改完号的判据：只认「五处一致」，不认 integrity_check 全绿
+### ⑦ 换端前的升级交接：给对端留自助升级入口
 
+「保存数据 + 准备关机，另一台要升到 X.Y.Z」的输出不是一句话，而是**发布在对端机器自己 8888 静态服务上的升级页**：
+`tools/make_update_bundle.py` → `deploy/update/v<ver>/`（index.html + manifest.json + SHA256SUMS +
+skills.zip + data_core.zip + sync_windows.ps1 + README），rsync 进对端 nginx root 的 `update/`，
+根级再放一份 `update.json` 别名。完整配方（产物字段、发布命令、四道验收、逐字节比对、ps1 结构）见
+`references/upgrade-handoff-page.md`。四条必守：
+
+1. **每个数字现算**：版本/提交/服务数/sha256 全来自命令；统计口径要像人话（py 只数代码目录，数据报 GB）。
+2. **静态站 SPA 回退会假成功**：`try_files $uri $uri/ /index.html` 下，缺失的 `/update` 返回 200 + 首页 ⇒
+   必须建真实目录，验收看 `/update/manifest.json` 与 zip 的 `content-length`，不看“页面能打开”。
+3. **代码靠 tag 送达**：工作区脏（几百个 `M`）时不能 rebase，`git tag -f v<ver> HEAD && git push -f origin refs/tags/v<ver>`，
+   对端 `git fetch --tags && git checkout v<ver>`；汇报里写清 main 没推。
+4. **“已同步”=逐文件 sha 相等**（`git show v<ver>:<path>` vs `curl` 线上），不是页面可访问；
+   生成器跑完就入库打 tag，之后别再重跑（manifest 的 commit 字段会漂）。
+
+### ⑦.1 space 服务端自己发升级页（本机 8888 + 550C nginx 同一套）
+
+`tools/space_server.py` 现在同时是升级站：`/update/`(页+包)、`/agent/catalog.json`(服务+space+包+校验，机器读)、
+`/agent/services.json`。550C 侧不在 console 目录放静态副本，而是 nginx 三条 location 全反代 8817
+（`/space/`、`/update/`、`/agent/`，必须带 `proxy_set_header Host \$http_host`，否则页里 `__BASE__` 填成 127.0.0.1）。
+落地脚本 `deploy/publish_update_550c.sh`（幂等：rsync→md5 回读→改 unit ExecStart→nginx -t→reload→逐个 8817/8888 回读）。
+生成器三条硬规矩（都是实际踩过的）：
+- **SHA256SUMS 必须在 `manifest.json` 落盘之后再算**。旧顺序先算清单后写 manifest ⇒ 清单里永远是上一版 manifest 的哈希，
+  交付时 `sha256sum -c SHA256SUMS` 直接 `manifest.json: FAILED`。
+- **别在 git worktree 里重建 zip**：`.hermes/skills`、`.hermes/memories` 被 gitignore，worktree 里没有 ⇒ skills.zip 从 12.7 MB 掉到 10.9 MB，
+  而页面上“2983 个文件”照样显示（数字是现算的，少了它不报警）。用 `--zip-from <主树 deploy/update/vX>` 复用主树已生成的包，
+  只重出元数据。
+- **manifest 的 commit 不能取本地未推送的 sha**：页面对端拿 `commit_short` 去 GitHub 找不到人。在别处出页时用
+  `ZMAX_COMMIT_SHA=<线上 sha> ZMAX_COMMIT_SUBJECT="…"` 覆盖。
+- 服务目录的 `listening_here` 是现算的（`/proc/net/tcp` 状态 0A），注册表 `host` 字段只是登记值；页面上要写明
+  “端口是否在听以 catalog 的 listening_here 为准”，否则 Windows 侧会把 192.168.23.100 的登记当成实况。
+- 🔴 `pkill -f "space_server.py --port 8823"` 会连**自己所在的那条命令**一起杀（pattern 命中 shell 自己的命令行，退出码 -15）。
+  重启换端口验证时用 `ss -ltnp` 取 pid 再 `kill <pid>`，或在别的命令里按端口精确匹配。
+
+## 显示面：用户看到的号可能不在仓库里（「开启后还是旧版」）
+
+`bump_version.py` 只覆盖**仓库内**的位置。用户说「开启 zmax 还是旧号」时，先别重跑 bump、也别解释，
+按显示面逐层查（详表与重建配方：`references/version-display-surfaces.md`）：
+
+1. **源**：`update_checker.CURRENT_VERSION` / `VERSION.md` 首条。
+2. **派生页面/清单**：`tools/gen_arch_map.py` 这类生成器里写死的 `"version": "5.50.x"`；改它读真源后
+   **重新生成**，再核 `arch_map.stats` 与 `engineering_db.py check` 的节点/连线数同源。
+3. **发布物**：8888 服务站首页那行版本是 JS 实时 `GET /agent/VERSION` —— 要修的是**agent 包本身**
+   （重打 tar+sha256+发布），只改 VERSION 文本或只改 html 都是假修。
+4. **冻结 exe**：Windows 在役控制台把号编译进二进制，源码已是新号它也显示旧号；只能在那台机器上
+   走「版本同步」/重打包，汇报时如实写，不把「源码新」说成「它新」。
+5. **进程/窗口还活着的那份旧代码**：改完号用户说「打开还是旧号」，先看那个界面所属 pid 的启动时间：
+   `ps -o lstart= -p <pid>` 早于本次同步/改号时间 ⇒ 它加载的是旧代码，改多少文件都不会变。
+   定位窗口归属 `xdotool search --onlyvisible --pid <pid>`，重起后**截图回读**窗口里的版本串（源码 grep 不算证据）。
+6. **写死在盘上的「部署戳」文件**：`VERSION.txt` 这类由 `deploy_to_dzmax.sh` 写一次就再不更新的戳，
+   会被 dashboard/大屏类服务当成本机版本读（实测大屏 `local_version` 一直报旧号，而代码/接口全是新号）。
+   修法是**改读取逻辑**：那个函数优先读 `update_checker.CURRENT_VERSION`、退而读戳；只重写戳不改逻辑，下版照样陈旧。
+7. **systemd unit 跑的不是那棵树**：文件已是新号、进程却自报旧号时，先看 unit 的
+   `WorkingDirectory` / `ExecStart` / `Environment=PYTHONPATH` 指向哪份代码 —— 旧副本目录(如 `…/zmax_sync/`)
+   里也能 active，看着完全正常。修法: 三处路径改到规范树 → `daemon-reload` → `restart` →
+   回读该服务自己的 `/health` 里的 version。判据不是 `systemctl is-active`，是它吐出来的版本串。
+
+**怎么知道页面到底读什么**：看它自己发出的请求，比 grep html 可靠 ——
+`sudo tail -40 /var/log/nginx/<站点>.log` 里会出现 `GET /agent/VERSION?t=...`、`GET /agent/manifest.json`
+这类运行时取数；html 里的号可能只是初始占位（实测 5 处匹配全是占位，真正显示的值来自接口）。
+
+**发布物里的“包大小/构建时间”也常是写死的**，本轮之后一律动态化：大小用 `fetch(tar.gz,{method:'HEAD'})`
+的 `content-length`，时间读 `manifest.built`，否则改完包又留一个旧数字在页脚。
+重建/发布一步到位：`scripts/rebuild_agent_pack.sh`（版本号自动取 `update_checker`，含删旧包、
+首页换号、`/agent/VERSION` + 下载 + sha256 + 包内 config 四道验收）。
+
+## 改完号的判据：只认「五处一致」，不认 integrity_check 全绿
 `tools/ci/integrity_check.py` 里那条 **"stack addWidget 顺序不一致"** 是长期假红：
 页面改成懒加载后，AST 在 `__init__` 里取不到 `self.stack.addWidget(<PageClass>)`
 （实参是 `_ph` 占位 widget），实测 **v5.50.752 / HEAD 都是"实际前11个 []"，命中 0**。
@@ -327,6 +393,13 @@ print(len(ic.get_addwidget_order(ast.parse(open('/tmp/head_studio.py',encoding='
 | `git add -A` 把交付目录里的 `.~lock.<文件名>#` 一起提交 | LibreOffice/WPS 开着交付件就会生成锁文件，`git status` 里反复出现 `D`/`??` 两条锁文件；提交后别人拉下来看到一个瞬时锁 | 提交前 `rm -f <交付目录>/.~lock.*#`，`.gitignore` 加 `.~lock.*#`，锁文件单独一个 commit 清掉；日常提交只 `git add <自己改的文件>`，不用 `-A` |
 | CI 打包红（打包闸/资产核验/冻结核验） | 两个 job 可能都红但根因不同；闸还会因 symlink、cp1252 编码、判据查已删路径、新增子包没进 `--add-data` 而**假失败**，看着像打包坏了 | 先按「失败步 → annotations → run 级 zip 日志」定位，再对四类根因：`references/ci-packaging-gate.md` |
 | 已推的 tag 构建失败后要重出包 | tag 指向未修复的 commit，`workflow_dispatch` 用同 tag 只会重建同一份坏代码 | 修复 commit 落 main 后 `git tag -f vX.Y.Z` → `git push -f origin vX.Y.Z` 触发重建；汇报里明说 tag 被移动（版本号不变，只换指向） |
+| 要让另一台机器升到新版，只在自己机器上 commit+tag | 对端拉 main 拿不到（main 常被并行 session 分叉，push 被拒不值得 rebase），升级链路断 | 在对端自己的 8888 静态服务上发布升级页（§⑦ + `references/upgrade-handoff-page.md`）；代码用 `git tag -f v<ver> HEAD && git push -f origin refs/tags/v<ver>` 送达 |
+| 对端 8888 是 SPA 回退（`try_files $uri $uri/ /index.html`） | 访问 `/update` 返回 200 + console 首页，看着“发布成功了”，其实那个页面根本不存在 | 建真实目录 `update/index.html`，再验 `/update/manifest.json` 字段与 zip 的 `content-length` == `manifest.payloads[].bytes` |
+| 升级包放进 git | 十几 MB 的 zip 把仓库撑大、clone 变慢（且与大文件不进库红线冲突） | `.gitignore` 排 zip，但**保留** `SHA256SUMS`/`manifest.json`/`index.html`/`sync_windows.ps1`；注意 `SHA256SUMS` 也被 ignore 命中，`git add` 要带 `-f`，否则整条 add 失败 |
+| `sha256sum -c SHA256SUMS` 报 manifest.json FAILED | 生成器先算清单后写 manifest，清单里是上一版哈希 | 生成器顺序改成 manifest 落盘→算清单→写 SHA256SUMS，改完重出并 `-c` 复核 |
+| worktree 里出的 skills.zip 小了 2 MB | `.hermes/skills`/`.hermes/memories` 不在 worktree（gitignore） | 用 `--zip-from` 复用主树的包，只重出元数据 |
+| 页面 commit 在 GitHub 上找不到 | manifest 取的是本地未推送的 sha | 出页时 `ZMAX_COMMIT_SHA=<线上 sha>` 覆盖 |
+| raw.githubusercontent 读到旧 manifest | CDN 缓存（几分钟）；`?cb=<ts>` 也不一定绕过 | 用 GitHub API `/contents/<path>?ref=main` 的 `sha` 与本地 `git hash-object` 比对才算证据 |
 
 ## 相关
 - 仓库口径/入库边界/密钥红线: `zmax-engineering-repo`(user-owned)。

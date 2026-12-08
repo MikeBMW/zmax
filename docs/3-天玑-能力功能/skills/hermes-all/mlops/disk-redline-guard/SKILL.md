@@ -149,6 +149,24 @@ train_cog_event_head.py / stage_moe_backbone.py)、checkpoints 其余 20 个目�
 本次脚本核对 `zmax_data/models/yolo_peg_live.pt` 报「❌ 丢失」, 实际在役软链在 **`models/yolo_peg_live.pt`**
 (→ `external/lerobot-smolvla-lew/models/`)。核对清单必须写**真源路径**; 报丢失先 `ls`/`readlink` 复核再动手。
 
+## 2026-12-08 实测: 261G → 250G (释放 11G, 零风险档)
+
+大盘先看: `/` 396G, 261G used / 116G free (70%) —— 已在红线内, 清理是预约性维护不是救火。
+| 阶段 | 释放 | 内容 |
+|---|---|---|
+| 1 | 4.0G | /var/log 截断 (web-agent-bridge 520M · zmax-fw-render 217M · ss-engine/traj-ar/torque/tinyproxy) · ~/.cache/{jedi,pip,torch_extensions} · __pycache__ 全树(2846 目录 420M) · 飞书 update/sdk_storage.log/.cache/LarkShell · journal/apt/crash |
+| 2 | 6.7G | `zmax_data/gs_assets/map_*_r<iter>` 3DGS 迭代快照 200 个 → 只留 r198/r199/r200 |
+| 3 | 0.26G | `rokae_sdk/{tcp_out,logs,ft_out,rec}` 里 >7/>14 天的遥测与日志 (保留 latest.json/state.json 与全部 .json) |
+
+**新增可重杠杆**: `gs_assets/map_*_r<iter>` 是 3DGS 优化中间迭代快照(每份 63M), 200 份 = 6.8G,
+只留最后 3 轮即可; 代码里无按具体 r 值的引用(`grep gs_assets` 只有 glob)。
+
+**⚠️ 飞书在跑时不动 `aha/users/*/{profile_explorer,PartitionsV2}`** (12G): 客户端持 fd, 且消息缓存删了要重下 ——
+只清 `update/`(安装包) 与 `sdk_storage/log/`。建议停客户端再清大块, 但“禁自重启 GUI”⇒ 只停不重启要老倪点头。
+
+**待老倪点头的大头 (本轮未动)**: `ar_evolve` 41G(1082 代 gen_*, 训练正用最新代) · `gs_scan/scan_arc_1124` 18G ·
+飞书聊天缓存 12G · `rokae_sdk/tcp_out` 50Hz 位姿流 4.5G(可按 3 天轮转) · `demo_20260928/frames` 3.6G · snap 旧版 5.5G · `.hermes/state.db` 3.1G(可 VACUUM)。
+
 ## 清理清单 (超红线时按此顺序, 2026-09-14 实测把 307G→295G)
 
 ### 🆕 2026-10-07 实测: 347G → 299G (释放 48G, 一次把这套做成了 cron v5.0)

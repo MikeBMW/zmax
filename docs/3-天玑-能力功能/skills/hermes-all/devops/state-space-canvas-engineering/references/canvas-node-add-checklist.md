@@ -98,6 +98,15 @@ if not callable(fn):
 
 ## 验收（不是“JSON 里有”）
 
+**新节点是「引擎」时**再加两条 (它要往下游发 action):
+
+- `src/lerobot/engineering/exec/engine_gate.py` 的 `ALLOWED_ENGINES` 必须加进新的 `src_engine`, 否则
+  动作会被闸拒发而节点局部表现一切正常 (gate 仍要求 `force_ok`/`conf_ok` 三件套, 别为此放宽条件)。
+- 节点函数的可观察性字段 (`_live(...)` 的 payload) 两台机器要**一致**: 一边多写 `C_yuan` 一边不写,
+  现场读 `ss_live/*.json` 会 `KeyError`, 看起来像节点没跑。改完 `grep -c _live` 对一遍两边的键。
+- 直接调节点函数验收时注意端口形状: 老引擎 (`step10`) 只认 `{"value": x}`, 裸 dict 会让它把端口读成 `None`
+  (力/公差全 0 ⇒ 所有判据假绿); 新引擎两种都吃。用裸 dict 测老引擎会得到「跑通但全零」的假证据。
+
 ```python
 from lerobot.middleware import load_project
 p = load_project()

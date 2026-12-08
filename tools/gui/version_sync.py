@@ -8,9 +8,9 @@ from datetime import datetime
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
     QGroupBox, QTextEdit, QTableWidget, QTableWidgetItem, QHeaderView,
-    QMessageBox, QScrollArea, QCheckBox
+    QMessageBox, QScrollArea
 )
-from PyQt5.QtCore import Qt, pyqtSignal, QThread, QTimer
+from PyQt5.QtCore import Qt, pyqtSignal, QThread
 from PyQt5.QtGui import QFont
 
 # 颜色（与 studio.py 一致 — 🎨 2026-08-16 老倪铁律: 从 studio 导入, 浅色主题自动跟随）
@@ -34,76 +34,6 @@ def _run_git(args, cwd, timeout=30):
         return r.stdout.strip(), r.returncode
     except Exception as e:
         return str(e), -1
-
-
-# 🌐 2026-12-04 老倪: 「把版本同步服务做到 550C 上, 点版本同步标签页就自动同步」
-#   机制: 550C 上跑一个**裸 git 中转库**(dumb HTTP), 各机把 zmaxsync 当远端 fetch,
-#   远端 tag 比本地新 → ff-only 合并。不覆盖未提交改动, 不破坏本地分支。
-HUB_URL = os.environ.get("ZMAX_SYNC_HUB") or "http://10.163.149.123:8081/zmax_sync"
-HUB_REMOTE = "zmaxsync"
-
-
-def _ver_tuple(v: str):
-    """'v5.50.787' / '5.50.787' → (5, 50, 787); 解析失败给 (0,) 让比较永远排在后面。"""
-    t = str(v or "").lstrip("vV").strip()
-    parts = []
-    for x in t.split("."):
-        parts.append(int(x) if x.isdigit() else 0)
-    return tuple(parts) if parts else (0,)
-
-
-class HubSyncThread(QThread):
-    """后台线程: 调 tools/zmax_sync_client.py 从中转取最新源码包并覆盖(先备份)。
-
-    为什么不在 GUI 里手搓 HTTP: 客户端是**纯标准库 CLI**, 同一份代码在 550C(无 git)/Mac/Windows
-    都能跑, 也能单独 `python tools/zmax_sync_client.py --apply` 复现/排障 —— GUI 只负责调度与显示。
-    """
-    result_ready = pyqtSignal(dict)
-
-    def __init__(self, repo_path, auto: bool = False):
-        super().__init__()
-        self.repo_path = repo_path
-        self.auto = auto
-
-    def run(self):
-        import json as _json
-        import subprocess as _sp
-        import sys as _sys
-        r = {"ok": False, "msg": "", "local": "", "remote": "", "merged": False, "hub": HUB_URL}
-        try:
-            client = os.path.join(self.repo_path, "tools", "zmax_sync_client.py")
-            if not os.path.isfile(client):
-                r["msg"] = "❌ 本机缺少 tools/zmax_sync_client.py (版本太旧, 请手动 git pull 一次)"
-                return self.result_ready.emit(r)
-            args = [_sys.executable, client, "--root", self.repo_path, "--hub", HUB_URL,
-                    "--apply" if self.auto else "--check"]
-            pr = _sp.run(args, capture_output=True, text=True, timeout=600)
-            payload = {}
-            for line in (pr.stdout or "").strip().splitlines()[::-1]:
-                line = line.strip()
-                if line.startswith("{") and line.endswith("}"):
-                    try:
-                        payload = _json.loads(line)
-                        break
-                    except Exception:
-                        continue
-            if not payload:
-                _tail = " ".join(((pr.stderr or pr.stdout or "")[-160:]).split())
-                r["msg"] = "❌ 同步客户端无输出 (rc=%s): %s" % (pr.returncode, _tail)
-                return self.result_ready.emit(r)
-            r["local"] = payload.get("from") or ""
-            r["remote"] = payload.get("to") or ""
-            r["ok"] = bool(payload.get("ok"))
-            r["merged"] = bool(payload.get("written"))
-            r["msg"] = payload.get("msg") or ""
-            if payload.get("written"):
-                r["msg"] += " · 备份: %s" % payload.get("backup", "")
-            if payload.get("backup"):
-                r["backup"] = payload["backup"]
-            return self.result_ready.emit(r)
-        except Exception as e:                                            # noqa: BLE001
-            r["msg"] = "❌ 同步异常: %r" % (e,)
-            return self.result_ready.emit(r)
 
 
 class UpstreamCheckThread(QThread):
@@ -270,43 +200,6 @@ class VersionSyncWidget(QWidget):
         ver_group.setLayout(ver_layout)
         layout.addWidget(ver_group)
 
-        # === 🌐 一键同步 (550C 版本中转) ===
-        hub_group = self._make_group("🌐 一键同步  (550C 版本中转)", C_GREEN)
-        hub_layout = QVBoxLayout()
-        hub_layout.setSpacing(8)
-
-        self.hub_label = QLabel("中转: %s" % HUB_URL)
-        self.hub_label.setFont(QFont("Consolas", 9))
-        self.hub_label.setStyleSheet(f"color:{C_DIM}; border:none; background:transparent;")
-        self.hub_label.setWordWrap(True)
-        hub_layout.addWidget(self.hub_label)
-
-        self.hub_status = QLabel("打开本页会自动检查一次; 远端有新版且本地无未提交改动 ⇒ 自动快进到最新")
-        self.hub_status.setFont(QFont("Arial", 11))
-        self.hub_status.setStyleSheet(f"color:{C_GRAY}; padding:10px; background:{C_BG}; border:1px solid {C_BORDER}; border-radius:6px;")
-        self.hub_status.setWordWrap(True)
-        hub_layout.addWidget(self.hub_status)
-
-        hub_row = QHBoxLayout()
-        self.auto_cb = QCheckBox("打开本页自动同步")
-        self.auto_cb.setChecked(os.environ.get("ZMAX_SYNC_AUTO", "1") != "0")
-        self.auto_cb.setStyleSheet(f"color:{C_WHITE};")
-        hub_row.addWidget(self.auto_cb)
-        hub_row.addStretch()
-        self.hub_btn = QPushButton("⚡  立即同步到最新")
-        self.hub_btn.setFont(QFont("Arial", 12, QFont.Bold))
-        self.hub_btn.setStyleSheet(f"""
-            QPushButton {{ background:{C_GREEN}; color:#0d1117; border:none; border-radius:6px; padding:10px 22px; }}
-            QPushButton:hover {{ background:#56d364; }}
-            QPushButton:disabled {{ background:{C_DIM}; color:{C_GRAY}; }}
-        """)
-        self.hub_btn.clicked.connect(lambda: self._hub_sync(auto=False))
-        hub_row.addWidget(self.hub_btn)
-        hub_layout.addLayout(hub_row)
-
-        hub_group.setLayout(hub_layout)
-        layout.addWidget(hub_group)
-
         # === 上游状态 ===
         up_group = self._make_group("上游状态  (huggingface/lerobot)", C_CYAN)
         up_layout = QVBoxLayout()
@@ -422,7 +315,7 @@ class VersionSyncWidget(QWidget):
             # Z-MAX 自定义版本 (从侧边栏版本号)
             # 🐛 2026-09-24: 本处长期停在 5.11.4 (bump_version.py 没覆盖它, 与 VERSION.md
             #   "改版本必同步"清单不符 → 版本面板显示旧号)。已补入 bump 工具同步清单, 本次对齐。
-            zmax_ver = "5.50.787"
+            zmax_ver = "5.50.786"
 
             # 当前 commit
             commit, _ = _run_git(['rev-parse', '--short', 'HEAD'], self.repo_path)
@@ -464,50 +357,6 @@ class VersionSyncWidget(QWidget):
 
         except Exception as e:
             self._log(f"加载版本信息失败: {e}")
-
-    # ── 🌐 550C 版本中转: 一键/自动同步 ────────────────────────────────
-    def _hub_sync(self, auto: bool = False):
-        """从中转拉最新源码包并覆盖本机代码(客户端先备份); auto=True 时真覆盖。"""
-        if getattr(self, "_hub_busy", False):
-            return
-        self._hub_busy = True
-        try:
-            self.hub_btn.setEnabled(False)
-            self.hub_status.setText("⏳ 正在连接 550C 中转…%s" % ("（打开本页自动触发）" if auto else ""))
-            self.hub_status.setStyleSheet(f"color:{C_BLUE}; padding:10px; background:{C_BG}; border:1px solid {C_BORDER}; border-radius:6px;")
-            self._log("🌐 连接中转 %s (auto=%s)" % (HUB_URL, auto))
-            self._hub_thread = HubSyncThread(self.repo_path, auto=auto)
-            self._hub_thread.result_ready.connect(self._on_hub_result)
-            self._hub_thread.start()
-        except Exception as e:                                             # noqa: BLE001
-            self._hub_busy = False
-            self.hub_btn.setEnabled(True)
-            self._log("中转同步启动失败: %r" % (e,))
-
-    def _on_hub_result(self, r: dict):
-        self._hub_busy = False
-        try:
-            self.hub_btn.setEnabled(True)
-        except Exception:
-            pass
-        msg = r.get("msg") or "未知结果"
-        color = C_GREEN if r.get("ok") else C_ORANGE
-        self.hub_status.setText("本地 %s · 远端 %s | %s" % (r.get("local") or "?", r.get("remote") or "?", msg))
-        self.hub_status.setStyleSheet(f"color:{color}; padding:10px; background:{C_BG}; border:1px solid {C_BORDER}; border-radius:6px;")
-        self._log(msg)
-        if r.get("merged"):
-            self._load_version_info()
-            self._log("🔄 版本表已刷新 (合并后)")
-
-    def showEvent(self, ev):
-        """🖱 老倪要求: 点「版本同步」这个标签页 ⇒ 自动同步一次。"""
-        super().showEvent(ev)
-        try:
-            if self.auto_cb.isChecked() and not getattr(self, "_hub_first_done", False):
-                self._hub_first_done = True
-                QTimer.singleShot(250, lambda: self._hub_sync(auto=True))
-        except Exception:
-            pass
 
     def _check_upstream(self):
         self._log("🔄 开始检查上游更新...")

@@ -52,26 +52,6 @@ DATA_CORE = [
 ]
 # 技能/记忆目录 (打包时解引用软链)
 SKILL_DIRS = ["docs/skills/hermes-all", "docs/skills/xspace", ".hermes/skills", ".hermes/memories"]
-# 复用已有包 (在 git worktree 里生成元数据时用: .hermes/skills 不在 worktree 里, 重建会漏)
-ZIP_FROM = [None]
-
-# ── 本轮增量 (升级页第一节; 只写已落地并验证过的事实, 数字来自命令) ──────────────
-NOTES = [
-    "space 服务改名: tools/space_server.py (旧名 space_tray_server.py 保留 18 行转发壳, 550C 旧 unit 不断)",
-    "space 三视图清单: 列名改「几何结构」+ 新增「建立时间」(stat -c %w 取文件创建时间), 14 项全部去掉人名, 描述改为形状/来源陈述",
-    "新增 /update/ 与 /agent/catalog.json 路由: 本机 8888 与 550C nginx 同一套升级页与机器可读服务目录",
-    "Windows 侧自验脚本 deploy/windows/intact_verify_windows.ps1 + README (uv py3.10 + torch 2.6.0+cu124, 官方 preflight)",
-    "文档补: INTACT 安装链路三处源码位置核对 (scripts/install.sh 无 fleet_env.sh / verify_install.py)",
-]
-# 本机(发起端)自己跑、不在 server/services.json 里的服务
-LOCAL_SERVICES = [
-    {"id": "space_views", "name": "space 三视图 · 14 项几何页", "port": 8888,
-     "script": "space_server.py", "host": "self", "paths": ["/space/", "/space/list.json"]},
-    {"id": "update_hub", "name": "升级站 · 说明页+包+机器清单", "port": 8888,
-     "script": "space_server.py", "host": "self",
-     "paths": ["/update/", "/update/manifest.json", "/agent/catalog.json"]},
-]
-
 
 
 def sh(cmd: str) -> str:
@@ -151,11 +131,6 @@ def build(out: str, version: str) -> dict:
     short = sh("git log -1 --format='%h'")
     when = sh("git log -1 --format='%ad' --date='format:%Y-%m-%d %H:%M'")
     subject = sh("git log -1 --format='%s'")
-    # 在别的树里出页(如 worktree)时, 用线上真实提交覆盖, 避免页里写一个远端不存在的 sha
-    if os.environ.get("ZMAX_COMMIT_SHA"):
-        head = os.environ["ZMAX_COMMIT_SHA"].strip()
-        short = head[:8]
-        subject = os.environ.get("ZMAX_COMMIT_SUBJECT") or subject
     branch = sh("git rev-parse --abbrev-ref HEAD")
     dirty = sh("git status --porcelain | wc -l")
 
@@ -182,60 +157,30 @@ def build(out: str, version: str) -> dict:
     # ── skills.zip (技能+记忆) ───────────────────────────────────────────────
     skills_zip = os.path.join(out, "skills.zip")
     n_sk = 0
-    if ZIP_FROM[0] and os.path.isfile(os.path.join(ZIP_FROM[0], "skills.zip")):
-        shutil.copy2(os.path.join(ZIP_FROM[0], "skills.zip"), skills_zip)
-        n_sk = len(zipfile.ZipFile(skills_zip).namelist())
-    else:
-        with zipfile.ZipFile(skills_zip, "w", zipfile.ZIP_DEFLATED) as zf:
-            for d in SKILL_DIRS:
-                p = os.path.join(REPO, d)
-                if os.path.isdir(p):
-                    before = len(zf.namelist())
-                    zip_dir(zf, p, d.replace("/", "_"))
-                    n_sk += len(zf.namelist()) - before
+    with zipfile.ZipFile(skills_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+        for d in SKILL_DIRS:
+            p = os.path.join(REPO, d)
+            if os.path.isdir(p):
+                before = len(zf.namelist())
+                zip_dir(zf, p, d.replace("/", "_"))
+                n_sk += len(zf.namelist()) - before
 
     # ── data_core.zip (关键小数据, 上限 60MB) ──────────────────────────────
     data_zip = os.path.join(out, "data_core.zip")
+    budget = [60 * 1024 * 1024]
     n_d = 0
-    if ZIP_FROM[0] and os.path.isfile(os.path.join(ZIP_FROM[0], "data_core.zip")):
-        shutil.copy2(os.path.join(ZIP_FROM[0], "data_core.zip"), data_zip)
-        n_d = len(zipfile.ZipFile(data_zip).namelist())
-    else:
-        budget = [60 * 1024 * 1024]
-        with zipfile.ZipFile(data_zip, "w", zipfile.ZIP_DEFLATED) as zf:
-            for rel in DATA_CORE:
-                p = os.path.join(REPO, rel)
-                if os.path.isfile(p):
-                    b = open(p, "rb").read()
-                    if len(b) <= budget[0]:
-                        budget[0] -= len(b)
-                        zf.writestr(rel, b)
-                        n_d += 1
+    with zipfile.ZipFile(data_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+        for rel in DATA_CORE:
+            p = os.path.join(REPO, rel)
+            if os.path.isfile(p):
+                b = open(p, "rb").read()
+                if len(b) <= budget[0]:
+                    budget[0] -= len(b)
+                    zf.writestr(rel, b)
+                    n_d += 1
 
     sha_skills = sha256_file(skills_zip)
     sha_data = sha256_file(data_zip)
-
-    hosts = svc.get("hosts", {}) or {}
-    _svc_rows = []
-    for s in services:
-        h = s.get("host")
-        ip = (hosts.get(h) or {}).get("ip") if isinstance(hosts.get(h), dict) else None
-        port = s.get("port") or 0
-        _svc_rows.append({
-            "id": s.get("id"), "name": s.get("name"), "port": port, "host": h,
-            "host_ip": ip, "script": s.get("script"),
-            "health": s.get("health") or "",
-            "url": ("http://%s:%s" % (ip, port)) if (ip and port) else "",
-        })
-    _space = []
-    try:
-        sys.path.insert(0, os.path.join(REPO, "tools"))
-        import space_index_page as _IX                     # 14 项几何页唯一真源
-        _space = [{"key": k, "name": nm, "size": dim, "structure": struct, "created": created,
-                   "page": "/space/" + k, "json": "/space/" + k + ".json"}
-                  for k, nm, dim, struct, created in _IX.ITEMS]
-    except Exception:                                       # noqa: BLE001
-        _space = []
 
     manifest = {
         "ok": True,
@@ -251,22 +196,8 @@ def build(out: str, version: str) -> dict:
         "source_host": os.uname().nodename,
         "repo": "zmax (MikeBMW/zmax)",
         "counts": counts,
-        "notes": NOTES,
-        "services": _svc_rows,
-        "local_services": LOCAL_SERVICES,
-        "space": _space,
-        "endpoints": {
-            "page": "/update/",
-            "manifest": "/update/manifest.json",
-            "readme": "/update/README.md",
-            "sums": "/update/SHA256SUMS",
-            "skills": "/update/skills.zip",
-            "data": "/update/data_core.zip",
-            "ps1": "/update/sync_windows.ps1",
-            "catalog": "/agent/catalog.json",
-            "space_index": "/space/",
-            "space_json": "/space/list.json",
-        },
+        "services": [{"id": s.get("id"), "name": s.get("name"), "port": s.get("port"),
+                      "host": s.get("host"), "script": s.get("script")} for s in services],
         "payloads": [
             {"file": "skills.zip", "bytes": os.path.getsize(skills_zip), "n": n_sk,
              "sha256": sha_skills, "what": "技能库 + 记忆 (软链已解引用)"},
@@ -285,16 +216,16 @@ def build(out: str, version: str) -> dict:
         "rollback": ["git checkout v5.50.786", "恢复 D:\\zmax_bak_<日期>"],
     }
 
-    # ── manifest.json 先落盘, SHA256SUMS 必须算它落盘后的版本 ────────────────
-    json.dump(manifest, open(os.path.join(out, "manifest.json"), "w", encoding="utf-8"),
-              ensure_ascii=False, indent=2)
-
+    # ── SHA256SUMS ──────────────────────────────────────────────────────────
     sums = []
     for f in ("skills.zip", "data_core.zip", "manifest.json"):
         p = os.path.join(out, f)
         if os.path.exists(p):
             sums.append("%s  %s" % (sha256_file(p), f))
     open(os.path.join(out, "SHA256SUMS"), "w", encoding="utf-8").write("\n".join(sums) + "\n")
+
+    json.dump(manifest, open(os.path.join(out, "manifest.json"), "w", encoding="utf-8"),
+              ensure_ascii=False, indent=2)
 
     # ── index.html ──────────────────────────────────────────────────────────
     open(os.path.join(out, "index.html"), "w", encoding="utf-8").write(html(manifest))
@@ -305,30 +236,19 @@ def build(out: str, version: str) -> dict:
 
 def html(m: dict) -> str:
     rows_svc = "\n".join(
-        "<tr><td class='id'>%s</td><td>%s</td><td class='pt'>%s</td><td class='hs'>%s</td>"
-        "<td class='mono hs'>%s</td></tr>"
-        % (s["id"], s["name"], s["port"], s["host"],
-           (s.get("url") or "").replace("http://", "")) for s in m["services"])
+        "<tr><td class='id'>%s</td><td>%s</td><td class='pt'>%s</td><td class='hs'>%s</td></tr>"
+        % (s["id"], s["name"], s["port"], s["host"]) for s in m["services"])
     steps = "\n".join(
         "<li><span class='st'>%s</span></li>" % s.replace("<", "&lt;") for s in m["steps_windows"])
     payloads = "\n".join(
         "<tr><td class='id'>%s</td><td>%s</td><td class='pt'>%.1f MB</td><td class='hs'>%d 个文件</td>"
         "<td class='mono'>%s…</td></tr>"
         % (p["file"], p["what"], p["bytes"] / 1048576.0, p["n"], p["sha256"][:16]) for p in m["payloads"])
-    notes_html = "\n".join("<li>%s</li>" % n for n in (m.get("notes") or []))
-    rows_local = "\n".join(
-        "<tr><td class='id'>%s</td><td>%s</td><td class='pt'>%s</td><td class='mono hs'>%s</td></tr>"
-        % (s["id"], s["name"], s["port"], " ".join(s.get("paths") or []))
-        for s in (m.get("local_services") or []))
-    rows_space = "\n".join(
-        "<tr><td class='id'>%s</td><td>%s</td><td class='hs'>%s</td><td class='mono hs'>%s</td></tr>"
-        % (s["key"], s["name"], s["size"], s["created"]) for s in (m.get("space") or []))
-
     nodes = m.get("nodes86") or {}
     layer = nodes.get("layers") or {}
     return f"""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Z-MAX 升级 · v{m['version']} · 服务端</title>
+<title>Z-MAX 升级 · v{m['version']} · 550C</title>
 <style>
 :root{{--bg:#0a0e14;--pn:#121821;--pn2:#0f141c;--ln:#1e2836;--tx:#c9d4e3;--dim:#6b7a90;
 --ok:#3fb950;--warn:#d29922;--cy:#58a6ff}}
@@ -359,15 +279,10 @@ color:var(--tx);border-radius:6px;cursor:pointer}}
 </style></head><body>
 <header>
   <h1>Z-MAX 升级说明 · v{m['version']}</h1>
-  <span class="badge">目标端: Windows · 服务端: 本机 / 550C 同一套</span>
+  <span class="badge">目标端: Windows</span>
   <span class="sub">提交 {m['commit_short']} · {m['commit_time']} · 生成 {m['generated_at']} · 源 {m['source_host']}</span>
 </header>
 <main>
-
-<section>
-  <h2>本轮增量</h2>
-  <ol>{notes_html}</ol>
-</section>
 
 <section>
   <h2>一口话</h2>
@@ -407,38 +322,15 @@ python tools\\canvas_selfheal.py
   <h2>随包文件（下载地址：本页同目录）</h2>
   <table><thead><tr><th>文件</th><th>内容</th><th>大小</th><th>数量</th><th>sha256</th></tr></thead>
   <tbody>{payloads}</tbody></table>
-  <pre>curl -O __BASE__/update/skills.zip
-curl -O __BASE__/update/data_core.zip
-curl -O __BASE__/update/SHA256SUMS
+  <pre>curl -O http://192.168.23.70:8888/update/skills.zip
+curl -O http://192.168.23.70:8888/update/data_core.zip
+curl -O http://192.168.23.70:8888/update/SHA256SUMS
 sha256sum -c SHA256SUMS</pre>
 </section>
 
 <section>
-  <h2>Windows 怎么读我全部的服务与功能（机器读，一条命令）</h2>
-  <div class="hs">同一份目录有三个入口：本机 8888、550C nginx 8888（/space/ 反代 8817）、以及包里的 manifest.json。
-  下面 <code>__BASE__</code> 会自动替换成你打开本页的地址。</div>
-  <pre># 1) 全部服务 + 空间页 + 包地址 + 校验值, 一次拿全
-curl -s __BASE__/agent/catalog.json -o catalog.json
-
-# 2) 只看服务: id / 名称 / 端口 / 宿主 / 直连 URL / 健康路径
-curl -s __BASE__/agent/catalog.json | python -c "import sys,json;d=json.load(sys.stdin);[print(s['id'],s['port'],s.get('url',''),s.get('health','')) for s in d['services']]"
-
-# 3) 三视图 14 项(几何页) 与升级包清单
-curl -s __BASE__/space/list.json
-curl -s __BASE__/update/manifest.json</pre>
-  <table><thead><tr><th>id</th><th>名称</th><th>端口</th><th>路径</th></tr></thead><tbody>{rows_local}</tbody></table>
-</section>
-
-<section>
-  <h2>space 三视图 14 项（几何页 · 与 550C /space/ 同一真源）</h2>
-  <table><thead><tr><th>key</th><th>名称</th><th>关键尺寸</th><th>建立时间</th></tr></thead><tbody>{rows_space}</tbody></table>
-  <div class="hs">真源：<code>tools/space_index_page.py</code>（ITEMS 5 元组）· 页 <code>__BASE__/space/&lt;key&gt;</code> · JSON <code>__BASE__/space/&lt;key&gt;.json</code></div>
-</section>
-
-
-<section>
-  <h2>服务清单（{len(m['services'])} 个 · 宿主按注册表登记，端口是否在听以 catalog 的 listening_here 为准）</h2>
-  <table><thead><tr><th>id</th><th>名称</th><th>端口</th><th>宿主</th><th>直连(ip:port)</th></tr></thead><tbody>{rows_svc}</tbody></table>
+  <h2>服务清单（{len(m['services'])} 个 · 同步后逐个确认）</h2>
+  <table><thead><tr><th>id</th><th>名称</th><th>端口</th><th>宿主</th></tr></thead><tbody>{rows_svc}</tbody></table>
 </section>
 
 <section>
@@ -455,7 +347,7 @@ curl -s __BASE__/update/manifest.json</pre>
   <h2>校验与回滚</h2>
   <pre># 校验
 sha256sum -c SHA256SUMS
-curl -s __BASE__/update/manifest.json | head -40
+curl -s http://192.168.23.70:8888/update.json | head -40
 
 # 回滚到上一版
 git checkout v5.50.786
@@ -475,14 +367,6 @@ move D:\\zmax D:\\zmax_fail_%DATE% &amp;&amp; move D:\\zmax_bak_%DATE% D:\\zmax<
 
 </main>
 <script>
-(function(){{
-  var b = location.origin;
-  document.querySelectorAll('pre,code,span,div,td').forEach(function(el){{
-    if (el.children.length === 0 && el.textContent.indexOf('__BASE__') >= 0) {{
-      el.textContent = el.textContent.split('__BASE__').join(b);
-    }}
-  }});
-}})();
 document.querySelectorAll('pre').forEach(function(pre){{
   var b=document.createElement('button'); b.className='btn'; b.textContent='复制';
   b.onclick=function(){{
@@ -507,16 +391,6 @@ def readme(m: dict) -> str:
              % (m["counts"]["py"], m["counts"]["doc"], m["counts"]["skills"],
                 m["counts"]["data_gb"], len(m["services"])))
     L.append("")
-    L.append("本轮增量:")
-    for n in (m.get("notes") or []):
-        L.append("  - " + n)
-    L.append("")
-    L.append("全量目录(机器读):")
-    L.append("  GET /agent/catalog.json   服务 %d 个 + space 页 %d 个 + 包地址 + 校验值"
-             % (len(m.get("services") or []) + len(m.get("local_services") or []), len(m.get("space") or [])))
-    L.append("  GET /space/list.json      space 14 项几何页")
-    L.append("  GET /update/manifest.json 本页清单(含 notes/services/space/endpoints)")
-    L.append("")
     L.append("随包: skills.zip (技能+记忆) / data_core.zip (关键小数据) / SHA256SUMS")
     for p in m["payloads"]:
         L.append("  - %-14s %6.1f MB  %4d 个  sha256=%s" % (p["file"], p["bytes"] / 1048576.0, p["n"], p["sha256"][:16]))
@@ -540,10 +414,8 @@ def ps1(m: dict) -> str:
     return r"""# sync_windows.ps1 — Z-MAX 同步升级到 v%(ver)s (生成于 %(gen)s)
 # 用法: 右键"使用 PowerShell 运行", 或在 D:\zmax 下执行:
 #   powershell -ExecutionPolicy Bypass -File .\update\sync_windows.ps1
-param(
-  [string]$Hub = $(if ($env:ZMAX_HUB) { $env:ZMAX_HUB } else { "http://192.168.23.70:8888" })
-)
 $ErrorActionPreference = "Stop"
+$Hub     = "http://192.168.23.70:8888"
 $Version = "v%(ver)s"
 $Repo    = if ($env:ZMAX_REPO) { $env:ZMAX_REPO } else { "D:\zmax" }
 $Stamp   = Get-Date -Format "yyyyMMdd_HHmm"
@@ -597,21 +469,10 @@ Write-Host "技能已解到 $Repo\update\_skills (按需合并到 docs\skills / 
 Set-Location $Repo
 python tools\canvas_selfheal.py
 
-# 5) 全量目录(机器读): 服务 + space 页 + 包地址 + 校验值
+# 5) 服务清单提示
 Write-Host ""
-$cat = $null
-try { $cat = (Invoke-WebRequest -UseBasicParsing "$Hub/agent/catalog.json").Content | ConvertFrom-Json }
-catch { Write-Warning "catalog 不可用(服务端还没这条路由): $($_.Exception.Message)" }
-if ($cat) {
-  Write-Host ("目录: v{0} · 服务 {1} 个 · space 页 {2} 个 · 包 {3} 个 · 生成 {4}" -f `
-    $cat.version, $cat.counts.services, $cat.counts.space, $cat.counts.payloads, $cat.generated_at) -ForegroundColor Cyan
-  Write-Host "服务 (id / 端口 / 直连):"
-  $cat.services | ForEach-Object { Write-Host ("  {0,-12} {1,6}  {2}  {3}" -f $_.id, $_.port, $_.url, $_.name) }
-  Write-Host ("space 页: " + (($cat.space | ForEach-Object { $_.key }) -join ", "))
-} else {
-  Write-Host "服务应全部起来 (端口):" -ForegroundColor Cyan
-  $man.services | ForEach-Object { Write-Host ("  {0,-12} {1,6}  {2}" -f $_.id, $_.port, $_.name) }
-}
+Write-Host "服务应全部起来 (端口):" -ForegroundColor Cyan
+$man.services | ForEach-Object { Write-Host ("  {0,-12} {1,6}  {2}" -f $_.id, $_.port, $_.name) }
 Write-Host ""
 Write-Host "启动控制台: $Repo\ZMAX启动控制台.bat" -ForegroundColor Green
 Write-Host "回滚: git checkout v5.50.786 ; 备份在 $Bak" -ForegroundColor Yellow
@@ -622,9 +483,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", default=None)
     ap.add_argument("--out", default=None)
-    ap.add_argument("--zip-from", default=None, help="复用该目录下已有的 skills.zip/data_core.zip (元数据与线上字节保持一致)")
     a = ap.parse_args()
-    ZIP_FROM[0] = a.zip_from
     ver = a.version or latest_version()
     out = a.out or os.path.join(REPO, "deploy", "update", "v" + ver)
     m = build(out, ver)
