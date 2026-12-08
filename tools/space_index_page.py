@@ -54,6 +54,9 @@ ITEMS = [
     ("coc",      "COC 料笼",             "280 × 54 × 148 · 10 层 × 4 位 = 40 块裸板",
      "外形 280×54×148 · 10 层 · 每层 4 位 · 位节距 66 (板 60 + 空 6) · 侧板+角柱+托条 (COC 工序常规)",
      "2026-12-06 21:49"),
+    ("cy",       "卡拉比-丘流形切面",    "亏格 g=6 · 7200 顶点 / 13680 面",
+     "x⁵+y⁵=1 五次 Fermat 切面 (复二维→实二维) · 5 分支 · 孔洞数=亏格 6 · 逐点残差 3.6e-15 (calabi_yau.py 现算, 鼠标可旋转)",
+     "2026-12-08 10:40"),
 ]
 
 
@@ -68,7 +71,7 @@ def html(base: str = "") -> str:
     <td class="dm">{dim}</td>
     <td class="src">{struct}</td>
     <td class="tm">{created}</td>
-    <td class="op"><a class="b" href="/space/{k}" target="_blank">三视图 ↗</a>
+    <td class="op"><a class="b" href="/space/{k}" target="_blank">{'🖱 可旋转 ↗' if k == 'cy' else '三视图 ↗'}</a>
         <a class="b g" href="/space/{k}.json" target="_blank">JSON</a></td>
   </tr>""" for i, (k, nm, dim, struct, created) in enumerate(ITEMS))
 

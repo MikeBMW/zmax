@@ -1,0 +1,19 @@
+[Unit]
+Description=Z-MAX space 清单/升级站 (8888: /space/ 14 项 · /update/ 升级包 · /agent/catalog.json)
+Documentation=file:/home/ubuntu/zmax/docs/zmax
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/zmax
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -u /home/ubuntu/zmax/tools/space_server.py --port 8888 --host 0.0.0.0
+Restart=always
+RestartSec=5
+StandardOutput=append:/var/log/zmax-space-8888.log
+StandardError=append:/var/log/zmax-space-8888.log
+
+[Install]
+WantedBy=multi-user.target

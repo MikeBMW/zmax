@@ -439,6 +439,61 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/update/"):
             return self._serve_update(p[len("/update/"):])
 
+        # 🧿 卡拉比-丘流形切面 (/space/cy) — 页面/几何/现场值同源 tools/cy_slice_server.py (8810)
+        if p in ("/space/cy", "/space/cy.html", "/cy"):
+            try:
+                import space_cy_page as _CYS
+                return self._send(200, _CYS.page_html())
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "cy page: %s" % e, "text/plain; charset=utf-8")
+        if p == "/space/cy.json":
+            try:
+                import space_cy_page as _CYS
+                return self._send(200, json.dumps(_CYS.meta_payload(), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "cy meta: %s" % e, "text/plain; charset=utf-8")
+        if p == "/space/cy/slice.json":
+            try:
+                import space_cy_page as _CYS
+                return self._send(200, json.dumps(_CYS.mesh_payload(), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "cy mesh: %s" % e, "text/plain; charset=utf-8")
+        if p == "/space/cy/slice.obj":
+            try:
+                import space_cy_page as _CYS
+                return self._send(200, _CYS.obj_payload(), "text/plain; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "cy obj: %s" % e, "text/plain; charset=utf-8")
+        if p == "/space/cy/three.module.js":
+            try:
+                import space_cy_page as _CYS
+                return self._send(200, _CYS.three_js_bytes(), "text/javascript; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "three: %s" % e, "text/plain; charset=utf-8")
+        if p == "/space/cy/live.json":
+            try:
+                import space_cy_page as _CYS
+                return self._send(200, json.dumps(_CYS.live_payload(), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "cy live: %s" % e, "text/plain; charset=utf-8")
+        if p == "/space/cy/services.json":
+            try:
+                import space_cy_page as _CYS
+                return self._send(200, json.dumps(_CYS.services_payload(), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "cy svc: %s" % e, "text/plain; charset=utf-8")
+        if p == "/space/cy/health":
+            try:
+                import space_cy_page as _CYS
+                return self._send(200, json.dumps(_CYS.health_payload(), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "cy health: %s" % e, "text/plain; charset=utf-8")
+
         if p in ("/space/tray", "/space/tray.html", "/tray"):
             try:                       # 页面与几何真源: tools/space_tray_page.py (8797 MOD30 同源)
                 import space_tray_page as _P
