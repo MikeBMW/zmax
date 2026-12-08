@@ -52,6 +52,8 @@ DATA_CORE = [
 ]
 # 技能/记忆目录 (打包时解引用软链)
 SKILL_DIRS = ["docs/skills/hermes-all", "docs/skills/xspace", ".hermes/skills", ".hermes/memories"]
+# 复用已有包 (在 git worktree 里生成元数据时用: .hermes/skills 不在 worktree 里, 重建会漏)
+ZIP_FROM = [None]
 
 # ── 本轮增量 (升级页第一节; 只写已落地并验证过的事实, 数字来自命令) ──────────────
 NOTES = [
@@ -175,27 +177,35 @@ def build(out: str, version: str) -> dict:
     # ── skills.zip (技能+记忆) ───────────────────────────────────────────────
     skills_zip = os.path.join(out, "skills.zip")
     n_sk = 0
-    with zipfile.ZipFile(skills_zip, "w", zipfile.ZIP_DEFLATED) as zf:
-        for d in SKILL_DIRS:
-            p = os.path.join(REPO, d)
-            if os.path.isdir(p):
-                before = len(zf.namelist())
-                zip_dir(zf, p, d.replace("/", "_"))
-                n_sk += len(zf.namelist()) - before
+    if ZIP_FROM[0] and os.path.isfile(os.path.join(ZIP_FROM[0], "skills.zip")):
+        shutil.copy2(os.path.join(ZIP_FROM[0], "skills.zip"), skills_zip)
+        n_sk = len(zipfile.ZipFile(skills_zip).namelist())
+    else:
+        with zipfile.ZipFile(skills_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+            for d in SKILL_DIRS:
+                p = os.path.join(REPO, d)
+                if os.path.isdir(p):
+                    before = len(zf.namelist())
+                    zip_dir(zf, p, d.replace("/", "_"))
+                    n_sk += len(zf.namelist()) - before
 
     # ── data_core.zip (关键小数据, 上限 60MB) ──────────────────────────────
     data_zip = os.path.join(out, "data_core.zip")
-    budget = [60 * 1024 * 1024]
     n_d = 0
-    with zipfile.ZipFile(data_zip, "w", zipfile.ZIP_DEFLATED) as zf:
-        for rel in DATA_CORE:
-            p = os.path.join(REPO, rel)
-            if os.path.isfile(p):
-                b = open(p, "rb").read()
-                if len(b) <= budget[0]:
-                    budget[0] -= len(b)
-                    zf.writestr(rel, b)
-                    n_d += 1
+    if ZIP_FROM[0] and os.path.isfile(os.path.join(ZIP_FROM[0], "data_core.zip")):
+        shutil.copy2(os.path.join(ZIP_FROM[0], "data_core.zip"), data_zip)
+        n_d = len(zipfile.ZipFile(data_zip).namelist())
+    else:
+        budget = [60 * 1024 * 1024]
+        with zipfile.ZipFile(data_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+            for rel in DATA_CORE:
+                p = os.path.join(REPO, rel)
+                if os.path.isfile(p):
+                    b = open(p, "rb").read()
+                    if len(b) <= budget[0]:
+                        budget[0] -= len(b)
+                        zf.writestr(rel, b)
+                        n_d += 1
 
     sha_skills = sha256_file(skills_zip)
     sha_data = sha256_file(data_zip)
@@ -270,16 +280,16 @@ def build(out: str, version: str) -> dict:
         "rollback": ["git checkout v5.50.786", "恢复 D:\\zmax_bak_<日期>"],
     }
 
-    # ── SHA256SUMS ──────────────────────────────────────────────────────────
+    # ── manifest.json 先落盘, SHA256SUMS 必须算它落盘后的版本 ────────────────
+    json.dump(manifest, open(os.path.join(out, "manifest.json"), "w", encoding="utf-8"),
+              ensure_ascii=False, indent=2)
+
     sums = []
     for f in ("skills.zip", "data_core.zip", "manifest.json"):
         p = os.path.join(out, f)
         if os.path.exists(p):
             sums.append("%s  %s" % (sha256_file(p), f))
     open(os.path.join(out, "SHA256SUMS"), "w", encoding="utf-8").write("\n".join(sums) + "\n")
-
-    json.dump(manifest, open(os.path.join(out, "manifest.json"), "w", encoding="utf-8"),
-              ensure_ascii=False, indent=2)
 
     # ── index.html ──────────────────────────────────────────────────────────
     open(os.path.join(out, "index.html"), "w", encoding="utf-8").write(html(manifest))
@@ -607,7 +617,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", default=None)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--zip-from", default=None, help="复用该目录下已有的 skills.zip/data_core.zip (元数据与线上字节保持一致)")
     a = ap.parse_args()
+    ZIP_FROM[0] = a.zip_from
     ver = a.version or latest_version()
     out = a.out or os.path.join(REPO, "deploy", "update", "v" + ver)
     m = build(out, ver)
