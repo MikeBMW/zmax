@@ -1,8 +1,8 @@
 Z-MAX 升级说明 v5.50.787 (tag v5.50.787)
 ============================================================
-提交      : 4c74fcc6d8c7330bc7b91567a3b67182a75cfd26 (2026-12-08 08:26)
-说明      : 8888 服务站: /update/ + /agent/catalog.json 上线本机; 升级页含本轮增量/服务目录/space 14 项; 新增 zmax_read_all.py 与 550C 发布脚本
-生成      : 2026-12-08 08:26:08 @ ubuntu
+提交      : d6e561952655537ed4ca325c52c2faa9faec396a (2026-12-08 08:26)
+说明      : 升级页与包按上一条提交重新生成 (manifest 的 commit 指向代码提交 4c74fcc6)
+生成      : 2026-12-08 08:26:49 @ ubuntu
 规模      : 4006 py / 6250 文档 / 2630 技能 / 0.0 GB 数据 / 28 服务
 
 本轮增量:
@@ -18,8 +18,8 @@ Z-MAX 升级说明 v5.50.787 (tag v5.50.787)
   GET /update/manifest.json 本页清单(含 notes/services/space/endpoints)
 
 随包: skills.zip (技能+记忆) / data_core.zip (关键小数据) / SHA256SUMS
-  - skills.zip       10.4 MB  2613 个  sha256=a4237192d0c4271e
-  - data_core.zip     0.3 MB     4 个  sha256=637fee70fbd38940
+  - skills.zip       12.1 MB  2983 个  sha256=e25bb3e4963ab23f
+  - data_core.zip     0.3 MB    11 个  sha256=57dec1df3f464e6a
 
 Windows 步骤:
   1) 断开 550C 以外的写入; 备份 D:\zmax → D:\zmax_bak_<日期>

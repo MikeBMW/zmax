@@ -32,7 +32,7 @@ color:var(--tx);border-radius:6px;cursor:pointer}
 <header>
   <h1>Z-MAX 升级说明 · v5.50.787</h1>
   <span class="badge">目标端: Windows · 服务端: 本机 / 550C 同一套</span>
-  <span class="sub">提交 4c74fcc6 · 2026-12-08 08:26 · 生成 2026-12-08 08:26:08 · 源 ubuntu</span>
+  <span class="sub">提交 d6e56195 · 2026-12-08 08:26 · 生成 2026-12-08 08:26:49 · 源 ubuntu</span>
 </header>
 <main>
 
@@ -48,7 +48,7 @@ color:var(--tx);border-radius:6px;cursor:pointer}
 <section>
   <h2>一口话</h2>
   <div>Windows 侧把 <code>update\sync_windows.ps1</code> 跑一遍，或按下面 5 步手动执行，即可从当前版本同步升到
-  <b>v5.50.787</b>（tag <code>v5.50.787</code>，提交 <code>4c74fcc6</code>）。
+  <b>v5.50.787</b>（tag <code>v5.50.787</code>，提交 <code>d6e56195</code>）。
   代码走 git，技能/记忆与小数据走本页的两个 zip，模型权重/录像等大文件不进包（走数据盘）。</div>
   <pre>git fetch --tags &amp;&amp; git checkout v5.50.787 &amp;&amp; git pull --ff-only
 # 然后: 解压 skills.zip + data_core.zip, 跑 canvas_selfheal, 起控制台</pre>
@@ -58,9 +58,9 @@ color:var(--tx);border-radius:6px;cursor:pointer}
   <h2>版本与仓库</h2>
   <div class="kv">
     <b>版本</b><div>v5.50.787 <span class="hs">（tag v5.50.787）</span></div>
-    <b>提交</b><div class="mono">4c74fcc6d8c7330bc7b91567a3b67182a75cfd26</div>
-    <b>提交说明</b><div>8888 服务站: /update/ + /agent/catalog.json 上线本机; 升级页含本轮增量/服务目录/space 14 项; 新增 zmax_read_all.py 与 550C 发布脚本</div>
-    <b>分支 / 未提交</b><div>tmp-pub · 工作区改动 7 个（已在包内体现，如需干净基线请以 tag 为准）</div>
+    <b>提交</b><div class="mono">d6e561952655537ed4ca325c52c2faa9faec396a</div>
+    <b>提交说明</b><div>升级页与包按上一条提交重新生成 (manifest 的 commit 指向代码提交 4c74fcc6)</div>
+    <b>分支 / 未提交</b><div>tmp-pub · 工作区改动 4 个（已在包内体现，如需干净基线请以 tag 为准）</div>
     <b>代码/文档/技能/数据</b><div>4006 py · 6250 文档 · 2630 技能文件 · 0.0 GB 数据</div>
     <b>服务</b><div>28 个（见下表）</div>
   </div>
@@ -86,8 +86,8 @@ python tools\canvas_selfheal.py
 <section>
   <h2>随包文件（下载地址：本页同目录）</h2>
   <table><thead><tr><th>文件</th><th>内容</th><th>大小</th><th>数量</th><th>sha256</th></tr></thead>
-  <tbody><tr><td class='id'>skills.zip</td><td>技能库 + 记忆 (软链已解引用)</td><td class='pt'>10.4 MB</td><td class='hs'>2613 个文件</td><td class='mono'>a4237192d0c4271e…</td></tr>
-<tr><td class='id'>data_core.zip</td><td>关键小数据 (点位/标定/ss_live/CPM记忆/服务清单)</td><td class='pt'>0.3 MB</td><td class='hs'>4 个文件</td><td class='mono'>637fee70fbd38940…</td></tr></tbody></table>
+  <tbody><tr><td class='id'>skills.zip</td><td>技能库 + 记忆 (软链已解引用)</td><td class='pt'>12.1 MB</td><td class='hs'>2983 个文件</td><td class='mono'>e25bb3e4963ab23f…</td></tr>
+<tr><td class='id'>data_core.zip</td><td>关键小数据 (点位/标定/ss_live/CPM记忆/服务清单)</td><td class='pt'>0.3 MB</td><td class='hs'>11 个文件</td><td class='mono'>57dec1df3f464e6a…</td></tr></tbody></table>
   <pre>curl -O __BASE__/update/skills.zip
 curl -O __BASE__/update/data_core.zip
 curl -O __BASE__/update/SHA256SUMS

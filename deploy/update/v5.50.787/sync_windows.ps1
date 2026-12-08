@@ -1,4 +1,4 @@
-# sync_windows.ps1 — Z-MAX 同步升级到 v5.50.787 (生成于 2026-12-08 08:26:08)
+# sync_windows.ps1 — Z-MAX 同步升级到 v5.50.787 (生成于 2026-12-08 08:26:49)
 # 用法: 右键"使用 PowerShell 运行", 或在 D:\zmax 下执行:
 #   powershell -ExecutionPolicy Bypass -File .\update\sync_windows.ps1
 param(

@@ -2,13 +2,13 @@
   "ok": true,
   "version": "5.50.787",
   "tag": "v5.50.787",
-  "commit": "4c74fcc6d8c7330bc7b91567a3b67182a75cfd26",
-  "commit_short": "4c74fcc6",
+  "commit": "d6e561952655537ed4ca325c52c2faa9faec396a",
+  "commit_short": "d6e56195",
   "commit_time": "2026-12-08 08:26",
-  "commit_subject": "8888 服务站: /update/ + /agent/catalog.json 上线本机; 升级页含本轮增量/服务目录/space 14 项; 新增 zmax_read_all.py 与 550C 发布脚本",
+  "commit_subject": "升级页与包按上一条提交重新生成 (manifest 的 commit 指向代码提交 4c74fcc6)",
   "branch": "tmp-pub",
-  "dirty_files": 7,
-  "generated_at": "2026-12-08 08:26:08",
+  "dirty_files": 4,
+  "generated_at": "2026-12-08 08:26:49",
   "source_host": "ubuntu",
   "repo": "zmax (MikeBMW/zmax)",
   "counts": {
@@ -474,16 +474,16 @@
   "payloads": [
     {
       "file": "skills.zip",
-      "bytes": 10884751,
-      "n": 2613,
-      "sha256": "a4237192d0c4271eab154e28992e148951b33d7f7a4c2a66d42e45a6bad35e20",
+      "bytes": 12698704,
+      "n": 2983,
+      "sha256": "e25bb3e4963ab23f84c9b6926a75c28208464432a67ccecfe9f83f3be01ec2c2",
       "what": "技能库 + 记忆 (软链已解引用)"
     },
     {
       "file": "data_core.zip",
-      "bytes": 304178,
-      "n": 4,
-      "sha256": "637fee70fbd38940251813483d395bb4df7839abe6dabdf83643ffaa794b84a4",
+      "bytes": 324406,
+      "n": 11,
+      "sha256": "57dec1df3f464e6a3390f14fc8dbebedfa5896544f46270303a1c8372859d522",
       "what": "关键小数据 (点位/标定/ss_live/CPM记忆/服务清单)"
     }
   ],
