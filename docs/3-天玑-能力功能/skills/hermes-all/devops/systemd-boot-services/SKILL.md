@@ -35,6 +35,24 @@ metadata:
 - 安装器做成脚本(可重复跑): `install -m644` / `install -m755` → `systemctl daemon-reload` → `enable --now` → **语法预检 `bash -n`** → 打印 `is-enabled/is-active`。
 - 回滚一条命令写进 SKILL.md 交付说明: `systemctl disable --now X && rm /etc/sysctl.d/99-X.conf && sysctl --system`。
 
+## 2b. 用户说「把 X 服务启动起来」= 要**常驻**, 不是要一个进程
+
+不要在 agent 会话里用 `background=true` 起个进程就交付 —— 它会随会话清理一起消失(工具也拒 `nohup/setsid` 包装)。
+用户这句就是「以后开机它也要在」的意思。
+🔴 **先查是不是已经有单元/模板再动手**: `systemctl list-unit-files --no-legend | grep -iE '<名字>|<端口>'` +
+`ls <repo>/tools/systemd/`。已经有就直接 `enable --now`; 没有才走下面的顺序 —— 先起一个会话内裸进程再改成 unit
+会多一轮 kill, 而且那个裸进程占着端口, `enable --now` 直接撞 `Address already in use`。
+实测顺序:
+
+1. 模板写进仓库 `tools/systemd/<unit>`(与已安装件同内容; 已有同类 unit 就照拄其 `User/WorkingDirectory/日志路径` 风格);
+2. `sudo install -m644 <模板> /etc/systemd/system/ && sudo systemctl daemon-reload`;
+3. 停掉手工起的那个: **pid 按端口取** `ss -ltnp | grep ':<port> '` → `sudo kill <pid>`。
+   会话里拿到的后台 pid 常是 `/bin/bash -lic …` **包装**, 真正的监听者是它的子进程 —— 杀包装会留下占端口的孤儿, 后面 `enable --now` 直接撞 `Address already in use`;
+4. `sudo systemctl enable --now <unit>` → `is-enabled` = `enabled` · `is-active` = `active` · `ss -ltnp` 见新 pid · 日志末行有业务输出(§3 四件套);
+5. **自愈当场验**: `sudo kill -9 <新pid>` → `sleep 7` → `is-active` 仍 active 且 **pid 变了**; 不方便重启整机时, `ls /etc/systemd/system/multi-user.target.wants/ | grep <unit>` 就是开机证据;
+6. 交付口径(§5): 服务名 + `is-enabled/is-active` + 真 pid + **逐 URL 回读码** + 外网入口 + 回滚一条命令。
+   别只说"已启动", 用户问的下一个问题是"重启后还要不要我手动点"。
+
 ## 3. 核验 = 四件事都要有 (缺一件就是"看起来起了")
 ```bash
 systemctl is-enabled <name>.service      # 开机会不会自动跑
@@ -265,6 +283,24 @@ sudo systemctl daemon-reload && sudo systemctl restart <一个关键unit> && sys
 - 🔴 **同名不同物**: 两台机上的 `<x>_server.py` 可能一个是服务汇总(27KB)、一个是静态文件服务(3.6KB)。整包拷贝前先 `ls -l` 比大小/`head` 比首行;
   平台特定项(nginx 配置、docker 镜像、各机独有的数据副本)一律**不进**跨机拷贝清单。
 - 把这段做成仓库里的 `tools/<proj>_unit_port.sh check|apply`(带备份 + 映射表 + ExecStart 存在性检查), 下次同步 unit 直接跑它, 不靠记忆。
+
+## 4g. 网关/反代地址 502 = 上游裸进程没起, 不是网关坏了
+
+现场话是「http://127.0.0.1:<网关>/go/<名字>/ 怎么打不开了」。三条命令定责, 不要动网关:
+
+```bash
+ss -ltnp | grep ':<网关端口> '                              # ① 网关自己在听? 在 + 下面 502 ⇒ 网关没事
+curl -s -i http://127.0.0.1:<网关>/go/<名字>/ | head -3      # ② 502 + {"err":"ConnectionRefusedError: [Errno 111]"}
+grep -A8 '"name": "<名字>"' services/registry.json         # ③ registry 给的 port / unit 字段
+ss -ltn | grep ':<上游端口> '                                # ④ 上游在听吗
+```
+
+- 上游没听 ⇒ 它是**裸进程, 开机没起**(registry 里 `"unit": null` 就是线索)。修法 = 给上游落 unit +
+  `enable --now`(§2b 同一套), 再回读**经网关的那个 URL** 200 —— 网关的 `/go/` 是每次请求现查注册表/现连上游(实测不用重启网关, 上游起来后同一秒就通)。
+- 🔴 **registry 的 `health` / `unit` 字段经常与真值不符**: 实测 `health` 写 `/health` 而真实路由是 `/healthz`(前者 404, 后者 200), `unit` 写 null 而它本该由某个 unit 托管。
+  真值来源是**服务自己启动日志那一行**(它自己打印 `看板 / · 实时 /api/se3 · 健康 /healthz`), 不是 registry 文案。验完把 registry 改对, 否则健康聚合/服务门户长期误报“服务挂了”。
+- 🔴 **改 registry.json 只文本改那两行**(patch 工具), 不要 `json.load` → 改 → `json.dump`: 原文件缩进 2 空格, 重写会整篇翻新(实测 298 行 diff), 真改动被淹掉、没法 review; 万一已经 dump 过, `git checkout -- <文件>` 重来一遍。
+- 交付时说清“原因不在网关”并给出上游名字+端口, 否则用户会以为要把 8788 重启一遍。
 
 ## 5. 交付口径 (用户拿它当结果看)
 - 报告只写四样: **磁盘上的文件路径** · **`is-enabled/is-active` 真值** · **日志/台账一行真输出** · **回滚一条命令**。

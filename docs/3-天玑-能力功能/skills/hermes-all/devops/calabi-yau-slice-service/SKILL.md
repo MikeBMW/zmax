@@ -110,11 +110,29 @@ if "十维流形引擎" in _cy_name or "十维黎曼梯度流" in _cy_name or _c
   `flows/state_space_obs.json`、`config/ss_task_binding.json`、`deploy/systemd/*.service`、
   `zmax_data/ss_live/mani*_live.json` —— 这些全在 .gitignore 里，commit 保存不了。
 
+## 6.5 挂进 space 清单页 (8888: /space/cy)
+
+老倪说「在 /space/ 里加一张切面图、要用鼠标能转」时, 不要重写渲染 —— **复用 8810 的同一份页面**:
+
+- 新 `tools/space_cy_page.py`: `import cy_slice_server as _CY`, 对 `_CY.PAGE` 做**带 assert 的字符串替换**
+  (three.js / slice.json / live.json / services.json / health 全改到 `/space/cy/*`)。替换串找不到就 raise —— 页面模板漂了要当场报错, 不能静默返回一张白页。
+- `space_server.py` 加路由: `/space/cy` · `/space/cy.json` · `/space/cy/{slice.json,slice.obj,three.module.js,live.json,services.json,health}`;
+  `space_index_page.py` 的 `ITEMS` 加一行 —— 它是清单**唯一真源**, 网页与 `/space/list.json` 同时生效。
+- 三处必须改的显示口径(否则一眼看出没接好):
+  页脚 `8810 六维CY切面` → `/space/cy 切面`; 导出链接要改**文本**(只改 href 会显示 "…/slice.json" 而实际指向 /space/cy/…);
+  「本机服务」卡里 8810 换成 8888 本页 —— 在 8888 上看到 8810 是 ○ 会被当成服务挂了。
+- 推导公式压成单行 `Riemann–Hurwitz: 2g−2 = 5(−2)+5·4 = 10 ⇒ g = 6`(完整式留在 `/space/cy.json`);
+  塞进 352px 侧栏的键值行会折成三行, 工位屏上读不出来。
+- 验收三样: `/space/cy/slice.json` = 7200 顶点/13680 面 · canvas 有宽高且 `window.__cyReady==true` ·
+  合成 `mousedown`+`mousemove` 后 HUD 的 yaw 真变化(证明鼠标拖拽有效, 不是一张静态图)。
+- 8888 常驻: `tools/systemd/zmax-space-8888.service` + systemd `enable --now`; 裸进程会随 agent 会话死。
+
 ## 7. 已落地位置 (v5.50.783)
 
 ```
 数学核  src/lerobot/manifold/core/calabi_yau.py     (selftest: 亏格/残差/网格/分支不重合)
 服务    tools/cy_slice_server.py                    (8810, 只读)
+space   tools/space_cy_page.py                    (/space/cy, 8888 清单第 15 项, 同源复用 8810 页面)
 unit    deploy/systemd/zmax-cy-slice.service        (enabled, /var/log/zmax-cy-slice.log)
 入口    tools/gui/simulink_module.py::_open_cy_slice (QtWebEngine 内嵌窗)
 归档    zmax_data/release_5.50.783_<ts>/           (code/data/logs/evidence + sha256)

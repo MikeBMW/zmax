@@ -62,6 +62,13 @@ trigger: "Use when `git push` is rejected non-fast-forward, when the same repo i
    cd <repo> && git worktree remove /tmp/push-<task> --force && git branch -D tmp-<task>
    git fetch -q origin && git reset --hard -q origin/main
    ```
+   🔴 **工作树里还有别的任务/别的会话的未提交改动时, 收尾用 `git reset --soft -q origin/main`, 不用 `--hard`**:
+   `--hard` 会把你没提交的所有东西(别的任务的代码、别人的半成品)一并冲掉。`--soft` 只把 HEAD 挪到远端,
+   工作树一字不动 —— 已入远端的那几个文件因为内容相同而不再显示为修改, 其余未提交改动原封不动。
+   对齐判据(逐文件, 不看 `git status`): `git hash-object <f>` 与 `git rev-parse origin/main:<f>` 相等。
+   🔴 **远端在你改之前与本地内容逐字节相同时, 连 cherry-pick 都不用**: 先 `git diff origin/main -- <你的文件>`
+   确认差异只有本轮新增, 然后直接把改好的文件 `cp` 进 worktree、在那边 commit + push —— 没有重放的冲突面。
+   这比 `cherry-pick <提交>` 更稳, 尤其本地那条提交里还拌着别的文件时。
    🔴 推完要**回读远端确认**，不能只看 `git push` 的退出码：弱网下 `fetch` 会超时，本地 ref 停在旧位置，
    `git log origin/main` 看不到刚推的提交，容易误判"没推上去"。直接问托管端：
    ```bash
