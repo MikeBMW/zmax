@@ -16,6 +16,13 @@ cd /home/ubuntu/zmax/external/INTACT-JEPA && .venv/bin/python -c "import stable_
 ```
 官方能力: 零搜索 direct 控制器 (免 CEM, 每步 ~0.13ms, 5 次前向), 4 域 pusht/reacher/cube/tworoom。
 
+**判"这个工程现在能不能跑"的两级自证 (无数据集也能跑)**:
+- 模型链路: `STABLEWM_HOME=/home/ubuntu/stable-wm-cache .venv/bin/python debug_single_step.py --task pusht --steps 3`
+  —— 合成观测 + 真实前向, 出 chunk (5,10) 且全非零即通; cube 权重应为 chunk (5,25)。全程不碰数据集。
+- 官方 eval 要 `$STABLEWM_HOME/datasets/ogbench/<task>_single_expert.h5`(cube 101.9GB)。本机为腾磁盘
+  **主动释放过**它(`datasets/ogbench/` 目录在但为空) ⇒ `FileNotFoundError: cube_single_expert.h5` 是**缺数据**,
+  不是工程坏了。别把这两件事混成"INTACT 跑不起来"; 补回数据才能跑标准评测。
+
 安装与"装对了没有"的判据 (官方 install.sh 实际装什么 / preflight_check.py 的合格签名 / Windows 三处口径差异)
 见 `references/install-and-verify.md`。两条底线:
 - 验证器是 `scripts/preflight_check.py`；别人贴来的安装步骤先 `ls scripts/` 核名字存在（`verify_install.py`、
@@ -29,6 +36,11 @@ cd /home/ubuntu/zmax/external/INTACT-JEPA && .venv/bin/python -c "import stable_
 官方加载器 `swm.wm.utils.load_pretrained(dir)` 抛
 `ValueError: Ambiguous checkpoint: multiple .pt files in <dir>. Specify the file directly.`
 → worker 标 `trained=False` + `action_dim=4`(默认) → **get_action 返回零动作** (诚实标注, 不假动作)。
+
+`load_pretrained` 的解析顺序先记住, 排错时能省一轮: `.pt` 文件(取同目录 `config.json`) → 目录(**必须恰好一个** `.pt`)
+→ HuggingFace repo id; 所有本地路径相对 `$STABLEWM_HOME/checkpoints` 解析 ⇒ 相对名、多个 `.pt`、config 不在同目录
+都会在解析阶段就错, 还没到 instantiate。`instantiate(config)` 之后才是 `torch.load(map_location='cpu')` + 严格 `load_state_dict`
+(形状差一维就 missing/unexpected keys)。
 
 判"假 A/B"的最快特征: 引擎日志只有 `trained=False`, 各臂 done/steps/最小距**逐位相同**, action_dim=4 而非 8
 (2026-09-23 L4 LoRA A/B 就踩了, 一度误判"新权重没提升", 实为"新权重根本没加载")。
@@ -67,7 +79,7 @@ bash scripts/eval_official.sh direct <task> <权重目录绝对路径> <seed> <n
 |---|---|---|
 | action_encoder.input_dim | 10 (pusht/reacher) / **25 (cube)** | `patch_embed.weight` 形状 |
 | intent_actor.action_dim | 同上 | `intent_actor.net.11.weight` 输出 = 2×dim |
-| feature_layout | **three_slot** (576=3×192, 旧 grammar) | `intent_actor.net.0` 输入维 |
+| feature_layout | **three_slot** (576=3×192, 旧 grammar) / **five_slot** (960=5×192, pusht 这份 ckpt) | `intent_actor.net.0` / `inverse_actor.net.0` 输入维 |
 | action_emb_dim | 0 | 同上 |
 动作总是 "5 步块 × DOF" 拼成 10 或 25 —— 不是 env 的动作维度。
 
@@ -171,7 +183,8 @@ before action normalization` ⇒ **predictor 没有有效动作可前推** (且 
 用户会直接要求「INTACT 也放进状态空间工程里, 为什么要单独 worker? 要整合」。可行且已验证:
 `gui-venv311`(py3.11, torch 2.7) 进程内加载官方 `paper_runtime` 模型, `act()` 同进程执行,
 进程表里**没有** `intact_worker.py` 子进程。实测: 加载 8s · `trained=True dims={action_dim:25,history_size:3,img_size:224}` ·
-`node_intact` 14.3s 出 chunk (8,25)。
+`node_intact` 14.3s 出 chunk (8,25)。另一次独立实测(gui-venv311 + 进程内 service): `ensure_ready` 8.1s ·
+一次 `run_once` 1.21s · `u_ff` 4 维 · 意图通道报 `intent_norm≈0 退化 → w=0`, 只下发 u_ff 先验(与第 7 节 z_pred 同一类)。
 
 三道坎, 缺一条就报 InstantiationException / ModuleNotFoundError(症状很像"模型坏了", 其实是解析到了错的模块):
 
@@ -185,12 +198,21 @@ before action normalization` ⇒ **predictor 没有有效动作可前推** (且 
    pydantic/requests_cache 一整条重链。用 `sys.meta_path` 插一个 finder, 对 `lancedb` 及其子模块返回
    `is_package=True` 的桩模块。**不要用 `ModuleType.__getattr__` 返回任意对象那种土办法** —— 它会让
    `inspect` 拿到函数当 `__file__` 用, 报 `AttributeError: 'function' object has no attribute 'endswith'`。
-3. **jepa / module 影子模块必须先清再显式导入**。这是最费时的一条: 仓库根
-   `external/INTACT-JEPA/jepa.py` 是旧版(没有 `inverse_actor` 参数), `paper_runtime/jepa.py` 才被 ckpt 的
-   `_target_: jepa.JEPA` 期望。`sys.path` 里只要出现仓库根(worker 模块 import 时会自己塞进去), 或
-   `sys.modules` 里已经有先导入的 `jepa`/`module`, hydra 就解析到旧类, 报
-   `InstantiationException: JEPA.__init__() got an unexpected keyword argument 'inverse_actor'`
-   (full_key 可能是 `inverse_actor`, 别被 key 名带偏 —— 真正错的是 JEPA 类)。正确顺序:
+3. **jepa / module 影子模块必须先清再显式导入 —— 但"该用哪份"按权重家族定, 不是"新版覆盖旧版"**:
+   | 运行时 | 位置 | 认的权重 | 类差异 |
+   |---|---|---|---|
+   | paper | `paper_runtime/` | 论文 `recovery_delta_full_<task>_s<seed>` | `JEPA.__init__` 只有 `inverse_actor`; **没有 `intent_actor`/`IntentActionActor`** |
+   | root | `external/INTACT-JEPA/jepa.py`+`module.py` | 我们微调的 v6 权重 | 有 `intent_actor/intent_mode` + `module.IntentActionActor`(four_slot, skill_emb); **没有 `inverse_actor`** |
+   判决口径以 **config.json 的键**为准(不看 hf_rev / 目录名): 有 `intent_actor` ⇒ root; 有 `inverse_actor` ⇒ paper。
+   选错会得到**方向相反的两句**报错: root 权重 + paper 运行时 → `InstantiationException: module.IntentActionActor`
+   (类根本不存在); paper 权重 + root 运行时 → `JEPA.__init__() got an unexpected keyword argument 'inverse_actor'`
+   (full_key 可能是 `inverse_actor`, 别被 key 名带偏 —— 真正错的是 JEPA 类)。
+   默认值: `tools/intact_inproc.get_runtime` 用 `runtime_kind=$INTACT_RUNTIME or "root"`(引擎/控制台走 root);
+   `tools/intact_worker.Runtime` 只在没显式给时按 `hf_rev` 前缀 `paper-` 选 paper。
+   在役 `intact_l4_current` 的 config 是 `intent_actor=IntentActionActor / action_dim=8 / skill_dim=24 / 无 inverse_actor`
+   ⇒ **只能用 root 跑**; 拿它去 paper 运行时会立刻炸。反过来, `debug_single_step.py` 硬 bootstrap 到 paper, 所以它
+   演示的 `inverse_actor / action_dim=10 / 无 skill` **不等于线上**, 跟用户讲"状态空间用的就是这个"前先核 config。
+   下面这段顺序是 **paper 权重** 的正确顺序(root 权重则是把 `PAPER` 换成仓库根、别清 `module`):
    ```python
    sys.path.insert(0, PAPER)                      # 只留 paper_runtime
    while INTACT_REPO in sys.path: sys.path.remove(INTACT_REPO)   # 仓库根必须在 import worker 之后再清一次
@@ -217,6 +239,18 @@ before action normalization` ⇒ **predictor 没有有效动作可前推** (且 
    `rm -rf` 即回到干净态, 还能整目录搬到离线机。代价是传递依赖要手工补、两处升级要同步 —— 比弄坏在役 venv 值。
 否决“独立 venv 子进程 worker”的硬理由: 断点会停在子进程, 用户要求的是在主进程里逐行单步看模型代码。
 
+**引擎侧最快的判活**: `sudo grep -a "模型就绪" /var/log/zmax-ss-engine.log | tail -3` —— 该 unit 的
+`StandardOutput=append:/var/log/zmax-ss-engine.log` 就是它的日志; 一条都没有 = 这个引擎进程**还没加载过模型**
+(INTACT 挂在 pipeline 分支里懒加载, 每 `--pipe-every` 拍才走一次, 状态源空就不触发), 不是"模型挂了"。
+
+🔴 **引擎的 L4 帧源就是那两个渲染服务, 别当空转停掉**: 引擎 `--l4-frame-url http://127.0.0.1:8801/frame.png` +
+`--pipe-img ...:8802/frame.png` ⇒ `zmax-fw-render`(8801)与 `zmax-ar-render`(8802)是 L4/INTACT 的输入。
+它们无客户端时也照 `--hz` 空转(实测 30%+81% CPU), 在 32 核机上总负载看不出异常、只有 `ps -o pcpu` 能看到,
+所以很容易被当成"系统慢先停这个"。停后只能看到端口消失, 实际是引擎断帧。
+判法: `ps -o args= -p $(pgrep -f ss_engine_loop) | tr ' ' '\n' | grep -E '8801|8802'`;
+真在吃就改降 `--hz` 或先停引擎。恢复后自证: `curl -s 127.0.0.1:8801/status.json`(看 `n` 与 `age_s<1`)
++ `curl -o /dev/null -w '%{http_code} %{size_download}' 127.0.0.1:8802/frame.png`(200 + 几万字节)。
+
 **判"模型到底跑没跑"的秒级办法**: 引擎里同一节点 2 秒返回、日志一行 INTACT 都没有 ⇒ 大概率是
 `ensure_ready()` 的 early-return, 不是模型慢。把同一个实现函数(`node_intact_dec({...})` 或 `node_intact`)
 在进程外单独调一次: 真跑会是 14~16 秒并打出 `u_ff` / `l4_cond` / chunk 形状; 2 秒就是没调用模型。
@@ -226,6 +260,81 @@ before action normalization` ⇒ **predictor 没有有效动作可前推** (且 
 `$STABLEWM_HOME/checkpoints/recovery_delta_full_optical_insert_s3072/weights_epoch_5.pt`,
 HF 资产包 `INTACT-JEPA/INTACT` 里**没有**这个路径 ⇒ 解包后仍 trained=False。此时别拿 cube 权重冒充
 optical_insert(动作维 25 vs 4, 语义不同), 要么找到正式权重, 要么在汇报里写清"cross-task 权重、口径不符"。
+
+## 8b. VSCode 单步调试 (独立工程, 断点要进 paper_runtime)
+
+工程作为多根工作区的一根打开时, 调试配置放**它自己的** `.vscode/launch.json`(工作区文件没有 `launch` 段, 不会重复)。
+
+- `.venv` 是 uv 建的、**既没有 pip 也没有 debugpy** ⇒ F5 起不来或断点不停。装一次:
+  `uv pip install --python /home/ubuntu/zmax/external/INTACT-JEPA/.venv/bin/python debugpy`
+  (直接 `python -m pip` 会报 `No module named pip`; 用系统 pip 也装不进这个 venv)。
+- 配置要点: `type=debugpy` · `python=<工程>/.venv/bin/python`(绝对路径, 多根下别用 `${workspaceFolder}`) ·
+  `cwd=<工程根>` · `justMyCode=false`(要单步进 paper_runtime 与 site-packages) ·
+  env `STABLEWM_HOME=/home/ubuntu/stable-wm-cache MUJOCO_GL=egl PYOPENGL_PLATFORM=egl`。
+- 已实测能停的断点 —— 行号取**可执行语句**, 不要给 `def` 首行(多行签名 + 函数体首行是 BRK `pass` 时, 会先停在 pass,
+  看起来像"没进去"): `paper_runtime/jepa.py:667`(`batch_size = info["pixels"].size(0)`, 看 device/horizon/action_dim) ·
+  `jepa.py:55`(encode 里 `self.encoder(...)`: 帧→潜) · `jepa.py:71`(predict_delta: 世界模型一步预测) ·
+  `jepa.py:706`(`goal_emb = goal["emb"][:, -1]`, 顺手看 `(goal_emb - emb[:,-1]).norm()` = 意图距离) ·
+  `jepa.py:810`(`z = emb[:, -1]`, 自回归每轮停一次, 看 t 与 emb 长度增长) ·
+  `module.py:322`(`feat = self.actor_features(...)`, 看 z/z_next/prev_act_emb 各 [B,192]) ·
+  `module.py:743`(ARPredictor.forward 的 `T = x.size(1)`; 到 746 `self.transformer(x, c)` 之后查 NaN)。
+  给用户断点清单时按运行顺序列**绝对路径:行号 + 函数名 + 那一行在干什么 + 该看哪个变量**, 只给文件名等于没交付。
+  ckpt 实际实例化的是 `jepa.JEPA + module.ARPredictor + module.InverseTransitionActor`(从 config.json 的 `_target_` 核)。
+- `paper_runtime/jepa.py` 的 5 处 `pass  # [ZMAX-BRK 已关闭 …]` 都在函数体首行, 是
+  `tools/intact_add_breaks.py` 的插入/还原**锚点, 不要删**; F11 进函数先停在那个 pass 上, 再按一次 F10 才到真代码
+  —— 用户会把这种现象描述成「只跳到函数名字 / 没进去」。
+- 他接着会问的三个「为什么」: ①「为什么跳到 stable_worldmodel」—— 因为 `load_pretrained` 就定义在 site-packages 里,
+  `justMyCode=false` 允许进, 想只走工程就改 true(工程与 paper_runtime 仍算用户代码);
+  ②「instantiate 为什么这么慢」—— 冷启动 ~4.3s 是 import 税: `import stable_pretraining.backbone.utils` 2.58s
+  + `from transformers import ViTConfig,ViTModel` 1.27s + transformers 本体 0.33s; 真正建 ViT 只要 0.05s。
+  热态整体 0.13s · torch.load 0.05s · load_state_dict 0.01s。**参数多≠构建慢**: 10.79M 的 predictor 构造同样 0.05s
+  (纯 torch Linear/Embedding, 21M 个 float 初始化 <0.1s), 与模型大小无关;
+  ③「`with ctx_factory():` 怎么跑到 torch 里了」—— 那是 `@torch.inference_mode()` 的装饰器壳
+  (`torch/utils/_contextlib.py::context_decorator`, 第 115 行 `with ctx_factory(): return func(...)`),
+  进函数体前先切 inference 模式, 再按一次 F10 才到 jepa.py 的 648 `pass`。
+  实测表与四步流程见 `references/standalone-project-run-and-debug.md` 第 5 节。
+- 🔴 **`encode()` 里不做任何归一化**: `pixels.float()` 直接进 ViT, 归一化在上游 worker/数据源那侧完成。
+  所以 `debug_single_step.py` 的 0/1 合成图能跑通链路, 但它的张量数值**不是**真实推理的输入口径(真实帧是归一化后的值);
+  别拿这份数据判断"数值合理不合理"。`/space/tensor` 那个三维视图画的就是这份数据, 但层数按真实输入是 **224×224×9(3 帧 × RGB)** 而不是 224×224×3; 页面顶部必须标数据源与采样率。
+
+🔴 **输入契约与 info 赋值 (被逐行追问时照这个答)**:
+- 形状: `pixels [B,T,C,H,W]` = **[1,3,3,224,224]**, `goal [1,1,3,224,224]`, `action [1,3,10]`。按通道层数算就是 224×224×9; 说成 224×224×6 只有 2 帧才成立。依据: `src/lerobot/policies/intact/runtime/contracts.py:38` `pixels: np.ndarray  # [T, C, H, W]`、`contracts.py:21` `HISTORY_SIZE = 3`、v6 `train_config.yaml` 的 `history_size: 3` / `img_size: 224`。
+- 赋值在 `debug_single_step.py:109-119`: `frames = np.stack([synthetic_obs(k) for k in (s,s+1,s+2)])[None]` → [1,3,3,224,224]; `"goal": synthetic_obs(99)[None][None]` → [1,1,3,224,224]; `"action": action` 来自 108 行 `np.zeros((1,hist,adim))`(hist=3 是 104 行硬编码, 与 T 对齐, reset 语义); 118 行统一 `torch.from_numpy(...).to(device)`。
+- **224 不在 info 那几行**: 在 `def synthetic_obs(step, size=224)` 的默认参数(49 行)与 `np.zeros((3,size,size))`(52 行)。被问"哪里看出 224"答这两处, 别在 info 里找字面量。
+- `goal` 两次 `[None]` = batch + 时间维, **必须 5 维**: `encode()` 里 `rearrange(pixels, "b t ... -> (b t) ...")` 要求; 4 维会被当成 batch 或模式对不上。官方 eval 靠 transform 补齐, 手工调用必须自己补。
+- `synthetic_obs` 细节: `u=min(1,step/12)`; 白块 24×24 三通道全 1、绿点 18×18 仅 G 通道; **step≥11 后 u 恒为 1, 三帧完全相同**, 再往后没有运动信号。数值是 0/1 浮点, 不做 ImageNet 归一化。
+- 🔴 **输入 action 与输出 chunk 是两个东西, 被问"action 是 3×10 对不"时两个都要说**: 输入历史是 `[1,3,10]`(T=3 全零, reset 语义), `get_action(horizon=5)` 输出 chunk 是 `[1,5,10]`(5 步 × 10 维; cube 是 25 维)。只答"对, 3×10"会让他以为模型只出 3 步。
+- 要把 chunk 画出来/交交付时, 用 `debug_single_step` 同口径跑一次真前向把矩阵导出(相对路径加载 + `set_actor_warmstart(True)`), 页面/报告直接嵌这组真值; 拿随机数或形状占位符充数是造假。
+- ④「怎么跑到 torch 里 / 只看到函数名」—— `nn.Module` 调用固定三层: `__call__` → `_call_impl`
+  (torch/nn/modules/module.py, 无 hook 时直接 `return forward_call(...)`) → transformers 装饰器 wrapper
+  (`utils/generic.py:964 merge_with_config_defaults` 把 use_cache/vision_feature_layer/vision_feature_select_strategy
+  从 self.config 填成默认值, 显式传的优先; 另有 `can_return_tuple`) → 真 forward。
+  `ViTModel` 类在 `transformers/models/vit/modeling_vit.py:336`, **forward 在 :369**; 要看 encoder 实现就在 369 打断点,
+  别 F11 穿胶水。模块顶层按 F10 只会在 `def` 之间跳 —— def 行只创建函数对象、不执行函数体, 不是调试器丢步。
+  在 encode 帧里 Watch `self.encoder` / `self.encoder.__class__` 比单步快得多。
+- 交接前自验: `scripts/dap_breakpoint_check.py` 起 debugpy→设断点→读 Locals, 打出 `SELFTEST_OK` 才算交付
+  (只跑通 debug_single_step.py 不等于断点能命中)。
+- **他单步时会逐行问「现在到 xxx 了, 在干啥 / 为什么又进循环 / 怎么跑到这里」** —— 每行按四段答:
+  ① 一句人话职责; ② 关键张量形状/数值(如 `emb[1,T,192]`, 每轮 +1); ③ 为什么需要它(谁消费这个输出);
+  ④ 下一步按什么键、或该在哪行打断点。**别复述代码**, 也别说"循环又开始了"——先点明是第几次迭代(t/horizon、s/steps)
+  和哪些量轮次间在变。逐段解剖见 `references/standalone-project-run-and-debug.md` 第 6 节。
+- 无数据集自证与官方 eval 的差别、命令清单见 `references/standalone-project-run-and-debug.md`。
+
+## 8c. 编码器/投影头内部解剖 (用户贴一句源码问「变成什么样了」)
+
+交付口径 = **真权重跑一遍的形状 + 数值**, 不是复述代码。四条先记住(细节与实测数见 `references/vit-and-projector-anatomy.md`):
+
+- ViT 实现在 `transformers/models/vit/modeling_vit.py`(仓库 grep "ViT" 为 0 次), 装配在 `stable_pretraining/backbone/utils.py::vit_hf()`;
+  **这版是 pre-LN**(`layernorm_before/after` 在注意力与 MLP 之前, 层末尾不归一 ⇒ 层输出 |act| 大于输入), 整模型末尾只 LN 一次。
+- 注意力权重被 `ViTLayer.forward` 丢掉了(`hidden_states, _ = self.attention(...)`) ⇒ 对 layer 传 `output_attentions` 拿不到;
+  要 `enc.config._attn_implementation="eager"` + hook `layer.attention` 取 `o[1]`, 并用 q/k 手算 softmax 逐元素自证(实测 0.00e+00)。
+- `projector` 不是恒等: `Linear 192→2048 → BatchNorm1d → GELU → Linear 2048→192`(792,768 参数), `cos(进,出)=0.115`、85/192 维翻符号。
+  🔴 **BatchNorm1d 按 dim0 统计 ⇒ 单帧推理忘 `.eval()` 会整层塌 0**(`|值|max=0.00e+00`, 看着有输出其实信息已丢)。
+- 动作支路 `prev_act_emb` 里**没有** ViT 潜空间: 输入是 10 维动作块(frameskip 5 × 动作维 2), 编码成 192 后与
+  `z / intent / z*intent` 在 actor 第一层拼接(`net[0].weight` 960 = 5×192 ⇒ five_slot); 三个 192 只是宽度对齐, 语义不同。
+
+另两条操作纪律: config 的 `_target_` 可能已过期(如 `module.InverseTransitionActor` 已不存在 → `IntentActionActor`),
+按 **ckpt 张量形状**判布局再用现有类重建; 脚本放仓库外跑必须 `PYTHONPATH=.`(否则 `No module named 'module'`)。
 
 ## 9. 纪律
 

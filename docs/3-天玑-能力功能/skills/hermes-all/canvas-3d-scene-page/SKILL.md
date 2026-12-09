@@ -698,5 +698,59 @@ if p == "/station/x/echo":        # POST {boxes:[[x1,y1,x2,y2],...]}
 - **N 个面板的「复制整图」按实际面板网格排版**：`ids` 与 `pos` 两个数组一一对应（2×2 用 4 个坐标、
   `cv.width=cw*2+pad*3`）；加面板只改 `ids` 不补 `pos`，拼图上会出现空白格。加页后回读 `im.naturalWidth` 与按钮文案。
 
+### §14i-3 漏斗型（192→2048→192）结构页
+
+- 形状就是信息：X = 特征维序号（宽度 = 维数），Y = 阶段，Z = 该维真实值（带符号）。主视天生就是漏斗，不用额外画箭头。
+- 阶段少（5 层）时加一排「阶段」按钮（全部/CLS/fc1/bn/gelu/emb），单层时按单层跨度重新取景（`ext()` 里看 `only`），否则 2048 的跨度会把 192 层压没。
+- 俯视/剖面类视图要按“离相机最近的那一层”的跨度单独取景，别跟着全局最大跨度（否则被大层撑成一条线）。
+- 侧视图取数必须**吸附到该层真实存在的方块**再报值；直接把射线与平面的交点当数值，会报出数据里根本不存在的数（实测把 fc1 报成 −9.38，而它的真实范围只有 ±3.9）。偏得太多就返回 null（那儿是空白）。
+
+### §14i-2 平面图的三视图会退化 → 并排铺开 + 剖面/聚合替代
+
+- 注意力/矩阵这类 257×257 的**平面**数据，严格正交三视图里有两个方向只能看到一条线（几何事实，不是 bug）。
+- 处理：把 3 个 head 沿 X 并排（间距 = 边宽 + 44）做成 3:1 横条，正好填满宽面板；侧视/俯视改画真正有信息量的两张图：CLS 行剖面（3×257）+ 17×17 分块平均（CLS 单独一行一列），页面上明写“替代”原因。
+- 共面的多张图悬停取数：只用一张 plane 求交，再用 `head = round(x / 墙间距) + 1` 反推是哪张；别挂 3 个 plane（共面时交点相同，分不清）。
+- 注意力数值量级压得厉害（均匀 = 1/257 ≈ 0.004，对角线也才 0.0156）：色标按数据分位 p50~p99.5 定区间，否则整片一个颜色；三个 head 共用同一色标才能横向比“谁更平”。
+- 本仓库这版 HF ViT 是 **pre-LN**（`layernorm_before/after` 在注意力和 MLP 之前，残差相加后不再归一），所以层输出 y 的 |act| 大于输入 x，整模型末尾才有一次 layernorm。讲一层时别照抄 post-LN 说法。
+- 一层的四联交付形态：主画布 = 3 个 head 的 257×257 注意力（可拖拽旋转/单头开关/导出 PNG，`window.__L` 探针），底栏 = 该层 12 个张量逐个列真实 shape/参数量/|act|（x → LN_before → QKV → attn → 残差① → LN_after → MLP → y，444,096 参数）。
+
+#### 顺着源码继续往前读：JEPA 的 projector（`emb = self.projector(pixels_emb)`）
+
+- 形状不变（`[B*T,192]`）但内容被重写：实测 `cos(前,后) = 0.115`、85/192 维符号翻转 ⇒ **不是恒等映射，不能删**，也别把两个 192 维向量当同一个语义。
+- projector = `module.MLP(192 → 2048) → BatchNorm1d(2048) → GELU → (2048 → 192)`，9 个张量 / 792,768 参数（encoder 才 5.5M）；下游 `predictor.input_dim=192` 与同结构的 `pred_proj` 必须在同一潜空间才能做残差/loss。
+- 🔴 **BN 的坑**：`track_running_stats=True` + 单帧推理时忘了 `.eval()` 就用 batch 统计，减自己 ⇒ 归一化后 `|值| 最大 0.00e+00`，GELU 后整层塌成常数；“看着有输出”但图信息全丢。拿 ckpt 手跑前一律 `model.eval()`。
+- 拿 ckpt 手跑的重建路径：`vit_hf(**cfg.encoder)` + `hydra.utils.instantiate(cfg.projector)`，权重从 `weights_epoch_5.pt` 按 `encoder.` / `projector.` 前缀切开；**子目录跑脚本时要 `PYTHONPATH=.`**，否则 hydra 报 `No module named 'module'`。
+- 自证口径：手算 `fc2(gelu(bn(fc1(x))))` 与模块输出对差（应 0.00e+00）、`load_state_dict(strict=False)` 报 missing 0。
+
+### §14i 张量"小方块"三视图（权重/特征图这类高维张量）
+
+用户口径：「画一个这个张量小方块结构的三视图，叫什么名字？」交付 = 同一 8888 服务加一页（`tools/space_<名>_page.py` + 页面路由 + `/xxx.json` 数据路由），
+四格仍是 主视/左视/俯视/轴视。已交付：`/space/tensor/action`（action chunk 5×10）、`/space/tensor/patch`（patch_embeddings 192×16×16）、`/space/tensor/tokens`（last_hidden_state 257×192）、`/space/tensor/layer`（第 5 层注意力 3×257×257）、`/space/tensor/projector`（投影头漏斗 192→2048→192，见 §14i-3）。
+
+- **先回答"叫什么"再动手**：`[192,16,16]` 不是 ViT（ViT 是整个 12 层编码器），它是 `ViTModel.embeddings.patch_embeddings` 的**输出 = patch 特征图 / patch token 网格**；
+  页标题用张量名（`patch_embeddings`），不写 `ViT`。
+- 🔴 **运行时形状 ≠ 逻辑形状**：该层 `forward` 最后已经 `flatten(2).transpose(1,2)`，钩子拿到的是 `[1,256,192]`。
+  还原成 `[192,16,16]` 必须 `p[0].T.reshape(192,16,16)`（不是 `p[0].reshape`，直接 reshape 只是把误差摊平、看着也有数）；
+  交付前用 `enc.embeddings.patch_embeddings.projection(x)[0]` 与还原值逐元素比，`max|差|` 必须是 0 才叫对。
+- **数据走 `/xxx.json` 不内联进 HTML**：49k 个数内联 ≈ 420KB 页面；JSON 里同时带 `tensor_shape/shape/weights/input/generated/stats`，页面头部一行显示来源，
+  页面对不上时能自己说清是哪个权重、哪张输入帧、什么时候跑的。
+- 🔴 **12:1 的长条塞进 2.2:1 的面板必然是一条细线**（192 通道 vs 16×16），别改相机比例去凑，给一个**「通道轴视觉压缩 ×」滑块**（默认 0.25，
+  薄片厚度同步缩，页面与 meta 行都写明「仅示意」），三视图立刻都能读。同 action 页的"厚向视觉 ×8"是同一手法。
+- **哪个轴横着由 `cam.up` 决定**：想看「通道 192 横排 × 行 16 竖排」，把俯视相机设成 `up=(1,0,0)`（只改 up，别动 lookAt），
+  各视图的 `ext(k)` 半宽/半高要跟着换，否则 contain 拟合会按错的边算、内容缩成一角。
+- 🔴 **三视图角标（`.lbl`）必须 `z-index:3`**：WebGL canvas 是后 append 的绝对定位元素，会整块盖住先写在 HTML 里的文字 —— 页面没报错、只是"字不见了"。
+- **悬停取数用 `ray.ray.intersectPlane`，不要 `intersectObject(InstancedMesh)`**：49k 实例逐三角形求交每帧几十毫秒，手感直接卡死；
+  各视图各给一个拾取平面（主视 z=最前层、左视 x=最近列、俯视 y=最上行），再由世界坐标反推 `(c,i,j)`。
+  验收：页面 `__P.pick()` 取到的 `v` 与 `/xxx.json` 同格数值逐位相同（实测 0.3737 / -3.0389 两处对上），不是"看着像"。
+- **数值可复制**：底部给"选中通道的 16×16 数值表"+「复制本通道 TSV」按钮（256 行 `c\ti\tj\tv`），
+  按钮文案要在成功后变「✅ 已复制 256 格」再复原；表头里承诺的按钮必须真的存在（写了"或点复制 TSV"却没按钮，是最容易被点穿的一类）。
+
+**同族第二页（`[1,257,192]` 的 `last_hidden_state`）= 复制上一页模块改索引**（`tools/space_tokens_page.py`）：t=0 是 CLS，t=1..256 是 16×16 patch。
+- 🔴 **复制模块时把 `fetch('xxx.json')` 也改掉**：模块顶部的 `DATA` 常量只影响服务端 `/xxx.json`，页面里是**另一个**相对路径字符串；
+  漏改就会静默拿到上一页的数据，报错形式还是玄学的 `Cannot read properties of undefined (reading '0')`（t=256 超出旧数据 192 行）。
+- **额外的那个 token（CLS）不能塞进网格里**：放在网格**左上方之外**（`CLS_X=-(J/2)*GAP-1.2`, `CLS_Y=(I-1)/2*GAP+1.5`）+ 金色 + 各视图 `ext()` 半宽/半高预留到 ~10.6，
+  主视里是一颗金块、左视/俯视里各一条金线、轴测里一条金带 —— 四个视图都看得见；贴进网格内部则会被其它行遮挡，用户只会问「CLS 呢」。
+- **表格口径要写清**：`维度 d=0：下面 16×16 是 patch token(t=1..256)，另有 CLS(t=0)=0.239`，TSV 第一行就是 CLS 列（`t=0`），导出 257 行而非 256。
+
 一页的模块骨架、helper 清单、路由/`?param=` 映射写法与已交付十页（tray / pan / table / eeprom / gripper / operator / rack / switch / bi）的真源对照表：
 `references/space-three-view-pages.md`。

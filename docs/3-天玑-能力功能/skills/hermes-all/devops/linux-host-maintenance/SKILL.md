@@ -12,6 +12,9 @@ metadata:
 
 # Linux 工位机系统体检 / 清理 / 性能 (只做有证据的事)
 
+> 用户说"机器太卡了 / 清理系统"这一支的一手口径（谁在 swap · 停服顺序 · 自产负载 · 改前改后数字）见
+> `references/lag-triage-swap-and-stop-order.md`。
+
 ## When to Use
 - 用户说"系统自检 / 清理 DNS / 检查网络 / 清理缓存 / 清洁系统 / 提升性能"(常见于**重启后**或**关机存档之后**)。
 - 用户说"**重启了 / 机器回来了 / 元气恢复 / 静静**"(开机后) ⇒ 走 §9 的链路自愈核验, 四行给最简现状; 本机没自愈起来的按 §10 恢复。
@@ -20,8 +23,22 @@ metadata:
 - 用户说"检查任务 / 有什么在跑 / 现在什么情况" ⇒ 走 §9h 的三处只读清点(todo · cron · 在役服务), 只回"待办为空"等于没查。
 - 用户说"**继续上一个任务 / 接着上次的**"(尤其刚重启完)⇒ 走 §9j: 先用会话史取回上轮结论, 再补"上轮留档里写明开机要手工跑的"那一句。
 - 跑长任务前想把机器状态摸一遍(服务在不在、盘够不够、GPU 有没有空转)。
+- 🔴 **判"慢"先量, 别急着停服务**: 本机 32 核, load≈5 / CPU idle 84% / PSI≈0 / GPU 3% / 16G 可用
+  就是健康 —— 体感慢多来自 (a) VSCode/Pylance 索引大 venv, (b) ToDesk 远程编码单进程 ~75% CPU。
+  🔴 **停之前先查端口属主是不是在役功能口**: 8801(`zmax-fw-render`)与 8802(`zmax-ar-render`)是引擎 L4 帧输入,
+  无客户端也照 `--hz` 空转, 停了引擎直接断帧; 8791/8793/8797/8815/8888 同样是功能口(8888 常驻 space 页)。
+  自己拿不准就先 `ps -o args= -p <pid>` 看它的启动参数里有没有它; 判法与恢复自证见 `intact-jepa-integration`。
+  清理只动日志/缓存/转储 (`journalctl --vacuum-size=100M`、`apt clean`、`/var/crash`), 不停服务。
+  开机后真正的 CPU 大户是**空转的展示/检测服务**: 8797 `tcp_ar_server` 的 YOLO 线程(0.15s 一循环, ~123% CPU)、
+  8802 `ar_scene_render`(~70-80%)、8801 `fw_render`(~30%)。
+  🔴 **但 8801/8802 是引擎 `--l4-frame-url` 的帧源**(`ss_engine_loop` 同时吃这两路) ⇒ **停它们 = 断 L4 输入**,
+  只能停纯展示的 `zmax-ar-render-station`(8805) 或降 `--hz`; 停前先 `ps -o args= -p $(pgrep -f ss_engine_loop)` 看它吃哪些 URL。
+  三个渲染/AR 单元都在 `system.slice`(`zmax-fw-render` / `zmax-ar-render` / `zmax-ar-render-station`), 停=`sudo systemctl stop`, 恢复=`start`; `Restart=always` 不会阻止手动 stop, 但 stop 后不会再自己起来。
+  安全清理实测收益: journal 531M→77M · apt 127M→0 · `/var/crash` ToDesk core 53M · `~/.cache/jedi`+thumbnails 46M。
 - 磁盘吃紧 → **磁盘红线部分走 skill `disk-redline-guard`**, 本文管"系统层缓存/服务/性能"。
 - 用户说"**帮我装个 X / 一会开会要用 / 一会演示要用**" ⇒ 先按 §11 查"是不是早就装了"，再做**就绪核查**(外设实测 + 设备占用 + 界面状态)，别直接下安装包。
+- 用户说"**系统太慢了 / 清理一下**" ⇒ 按 `references/slow-host-triage.md` 先分层定责(核数·PSI·单进程空转·编辑器索引),
+  再动手; 那里有"名字像展示层、其实是引擎输入源不能停"的服务判据(`--l4-frame-url` 8801/8802)和停-验-恢复流程。
 
 ## 0.4 症状定位：页面打不开 / 风扇大声（先定责，再开口）
 - "某端口页面打不开 / se3 打不开" ⇒ 三步：① `ss -ltnp | grep :PORT` + 本机 `curl 127.0.0.1:PORT` 与 `<title>` 证服务与页面是否真在；② `ip -4 addr show` / `nmcli device status` / `/etc/netplan/` 证那个**地址是否真在主机上**（23 段靠 USB 网卡 + netplan 静态，网卡不在则地址不存在，不是服务坏）；③ 两行给完：服务判据 + 当前可达 URL。

@@ -15,6 +15,9 @@ description: Use when 在 8888 space 加/改设备三视图页面。
 - 部署两端同代码，端口结构不同（别按一种机器踩另一种的坑）：
   - Windows: 裸进程 `python tools/space_server.py --port 8888` 直占 8888（重启脚本 `/tmp/start_space_tray.sh`）。
   - **550C: 8888 已被 nginx 控制台站占用**(`/etc/nginx/conf.d/zmax-console.conf`, root=`/home/intel/zmax_web/console`, 兜底 index.html), 本服务起在 **8817** + nginx `location ^~ /space/ { proxy_pass http://127.0.0.1:8817; proxy_set_header Host $http_host; }`，跑 systemd 单元 `zmax-space-8817`(WorkingDirectory=/home/intel/zmax_550c/tools, enabled)。工作文件在 `deploy/nginx/zmax-console-8888.conf` + `deploy/zmax-space-8817.service`。
+  - **本机 (ubuntu / 4060): 8888 直接由 `zmax-space-8888.service` 承载**(`python3 tools/space_server.py`, 无 nginx)。
+    改完 `sudo systemctl restart zmax-space-8888.service` → `sleep 2` → `systemctl is-active` + curl 现内容;
+    同一台机器上别按 550C 的 8817/nginx 口径去找服务。
 - 🔴 判据是"不是首页兜底": 8888/space/ 与 `/` 字节数相同就说明 nginx 掉进 try_files /index.html —— space 服务没起、端口不对或缺 `/space/` 反代，逐个查 `ss -ltnp | grep 8817` → `nginx -t` → `curl 127.0.0.1:8817/space/`。
 - 比 HTML 大小时只用**字节数**(`curl -w %{size_download}` / `wc -c`)；拿 python `len(open(...).read())` 比会差几百字节(中文 3 字节/字)，容易误判成"nginx 没吃改动"。
 - 550C 落地全流程(单元/反代文件/injector/验收命令)见 `references/deploy-550c-8888.md`。
@@ -33,9 +36,9 @@ description: Use when 在 8888 space 加/改设备三视图页面。
 - 改名要一次做全：`git mv` 新文件 + 旧名留转调兼容壳（未同步的 systemd/脚本不断） + 页面页脚/deploy 单元/nginx 注释/技能引用一起改；
   验收 `grep -rn <旧名> --include='*.py' --include='*.service' --include='*.conf'` 只剩“曾用名”说明那一处。
 - `$host` 不含端口, 反代要用 `$http_host`, 否则页面里"复制全部链接"会掉端口。
-- 现有页: tray / pan / gripper / eeprom / table / operator / rack / switch / bi / chamber / bipcb / arm / cart / coc
+- 现有页: tray / pan / gripper / eeprom / table / operator / rack / switch / bi / chamber / bipcb / arm / cart / coc / tensor(三维体素)
 - 🔴 被问「我之前建的三视图哪去了」时先分三件，别先改代码：① `ls tools/space_*_page.py`（页面源一直在仓库里，15 个 = 14 页 + index）；
-  ② `ss -ltnp \| grep ':8888\|:8817'`（本机可能压根没起服务——Windows/550C 才跑）；③ 确认用户点的是哪台（550C 的 8888 是 nginx + `/space/` 反代，本机 8888 空着）。
+  ② `ss -ltnp \| grep ':8888\|:8817'`（本机可能压根没起服务——Windows/550C 才跑）；③ 确认用户点的是哪台（550C 的 8888 是 nginx + `/space/` 反代；本机(ubuntu/4060) 的 8888 由 `zmax-space-8888.service` 直接跑 `python3 tools/space_server.py`，没有 nginx 那层）。
   实测三次都是“服务没起/看错机器”，页面一份没丢。
 
 ## 加一页的四步
@@ -137,6 +140,35 @@ canvas 不能右键复制，必须叠一层真 `<img>`:
 - 🔴 **页面/描述里不写人名**：注释也改成「原始需求 (日期)」「规格来源」「坐标约定」这种陈述；验收时 `curl …/space/ | grep -c <人名>` 要为 0。；尺寸列用 `ui-monospace` 对齐，按钮纯文本不加图标堆砌
 - 「📋 复制全部链接」: 先 `navigator.clipboard.writeText(LINKS)`；被拒(`NotAllowedError`, 无手势/嵌入浏览器/headless 常见)时**不要 `window.prompt` 弹模态**，改成页面底部深色浮层里的只读 `<textarea>`(预设 `LINKS` + `focus()+select()`，提示 Ctrl+C / 右键复制，带「关闭」)—— 老倪要能一次拿走全部链接且不被弹窗打断
 - 验证按钮别只看标题文字: 文案会 2~3s 后还原，晚一步读就是原样。直接驱动 DOM 断言 —— `showBox(); getComputedStyle(box).display==='block' && textarea.value.split('\n').length===ITEMS.length`（页面里别写死条数：曾长期写"13 条"而清单已 14 项），顺带 `navigator.clipboard.writeText('probe')` 探一次是否 NotAllowedError
+
+## three.js 页 (三维/体素视图, 如 /space/tensor)
+
+二维 canvas 那套(SPEC / publish / composite)不适用 3D。three.js 页只做四件事: 单份库、实例化网格、双视口、可程序化自查。
+
+- **库只放一份**: `tools/three.module.js` (r160), 路由单独发 `text/javascript` —— 不要每页 vendor 一份, 也不要取 CDN(工位机常断网)。
+- 🔴 **页面 URL 带不带尾斜杠决定相对 import 能不能活**: `import './three.module.js'` 在 `/space/tensor`(无斜杠)下解析成 `/space/three.module.js` → 404, 而 `curl` 直打带斜杠的路径是 200 ⇒ 表现成"服务端明明有、浏览器就是黑屏"。做法: 页面 head 里写 **`<base href="/space/tensor/">`** 固定资源基址, 任意路径出页面都能找到 `three.module.js`; 无斜杠的页面路径 301 到 `/space/<p>/` 也可以, 但**用户点名的别名路径(如 `/space/tensor/RGB`)必须原地 200** —— 301 会改地址栏, 他会当场说"在这个路径", 然后用 `<base>` 而非绝对路径解决资源解析。判无斜杠要用单列分支 `u.path == "/space/tensor"`(因为 `p` 已 rstrip 过)。别在页面里写死绝对路径(Windows/550C 部署基址不同)。
+- **每个数值一个方块**用 `InstancedMesh` + `BoxGeometry`: 单帧 RGB 224×224×3 = 150,528 块、**INTACT 输入 3 帧 RGB = 224×224×9 = 451,584 块**, 都还是一 次 draw call; 位置一次性 `setMatrixAt`, 颜色 `setColorAt`(逐通道基色 × 数值, 零值给暗色保留体素感), 切数据只更 `instanceColor.needsUpdate`。实例按 `LAY=T*C` 编排: 层号 `i = idx % LAY`(帧号 `⌊i/C⌋`、通道 `i%C`), `(idx-i)/LAY` 再拆 x/y。
+- 🔴 **层按 1mm 紧贴堆叠, 默认不许拉开**: `layerZ=1`、方块边长略小于节距(共面会闪), 结构就是 224×224×LAY 的实板(单帧 RGB 是 3 层, INTACT 输入是 9 层)。
+- 🔴 **层数只认代码里的 `[T,C,H,W]`, 不认口述**: `contracts.py` 写 `pixels: [T,C,H,W]` + `HISTORY_SIZE=3`, v6 `train_config.yaml` 也是 `history_size: 3` ⇒ 9 个 224×224 平面。被说成 224×224×6(只有 2 帧才成立)时当场给依据纠正并按 9 层画, 层序 帧0RGB 在下 → 帧2RGB 在上, 悬停要标 `帧N`; 顺手把标题/形状栏改成 `[3,3,224,224]`。但 🔴 **缝必须 ≥1 设备像素**: 224 列挤在半屏(约 640 CSS px)时 4% 缝只有 0.03px, 落在亚像素上 ⇒ 有的列取到缝有的没取到, 肉眼就是"中间的线不均匀"的摩尔纹; 实测正解 = 固定 `setPixelRatio(2)`(每列 ~5.7px) + 缝 18%(边长 0.82)。默认 `layerZ=60` 把三层分成三块板, 老倪会判"你怎么做三个平面了"要返工。要看厚度用「厚向视觉 ×N」滑杆(默认 1, 1..40)并在 meta 标注, 不许把夸张当默认。
+- **页面上孤立的小方块就是数据本身, 不是 UI 装饰**: 合成观测只有白块/绿目标非零, 中间那块亮方块 = 数值 1 的区域。他说"中间的小方块删掉"时不要删几何 —— 换成满量程数据(整板每个体素都有值)并说明那是数据。
+- **控件只留他点名的那几个**: 厚向 / 阈值 / 自动旋转 / 重置视角 / 导出 PNG。"帧 1/3"、"数据源: 渐变"这类解释性切换他会直接问"啥意思?删掉" ⇒ 数据固定一张, 不放多档下拉, 顶部 meta 也不写数据源名和帧号。
+- 🔴 **`renderer.domElement` 必须自己插进 DOM**: HTML 里摆着 `<canvas>` 不代表 three 往它上面画 —— three 会另建一块 canvas, 不 append 就是"布局正常、视图全黑、console 零报错"。挂到容器上(`position:absolute; inset:0`), CSS 给尺寸 + dpr, `setSize(w,h,false)`。
+- 🔴 **`OrthographicCamera(left,right,top,bottom,near,far)` 少传一个参数会静默黑屏**: 漏 `bottom` 时 6 个值整体前移 ⇒ `near=8000 / far=2000`, 近裁面反而在远裁面外, 什么都不画且**没有任何 JS 报错**。正交相机统一 `near=0.1, far=5000`(不用负 near)。判据: `browser_console` 读 `cam.near/cam.far` + `renderer.info.render.calls`。
+- **四格布局 = 工程三视图 + 轴视图**(他说"变成三视图, 和轴视图"时就是这个形态): 2×2, 左上主视图(正视 +Z)、右上左视图(侧视 −X)、左下俯视图(俯视 +Y + `up=(0,0,-1)`)、右下轴视图(等轴测, **唯一**可拖动旋转的格)。四台正交相机 + 一个 InstancedMesh + 四次 `render`; 判格 `cellOf = (x<w/2?0:1) + (y<h/2?0:2)`, 滚轮按格改各自的 zoom。
+- 🔴 **每格独立 fit 策略, 别一套 aspect 打天下**: 半屏格在宽屏上 aspect≈2.6, 按宽度适配时 224×224 的方形主视图会被上下裁掉只剩中间几十行 —— 而细条视图按高度适配只剩 2px。定式: 方形视图(主/轴)按**高度**适配 `hh=half, hw=half*aspect`; 224×3 细条视图(左/俯)按**宽度**适配 `hw=half, hh=half/aspect`。
+- **白底是当前交付口径**: 他一句"白色背景"就要整页转浅色 —— `--bg:#fff; --dim:#57606a; --line:#d8dee4`、`setClearColor(0xffffff)`、18% 缝透出白底成网格、零值暗色系数抬到 0.10(0.045 在白底上像黑点)。改主题要连按钮/标签底(`rgba(255,255,255,.88)`)/accent 一起改, 别只换背景。
+- 🔴 **模块 import 说明符必须带 `./`**: 写 `import ... from 'three.module.js'` 是 bare specifier, 浏览器直接拒绝解析 —— 页面全空、console 只有一条**消息为空**的 exception、`performance.getEntriesByType('resource')` 里连 three.module.js 都没发出请求。判据就是这个资源列表为空; 修法 `'./three.module.js'`(配合 `<base href="/space/<p>/">`)或绝对 `/space/<p>/three.module.js`, 不要写裸文件名。
+- 🔴 **多视口(2 格或 2×2 四格)用一块 canvas + `setScissorTest(true)`** 两段 `setViewport/setScissor`, 单位是 **CSS 像素**(three 内部乘 pixelRatio)。用 `dom.width/2`(设备像素)在 dpr=1 时看着正常, 一旦 `setPixelRatio(2)` 左视图就吃满整块画布、右视图整片消失且**零报错** —— "右视图黑屏"先查这个。一律 `dom.clientWidth/clientHeight` 算; `camera.lookAt` 后不用手动 `updateMatrixWorld`, `render()` 会做。
+- **软件渲染要降采样并写在页面上**: 从 `WEBGL_debug_renderer_info` 取 `UNMASKED_RENDERER_WEBGL`, 命中 `SwiftShader`/`llvmpipe` 时每 N 个体素取 1 个并放大方块, 顶部标 `采样 1/N(…×…×3, N 块)`; 真 GPU 走全采样。不许静默降级 —— 否则他看到的"每个数字一个方块"是假精度。
+- 取值交互: `raycaster` 打 InstancedMesh 得 `instanceId`, 按 `LAY` 反算(3 层时 `c=id%3`、`x=⌊(id/3)%W⌋`、`y=⌊id/(3W)⌋`, 遍历顺序 y→x→c), 悬停显示 `x/y/RGB=…`(多层再加帧号) —— 这是"能读每个 tensor 数字"的党现方式, 不做就只是画了个色块。
+- **同一前缀可挂多页**: `/space/tensor`、`/space/tensor/RGB`、`/space/tensor/action` 共用一份 `<base href="/space/tensor/">` 和同一条 `three.module.js` 路由; 每个别名各写一条**独立单列分支**(`u.path.rstrip("/").lower() in (...)`), 不能靠前缀通吃; 别名原地 200, 不许 301 —— 他会停在那个路径上继续提需求。
+- **小张量(action chunk)别堆板, 让 z = 数值**: action [5,10] 只有 50 个值, 仍是一值一 1mm 方块, 但位置取 `z = v * 缩放`(厚向滑杆默认 8, meta 写"数值即 z, 单位 mm"); 正红负蓝零灰用 `setHSL(v>0?0:0.60, 0.78, 0.34+0.30*|v|/max)`, 低饱和的灰调会被认成"颜色没区分"。主视只看 步×维 网格, 起伏只有左视/俯视/轴视才看得出。
+- **张量太小必配可复制数值表**: 50 个数在三维里读不出具体值 —— 底部固定一块 `<table>`(步 × 维, 负蓝正红, `ui-monospace` 右对齐)占 ~150px, 既当场核对又能整块复制; 这是"可复制可导出"偏好在三维页上的落地, 只画图不给数会被追问。
+- **形状口径别混**: INTACT 的 action 历史是 [1,3,10](去 batch = 3×10 全零), 模型输出 chunk 是 [1,5,10](5×10) —— 页面标题/meta 两者都写, 并注明数据来自哪次真实前向(权重名 + 输入是否合成)。要真数值就用 `debug_single_step` 同口径跑一次前向把 chunk 导成 JSON 嵌进页面, 别拿随机数充数。
+- **白底页首帧发黑先查 clearColor, 别改 CSS**: canvas 全黑而 `#views` 是白 ⇒ `browser_console` 读 `renderer.getClearColor()`; 读到 [0,0,0] 就在 `loop()` 之前再 `setClearColor(0xffffff,1)` 一次并重载复核(`window.__T.renderer` 要暴露出来才查得到)。
+- 自查: `window.__T = {renderer, camA, camB, mesh, state}` 暴露出来, `browser_console` 断言 `calls≥1`、`triangles>0`、相机 near/far 与位置在视野内。截图"有东西"不够 —— 黑屏时这串数字直接指出是相机还是没画。
+
+坐标映射、双视口骨架、层距/颜色口径见 `references/threejs-voxel-view.md`。
 
 ## 交付前自查(每页都要过)
 

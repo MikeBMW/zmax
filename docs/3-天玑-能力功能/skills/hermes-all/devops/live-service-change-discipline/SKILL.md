@@ -268,6 +268,16 @@ metadata:
   ③ 旧画面下定的显示参数（拉伸倍数/叠加层）在**画面变化后要重新征询**：用户会直接报“高度要拉长到 N 倍”
      这类具体数值 ⇒ 当成常数改一次即可，别把它当成算法问题开一轮调查。
 
+🔴 **「系统太慢了, 清理一下」先量再停**: 32 核机上 `load 5 / CPU idle 84% / PSI≈0 / GPU 3%` 就不是资源瓶颈
+(体感慢多半来自远程桌面编码 ToDesk 70%+、VSCode 语言服务索引、渲染服务空转)。动作顺序:
+`uptime`+`nproc` → `/proc/pressure/*` → `nvidia-smi` → `ps --sort=-pcpu` → 才决定停什么。
+- 🔴 **停之前查谁在消费它**(否则把输入源当展示层停掉): `ps -o args= -p <引擎pid> | grep -E 'url|port'` +
+  `systemctl cat <unit>` 的注释。实测把 `zmax-fw-render`(8801) 与 `zmax-ar-render`(8802) 当"没人看的空转"停掉,
+  而引擎的 `--l4-frame-url` 正是这两路 ⇒ L4 立刻断输入。**渲染帧服务是输入源, 不是展示层**。
+  停完必须回读产出物(`/status.json` 的帧龄、`/frame.png` 字节数)再报"已恢复", 不能只看 `is-active`。
+- 安全清理优先: `journalctl --vacuum-size=100M` · `apt-get clean` · `/var/crash` · 编辑器缓存(jedi/thumbnails) ——
+  不动在役服务; 要停在役链先给一句"会黑哪一页 + 怎么起回来"。
+
 ## 5b. 用户说「界面/页面不实时更新」的判别顺序 (先证不是数据源)
 
 “冻住”与“源断了”看起来一模一样, 按这四步剪掉可能性, 别先去改算法或重写界面:

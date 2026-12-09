@@ -81,6 +81,14 @@ metadata:
    `**/*.pt` `**/*.mp4` `**/zmax_data` 等) → 重启 VSCode, 再确认那条 `_doActivateExtension` 出现。
    减的是**扫描量**, 不是工作区根 —— 砍根会立刻换来「原来的代码怎么都看不到了」(本节第 2 条)。
    判型前先跑一次 `ps -eo pid,lstart,args | grep -E "debugpy/(launcher|adapter)"`: 没有进程就与断点无关。
+11. 🔴 **给某个子工程「打开成项目」= 往工作区文件里加一根, 别用 `code -a`**: `code -a <dir>` 会写成
+   **无 name 的相对 path**(`external/<x>`), 侧栏不出现独立根, 还和你手加的根**重复**。正确做法: `json.load` →
+   append `{"name": ..., "path": <绝对>}` → dump → 回读 folders。VSCode 会自动重载, 不必叫他 Reload。
+   根名 **≤24 字符**: 实测 38 字符被侧栏截成 `INTACT-J…`(他会当场问"路径呢"), 26 字符完整。
+   新根自己的 `.vscode/settings.json` 常带着**搬家前的旧解释器绝对路径**(实测指向 `~/INTACT-JEPA/.venv`)
+   ⇒ 一并改成现路径, 否则 F5 找不到解释器; 同时补 `search.exclude` / `files.watcherExclude` /
+   `python.analysis.exclude` 排除它的大 venv/数据集(不能靠 `files.exclude`, 那只管侧栏显示)。
+   子工程自己的调试配置就放**它**的 `.vscode/launch.json` —— 工作区文件没有 `launch` 段时不会出现重复项。
 
 ## 用户接着会问的两件事 (先备好)
 - **怎么打开这个工作区**: 桌面 `Z-MAX工程.desktop`(`Exec=/usr/bin/code <工作区文件>`) / `code <工作区文件>` /
@@ -147,6 +155,28 @@ wmctrl -lp | grep -i "<界面标题>"     # 窗口属主 pid + 标题本身就�
 ```
 没有 launcher 进程 = 脚本压根没启动 (配置没被读到); 有进程但标题写着「未运行 — 点 ▶运行」= 程序起来了、
 业务没跑; 两者都与断点无关。`lstart` 早于你改的文件 mtime = 他跑的是旧代码。
+
+👉 **三个被当成「坏了」的正常现象**(会被追问「为什么跳到 xxx」「这步为什么这么久」「with ctx_factory 是干啥的」):
+- F11 落进 `site-packages` 是对的 —— callee 就定义在那; `justMyCode:false` 才允许进, 想只看工程代码就设 `true`
+  (工程目录里的模块仍算用户代码, 照样能停)。
+- **单步耗时不能当性能结论**: pydevd 的 step-over 对 Python 行逐行回调, 一段非调试态 4 秒的库代码在 F10 下
+  会变成几十秒。他问「这步为什么慢」时先给非调试态实测(可用计时脚本分段), 再说是一次性 import 还是真卡, 别顺着"卡死"查。
+- **F11 先进 `torch/utils/_contextlib.py` 的 `context_decorator` 是装饰器壳, 不是跑偏**: `@torch.inference_mode()` /
+  `@torch.no_grad()` 在定义时就把函数换成包装器, 调用时先 `with ctx_factory(): return func(*args, **kwargs)`
+  (ctx_factory = clone 出的上下文实例, 进函数体前切 inference/grad 模式, 退出恢复); `@contextmanager` 装饰的生成器则先进
+  `_wrap_generator`。再按一次 F10 穿过 `return func(...)` 就回原函数体(若函数体首行有插桩 `pass`, 会先停在那里)。
+
+- **F11 看到 `merge_with_config_defaults` / `can_return_tuple` 是 transformers 给 forward 套的包装层**, 不是你的模型:
+  它把 use_cache/vision_feature_layer/vision_feature_select_strategy 从 `self.config` 填成默认值(显式传的优先),
+  再转给真 forward; 纯 ViTModel.forward 在 `transformers/models/vit/modeling_vit.py:369`, 直接在那打断点。
+- **模块顶层按 F10 只会在 `def` 之间跳**: def 行只创建函数对象、不执行函数体, 所以一路单步会"只看到函数名"——
+  要进函数得走到调用它的那一行按 F11, 或在函数体内打断点。
+- **`self.encoder` 这类属性访问会进 `nn.Module.__getattr__`**(torch/nn/modules/module.py): 子模块/参数存在
+  `_modules` / `_parameters` / `_buffers` 字典里, 实例属性查不到就按名字翻字典, 翻不到才抛 `AttributeError`
+  (权重/config 缺模块时那条报错也在这里)。它只是查字典, F10 跳过。
+- **程序跑完会落进 `concurrent/futures/thread.py::_python_exit`**: 由 `threading._register_atexit` 注册, 退出时给
+  ThreadPoolExecutor 的 worker 发 wakeup 再 `join`。看到它就是脚本已结束(transformers/stable_* 在加载时建过线程池),
+  按 F5 收尾或 Shift+F5 停止, 别逐行 F10 —— 那一步会阻塞等线程。
 
 ### 单线程调试档 (550B) 的 launch 配置
 
