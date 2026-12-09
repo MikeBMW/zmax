@@ -126,6 +126,30 @@ action_loss 1.07→0.576。**这三个数只证明"形状对·梯度通·存盘�
 **开训前先查 action 末维**: 夹爪没采时该维恒 0 (`np.unique(act[:,3]).size == 1`),
 此时 gripper_dim 设对也学不到开合 —— 先把 `/gripper_pos` 接进采集再排训练。
 
+## SmolVLA 怎么跑: 四个入口 + 真实 IO 契约 (被问「smolvla 怎么运行」时先给这节)
+
+| 入口 | 开关/命令 | 用途 |
+|---|---|---|
+| 引擎 A/B | `tools/eval_l3_engine.py` + `SS_L3=1 SS_L3_EVERY=4`(对照 `SS_L3=0`) | 最硬证据, 同源 state/图/语言 |
+| 控制台 | L3 档默认走它; L4 档勾「🧠 模型执行」也置 `SS_L3=1` | 现场对比"固定演示 vs 模型在干" |
+| 单跑一次 | `SmolVLALewPolicy.from_pretrained(dir).eval().select_action(batch)` | 判接口/看张量, 秒级 |
+| 训练 | `tools/fork_experiments/train_smolvla.py` | |
+
+- 类名/类型别搞错: `src/lerobot/policies/smolvla_lew/modeling_smolvla_lew.py::SmolVLALewPolicy`,
+  `config.type = smolvla_lew` —— 不是原版 SmolVLA, 里面接 LEW 世界模型(`world_model_le.ARPredictor`)。
+- IO 契约以 ckpt 的 `config.json` 为准逐项核: `observation.image` **480×480**
+  (`siglip_image_size: 64` 是视觉 token 格子数, 不是输入尺寸) · `observation.state` 39 ·
+  `action` 7 · `chunk_size=7 / n_action_steps=7` · norm `VISUAL=IDENTITY / STATE=MEAN_STD /
+  ACTION=MIN_MAX` · 骨干 `SmolVLM2-500M-Video-Instruct` 冻结 · 动作头 DiT-B(256 宽, flow matching 2 步)。
+- 引擎 A/B 的同源三件: state 用引擎构造的 visual39(**不是** `env._get_obs()`, 那个 `[4:7]` 是 peg
+  不是速度)、图 128 LANCZOS、task 串与训练集 `tasks.parquet` 一致 —— 口径不齐只会得到假 0%。
+- 🔴 加载报 `OSError: … does not appear to have a file named pytorch_model.bin or model.safetensors`
+  = **缺 VLM 骨干**, 不是 policy ckpt 坏: ckpt 目录里那份 `model.safetensors` 是动作头/专家, 顶替不了。
+  查 `$HF_HOME/hub/models--…/blobs/` 有没有完整 `.safetensors`; 只有 `*.incomplete` = 没下完
+  (2.03G 的 model.safetensors 下到 1.33G 就是 66%)。
+- 🔴 **下载与加载必须分两个进程**: `from_pretrained()` 会在前台同步拉 2GB, 工具超时一杀就留残片;
+  先后台 `hf download <repo>` 跑完(带完成通知), 再起加载脚本。续传也不保证 —— etag 变了会从 0 重下。
+
 ## L3 部署接口口径 (归一化区间 / 特征键 / ckpt 维度)
 
 改动或对接 L3 (SmolVLA-LEW) 前先跑一次接口探针 (tools/l3_action_probe.py,

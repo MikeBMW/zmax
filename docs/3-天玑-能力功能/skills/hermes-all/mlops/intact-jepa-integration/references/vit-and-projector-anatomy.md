@@ -88,3 +88,91 @@ proj = hydra.utils.instantiate(cfg.projector)    # module.MLP(192, 2048, 192, no
 3. **`tests/artifacts/datasets/lerobot/**/*.safetensors` 是 Git-LFS 指针**(131 字节, 头是 `version https://git-lfs...`):
    直接 `load_file` 报 `SafeTensorError: Error while deserializing header: header too large`。用之前先 `ls -l` 看大小;
    本机没有实体数据时, 讲数值要**明说是示例块**, 只把形状/参数量/一致性当真跑结论。
+
+## H. 动作解码: `inverse_mean` / `z_next_star` (潜变量怎么变回动作)
+
+A~E 讲的是"进模型"的两条腿(图像、动作), 这一段讲"出模型"那一步。
+
+- 调用点 `paper_runtime/jepa.py:860` `mean = inverse_mean(z, z_next_star, prev_act_emb)`(`beta_mode="off"` 分支),
+  在 `for t in range(horizon)` 内; 三路输入各 `[B,192]`, 出 `[B,10]`。
+- `z_next_star = current + (goal - current) / float(remaining)` — `inverse_condition_target`(jepa.py:11),
+  `source="waypoint"` 的默认口径。**它是潜空间直线上的等分点, 不是 predictor 的预测**; `source="goal"` 时直接返回 goal
+  (消融口径)。`INVERSE_QUERY_GAMMA/SCALE` 只调 query 模式的 progress/fraction, 不改这条直线。
+- 派发(jepa.py:759 闭包)三条, 讲之前先看走哪条: `relation is not None` → `inverse_action_parameters(...)["map_mean"]`;
+  `hasattr(inverse_actor, "action_mean")` → `inverse_actor.action_mean`; 否则 `inverse_action_distribution(...)[0]`。
+- actor 内部(`paper_runtime/module.py:270 IntentActionActor`): `actor_features` =
+  `cat([z, z_next, relation, product, prev_act_emb], -1)`, `relation=z_next-z`(use_delta) / `product=z*z_next`(use_product),
+  不适用时补零 → **960**; `net(feat)` → 20 维 → `chunk(2,-1)` = mean/log_std(各 10), `log_std.clamp(min_log_std, max_log_std)`
+  (实测 −5..2)。`action_mean()` 只回 **mean**, 采样在训练/warmstart 的 distribution 路径。
+- 循环语义 = **滚动开环**: 出 mean → `rollout_one_step(emb, mean, act_hist)` 让 predictor 想象下一步 z;
+  `bypass_predictor` 为真时跳过世界模型(`emb = cat([emb, z_next_star[:,None]])`), 直接信任插值点 → 收尾
+  `torch.stack(actions, dim=1)` = `[B,horizon,10]`(cube 25)。
+- `beta_mode` 的 `progress`/`else` 分支是消融: `beta_fused_mean` 在 z 与 z_next_star 之间采 `beta_k` 个
+  `Beta(alpha,alpha)` 插值点、分别过 actor 再融合; 默认 off, 讲主线不要提, 被问到才展开。
+- 一句话口径: 世界模型问"这么走会到哪", 这里问"想到那儿该怎么走"—— 192(现在)+192(下一步想去哪)+192(刚做了什么动作)
+  → 960 → 20 → 取前 10 维; 循环 horizon 次拼成一个动作块。
+
+## I. 世界模型这一步: `rollout_one_step` 与条件块 (ConditionalBlock / adaLN)
+
+用户贴 `rollout_one_step` 或 `ConditionalBlock` 问「现在干啥呢」时的一手口径。ckpt 同上 (pusht s3072),
+探针 `scripts/probe_predictor_blocks.py`(可重跑, 自带三个反事实)。
+
+### I.1 `rollout_one_step` 六行
+
+```python
+hs = min(history_size, emb.size(1), act_hist.size(1))      # 3
+emb_ctx = emb[:, -hs:]                                      # [1,3,192]
+act_ctx = act_hist[:, -hs:].clone()                         # ★ 必须 clone: 切片是视图
+act_ctx[:, -1] = action                                     # ★ 替换最后一格, 不是追加
+pred_emb = self.predict(emb_ctx, self.action_encoder(act_ctx))[:, -1:]   # [1,1,192]
+emb = cat([emb, pred_emb], 1); act_hist = cat([act_hist, action[:, None]], 1)
+```
+
+- 语义: predictor 的动作条件窗口恒 3(`[a_{t-2}, a_{t-1}, a_new]`); `emb`/`act_hist` 每拍 +1 再被 `[-hs:]` 切回。
+- `.clone()` 省掉就是静默 bug: 写入会穿透到 `act_hist`, 上一帧真实动作被覆盖, 形状/数值都对但语义已错。
+- `predict()` = `predict_delta()`(`ARPredictor` + `pred_proj`) 然后 `emb + preds if predict_residual else preds`;
+  该 ckpt `predict_residual=False`, 所以预测值直接就是下一帧潜变量。
+- 函数体首行 `pass  # [ZMAX-BRK 已关闭 …]` 是断点锚点/空语句, **不禁用**; 唯一副作用 `__doc__` 变 None。
+
+### I.2 条件块的结构账 (真实 ckpt)
+
+`pred = ARPredictor(num_frames=3, 192→192, depth=6, heads=16, dim_head=64, mlp_dim=2048, dropout=0.1)`;
+整只 predictor **10,791,360** 参数, `pos_embedding (1,3,192)`, `input_proj/cond_proj/output_proj = Identity`,
+末尾 `norm = LayerNorm`。单块 **1,798,400**:
+
+| 件 | 组成 | 参数 |
+|---|---|---|
+| `attn` | `to_qkv Linear(3072,192)` bias=False = 589,824 + `to_out Linear(1024,192)+bias` = 196,800 + 内部 `LayerNorm(192)` 384 | 787,008 |
+| `mlp` | `LayerNorm(192)` 384 + `Linear(192→2048)` 395,264 + `Linear(2048→192)` 393,408 | 789,056 |
+| `adaLN_modulation` | `SiLU` + `Linear(192→1152)+bias(1152)` | 222,336 |
+| `norm1`/`norm2` | `elementwise_affine=False, eps=1e-6` | 0 |
+
+动作入口占单块 12.4% —— 和"一个完整注意力头"同价。`192→1152` 一次算完再 `.chunk(6,-1)`,
+顺序固定 `[shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp]`, 写反不报错只错位。
+
+### I.3 实测: 6 块各自拧多少 (x `[1,3,192]` |x|=24.75 · c `[1,3,192]` |c|=5.42)
+
+| 层 | \|shift\| | \|scale\| | \|gate_attn\| | \|gate_mlp\| | 调制强度 ‖Δ‖/‖ln‖ | attn 贡献 | mlp 贡献 | \|x\| |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 0.1992 | 0.3905 | 0.0586 | 0.0667 | 70.69% | 8.48% | 15.31% | 31.0 |
+| 1 | 0.2298 | 0.3539 | 0.0485 | 0.0755 | 75.01% | 3.32% | 3.62% | 31.3 |
+| 2 | 0.2347 | 0.3881 | 0.0456 | 0.0998 | 105.52% | 3.64% | 5.10% | 31.0 |
+| 3 | 0.2482 | 0.3945 | 0.0415 | 0.1028 | 123.12% | 2.63% | 8.66% | 30.4 |
+| 4 | 0.2438 | 0.3751 | 0.0447 | 0.1229 | 102.21% | 3.19% | 15.82% | 29.4 |
+| 5 | 0.2580 | 0.3397 | 0.0401 | 0.1409 | 87.63% | 4.23% | 9.80% | 28.9 |
+
+逐块 adaLN 输出层范数 `|W|` 27.1~28.3 / `|b|` 2.8~3.3, 六块各不相同(零初始化被训练拧开, 不是共享参数)。
+
+### I.4 三个反事实 (每一条都能算成确定的数)
+
+1. 手工复算(逐块复刻 `Transformer.forward`) vs `pred(emb, act_emb)`: `max|差| = 0.00e+00`。
+2. 同一个 x, 条件换成全 0: 输出相对差 **13.59%** ⇒ 动作是有效输入, 不是摆设。
+3. 把 6 块 `adaLN_modulation[-1]` 权重/偏置清零: 对裸 x 差 1.43, 但对 `tr.norm(恒等)` `max|差| = 0.00e+00`
+   ⇒ 块严格退化成恒等, adaLN-zero 成立; 那 1.43 来自末尾 `tr.norm`。
+
+### I.5 判读: 调制强度大 ≠ 影响大
+
+`modulate` 之后的向量与 LN 输出差 70~123%(比原向量还长), 但整块对 x 的改动只有 3~16%。原因不是 gate 小,
+而是**二次归一化**: 外层 `norm1/norm2` 无仿射 → `modulate` → 子模块内部还有一层带 γ/β 的 LayerNorm
+(`Attention.forward` 首行、`FeedForward.net[0]`), 量级被削平, 只剩方向变化。所以"动作在改这一层怎么想"这句
+要落在方向上, 别形容成"动作放大了某些维度"。

@@ -265,6 +265,28 @@ optical_insert(动作维 25 vs 4, 语义不同), 要么找到正式权重, 要�
 
 工程作为多根工作区的一根打开时, 调试配置放**它自己的** `.vscode/launch.json`(工作区文件没有 `launch` 段, 不会重复)。
 
+🔴 **`debug_single_step.py:72 pr = _bootstrap()` 到底干了啥** (被问"这句啥意思"照这个答): 返回的是**路径字符串**
+(`<repo>/paper_runtime`), 不是模型; 它只做三件事: ① `os.chdir(pr)`(hydra 与权重的相对路径跟着变)
+② `sys.path` 只留 paper_runtime、仓库根垫底 ③ 手工 `importlib` 把 `paper_runtime/{module,jepa}.py`
+**先写 `sys.modules` 再 exec_module**(所以 jepa 里 `import module` 拿到同一份)。
+🔴 陷阱: 里面有 `if ... name in sys.modules: continue` ⇒ 在 `module`/`jepa` 已被导入**之后**再调用会**静默跳过**
+(不报错也不替换), 后面继续用错的那份 → 症状是 `InstantiationException: module.InverseTransitionActor`
+这类"权重和类对不上"。所以它必须写在 `main()` 第一行、任何 swm/hydra import 之前。
+
+🔴 **`STABLEWM_HOME` 必须显式给**: `debug_single_step.py` 自己不设它, 只在 83 行打印; 当前 `.vscode/launch.json`
+里**没有**这个 env(只存在于 `launch.backup-20261030.json`; 现配置是"单步 86 节点"、用绝对 `INTACT_POLICY`) ⇒
+直接 F5 / 命令行跑会落到默认 `~/.stable_worldmodel/checkpoints`(该目录会被 mkdir 建出来, 看着像"权重丢了")
+并报 `ValueError: Cannot resolve 'recovery_delta_full_pusht_s3072': not a .pt file, a folder, or a HF repo id`。
+设 `STABLEWM_HOME=/home/ubuntu/zmax/zmax_data/stable-wm-cache` 后解析到
+`…/recovery_delta_full_pusht_s3072/weights_epoch_5.pt`, config `_target_=jepa.JEPA` · `predictor.depth=6`。
+
+**`policy = a.policy or f"recovery_delta_full_{a.task}_s{a.seed}"` 只是"用哪份权重"的目录名**, 不是网络对象
+(上游 `stable_worldmodel/policy.py` 把"世界模型 + 动作头"整体叫 policy: `BasePolicy/WorldModelPolicy/…`);
+默认 pusht + seed 3072。`load_pretrained` 三步 = `_resolve`(找 .pt + 同目录 config.json) → `instantiate(config)`
+按图纸建**参数随机**的同构模型 → 严格 `load_state_dict` 灌数字(该 ckpt 共 317 张量: encoder 198 ·
+predictor 81 · inverse_actor 14 · projector 9 · pred_proj 9 · action_encoder 6); `map_location='cpu'`
+⇒ 返回的模型躺在 CPU 且是 train 模式, 必须自己 `.to(dev).eval()`。
+
 - `.venv` 是 uv 建的、**既没有 pip 也没有 debugpy** ⇒ F5 起不来或断点不停。装一次:
   `uv pip install --python /home/ubuntu/zmax/external/INTACT-JEPA/.venv/bin/python debugpy`
   (直接 `python -m pip` 会报 `No module named pip`; 用系统 pip 也装不进这个 venv)。
@@ -283,6 +305,9 @@ optical_insert(动作维 25 vs 4, 语义不同), 要么找到正式权重, 要�
 - `paper_runtime/jepa.py` 的 5 处 `pass  # [ZMAX-BRK 已关闭 …]` 都在函数体首行, 是
   `tools/intact_add_breaks.py` 的插入/还原**锚点, 不要删**; F11 进函数先停在那个 pass 上, 再按一次 F10 才到真代码
   —— 用户会把这种现象描述成「只跳到函数名字 / 没进去」。
+  🔴 **`pass` 是空语句, 它不禁用任何东西**: 函数体照样整段执行, 唯一副作用是把原本的 docstring 变成普通字符串
+  (`fn.__doc__` 变 None)。被问「这里是不是被关掉了 / 现在干啥呢」时先明确回答"代码照跑", 再讲函数本身;
+  把它答成"这段停用了"是错的。
 - 他接着会问的三个「为什么」: ①「为什么跳到 stable_worldmodel」—— 因为 `load_pretrained` 就定义在 site-packages 里,
   `justMyCode=false` 允许进, 想只走工程就改 true(工程与 paper_runtime 仍算用户代码);
   ②「instantiate 为什么这么慢」—— 冷启动 ~4.3s 是 import 税: `import stable_pretraining.backbone.utils` 2.58s
@@ -326,15 +351,109 @@ optical_insert(动作维 25 vs 4, 语义不同), 要么找到正式权重, 要�
 
 - ViT 实现在 `transformers/models/vit/modeling_vit.py`(仓库 grep "ViT" 为 0 次), 装配在 `stable_pretraining/backbone/utils.py::vit_hf()`;
   **这版是 pre-LN**(`layernorm_before/after` 在注意力与 MLP 之前, 层末尾不归一 ⇒ 层输出 |act| 大于输入), 整模型末尾只 LN 一次。
+- **ViT 的输出是 257 个 192 维向量**: `last_hidden_state [B*T, 257, 192]` = 1 个 CLS(整图摘要)
+  + 256 个 patch token(16×16 网格, 每块 14×14 像素); 末尾已过 LayerNorm(mean≈0 · std≈1 · 正负各半)。
+  **链路只取 `[:,0]`(CLS), 256 个 patch 当场丢弃** —— 被问「ViT 的输出是什么」先给这个数,
+  别答成"一个 192 维向量"(那是取了CLS 之后的样子)。
 - 注意力权重被 `ViTLayer.forward` 丢掉了(`hidden_states, _ = self.attention(...)`) ⇒ 对 layer 传 `output_attentions` 拿不到;
   要 `enc.config._attn_implementation="eager"` + hook `layer.attention` 取 `o[1]`, 并用 q/k 手算 softmax 逐元素自证(实测 0.00e+00)。
 - `projector` 不是恒等: `Linear 192→2048 → BatchNorm1d → GELU → Linear 2048→192`(792,768 参数), `cos(进,出)=0.115`、85/192 维翻符号。
+  这就是 `paper_runtime/module.py:219` 的 `MLP`, 被用作 `projector`(encode 出口)与 `pred_proj`(predict 出口)两处,
+  **必须同构同宽**, 因为最后要拿两者的 192 维比距离。三个易骗人的细节: `norm_fn(hidden_dim)` 归一化的是 **2048** 维不是输入维;
+  `output_dim or input_dim` 不传就自动退回原宽(所以看着"绕一圈"其实不是恒等); BN 的 batch 是 **B*T 行**
+  (单帧单步就是 1 行 ⇒ 忘 `.eval()` 必塌 0)。
   🔴 **BatchNorm1d 按 dim0 统计 ⇒ 单帧推理忘 `.eval()` 会整层塌 0**(`|值|max=0.00e+00`, 看着有输出其实信息已丢)。
 - 动作支路 `prev_act_emb` 里**没有** ViT 潜空间: 输入是 10 维动作块(frameskip 5 × 动作维 2), 编码成 192 后与
   `z / intent / z*intent` 在 actor 第一层拼接(`net[0].weight` 960 = 5×192 ⇒ five_slot); 三个 192 只是宽度对齐, 语义不同。
 
 另两条操作纪律: config 的 `_target_` 可能已过期(如 `module.InverseTransitionActor` 已不存在 → `IntentActionActor`),
 按 **ckpt 张量形状**判布局再用现有类重建; 脚本放仓库外跑必须 `PYTHONPATH=.`(否则 `No module named 'module'`)。
+
+## 8d. 动作是怎么出来的 (get_action 后半段 / inverse_mean)
+
+前两段是"图像→192"(§8c)与"动作→192"(§8c 动作支路), 这一段是"192→10 维动作"。被贴一句源码问「现在干啥呢」时按这四点答:
+
+- **站位**: `init = self.encode(init)` 在 `paper_runtime/jepa.py:693`(get_action 内), 调用栈 `main → get_action → encode(46)`;
+  能停在这一行 = 零回退闸(684-692, `actor_warmstart=False`/`inverse_actor is None` 就 return zeros)**已过**。
+  步过之后 `init["emb"]` 从无到 `[1,3,192]`; 紧接着同一个 encode 还会对 `goal` 再跑一次(`goal_emb=emb[:,-1]`)。
+- **`mean = inverse_mean(z, z_next_star, prev_act_emb)`** 在 `jepa.py:860`(`beta_mode="off"`), 位于 `for t in range(horizon)` 内;
+  三路输入各 `[B,192]`、输出 `[B,10]` 的 **mean(不是采样)** ⇒ 同输入两次逐位相同。这个函数是 jepa.py:759 的闭包,
+  按能力三路派发(relation→`inverse_action_parameters(map_mean)` / 有 `action_mean`→`inverse_actor.action_mean` / 否则 distribution),
+  别只讲一条。
+- **`z_next_star` 不是模型预测**: `current + (goal - current)/remaining`(`inverse_condition_target`, jepa.py:11, `source="waypoint"`);
+  `source="goal"` 直接拿终点当条件(消融)。所以每拍只走"剩余步数的一等分", 越接近目标步长越小。actor 里
+  `actor_features` 拼 `[z, z_next, z_next-z, z*z_next, prev_act_emb]`=960 → `net`(960→1024→1024→20) → `chunk(2,-1)`
+  得 mean/log_std 各 10, `log_std.clamp(-5,2)`。
+- **循环是滚动开环**: `actions.append(mean)` 后 `rollout_one_step`(让 predictor 想象下一步) 或 `bypass_predictor=1`
+  时直接把 `z_next_star` 接到 emb 尾; 收尾 `stack(dim=1)` → `[B,horizon,10]`。`beta_mode` 的 progress/else 分支是消融
+  (Beta 插值采多点求平均), 默认 off, 讲主线别提。
+
+一句话答法: 世界模型问"这么走会到哪", 这里问"想到那儿该怎么走" —— 192(现在)+192(想去哪)+192(刚做了什么) → 960 → 20 → 取前 10 维。
+形状表与派发细节见 `references/vit-and-projector-anatomy.md` §H。
+
+## 8e. 世界模型这一步与它的条件块 (`rollout_one_step` / `ConditionalBlock`)
+
+§8d 讲"出动作", 这里讲"拿动作往前推一格"。被贴一句源码问「现在干啥呢」时按这几点答, 实测表在
+`references/vit-and-projector-anatomy.md` §I, 可重跑的探针是 `scripts/probe_predictor_blocks.py`:
+
+- **`rollout_one_step` 是"替换"不是"追加"**: `act_ctx = act_hist[:,-hs:].clone(); act_ctx[:,-1] = action`
+  —— 新动作占住上下文最后一格, 送进 predictor 的窗口恒为 3; `emb`/`act_hist` 本身每拍 +1, 下次再 `[-hs:]` 切回 3。
+  `.clone()` 不能省: 切片是视图, 直接赋值会**写穿** `act_hist`、覆盖上一帧真实动作(静默错, 不报错)。
+  `predict(...)[:, -1:]` 只留最后位置(predictor 对 3 个时刻各出一个预测)。
+- **`predict()` 末尾有开关**: `emb + preds if self.predict_residual else preds`; pusht 这份 ckpt
+  `predict_residual=False` ⇒ 预测值直接当下一帧、不加残差。别按"世界模型=学 Δ"讲。
+- 🔴 **`ARPredictor` 的块在 `pred.transformer.layers`, 不是 `pred.layers`**(后者直接 `AttributeError`),
+  外面还包着 `input_proj/cond_proj/output_proj`(192==192 ⇒ 全 Identity)和末尾 `tr.norm`(**真 LayerNorm**)。
+  所以"adaLN 清零 ⇒ 恒等"只有和 `tr.norm(恒等)` 比才得 0; 和裸 x 比会差 1.4 左右, 那是末尾 LN 干的。
+- **条件块是 adaLN-zero, 动作是 6 根旋钮**: 外层 `norm1/norm2` 是 `elementwise_affine=False`(0 参数),
+  缩放平移全由 `adaLN_modulation(c)`(192→1152, 切 6 份)现场给, `gate` 乘在残差外; 训练起点全 0 ⇒ 整块恒等
+  (实测训练后该层 |W|≈27, 六块数值各不同 ⇒ 独立块不是共享)。
+- **动作的量级会被子模块内部的 LN 二次归一化**: `Attention.forward` 第一行 `x = self.norm(x)`、`FeedForward.net[0]`
+  也是 LayerNorm(带 γ/β) ⇒ 外层 modulate 拧出的 shift/scale 进 qkv 前被削平, 留下的是**方向变化**。
+  这解释了一组看似矛盾的数: 调制强度 70~123%, 但最终对 x 的贡献只有 3~16%。讲"动作影响大不大"别只看 modulate 之后的差。
+- **`Attention` 默认 `causal=True`**(`F.scaled_dot_product_attention(..., is_causal=True)`): 3 帧里第 t 帧只能看 ≤t
+  —— 这才是"autoregressive"的落脚点, 不是外部掩码。
+- 讲"这块到底在干什么"必须给**反事实**, 不能只给统计: 把 c 换成 0 看输出差(实测 13.59%)、把 adaLN 输出层清零看是否
+  退化恒等(实测 0.00e+00), 比"gate 均值 0.05 所以作用小"有说服力; 每个结论都要有 `max|差|=0` 级自证。
+
+## 8f. 潜空间长什么样 (被问「潜空间/embedding 空间是什么样子」时)
+
+口径 = 真视频 → ViT → projector → `z`, 然后量它的几何, 不要拿"192 维, 每维代表一个抽象特征"糊过去。
+可重跑探针见 `scripts/probe_latent_shape.py`。实测(pusht 真视频
+`zmax_data/l4_ab/intact_results/videos/pusht_seed0/env_0.mp4`, 50 帧@15fps, 取 16 个 3 帧窗, `z = emb[:,-1]`):
+
+- **外壳 192 维, 芯子 2~3 维**: 主成分 PC1 **62.2%** / PC1+2 **87.1%** / PC1..3 **95.3%** / 前 10 99.9%;
+  逐维 `mean +0.0045`、`std 0.59`(0.11~1.45)、192/192 维全非零、值域 ±3.4、`|z|≈13.1`。
+  即 185 个维度合计只贡献 0.1% 方差 —— 不是"192 个特征", 是"2 个自由度 + 一堆几乎不动的零头"。
+- 压缩比 `3×224×224 = 150,528 → 192` = **784×**。
+- **轨迹是一条 C 形弧, 不是直线**: PC1/PC2 平面上从左下爬到顶再落到右下; 首尾弦长 20.18, 中间点偏离弦 **42%**。
+- **距离 ≈ 任务进度差, 不是画面差**: `corr(帧间隔, 潜空间距离) = +0.881`; 相邻窗 3.68±1.39
+  (随运动速度变: 起步 5.4 / 停顿 1.3 / 收尾 4.4)。拿它当"两帧像不像"用会错。
+- **余弦随间隔单调衰减**: 1 帧 +0.955 · 2 帧 +0.861 · 4 帧 +0.624 · 8 帧 +0.228 · 15 帧 −0.050
+  ⇒ `history_size=3` 这个选择有依据(2 帧仍 0.86 强相关, 8 帧后基本无关, 再看就是噪声)。
+- **waypoint 直线插值只在短 horizon 成立**: 3 帧窗中间点偏离弦 21.0% · 4 帧 23.8% · 6 帧 33.8% · 9 帧 46.0%
+  ⇒ horizon 一拉长, `z+(goal−z)/k` 就走出了这条 C 形流形(解码出来不是人话)。
+- **样本数要说清**: 16 帧时参与比 2.2 只是**下界**(上限 = 样本数); 要判"芯子几维"得几百帧。
+  但 PC1 62% / 前 3 占 95% 这个结论不会翻, 别因为"样本少"就把结论也撤了。
+
+说人话模板: "外壳 192 维, 芯子 2~3 维 —— 像一条在 192 维空间里弯成 C 形的绳子, 任务进度就是走到绳子上哪一点;
+距离=进度差, 不是画面差。"
+
+## 8g. 「怎么就预测了？意图在哪里？」—— 意图与预测是两件事
+
+- **先分开再答**: 意图 = 目标−现在(往哪走), 在出动作**之前**; 预测 = 动作→下一状态(会到哪), 在出动作**之后**。
+  拿 `predictor` 去解释"为什么朝目标走"是答错了题 —— predictor 只是循环推进器, 不产生方向。
+- **root 版 (`jepa.py:79`)**: `goal_intent(current, goal, steps_remaining)` = `goal - current`;
+  `intent_mode == "waypoint"` 时再 `/ float(steps_remaining)`(`VALID_INTENT_MODES = {"waypoint","goal_displacement"}`)。
+  动作头 `action_parameters(z, intent, previous_action, skill)` = `intent_actor(z, intent, action_encoder(previous_action), skill)` → mean/log_std。
+- **paper 版 (`paper_runtime`)**: 没有 `goal_intent`/`intent_actor`, 等价物是 `inverse_condition_target`(jepa.py:11)
+  `current + (goal - current)/remaining`(就是 waypoint 口径的意图坐标), 喂 `inverse_actor.action_mean(z, z_next_star, prev_act_emb)`。
+  被贴 `z_next_star` 或 `inverse_mean` 问"意图在哪"时, 说"它就是这一拍的意图, 只是用坐标而不是位移表达"。
+- **学的边界**(答"意图是学出来的吗"): 学的是 ViT/projector/action_encoder/actor/predictor;
+  **不学**的是 `goal - z`、除以剩余步数、插值 —— 意图是算术, 策略才是网络。目标图是唯一的外部意图源。
+- **口径自检(可现场算)**: 真实视频首尾 `|goal-z| = 20.18`, `horizon=5` ⇒ 每拍意图≈4.0, 与相邻帧潜空间距离
+  3.68±1.39 同量级(数见 §8f) ⇒ "除以剩余步数"不是拍脑袋。
+- 一句话: **意图 = 目标减现在(/剩余步数), 预测 = 动作加现在**。
 
 ## 9. 纪律
 
