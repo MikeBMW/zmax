@@ -309,6 +309,16 @@ skills.zip + data_core.zip + sync_windows.ps1 + README），rsync 进对端 ngin
   “端口是否在听以 catalog 的 listening_here 为准”，否则 Windows 侧会把 192.168.23.100 的登记当成实况。
 - 🔴 `pkill -f "space_server.py --port 8823"` 会连**自己所在的那条命令**一起杀（pattern 命中 shell 自己的命令行，退出码 -15）。
   重启换端口验证时用 `ss -ltnp` 取 pid 再 `kill <pid>`，或在别的命令里按端口精确匹配。
+- **550C 有两个地址，发布脚本默认走 WiFi 那个**: `deploy/publish_update_550c.sh` 的 `DST` 缺省是
+  `intel@10.163.149.123`（WiFi 段），不是 `192.168.23.70`（产线段）。先跑默认的；产线网卡在位时才
+  `ZMAX_550C=intel@192.168.23.70 bash deploy/publish_update_550c.sh`。脚本自己做连通性探测，连不上就打印
+  「本机已就绪, 链路通了再跑这条」并 `exit 2` —— 这个退出码是**交付未完成**，不许当成已发布。
+- 🔴 **首次对一台机器发布, `deploy/update/` 可能压根不存在**: rsync 报 `mkdir "…/deploy/update/v<ver>" failed: No such file or directory`。修法: `ssh <dst> 'mkdir -p <root>/deploy/update/v<ver>'` → `rsync -a deploy/update/v<ver>/ <dst>:<root>/deploy/update/v<ver>/` → **重跑整条脚本**拿干净的 `RESULT … 已更新` 收尾。脚本前半段打「代码 31 个 md5 一致」只证明代码过去了, 包和 `/update/` 页是另一条 rsync, 别当成发布成功。
+- 🔴 **新页/新数据在 550C 上「页面 200、json 500」**: 脚本只同步代码, `zmax_data/ss_live/*.json` 不在清单里。发布后逐条 `curl` 页面**和它 fetch 的每个 json**(含按层拆的那些 `*_L<n>.json`), 缺的单独 `rsync` 到 `<root>/zmax_data/ss_live/`。
+- 🔴 **本机 WiFi 段常出不去 GitHub**: `git push` 回 `GnuTLS recv error (-110)` 或 `Couldn't connect to github.com port 443 after 134s`。别反复重推耗时间: 本地 `git tag -f` 保住指向, 报告里点名「tag 只在本地, 网络通了补 `git push -f origin refs/tags/v<ver>`」, 同时给不依赖 GitHub 的对端路径 (`http://<550C>:8888/update/` + `sync_windows.ps1`), 别让用户的关机计划卡在这条链路上。
+- **发布前先量本机有没有到对端的路由**: `ip -4 addr` 只看到 `lo`/`docker0`/一条 WiFi 时就是物理不通
+  （产线 23 段要 USB 网卡 + 静态 .100），不要去查 nginx/防火墙；报告里写「包已就绪 + 一条命令待链路」
+  并给出 Windows 侧不依赖对端的替代路径（`git fetch --tags && git checkout v<ver>`）。
 
 ## 显示面：用户看到的号可能不在仓库里（「开启后还是旧版」）
 
@@ -384,7 +394,7 @@ print(len(ic.get_addwidget_order(ast.parse(open('/tmp/head_studio.py',encoding='
 | 已跟踪但被 `.gitignore` 覆盖的文件（如 `.github/workflows/*.yml`） | `git add` 打印 `The following paths are ignored` 并返回 **1** —— 文件其实已暂存成功，但用它 `&&` 串 `git commit -F <msg>` 时 commit 根本不执行；若 msg 文件也是同一条 `&&` 链里写的，还会追加一个 `could not read log file` 的二次假错 | 这类路径用 `git add -f`；**提交与写 msg 文件分开执行**，commit 前用 `git status --porcelain` 确认在暂存区、commit 后用 `git log --oneline -1` 回读 |
 | tag 后又有改动 | 用户问“我下的包里包含这个吗” | 不补 tag/不自升号，另起 commit；汇报里**先分清类型**：服务端热读/数据类→包里没有也不影响使用；GUI 代码类(studio.py/tools/gui/**)→包里真没这功能，明说“不含 X，要进包发下一版” |
 | 收工时 `git add data/.../canvas/*.json` | `The following paths are ignored` ⇒ **整条 add 全失败**，一个文件都没暂存（该文件其实是已跟踪的，只是 `data` 是软链到被 ignore 的目录） | 已跟踪的画布用 `git add -f data/...`，并回读 `git status --porcelain` 确认进暂存区 |
-| push 被拒 `fetch first`（并行 session 已推了同一批活） | rebase 逐条撞冲突，而冲突处其实是**同一份活的重复提交**（远端换了 sha） | 不要逐条解冲突：`git branch local-backup-<date> HEAD` → `git reset --hard origin/main` → `git cherry-pick <自己那条commit>`（自己的改动是加法，实测零冲突）→ 回读两侧新功能 grep 都在 → push |
+| push 被拒 `fetch first`（并行 session 已推了同一批活） | rebase 逐条撞冲突，而冲突处其实是**同一份活的重复提交**（远端换了 sha） | **先看工作区干不干净**：`git status --porcelain` 为空才允许 `git branch local-backup-<date> HEAD` → `git reset --hard origin/main` → `git cherry-pick <自己那条commit>` → push。**工作区有几十~几百个未提交 `M`/`??`（并行 session 与画布回写）时绝对不能 `reset --hard`——它连未提交改动一起清掉**，改走 tag 送达：`git tag -f v<ver> HEAD && git push -f origin refs/tags/v<ver>`，main 不推，汇报里明说「代码只靠 tag，别 `git pull main`」 |
 | 打了 tag 之后历史又被改写（rebase / `pull --rebase` / `reset --hard` / cherry-pick） | 旧 tag 指向已不存在的 sha: 本地 `git rev-parse vX.Y.Z^{commit}` ≠ HEAD, 远端 tag 与 main 不一致; CI 用 tag 建包会建到旧代码 | 改写后必做三件: `git tag -f vX.Y.Z` → 校验 `git rev-parse --short HEAD` == `git rev-parse --short vX.Y.Z^{commit}` → `git push -f origin vX.Y.Z` 再 `ls-remote` 回读; 汇报里明说“tag 被移动过(版本号不变、只换指向)”。合并回来的版本提交若带旧基线上下文会必冲突 ⇒ 只 rebase 自己的功能提交, 版本号在新 HEAD 上重跑 `bump_version.py` |
 | `reset --hard` 后自建的脚本消失 | 归档/探针脚本若只存在于被丢弃的那个版本提交里, `bash tools/archive_release_*.sh` 报 No such file | reset 前一定先 `git branch -f local-backup-<date> HEAD`; 缺件用 `git show local-backup-<date>:<path> > <path>` 取回, 不要重写一遍 |
 | 重跑归档脚本覆盖手写 evidence | 脚本生成的简版把详细实测版打回去, 且 sha256sums 还是旧的 | 顺序固定: **最后一次**跑归档 → 再补写 evidence → 在归档目录 `find … | sha256sum > sha256sums.txt` 重算 → `-c --quiet` 复核 |

@@ -41,6 +41,21 @@ ssh intel@<host> 'cp .../console/update/manifest.json .../console/update.json'
 - 验收四条，缺一不算发布成功：`/update` → 301 到 `/update/`；`/update/` 200 且字节数 > 5 KB；
   `/update/manifest.json` 的 version/commit 对；`/update/skills.zip` 的 `content-length` == `payloads[].bytes`。
 
+### 2b. 发布前先证物理链路（没链路就不是命令问题）
+
+```bash
+ip -4 addr | grep 'inet '                                   # 有没有 192.168.23.x 段
+for i in /sys/class/net/*; do n=$(basename $i); [ $n = lo ] || echo "$n carrier=$(cat $i/carrier 2>/dev/null)"; done
+```
+
+- 本机常态只有 `wlp0s20f3`（办公 WiFi 10.163.x）+ `docker0` ⇒ 550C 的 `192.168.23.70` 与
+  `10.163.149.123` 全不通，`deploy/publish_update_550c.sh` 必然 `FAIL 连不上`。
+  脚本**默认目标是 WiFi 地址**；`ZMAX_550C=intel@192.168.23.70` 只在插了 23 段 USB 网卡时才有意义。
+- 这时不要反复重试、不要改脚本绕过。交付口径四句：① 包已生成并本地自证
+  （`sha256sum -c SHA256SUMS` 全 OK + `manifest.commit == git rev-parse --short HEAD`）；
+  ② 「链路一通就跑这一条」的两条命令；③ 代码已走 tag 送达（对端 `git fetch --tags` 不依赖 550C）；
+  ④ 明说 `/update/` 现在还是旧内容，并列出本机上网卡实况作为依据。
+
 ## 3. 让对端拿到代码：推 tag，不推 main
 
 收工时工作区通常是脏的（几百个 `M`），**不能** rebase/pull，也不要 stash 几百个文件。

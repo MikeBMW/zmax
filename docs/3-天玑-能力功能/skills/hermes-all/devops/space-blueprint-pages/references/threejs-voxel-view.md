@@ -134,3 +134,50 @@ const DS=/SwiftShader|llvmpipe|Software/i.test(gpu) ? 2 : 1;
 - 白底浅色主题, 四格 2×2, 标签写 `主视图 · 正视 / 左视图 · 侧视 / 俯视图 · 俯视 / 轴视图 · 等轴测(拖动旋转)`;
 - 控件只留 厚向 / 阈值 / 自动旋转 / 重置视角 / 导出 PNG;
 - 回答时说清"9mm 厚在 224mm 宽下只有 4%, 轴视图就是薄板, 这是真实比例", 并指出厚向滑杆可放大观察 —— 他会追问厚度看不出来。层数口径只认 `[T,C,H,W]`=9, 说成 6 要当场拿 `HISTORY_SIZE=3` 纠正。
+
+## 9. 特征图高度场 (backbone / neck 中间层)
+
+平面的 224×224×LAY 实板改成"每个格一根柱子": 柱高 = 激活值, 四格从"看板"变成"看地形"。
+
+```js
+const cell = 100 / Math.max(GW, GH);      // 64×64 / 40×40 / 20×20 同一套代码, 网格自适应
+const h = Math.max(0.4, v * HMAX);        // HMAX = 高度滑杆(默认 60); 0 值给 0.4 保留地平面
+dm.position.set((ix-(GW-1)/2)*cell, ((GH-1)/2-iy)*cell, h/2);   // z 抬高一半, 否则柱沉进地面
+dm.scale.set(cell*0.88, cell*0.88, h);
+```
+
+- **相机 up 改 `(0,0,1)`、lookAt 抬到 `HMAX*0.35`**: 高度是 Z 向长的, 沿用图像平面那套 `up=(0,1,0)` 会让俯视图退化成一条线。主视/左视 = 高度剖面, 俯视 = 热力图(柱顶着色), 轴测 = 地形。
+- 颜色用 5 段 colormap(蓝→青→绿→黄→红); 阈值滑杆只把低于阈值的柱**压平到 0.4**, 不要隐藏 —— 隐藏后地形出现黑洞, 看着像数据缺失。
+- **换层要重建 InstancedMesh**: 网格尺寸变了, 只改 `instanceColor` 会错位; `scene.remove(mesh); mesh.dispose();` 再 new, 计数 = `GW*GH`。
+- 悬停反算比体素页简单(每格一根柱): `ix = id % GW`、`iy = (id - ix) / GW`。
+- 页内留 `window.__B = {renderer, camF, camS, camT, camI, L, cur, build}`; 先用 `browser_console` 读 `L.length`/`cur` 定位, 再截图。
+
+## 10. 权重结构变体 (1 个权重 = 1 个方块, 整网/单层)
+
+数据侧 (`tools/<模型>_structure_snapshot.py`): 遍历 `net` 前 N 个模块的 `named_modules()`, 取每个 `nn.Conv2d.weight` → 轴映射 `x=I`, `y=O`, `z=kh*kw`; 盒子 `I×O×K` 只取**外壳格** (内部方块永远被挡住), 取不到值就按 `w[o, i, z//kw, z%kw]` 索引; 体积大时抽稀并记 `stride`。每层落 `wshape/kernel/cells_axis/n_weights/n_drawn/stride/w_abs_max/sparsity/vox[: ,3]=[x,y,z,v]`。
+
+```js
+// 网格排布 (一长条 8:1 看不清, 换行成 COLS 列)
+const COLS=7, MAXI=max(...L.map(d=>d.cells_axis[0])), MAXO=max(...L.map(d=>d.cells_axis[1]));
+const PITCH_X=MAXI+24, PITCH_Y=MAXO+26, ROWS=Math.ceil(L.length/COLS);
+L.forEach((d,i)=>{ d.ox=(i%COLS)*PITCH_X+(MAXI-d.cells_axis[0])/2; d.oy=(ROWS-1-Math.floor(i/COLS))*PITCH_Y; });
+
+// 阶梯模式: 每层一个实心块 (27 个实例, 不卡)
+dm.position.set(d.ox+I/2, d.oy+O/2, K/2); dm.scale.set(I*0.94, O, K);
+
+// 单层/全览: 单层必须清掉网格偏移, 否则相机看不到
+const oy = oneMode && sel>=0 ? 0 : d.oy;
+dm.position.set((oneMode?0:d.ox)+x+0.5, oy+y+0.5, z+0.5);
+mesh.setColorAt(k, colorOf(v * (J.w_abs_max / (d.w_abs_max||J.w_abs_max))));   // 按层归一
+
+// 相机: y 轴是 O (竖直), z 轴是核方向 (很薄)
+camF.position.set(cx, cy, cz-dist); camF.up.set(0,1,0);   // 主视 −Z: 宽 I × 高 O
+camS.position.set(cx-dist, cy, cz); camS.up.set(0,1,0);   // 左视 −X: 宽 K × 高 O
+camT.position.set(cx, cy+dist, cz); camT.up.set(0,0,-1);  // 俯视 +Y: 宽 I × 高 K
+```
+
+- 🔴 **实例上限**: 整个主干 44 万块一次画会把 Chromium 标签页画崩 (变 `about:blank`, 零 console 输出)。全览按 `stride=ceil(total/120000)` 抽样并在底部写 `(每 N 抽 1)`; 单层才全画。
+- 🔴 **单层模式的索引反算要乘 stride**: 全览抽样后 `instanceId` 是抽样序号, `vox[k*stride]` 才是原值; 层边界用 `Math.ceil(d.n_drawn/stride)` 累加, 否则悬停读数错层。
+- 颜色: 正红负蓝, `a = min(1, pow(|v|,0.7)*1.15)`; 不做按层归一化时小权重层会整片发灰。
+- 真实比例下小层 (I=3..64) 在大层 (I=512) 旁就是小点 —— 这是真值, 不要放大; 要看细节点层按钮进单层。
+- 层按钮条横向滚动时 `browser_click` 偶尔不触发 handler, 改 `browser_console`: `document.getElementById('layers').children[i].click()`, 再看底部 `pick` 文本有没有变。

@@ -132,7 +132,7 @@ canvas 不能右键复制，必须叠一层真 `<img>`:
 
 ## 清单页(索引 `/space`, 汇总所有三视图)
 
-- 单一真源: `tools/space_index_page.py` 的 `ITEMS = [(key, 名称, 关键尺寸, 几何结构, 建立时间), …]`；页面表格与 `/space/list.json` 同源生成，**新增页必须同时往 ITEMS 加一行**（五元组, 末项写建立时间），否则清单里查不到
+- 单一真源: `tools/space_index_page.py` 的 `ITEMS = [(key, 名称, 关键尺寸, 几何结构, 建立时间), …]`；页面表格与 `/space/list.json` 同源生成，**新增页必须同时往 ITEMS 加一行**（五元组, 末项写建立时间），否则清单里查不到。key 可以带斜杠(`"tensor/YOLO"` ⇒ 清单链接 `/space/tensor/YOLO`)，新页挂在同一前缀下时用它，别为了一行清单另开命名空间
 - 路由: `("/", "/index.html", "/space", "/space/", "/space/index.html", "/space/list")` → `html(base)`（`base` 由服务端按请求 `Host` 头传入，页面内链接一律用相对路径 `/space/xx`，反代/换端口都不漂）；`("/space/list.json", "/space/api/list")` → `{"ok":true,"n":…,"items":[{key,name,size,structure,created,src,page,json}]}`（`src` 是 `structure` 的旧别名，改名时保留一版防旧调用炸）
 - 表列固定: # / 名称(链接) / 关键尺寸(mm) / **几何结构** / **建立时间** / 三视图↗ + JSON 两个小按钮。
 - 列名不写「几何真源」：要写「几何结构」，值陈述**形状/构成 + 数据来源**（如「盒体 545×380×10 · 3排×10槽 · 槽36×42 · 节距49/124 (取8797场景MOD30)」）；
@@ -162,18 +162,64 @@ canvas 不能右键复制，必须叠一层真 `<img>`:
 - **软件渲染要降采样并写在页面上**: 从 `WEBGL_debug_renderer_info` 取 `UNMASKED_RENDERER_WEBGL`, 命中 `SwiftShader`/`llvmpipe` 时每 N 个体素取 1 个并放大方块, 顶部标 `采样 1/N(…×…×3, N 块)`; 真 GPU 走全采样。不许静默降级 —— 否则他看到的"每个数字一个方块"是假精度。
 - 取值交互: `raycaster` 打 InstancedMesh 得 `instanceId`, 按 `LAY` 反算(3 层时 `c=id%3`、`x=⌊(id/3)%W⌋`、`y=⌊id/(3W)⌋`, 遍历顺序 y→x→c), 悬停显示 `x/y/RGB=…`(多层再加帧号) —— 这是"能读每个 tensor 数字"的党现方式, 不做就只是画了个色块。
 - **同一前缀可挂多页**: `/space/tensor`、`/space/tensor/RGB`、`/space/tensor/action` 共用一份 `<base href="/space/tensor/">` 和同一条 `three.module.js` 路由; 每个别名各写一条**独立单列分支**(`u.path.rstrip("/").lower() in (...)`), 不能靠前缀通吃; 别名原地 200, 不许 301 —— 他会停在那个路径上继续提需求。
+- 🔴 **新页挂到用户点名那页的同一前缀下, 不要自创命名空间**: 他说"照这个(/space/tensor/RGB)做"就是这个前缀, 你另起 `/space/yolo/...` 会被一句"你建哪里去了"打回。建页同时用带斜杠的 key 往 `ITEMS` 登记(`"tensor/YOLO"` ⇒ 链接 `/space/tensor/YOLO`), 清单里立刻查得到。
 - **小张量(action chunk)别堆板, 让 z = 数值**: action [5,10] 只有 50 个值, 仍是一值一 1mm 方块, 但位置取 `z = v * 缩放`(厚向滑杆默认 8, meta 写"数值即 z, 单位 mm"); 正红负蓝零灰用 `setHSL(v>0?0:0.60, 0.78, 0.34+0.30*|v|/max)`, 低饱和的灰调会被认成"颜色没区分"。主视只看 步×维 网格, 起伏只有左视/俯视/轴视才看得出。
 - **张量太小必配可复制数值表**: 50 个数在三维里读不出具体值 —— 底部固定一块 `<table>`(步 × 维, 负蓝正红, `ui-monospace` 右对齐)占 ~150px, 既当场核对又能整块复制; 这是"可复制可导出"偏好在三维页上的落地, 只画图不给数会被追问。
 - **形状口径别混**: INTACT 的 action 历史是 [1,3,10](去 batch = 3×10 全零), 模型输出 chunk 是 [1,5,10](5×10) —— 页面标题/meta 两者都写, 并注明数据来自哪次真实前向(权重名 + 输入是否合成)。要真数值就用 `debug_single_step` 同口径跑一次前向把 chunk 导成 JSON 嵌进页面, 别拿随机数充数。
-- **白底页首帧发黑先查 clearColor, 别改 CSS**: canvas 全黑而 `#views` 是白 ⇒ `browser_console` 读 `renderer.getClearColor()`; 读到 [0,0,0] 就在 `loop()` 之前再 `setClearColor(0xffffff,1)` 一次并重载复核(`window.__T.renderer` 要暴露出来才查得到)。
+- **白底页发黑先查 clearColor, 再查 rAF 有没有在跑**: canvas 全黑而 `#views` 是白 ⇒ `browser_console` 读
+  `renderer.getClearColor()`; 读到 [0,0,0] 就在 `loop()` 之前再 `setClearColor(0xffffff,1)` 一次并重载复核
+  (`window.__T.renderer` 要暴露出来才查得到)。
+- 🔴 **clearColor 明明是白、画布还是黑/只画了一格 ⇒ 标签页在后台, rAF 被节流**: 截图与自动化验证时
+  页面不是前台标签, 浏览器会停掉 `requestAnimationFrame`, 画布停在"上次画到一半"的那一帧(常见只剩最后一格)。
+  判据: `renderer.info.render.calls` 隔 600ms 读两次, 数字不变就是没在跑(不是黑屏 bug)。
+  验内容用 console 手动补一帧 `setScissorTest(false); clear(); setScissorTest(true);` + 四格逐个 `render`, 再截图。
+  兜底写进 `loop()`: 每帧先关 scissor **整画布 clear 一次**再开 scissor 画四格 —— 半帧中断也不会留下黑洞。
 - 自查: `window.__T = {renderer, camA, camB, mesh, state}` 暴露出来, `browser_console` 断言 `calls≥1`、`triangles>0`、相机 near/far 与位置在视野内。截图"有东西"不够 —— 黑屏时这串数字直接指出是相机还是没画。
 
-坐标映射、双视口骨架、层距/颜色口径见 `references/threejs-voxel-view.md`。
+- 🔴 **仿照 `/space/tensor` 建新页时, 数据必须换成真实落盘 JSON**: 现有 tensor 页的数据是页面里 `gen()` 现算的
+  (程序生成的假数据), 照抄结构会做出"看着对、数全是造的"页。定式 = 写一个 snapshot 脚本
+  (如 `tools/yolo_input_snapshot.py`) 用模型**自己的前处理**(LetterBox+RGB+/255)产出 JSON + 原样 PNG 落
+  `zmax_data/ss_live/`, 页面 `fetch('./<name>.json')` 渲染, 顶部 meta 写生成时间 + 源文件 + 缩放/补边,
+  底部栏给张量形状/通道统计/检出数/耗时。缺 JSON 时页面要显式报错并打印生成命令, 不许回落到假数据。
+- 🔴 **R/G/B 三层紧贴时主视图只看到最上层**: 按 `LAY=C` 沿 z 紧贴堆叠, 正视看到的是 z 最大的那层(蓝)
+  ⇒ 整屏发紫发蓝, 看着像渲染坏了。默认给「像素真彩」(每个体素直接取该像素的 (r,g,b), 三层同位重合),
+  另给「真彩合成/分通道」开关; 只有分通道时才让每层显本色(基色 × 数值), 合成模式厚向滑杆要禁用。
+- **新路由先在空闲端口验证, 不动在役服务**: `python3 tools/space_server.py --port 8897 --host 127.0.0.1` 起第二个实例
+  → 逐条 `curl -o /dev/null -w '%{http_code} %{size_download}'`(页面/json/png/three.module.js) →
+  `browser_navigate` + `browser_vision` 截图确认 → 按端口找 pid kill。在役 8888 全程不动(用户可能正在看/正在调),
+  交付里只写"重启 `zmax-space-8888` 即生效, 点名我就重启"。
+
+坐标映射、双视口骨架、层距/颜色口径见 `references/threejs-voxel-view.md`(第 9 节 = 特征图高度场变体)。
+
+## 中间层特征图页(主干/neck, hook 取真实激活)
+
+做"某个网络的中间层长什么样"时, 数据侧=`tools/<模型>_<部位>_snapshot.py` 挂 forward hook 跑**一次真实前向**, 每个模块取 `(B,C,H,W)` → 通道均值场(再存一份通道峰值场) → 自适应平均池化到 ≤64×64 → 落 `zmax_data/ss_live/<名>.json`; JSON 里每层带 `idx/cls/shape/native/channels/params/stat(min,max,mean,std,active_ratio)`, 页面底部直接读, 不写死。
+
+- 🔴 **首次 `predict` 会先 warmup 跑一遍 dummy 前向 ⇒ hook 每层触发两次、层数翻倍**: 用 `dict[idx]=rec` 覆盖存(后一遍是真图), 别用 `list.append`。判据: 输出条数应等于模块数。
+- 🔴 **forward hook 只许返回 `None`**: 写成 `lambda m,i,o: seen.setdefault('x', tuple(o.shape))` 会把返回值当模块输出**替换掉** ⇒ 下游报 `conv2d() received an invalid combination of arguments - got (tuple, ...)`; 用 `def h(...)` 且体内不 return。
+- 渲染: `z = 激活值 × 高度滑杆`, 四格 = 主视(高度剖面) / 左视(高度剖面) / 俯视(热力图) / 轴视(3D 地形); 相机一律 `up=(0,0,1)`、`lookAt(0,0,HMAX*0.35)`, 与体素页(图像平面朝 +Z)不是同一套。
+- 换层要**重建 InstancedMesh**(网格从 64×64 变 40×40/20×20), 只能改颜色不能改网格; 层按钮一行铺开写 `0 Conv 320×320 …`, 另给"通道均值/峰值"开关、高度、阈值。
+- 通道均值场可读性: 浅层俯视还能看出机械臂/料盘轮廓, 深层是渐变 — 这是真的, 不要去"调均衡化"美化。`active_ratio` 随深度下降(主干 100% → SPPF 26.8%), 深层 mean≈0 是 BN 后正常形态, 别当故障报。
+
+## 权重结构页 (1 数字 = 1 方块, 整网摊开)
+
+> 完整代码配方 (网格排布/索引反算/三种模式/相机轴向) 见 `references/threejs-voxel-view.md` §10。
+
+把一层/整网卷积权重按 `x=输入通道 I · y=输出通道 O · z=核位置 kh*kw` 摊成方块时, 与体素页/特征图页的坑不同:
+
+- 🔴 **整个主干一次画 40 万+ 实例会把 Chromium 标签页画崩**, 页面变 `about:blank`, console 一条消息都没有 (看着像"服务挂了")。也别用"一个大 JSON + 客户端抽样"硬扛 —— 他会直接说「你要简化, 不要占用系统资源」。定式 (实测 renderer 1.28GB → 259MB): **索引 + 按层懒加载** —— `<名>_index.json` 只放 27 层摘要 (7KB, 进页面只读这个), 每层一个 `<名>_L<n>.json` (≤260KB) 点哪层 fetch 哪层; 实例封顶 ~1.2 万; `setPixelRatio(1)`; 无常驻 rAF (只在拖动/换层时 `render()` 一次); 自动旋转默认关。抽样仍在页面底部如实写 `(每 N 抽 1)`。
+- 🔴 **27 层排成一条长龙是 8:1, 主视只剩薄薄一条, 看不出层间大小差**。按 `COLS=7` 换行成网格 (`PITCH_X = maxI+24`, `PITCH_Y = maxO+26`), 执行顺序编号仍左上→右下, 主视立刻能看出"通道数怎么长起来"。
+- 🔴 **权重页的竖直轴是 O (输出通道), 不是核方向**: 主视从 `-Z` 看、`up=(0,1,0)`; 照抄特征图页的 `up=(0,0,1)` 会把 9 格核方向当高度轴, 整排压成贴着底边的一条线。俯视从 `+Y` 看、`up=(0,0,-1)`。
+- 🔴 **单层模式必须把网格排布偏移归零**: 全览时方块画在 `oy = row*PITCH_Y` 上, 单层相机却对着 `(I/2, O/2)` ⇒ 四格全空、底部数字却正常。写 `const oy = oneMode ? 0 : d.oy;`。
+- **颜色要按层归一化**: JSON 里的值是全局 `|w|max` 归一, 小权重层 (典型 |w|≈0.05) 全画成灰蓝 ⇒ 用 `v * (J.w_abs_max / d.w_abs_max)` 归一, 再套 `pow(|v|,0.7)` 提亮; 正红负蓝, 亮度 = 大小。
+- **三种模式并存最省事**: 阶梯 (每层一个实心块 = 该层体积, 看宏观形状) / 全部按数字 (抽样, 看分布) / 单层放大 (全画, 1 方块 = 1 数字); 层按钮一行 27 个铺开, 点方块也进单层。体积大时默认阶梯, 别默认全数字。
+- 自查: 层按钮条横向滚动时 `browser_click` 有时不触发 handler, 用 `browser_console` 直接 `document.getElementById('layers').children[i].click()` 驱动再截图 —— 底部 `pick` 文本没变就是没点中。
 
 ## 交付前自查(每页都要过)
 
 1. `browser_vision` 逐张看四个面板，只问三件事：有没有被面板裁掉、有没有字压字、图上数字与 `SPEC` 是否一致。数字对不上(改完 SPEC 忘改标签)是最常见的“看着对但错”
 2. `curl /space/<p>` 与 `/space/<p>.json` 都 200；新页还要 `curl /space/list.json` 看 `n` 加一了
+   🔴 **部署到 550C 时页面和数据是两条路**: 发布脚本只 rsync 代码 (31 个文件), `zmax_data/ss_live/*.json` 要单独 `rsync` 到 `/home/intel/zmax_550c/zmax_data/ss_live/`。判据是对端逐条 `curl` 页面 **和它 fetch 的每个 json** —— 页面 200、json 500/404 就是数据没过去 (本机全绿也照样漏)。
 3. 窄/矮面板的注记先按面板宽减字数，不要靠眼估计
 
 ## 交付回复格式(老倪固定要的)
@@ -181,6 +227,7 @@ canvas 不能右键复制，必须叠一层真 `<img>`:
 每个页面交付时按这个顺序，不写过程流水帐：
 
 1. 一行状态 + pid，然后是代码块三行路径：`页面 http://127.0.0.1:8888/space/<p>` / `参数 …/<p>.json` / `代码 tools/space_<p>_page.py + 路由`
+   🔴 **URL 必须写成完整 `http://…`**: 只写 `/space/xxx` 他会粘成 `file:///space/xxx` 打开, 那边什么都没有, 回你一句「没有」。对端机器同理写 `http://<ip>:8888/space/…`。
 2. 尺寸表(项 → 取值 → 真源/备注)，用户给的规格原样保留，自己补的单独标出
 3. “四个视图”逐条一句话说这张图画了什么、标了什么尺寸
 4. 末尾给 2~3 行 `?key=val` 参数示例，让他现场改尺寸不用找你
