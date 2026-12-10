@@ -494,6 +494,152 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "cy health: %s" % e, "text/plain; charset=utf-8")
 
+        # 🧊 RGB 张量 224×224×3 体素视图 (/space/tensor) — 页面真源 tools/space_tensor_page.py
+        if u.path == "/space/tensor":           # 尾斜杠: 页面里 import './three.module.js' 才解析到本目录
+            self.send_response(301)
+            self.send_header("Location", "/space/tensor/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if u.path.rstrip("/").lower() in ("/space/tensor/rgb", "/space/tensor/rgb3", "/tensor/rgb"):
+            try:                                    # 停在 /space/tensor/RGB 这个路径上直接出页面
+                import space_tensor_page as _T
+                return self._send(200, _T.TENSOR_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "tensor page: %s" % e, "text/plain; charset=utf-8")
+        if u.path.rstrip("/").lower() in ("/space/tensor/action", "/tensor/action"):
+            try:                                    # action chunk [5,10] 三视图
+                import space_action_page as _A
+                return self._send(200, _A.ACTION_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "action page: %s" % e, "text/plain; charset=utf-8")
+        if u.path.rstrip("/").lower() in ("/space/tensor/patch", "/tensor/patch"):
+            try:                                    # patch_embeddings [192,16,16] 三视图
+                import space_patch_page as _PC
+                return self._send(200, _PC.page_bytes())
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "patch page: %s" % e, "text/plain; charset=utf-8")
+        if u.path.rstrip("/").lower() in ("/space/tensor/patch.json", "/tensor/patch.json"):
+            try:                                    # 真实前向数据(419KB)
+                import space_patch_page as _PC
+                return self._send(200, _PC.data_bytes(), "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "patch data: %s" % e, "text/plain; charset=utf-8")
+        if u.path.rstrip("/").lower() in ("/space/tensor/tokens", "/tensor/tokens"):
+            try:                                    # last_hidden_state [1,257,192] 三视图
+                import space_tokens_page as _TK
+                return self._send(200, _TK.page_bytes())
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "tokens page: %s" % e, "text/plain; charset=utf-8")
+        if u.path.rstrip("/").lower() in ("/space/tensor/tokens.json", "/tensor/tokens.json"):
+            try:
+                import space_tokens_page as _TK
+                return self._send(200, _TK.data_bytes(), "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "tokens data: %s" % e, "text/plain; charset=utf-8")
+        if u.path.rstrip("/").lower() in ("/space/tensor/projector", "/tensor/projector"):
+            try:                                    # projector 192→2048→192 漏斗三视图
+                import space_projector_page as _PJ
+                return self._send(200, _PJ.page_bytes())
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "projector page: %s" % e, "text/plain; charset=utf-8")
+        if u.path.rstrip("/").lower() in ("/space/tensor/projector.json", "/tensor/projector.json"):
+            try:
+                import space_projector_page as _PJ
+                return self._send(200, _PJ.data_bytes(), "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "projector data: %s" % e, "text/plain; charset=utf-8")
+        if u.path.rstrip("/").lower() in ("/space/tensor/layer", "/tensor/layer"):
+            try:                                    # 一层 ViTLayer 的注意力三视图
+                import space_layer_page as _LY
+                return self._send(200, _LY.page_bytes())
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "layer page: %s" % e, "text/plain; charset=utf-8")
+        if u.path.rstrip("/").lower() in ("/space/tensor/layer.json", "/tensor/layer.json"):
+            try:
+                import space_layer_page as _LY
+                return self._send(200, _LY.data_bytes(), "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "layer data: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tensor", "/space/tensor.html", "/tensor"):
+            try:
+                import space_tensor_page as _T
+                return self._send(200, _T.TENSOR_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "tensor page: %s" % e, "text/plain; charset=utf-8")
+        if p == "/space/tensor/three.module.js":
+            try:
+                import space_tensor_page as _T
+                return self._send(200, _T.three_js_bytes(), "text/javascript; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "three: %s" % e, "text/plain; charset=utf-8")
+
+        # 🎯 YOLO 模型输入张量 (/space/yolo/input) — 真源 tools/space_yolo_input_page.py
+        #    数据 = yolo_input_snapshot.py 跑真实 LetterBox+RGB+/255 落盘的 yolo_input.json
+        if u.path.rstrip("/").lower() in ("/space/tensor/yolo", "/tensor/yolo",
+                                          "/space/yolo/input", "/space/yolo", "/yolo/input"):
+            try:
+                import space_yolo_input_page as _YI
+                return self._send(200, _YI.page_bytes(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "yolo input page: %s" % e, "text/plain; charset=utf-8")
+        # 主干结构(1 数字=1 方块) (/space/tensor/YOLO/STRUCTURE) — 真源 tools/space_yolo_struct_page.py
+        # 省资源: 进页面只读 7KB 索引; 点某层才取该层体素 yolo_struct_L<n>.json (≤64KB)
+        if u.path.rstrip("/").lower() in ("/space/tensor/yolo/structure", "/tensor/yolo/structure"):
+            try:
+                import space_yolo_struct_page as _YS
+                return self._send(200, _YS.page_bytes(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "yolo structure page: %s" % e, "text/plain; charset=utf-8")
+        if p.lower() in ("/space/tensor/yolo_struct_index.json", "/space/yolo/yolo_struct_index.json"):
+            try:
+                import space_yolo_struct_page as _YS
+                return self._send(200, _YS.index_bytes(), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "yolo struct index: %s" % e, "text/plain; charset=utf-8")
+        if re.fullmatch(r"/space/(tensor/)?(yolo/)?yolo_struct_L\d+\.json", u.path, re.I):
+            try:
+                import space_yolo_struct_page as _YS
+                b = _YS.layer_bytes(os.path.basename(u.path))
+                if b is None:
+                    return self._send(404, "no such layer file", "text/plain; charset=utf-8")
+                return self._send(200, b, "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "yolo struct layer: %s" % e, "text/plain; charset=utf-8")
+
+        # 主干网中间层特征图 (/space/tensor/YOLO/BACKBONE) — 真源 tools/space_yolo_backbone_page.py
+        if u.path.rstrip("/").lower() in ("/space/tensor/yolo/backbone", "/tensor/yolo/backbone"):
+            try:
+                import space_yolo_backbone_page as _YB
+                return self._send(200, _YB.page_bytes(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "yolo backbone page: %s" % e, "text/plain; charset=utf-8")
+        if p.lower() in ("/space/tensor/yolo_backbone.json", "/space/yolo/yolo_backbone.json"):
+            try:
+                import space_yolo_backbone_page as _YB
+                return self._send(200, _YB.data_bytes(), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "yolo backbone json: %s" % e, "text/plain; charset=utf-8")
+
+        if p.lower() in ("/space/tensor/yolo_input.json", "/space/yolo/yolo_input.json"):
+            try:
+                import space_yolo_input_page as _YI
+                return self._send(200, _YI.data_bytes(), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "yolo input json: %s" % e, "text/plain; charset=utf-8")
+        if p.lower() in ("/space/tensor/yolo_input.png", "/space/yolo/yolo_input.png"):
+            try:
+                import space_yolo_input_page as _YI
+                return self._send(200, _YI.png_bytes(), "image/png")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "yolo input png: %s" % e, "text/plain; charset=utf-8")
+        if p.lower() in ("/space/tensor/three.module.js", "/space/yolo/three.module.js"):
+            try:
+                import space_yolo_input_page as _YI
+                return self._send(200, _YI.three_js_bytes(), "text/javascript; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "three: %s" % e, "text/plain; charset=utf-8")
+
         if p in ("/space/tray", "/space/tray.html", "/tray"):
             try:                       # 页面与几何真源: tools/space_tray_page.py (8797 MOD30 同源)
                 import space_tray_page as _P

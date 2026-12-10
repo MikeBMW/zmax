@@ -12,6 +12,15 @@ BASE = "http://127.0.0.1:8888"
 
 # (key, 名称, 关键尺寸, 几何结构(形状/构成 + 数据来源), 建立时间)
 ITEMS = [
+    ("tensor/YOLO/STRUCTURE", "YOLO 主干结构 · 1数字1方块", "27 个卷积层 · 1,267,632 个权重",
+     "每层 nn.Conv2d.weight 直接摊开: 1 个数字 = 1 个 1mm 方块 (x=输入通道 y=输出通道 z=核位置) · 真源 zmax_data/ss_live/yolo_backbone_voxel.json",
+     "2026-12-10 10:50"),
+    ("tensor/YOLO/BACKBONE", "YOLO 主干网中间层", "10 层 · 320²→20² · 通道 16→256",
+     "每层 forward hook 真实特征图 · 通道均值/峰值场 降采样 ≤64×64 · 真源 zmax_data/ss_live/yolo_backbone.json",
+     "2026-12-10 10:45"),
+    ("tensor/YOLO", "YOLO 输入张量",      "640 × 640 × 3 · 张量 (1,3,640,640)",
+     "LetterBox(auto,stride32) → RGB → /255 → CHW · 真源 zmax_data/ss_live/yolo_input.json (yolo_input_snapshot.py 实跑落盘)",
+     "2026-12-10 10:35"),
     ("tray",     "左盘 tray",            "545 × 380 × 10 · 30 模块 (3 排 × 10)",
      "盒体 545×380×10 · 3 排 × 10 槽 · 槽 36×42 · 节距 49/124 (取 8797 场景 MOD30)",
      "2026-12-06 17:40"),

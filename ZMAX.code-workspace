@@ -15,6 +15,10 @@
     {
       "name": "工程  (/home/ubuntu/zmax)",
       "path": "."
+    },
+    {
+      "name": "INTACT (~/zmax/external)",
+      "path": "/home/ubuntu/zmax/external/INTACT-JEPA"
     }
   ],
   "settings": {
@@ -66,6 +70,91 @@
     "git.autorefresh": false,
     "search.followSymlinks": false,
     "telemetry.telemetryLevel": "off",
-    "files.maxMemoryForLargeFilesMB": 4096
+    "files.maxMemoryForLargeFilesMB": 4096,
+    "git.ignoreLimitWarning": true
+  },
+  "launch": {
+    "version": "0.2.0",
+    "configurations": [
+      {
+        "name": "🎯 YOLO 单图推理 (可断点)",
+        "type": "python",
+        "request": "launch",
+        "program": "/home/ubuntu/zmax/tools/yolo_debug_run.py",
+        "python": "/home/ubuntu/zmax/gui-venv311/bin/python",
+        "cwd": "/home/ubuntu/zmax",
+        "args": [
+          "--source",
+          "/home/ubuntu/zmax/zmax_data/full_train/peg_insert/images/train/dm_ep000_s000.png",
+          "--device",
+          "0",
+          "--conf",
+          "0.25"
+        ],
+        "env": {
+          "PYTHONPATH": "/home/ubuntu/zmax/src:/home/ubuntu/zmax/tools",
+          "PYTHONUNBUFFERED": "1",
+          "PYDEVD_DISABLE_FILE_VALIDATION": "1",
+          "KMP_DUPLICATE_LIB_OK": "TRUE"
+        },
+        "justMyCode": false,
+        "console": "integratedTerminal",
+        "stopOnEntry": false
+      },
+      {
+        "name": "📷 YOLO 真机取流 8791 (可断点)",
+        "type": "python",
+        "request": "launch",
+        "program": "/home/ubuntu/zmax/tools/yolo_debug_run.py",
+        "python": "/home/ubuntu/zmax/gui-venv311/bin/python",
+        "cwd": "/home/ubuntu/zmax",
+        "args": [
+          "--source",
+          "cam8791",
+          "--max-frames",
+          "100",
+          "--device",
+          "0",
+          "--conf",
+          "0.25"
+        ],
+        "env": {
+          "PYTHONPATH": "/home/ubuntu/zmax/src:/home/ubuntu/zmax/tools",
+          "PYTHONUNBUFFERED": "1",
+          "PYDEVD_DISABLE_FILE_VALIDATION": "1",
+          "KMP_DUPLICATE_LIB_OK": "TRUE"
+        },
+        "justMyCode": false,
+        "console": "integratedTerminal",
+        "stopOnEntry": false
+      },
+      {
+        "name": "📁 YOLO 批量目录 (改 --source 再跑)",
+        "type": "python",
+        "request": "launch",
+        "program": "/home/ubuntu/zmax/tools/yolo_debug_run.py",
+        "python": "/home/ubuntu/zmax/gui-venv311/bin/python",
+        "cwd": "/home/ubuntu/zmax",
+        "args": [
+          "--source",
+          "/home/ubuntu/zmax/zmax_data/full_train/peg_insert/images/train",
+          "--max-frames",
+          "30",
+          "--device",
+          "0",
+          "--conf",
+          "0.25"
+        ],
+        "env": {
+          "PYTHONPATH": "/home/ubuntu/zmax/src:/home/ubuntu/zmax/tools",
+          "PYTHONUNBUFFERED": "1",
+          "PYDEVD_DISABLE_FILE_VALIDATION": "1",
+          "KMP_DUPLICATE_LIB_OK": "TRUE"
+        },
+        "justMyCode": false,
+        "console": "integratedTerminal",
+        "stopOnEntry": false
+      }
+    ]
   }
 }
