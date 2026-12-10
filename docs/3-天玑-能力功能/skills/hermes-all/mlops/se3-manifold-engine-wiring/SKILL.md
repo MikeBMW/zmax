@@ -277,6 +277,26 @@ B S²(`sphere`) / C S³(`su2`) / D S¹(`torus`) / E S¹(`torus`), C⇄(B,D) 用 
 - 🔴 **页面里的 `PREV/NAMED/SHOW/TRAJ` 是 `let` 声明, 不在 `window` 上**: 写 `window.PREV && PREV.on` 永远是 false,
   会把“正在跟随”报成“未跟随”。追加脚本里直接引用同名变量, 别走 window。
 
+## 19. 流形引导 INTACT (前端 token + 后端硬投影): 四个实测口径 (2026-12-09)
+
+设计文档 `docs/流形引导-INTACT设计.md`; 代码 `src/lerobot/manifold/manifold_token.py` +
+`manifold_guard.py`; 验收 `tools/manifold_guided_intact_selftest.py` (14 条)。
+
+1. **后端别再造 `project_to_manifold`**: `core/manifold11d.step11` 已经是那套
+   (G11 度规 → ∇V_cost → 黎曼自然梯度 → `constrained_step` 隐约束 QP → abort 回撤 → gate),
+   只写适配器 (7 维动作 → in3 4D 意图 + 夹爪透传)。
+2. **速率上限只约束 `cost_correction`(2mm), 不约束总修正**: 贴边工况实测意图 4.47mm → 输出回撤 3mm,
+   总修正 **7.28mm**。所以"硬投影后动作不会跳"是错的, 必须再给一道**输出位移硬顶**(实测取 5mm)。
+3. **宽松工况横向也会被压掉**: 意图 2mm 横 + 4mm 轴 → 输出 0.043mm + 3.996mm,
+   因为 J 的力敏感度 (2.0 vs 0.2 N/m) + G6 让横移代价高。这是设计不是 bug, 但必须在报告里显式写
+   `correction_mm`, 否则现场会当成"模型不听话"。
+4. **前端 token 宽度取 ckpt 的 hidden (本 ckpt=192), 不是 768**; 用 `Linear(10→d)` **全零初始化**
+   加性注入 z (判据: 注入后与基线逐位相同 max|Δ|=0), 别加新 token (要动 pos_embed, 257→258)。
+   零初始化意味着"眼镜还没戴上", 只证明不会坏事; 要真起作用必须用非平滑真值训 (§17 同一条约束)。
+
+耗时: `step11` 单拍 **465µs** (numpy 单核), 7 拍块 3.5ms ⇒ 2kHz 理论 / 1kHz 实测有量;
+投影**幂等** (二次投影再改 0.0000mm) 且**确定** (逐位相同), 可安全重放。
+
 ## 改动画布时
 六断言 + `_archive` 备份 + 剔除新增后逐条比对，见 `state-space-canvas-engineering`。
 本链做到“零画布改动”是因为 `n_vlm_llm → ss_mani_eng in1` 这条线本来就有，只是代码不读它。
