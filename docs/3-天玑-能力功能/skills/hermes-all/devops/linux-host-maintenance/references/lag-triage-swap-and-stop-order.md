@@ -94,3 +94,36 @@ swapoff 后 `used` 会明显上升、`free` 变小，这是正常的（页回到
   让用户点头；真要删就保留最近 N 代 + `ledger.json`/best 权重。
 - 交付格式：改前/改后三组数字（GPU util+显存+温度 / swap / available / load）、停了什么（可逆 + 恢复命令）、
   还留着什么（GUI、语言服务器、在役端口）、哪些数据**没**动。
+
+## 7. 「风扇声音太大」——先量温度，再量负载
+
+「响」的根因常常不是 CPU 被占满，而是**少数核心跑在满睿频**。先量温度，别一上来就停业务进程。
+
+```bash
+for z in /sys/class/thermal/thermal_zone*/temp; do
+  echo "$(cat ${z%temp}type) $(( $(cat $z)/1000 ))C"
+done | sort -k2 -rn | head -5
+uptime
+ps -eo pcpu,rss,args --sort=-pcpu | awk '!/awk/ {n++;cpu+=$1;rss+=$2; if(n<=8) printf "%5.1f%% %5dMB %s\n",$1,$2/1024,substr($0,index($0,"-"),40)} END{printf "TOTAL %d procs %.0f%% %.1fGB\n",n,cpu,rss/1048576}'
+```
+
+- 盯 `x86_pkg_temp`（封装温度）；95°C+ 就是风扇狂转的直接原因。`sensors` 在这类机器上常没装，别因为 `sensors` 无输出就以为读不到温度。
+- `ps %CPU` 是**逐核百分比**：32 线程全满 = 3200%。看到 `143%` 不是"才一个半核"，要与 `nproc` 对比。
+- 🔴 **load 只有几百 % 而包温 95°C+ = 多核睿频把热密度顶死**，不是该去 kill 业务进程。一招降 20~25°C 且不停任何服务：
+
+```bash
+echo 1 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo   # 关睿频
+# 恢复：echo 0 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo
+```
+
+  实测 i9-14900HX：97°C → 70~72°C，服务响应不变（8888 2.7ms / 8797 29ms）。代价是单核峰值 ~-30%（编译/数据处理变慢），
+  8~10Hz 控制回路与渲染无感 —— 交付时把这两句命令和取舍一起给。非 intel_pstate 平台改看 `scaling_governor`，
+  温和一些的容量控制是 `max_perf_pct`（如 `echo 70`）。
+- 🔴 **只是嫌吵、任务还要 ⇒ `kill -STOP`，不要 kill 也不急着 `systemctl stop`**：`kill -STOP <pid> [子 pid…]`，
+  `ps -o stat=` 应显示 `T`；交回时 `kill -CONT` 原状态继续。比杀进程安全（进度不丢），比等它跑完快。
+- 浏览器/图形页是隐形大户：多开几个 3D/视频页，几十个 renderer 可占 ~70% CPU / 7GB。页面侧限帧（3D 限 30fps +
+  `document.hidden` 不渲染）比关窗口长效，做法见 `space-blueprint-pages` 的「3D 场景页必须限帧」。
+- 被动生成物（PDF/配图/快照）第一次请求会拉起多个 headless chromium（实测瞬时 2400%），
+  交付前先自己 curl 预热，别让用户打开页面时撞上一次风扇狂转。
+- 交付口径：改前/改后各一个封装温度 + 一条关键延迟；给「恢复睿频」「继续任务」两条命令；
+  剩下的大户按 CPU% 列出来让用户点头再停 —— 在役服务不确认不停。

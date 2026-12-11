@@ -603,6 +603,22 @@
     "use_count": 2,
     "view_count": 2
   },
+  "cycle-time-uph-reporting": {
+    "archived_at": null,
+    "created_at": "2026-12-11T01:34:59.624173+00:00",
+    "created_by": "agent",
+    "first_seen_at": null,
+    "last_patched_at": "2026-12-11T01:35:04.283161+00:00",
+    "last_reused_patch_generation": 0,
+    "last_used_at": "2026-12-11T01:35:02.657332+00:00",
+    "last_viewed_at": "2026-12-11T01:35:02.654681+00:00",
+    "patch_count": 2,
+    "patch_generation": 2,
+    "pinned": false,
+    "state": "active",
+    "use_count": 1,
+    "view_count": 1
+  },
   "dataset-archive-provisioning": {
     "archived_at": "2026-10-14T09:45:49.616617+00:00",
     "created_at": "2026-09-13T00:18:20.886659+00:00",
@@ -1847,16 +1863,16 @@
     "archived_at": null,
     "created_at": "2026-09-23T22:56:45.495766+00:00",
     "created_by": "agent",
-    "last_patched_at": "2026-12-10T02:38:21.285607+00:00",
-    "last_reused_patch_generation": 186,
-    "last_used_at": "2026-12-10T02:58:17.232396+00:00",
-    "last_viewed_at": "2026-12-10T02:58:17.224747+00:00",
-    "patch_count": 186,
-    "patch_generation": 186,
+    "last_patched_at": "2026-12-11T05:32:04.301762+00:00",
+    "last_reused_patch_generation": 188,
+    "last_used_at": "2026-12-11T05:31:59.376856+00:00",
+    "last_viewed_at": "2026-12-11T05:31:59.364120+00:00",
+    "patch_count": 189,
+    "patch_generation": 189,
     "pinned": false,
     "state": "active",
-    "use_count": 169,
-    "view_count": 169
+    "use_count": 173,
+    "view_count": 173
   },
   "linux-network-perf-boot": {
     "archived_at": null,
@@ -2162,6 +2178,22 @@
     "use_count": 59,
     "view_count": 59
   },
+  "microsoft-office": {
+    "archived_at": null,
+    "created_at": "2026-12-11T03:07:35.332876+00:00",
+    "created_by": null,
+    "first_seen_at": null,
+    "last_patched_at": null,
+    "last_reused_patch_generation": 0,
+    "last_used_at": "2026-12-11T03:07:35.335821+00:00",
+    "last_viewed_at": "2026-12-11T03:07:35.332890+00:00",
+    "patch_count": 0,
+    "patch_generation": 0,
+    "pinned": false,
+    "state": "active",
+    "use_count": 1,
+    "view_count": 1
+  },
   "mixture-of-experts-architectures": {
     "archived_at": "2026-10-28T11:02:40.312549+00:00",
     "created_at": "2026-09-24T13:13:55.799994+00:00",
@@ -2358,6 +2390,22 @@
     "state": "active",
     "use_count": 33,
     "view_count": 33
+  },
+  "non-native-doc-formats": {
+    "archived_at": null,
+    "created_at": "2026-12-11T03:07:56.867527+00:00",
+    "created_by": "agent",
+    "first_seen_at": null,
+    "last_patched_at": "2026-12-11T03:08:03.200089+00:00",
+    "last_reused_patch_generation": 0,
+    "last_used_at": "2026-12-11T03:08:01.205562+00:00",
+    "last_viewed_at": "2026-12-11T03:08:01.202185+00:00",
+    "patch_count": 1,
+    "patch_generation": 1,
+    "pinned": false,
+    "state": "active",
+    "use_count": 1,
+    "view_count": 1
   },
   "notion": {
     "archived_at": null,
@@ -3643,16 +3691,16 @@
     "created_at": "2026-12-06T10:40:15.821726+00:00",
     "created_by": "agent",
     "first_seen_at": null,
-    "last_patched_at": "2026-12-10T03:29:02.634093+00:00",
-    "last_reused_patch_generation": 72,
-    "last_used_at": "2026-12-10T03:26:59.309906+00:00",
-    "last_viewed_at": "2026-12-10T03:26:59.303626+00:00",
-    "patch_count": 75,
-    "patch_generation": 75,
+    "last_patched_at": "2026-12-11T05:31:49.841475+00:00",
+    "last_reused_patch_generation": 128,
+    "last_used_at": "2026-12-11T05:31:35.347856+00:00",
+    "last_viewed_at": "2026-12-11T05:31:35.337720+00:00",
+    "patch_count": 130,
+    "patch_generation": 130,
     "pinned": false,
     "state": "active",
-    "use_count": 32,
-    "view_count": 32
+    "use_count": 58,
+    "view_count": 58
   },
   "spike": {
     "archived_at": null,
@@ -3994,14 +4042,14 @@
     "first_seen_at": null,
     "last_patched_at": "2026-11-02T03:03:59.909147+00:00",
     "last_reused_patch_generation": 4,
-    "last_used_at": "2026-11-15T14:19:33.651867+00:00",
-    "last_viewed_at": "2026-11-15T14:19:33.641594+00:00",
+    "last_used_at": "2026-12-11T01:33:57.368579+00:00",
+    "last_viewed_at": "2026-12-11T01:33:57.365708+00:00",
     "patch_count": 4,
     "patch_generation": 4,
     "pinned": false,
     "state": "active",
-    "use_count": 23,
-    "view_count": 23
+    "use_count": 24,
+    "view_count": 24
   },
   "upstream-framework-provenance": {
     "archived_at": "2026-12-04T09:58:11.090918+00:00",
@@ -4207,13 +4255,15 @@
     "created_at": "2026-08-04T06:29:03.594265+00:00",
     "created_by": null,
     "last_patched_at": null,
-    "last_used_at": null,
-    "last_viewed_at": null,
+    "last_reused_patch_generation": 0,
+    "last_used_at": "2026-12-11T01:30:10.718343+00:00",
+    "last_viewed_at": "2026-12-11T01:30:10.715395+00:00",
     "patch_count": 0,
+    "patch_generation": 0,
     "pinned": false,
     "state": "stale",
-    "use_count": 0,
-    "view_count": 0
+    "use_count": 1,
+    "view_count": 1
   },
   "xurl": {
     "archived_at": null,
@@ -4324,15 +4374,15 @@
     "created_by": "agent",
     "first_seen_at": null,
     "last_patched_at": "2026-12-06T09:14:38.879698+00:00",
-    "last_reused_patch_generation": 462,
-    "last_used_at": "2026-12-06T09:14:32.014200+00:00",
-    "last_viewed_at": "2026-12-06T09:14:32.006483+00:00",
+    "last_reused_patch_generation": 463,
+    "last_used_at": "2026-12-10T23:28:32.474745+00:00",
+    "last_viewed_at": "2026-12-10T23:28:32.472557+00:00",
     "patch_count": 463,
     "patch_generation": 463,
     "pinned": false,
     "state": "active",
-    "use_count": 377,
-    "view_count": 377
+    "use_count": 378,
+    "view_count": 378
   },
   "zmax-cicd": {
     "archived_at": "2026-11-19T08:26:44.654949+00:00",
