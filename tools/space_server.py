@@ -17,6 +17,13 @@ import json
 import math
 import os
 import re
+class _UphCache:            # /space/tray/scene/export.xlsx 的 120s 缓存
+    data = None
+    name = ""
+    stats = {}
+    t = 0.0
+
+_uph_cache = _UphCache()
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -640,6 +647,185 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "three: %s" % e, "text/plain; charset=utf-8")
 
+        # 🏭 工位场景 (桌子 + 桌上料盘 + 移动箱体 + 两个单臂) — tools/space_tray_scene_page.py
+        if p in ("/space/tray/scene", "/space/tray/scene.html"):
+            try:
+                import space_tray_scene_page as _TS
+                return self._send(200, _TS.page_bytes(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "tray scene page: %s" % e, "text/plain; charset=utf-8")
+        # 🎛 Z100FD 摆盘工位 HMI (按 Visio 规格做的可点界面) — tools/space_tray_hmi_page.py
+        if p in ("/space/tray/hmi", "/space/tray/hmi.html", "/space/hmi/z100fd"):
+            try:
+                import space_tray_hmi_page as _HM
+                return self._send(200, _HM.page_html(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "tray hmi page: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/scene/scene.json", "/space/tray/scene/json"):
+            try:
+                import space_tray_scene_page as _TS
+                return self._send(200, _TS.scene_bytes(), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "tray scene json: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/scene/plan.json", "/space/tray/scene/plan"):
+            try:
+                import space_tray_scene_page as _TS
+                return self._send(200, _TS.plan_bytes(), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "tray scene plan: %s" % e, "text/plain; charset=utf-8")
+        if p.startswith("/space/reports/"):
+            try:                                   # 交付件下载 (只在 reports/ 下, 只放行白名单后缀)
+                import os, urllib.parse
+                name = urllib.parse.unquote(p[len("/space/reports/"):])
+                base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "reports")
+                full = os.path.realpath(os.path.join(base, name))
+                if not full.startswith(os.path.realpath(base) + os.sep) or not os.path.isfile(full):
+                    return self._send(404, "not found", "text/plain; charset=utf-8")
+                ext = os.path.splitext(full)[1].lower()
+                mime = {".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        ".csv": "text/csv; charset=utf-8", ".md": "text/markdown; charset=utf-8",
+                        ".pdf": "application/pdf", ".png": "image/png", ".json": "application/json; charset=utf-8"}.get(ext)
+                if not mime:
+                    return self._send(403, "type not allowed", "text/plain; charset=utf-8")
+                data = open(full, "rb").read()
+                self.send_response(200)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Content-Disposition", 'attachment; filename="%s"' % os.path.basename(full).encode("utf-8").decode("latin-1", "ignore"))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            except Exception as e:                 # noqa: BLE001
+                return self._send(500, "reports: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/scene/ik.json", "/space/tray/scene/ik"):
+            try:
+                import space_tray_scene_page as _TS
+                return self._send(200, _TS.ik_bytes(), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "tray scene ik: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/scene/task.json", "/space/tray/scene/task"):
+            try:                                   # 动作序列: 顶视扫描编号 + 方盘→tray 摆盘
+                import space_tray_scene_task as _TK
+                return self._send(200, _TK.plan_bytes(qs.get("occ", [""])[0], qs.get("n", [""])[0], qs.get("src", [""])[0]),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "task json: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/scene/task_ik.json", "/space/tray/scene/task_ik"):
+            try:
+                import space_tray_scene_task as _TK
+                return self._send(200, _TK.task_ik(qs.get("occ", [""])[0], qs.get("n", [""])[0], qs.get("src", [""])[0]),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "task ik: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/scene/unload.json", "/space/tray/scene/unload"):
+            try:                                   # 下车: 满 tray 回桌面 + 自己倒空
+                import space_tray_scene_task as _TK
+                return self._send(200, _TK.unload_bytes(), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "unload json: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/scene/unload_ik.json", "/space/tray/scene/unload_ik"):
+            try:
+                import space_tray_scene_task as _TK
+                return self._send(200, _TK.unload_ik(), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "unload ik: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/scene/cart.json", "/space/tray/scene/cart"):
+            try:                                   # 上车: 满 tray → 蓝色箱式小车
+                import space_tray_scene_task as _TK
+                return self._send(200, _TK.cart_bytes(), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "cart json: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/scene/cart_ik.json", "/space/tray/scene/cart_ik"):
+            try:
+                import space_tray_scene_task as _TK
+                return self._send(200, _TK.cart_ik(), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "cart ik: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/scene/fill.json", "/space/tray/scene/fill"):
+            try:                                   # 补满 tray: 每侧余 6 槽
+                import space_tray_scene_task as _TK
+                return self._send(200, _TK.fill_bytes(), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "fill json: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/scene/fill_ik.json", "/space/tray/scene/fill_ik"):
+            try:
+                import space_tray_scene_task as _TK
+                return self._send(200, _TK.fill_ik(), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "fill ik: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/scene/handover.json", "/space/tray/scene/handover"):
+            try:                                   # 换盘: 空方盘→架子车中层, 架顶满盘→桌面
+                import space_tray_scene_handover as _HO
+                return self._send(200, _HO.plan_bytes(qs.get("mv", [""])[0]),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "handover json: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/scene/handover_ik.json", "/space/tray/scene/handover_ik"):
+            try:
+                import space_tray_scene_handover as _HO
+                return self._send(200, _HO.handover_ik(qs.get("mv", [""])[0]),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "handover ik: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/scene/export.xlsx", "/space/tray/scene/export"):
+            try:                                   # 按当前 plan 现算 Excel (120s 缓存), 页面按钮直接下载
+                import time, urllib.parse
+                c = getattr(_uph_cache, "data", None)
+                if c is None or time.time() - getattr(_uph_cache, "t", 0.0) > 120.0:
+                    import space_tray_scene_uph as U
+                    _uph_cache.data, _uph_cache.name, _uph_cache.stats = U.build_bytes()
+                    _uph_cache.t = time.time()
+                data = _uph_cache.data
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Content-Disposition",
+                                 "attachment; filename=\"uph.xlsx\"; filename*=UTF-8''%s"
+                                 % urllib.parse.quote(_uph_cache.name))
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                self.send_header("Pragma", "no-cache")
+                self.send_header("Expires", "0")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            except Exception as e:                 # noqa: BLE001
+                return self._send(500, "export: %s" % e, "text/plain; charset=utf-8")
+        if p.startswith("/space/tray/hmi/fig/") or p == "/space/tray/hmi/help.pdf":
+            # 帮助文档配图 + PDF: 按需生成 (页面/场景源更新后自动重生成)
+            try:
+                import space_tray_hmi_pdf as PDFGEN
+                if p.endswith(".pdf"):
+                    info = PDFGEN.ensure_pdf()
+                    path, ctype, dl = info["path"], "application/pdf", "attachment; filename=\"Z100FD_HMI_help.pdf\""
+                else:
+                    name = p.rsplit("/", 1)[-1].replace(".png", "")
+                    if name not in PDFGEN.FIGS:
+                        return self._send(404, "fig not found", "text/plain; charset=utf-8")
+                    info = PDFGEN.ensure_figures()
+                    got = info.get(name) or {}
+                    path, ctype, dl = got.get("path"), "image/png", None
+                    if not path:
+                        return self._send(404, "fig not found", "text/plain; charset=utf-8")
+                with open(path, "rb") as fh:
+                    data = fh.read()
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                if dl:
+                    self.send_header("Content-Disposition", dl)
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            except Exception as e:                 # noqa: BLE001
+                return self._send(500, "hmi pdf/fig: %s" % e, "text/plain; charset=utf-8")
+        if p == "/space/tray/scene/three.module.js":
+            try:
+                import space_tray_scene_page as _TS
+                return self._send(200, _TS.three_js_bytes(), "text/javascript; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "three: %s" % e, "text/plain; charset=utf-8")
+
         if p in ("/space/tray", "/space/tray.html", "/tray"):
             try:                       # 页面与几何真源: tools/space_tray_page.py (8797 MOD30 同源)
                 import space_tray_page as _P
@@ -664,6 +850,53 @@ class H(BaseHTTPRequestHandler):
             except Exception:
                 return self._send(200, json.dumps(spec_from_qs(qs), ensure_ascii=False),
                                   "application/json; charset=utf-8")
+        if p in ("/space/ee", "/space/ee.html", "/space/sucker", "/space/sucker.html",
+                 "/space/eoat", "/space/eoat.html"):
+            try:
+                import space_ee_page as _EE
+                return self._send(200, _EE.EE_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "ee page: %s" % e, "text/plain")
+        if p in ("/space/ee.json", "/space/api/ee", "/space/sucker.json"):
+            try:
+                import space_ee_page as _EE
+                return self._send(200, json.dumps(_EE.SPEC, ensure_ascii=False), "application/json")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "ee json: %s" % e, "text/plain")
+        if p in ("/space/mod", "/space/mod.html", "/space/module", "/space/module.html",
+                 "/space/optmod", "/space/optmod.html"):
+            try:
+                import space_mod_page as _MD
+                return self._send(200, _MD.MOD_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "mod page: %s" % e, "text/plain")
+        if p in ("/space/mod.json", "/space/api/mod", "/space/module.json"):
+            try:
+                import space_mod_page as _MD
+                return self._send(200, json.dumps(_MD.SPEC, ensure_ascii=False), "application/json")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "mod json: %s" % e, "text/plain")
+        if p in ("/space/topcam", "/space/topcam.html", "/topcam", "/space/camtop", "/space/camtop.html"):
+            try:
+                import space_topcam_page as _TC
+                return self._send(200, _TC.TOPCAM_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "topcam page: %s" % e, "text/plain")
+        if p in ("/space/topcam.json", "/space/api/topcam", "/space/camtop.json"):
+            try:
+                import space_topcam_page as _TC
+                sp = dict(_TC.SPEC)
+                for k in ("colD", "colH", "colY", "flangeD", "flangeH", "bodyW", "bodyH", "bodyD",
+                          "gap", "tilt", "fovH", "fovV"):
+                    if k in qs:
+                        try:
+                            sp[k] = float(qs[k][0])
+                        except ValueError:
+                            pass
+                return self._send(200, json.dumps(sp, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, str(e), "text/plain")
         if p in ("/space/gripper", "/space/gripper.html", "/gripper"):
             try:
                 import space_gripper_page as _G

@@ -10,8 +10,22 @@
 
 BASE = "http://127.0.0.1:8888"
 
+
+def _cut(t, n=120):
+    """长说明只显示首段, 全文放 title 悬浮 (否则 nowrap 会把整张表撑出屏)。"""
+    t = (t or "").strip()
+    return t if len(t) <= n else t[:n].rstrip(" ·,，、") + " …"
+
 # (key, 名称, 关键尺寸, 几何结构(形状/构成 + 数据来源), 建立时间)
 ITEMS = [
+    ("tray/hmi", "★ Z100FD 摆盘工位 HMI · 按 Visio 规格的可点界面",
+     "登录 → 总览(三画面: 场景3D / 顶视相机 / 俯视, 点谁放大谁) · 控制面板(吸盘1-4·夹爪1-4·变距1-2·双臂各6轴) · 作业流程(上料/下料各5步 + UPH 节拍实时) · 配置选择(三配置 880·660·450 + 11 机种表)",
+     "按 Downloads/Z100FD操作交互界面.vsdx 5 页规格做成可点 HTML: 真件=机械臂 12 轴点动(直接改 3D FK 关节角)+播放/倍速+工序跟随+事件报警; 预留=吸盘/夹爪/变距(本工位无执行机构, 标徽标不假装动作); 门禁为演示(不鉴权)。内嵌 /space/tray/scene?hmi=1, 数据同一份 plan.json · 源 tools/space_tray_hmi_page.py",
+     "2026-12-11 11:40"),
+    ("tray/scene", "★ 工位场景 · 桌+料盘+双箱体对向+双单臂+两台顶视相机",
+     "桌 600×1600×30 台高 750 · 车 600×800×750 ×2(对向) · tray 545×380×10 ×6 层 · 方盘 315×230×40 ×36 · 三层架子车 ×2 · 光模块 432 个 · 双臂全流程 852 步 · 七步可反复(视觉引导/摆盘/换盘/补盘/上车/清空/下车)",
+     "three.js 场景: 桌子(/space/table SPEC) + 箱体小车 ×2 (space/cart SPEC, 本侧 @[0,250] + 桌子对面 @[1300,250] 绕 Z 180° 对向, 各装顶视相机 space/topcam SPEC) + 三层小架子车 ×2 (/space/rack, 桌子两端对称) + tray 盘 2 塔 ×6 层 (30 槽/只, 层距 10mm) + 方盘 ×36 (/space/pan 315×230×40, 桌面 4 + 两台架子车各 16) + 光模块 432 个 (8797 MOD30, 绿拉环, 每盘 12 个全满) + 两个单臂(urdf FK) + 双臂对称全流程 852 步: 各自上料 180 个 → 6 只 tray 满 → 反向倒盘 180 个回空方盘 (空盘从同一台架子车中层取, 满盘放回) · 服务端预算 IK (R 1.0mm / L 2.8mm, 5046 点) · 全程模块都挂在盘/料盘上, 无漂浮 · 数据 /space/tray/scene/scene.json + plan.json + ik.json",
+     "2026-12-11 08:15"),
     ("tensor/YOLO/STRUCTURE", "YOLO 主干结构 · 1数字1方块", "27 个卷积层 · 1,267,632 个权重",
      "每层 nn.Conv2d.weight 直接摊开: 1 个数字 = 1 个 1mm 方块 (x=输入通道 y=输出通道 z=核位置) · 真源 zmax_data/ss_live/yolo_backbone_voxel.json",
      "2026-12-10 10:50"),
@@ -21,6 +35,24 @@ ITEMS = [
     ("tensor/YOLO", "YOLO 输入张量",      "640 × 640 × 3 · 张量 (1,3,640,640)",
      "LetterBox(auto,stride32) → RGB → /255 → CHW · 真源 zmax_data/ss_live/yolo_input.json (yolo_input_snapshot.py 实跑落盘)",
      "2026-12-10 10:35"),
+    ("tensor/RGB", "INTACT 输入体素 · 224×224×9", "224 × 224 × 9 · 3 帧 × RGB · 1 体素 = 1mm",
+     "3 帧 RGB 平面逐体素铺开, 层按 1mm 紧贴堆叠 (形状取 contracts.py [T,C,H,W] + history_size=3) · 页面内按形状合成, 只示结构",
+     "2026-12-09 12:40"),
+    ("tensor/action", "action chunk · 5×10", "5 步 × 10 维 · 50 个值 (z = 数值, 厚向 ×8)",
+     "策略一次真实前向输出 chunk [5,10] 去 batch (recovery_delta_full_pusht_s3072, 合成观测) · 正红负蓝零灰 · 1 值 1 方块",
+     "2026-12-09 13:06"),
+    ("tensor/patch", "ViT patch_embeddings · [192,16,16]", "16 × 16 patch · 192 通道 · 256 token",
+     "ViTModel patch_embeddings 输出(切块+Conv 投影, 加 CLS/位置编码之前) · 真实前向 weights_epoch_5.pt (ViT-Tiny/14) 跑 pusht 帧 · 真源 zmax_data/ss_live/tensor_patch.json",
+     "2026-12-09 13:33"),
+    ("tensor/tokens", "ViT last_hidden_state · [257,192]", "257 token (1 CLS + 256) × 192 维",
+     "12 层编码 + 末层 LayerNorm 后的 token 序列 · 权重/输入与前页同源 · 真源 zmax_data/ss_live/tensor_tokens.json",
+     "2026-12-09 13:41"),
+    ("tensor/layer", "ViT 第 5 层注意力 · [3,257,257]", "3 头 × 257 × 257 注意力",
+     "逐层相对改写 0.96 最大的第 5 层 · Q/K/V + 注意力矩阵 · ViT-Tiny hidden192/12 层/3 头 · 真源 zmax_data/ss_live/tensor_layer.json",
+     "2026-12-09 13:56"),
+    ("tensor/projector", "projector 漏斗 · 192→2048→192", "192 → 2048 → 192 · 792,768 参数",
+     "Linear192→2048 · BN · GELU · Linear2048→192 五段激活 · 同 ckpt projector.* 真实前向 · 真源 zmax_data/ss_live/tensor_projector.json",
+     "2026-12-09 14:08"),
     ("tray",     "左盘 tray",            "545 × 380 × 10 · 30 模块 (3 排 × 10)",
      "盒体 545×380×10 · 3 排 × 10 槽 · 槽 36×42 · 节距 49/124 (取 8797 场景 MOD30)",
      "2026-12-06 17:40"),
@@ -60,6 +92,18 @@ ITEMS = [
     ("cart",     "箱体小车(移动底盘)",   "600 × 800 × 750 · 轮 φ150×4",
      "底盘 600×800 · 本体高 680 · 总高 750 · 轮 φ150×4 (8797 tcp-ar.html CHS 常量)",
      "2026-12-06 21:25"),
+    ("topcam",   "顶视相机(具身智能第三视角)", "立柱 φ140 × h328 (=1轴高) · 机身 90×25×25",
+     "立柱 φ140 立两臂原心中线 y=+250 · 法兰 φ189×12 · D435 模板机身 90(Y)×25(Z)×25(X) 俯角 35° 朝 +X · FOV 87°×58° 打到台面覆盖区 (8797 tcp-ar.html TCAM + axis1H, 结构件为本项目设计口径)",
+     "2026-12-12 07:40"),
+
+    ("ee", "吸盘末端执行器 (Festo OVEH + VAS-15)",
+     "OVEH 107.3×50×49.6 · 415 g · 真空度 92% · 抽气量 18 L/min · 接口 ISO 9409-1-50-4-M6 (PCD50 4×M6)",
+     "吸盘 VAS-15 ⌀15 · L20 · G1/8 · 8.5 N @ -0.7 bar · 11 g ‖ 工件 光模块 149.7×22.58×10 ‖ 总高 91.6 mm",
+     "2026-12-12 12:10"),
+    ("mod", "光模块 (绿拉环) 三视图",
+     "MOD30 149.7×22.58×10 · 金属 77.8 / 塑料尾 29.9 / 绿拉环 41.9 (高 13.2) · 拉环孔 32.9×10.8",
+     "tray 场景里那 30 个绿色光模块的单独三视图 · 与 /space/tray 同一份几何",
+     "2026-12-12 12:40"),
     ("coc",      "COC 料笼",             "280 × 54 × 148 · 10 层 × 4 位 = 40 块裸板",
      "外形 280×54×148 · 10 层 · 每层 4 位 · 位节距 66 (板 60 + 空 6) · 侧板+角柱+托条 (COC 工序常规)",
      "2026-12-06 21:49"),
@@ -74,13 +118,13 @@ def html(base: str = "") -> str:
     空串时退回本机默认 BASE —— 页面本身一律用相对路径 /space/xx，反代/改端口都不漂。"""
     full = (base or BASE).rstrip("/")
     rows = "\n".join(
-        f"""  <tr>
+        f"""  <tr{' class="pin"' if k.startswith('tray/') else ''}>
     <td class="n">{i+1:02d}</td>
     <td class="nm"><a href="/space/{k}" target="_blank">{nm}</a></td>
-    <td class="dm">{dim}</td>
-    <td class="src">{struct}</td>
+    <td class="dm">{_cut(dim, 120)}</td>
+    <td class="src" title="{struct}"><div class="sm">{_cut(struct, 130)}</div></td>
     <td class="tm">{created}</td>
-    <td class="op"><a class="b" href="/space/{k}" target="_blank">{'🖱 可旋转 ↗' if k == 'cy' else '三视图 ↗'}</a>
+    <td class="op"><a class="b" href="/space/{k}" target="_blank">{'🖱 可旋转 ↗' if k == 'cy' else '打开 ↗'}</a>
         <a class="b g" href="/space/{k}.json" target="_blank">JSON</a></td>
   </tr>""" for i, (k, nm, dim, struct, created) in enumerate(ITEMS))
 
@@ -96,15 +140,18 @@ def html(base: str = "") -> str:
  h1{{font-size:17px;margin:0;font-weight:600}}
  .sub{{font-size:12px;color:var(--dim)}}
  main{{padding:10px 22px 40px;max-width:1280px}}
- table{{width:100%;border-collapse:collapse;margin-top:8px}}
+ table{{width:100%;border-collapse:collapse;margin-top:8px;table-layout:fixed}}
  th,td{{text-align:left;padding:9px 8px;border-bottom:1px solid var(--ln);vertical-align:middle}}
  th{{font-size:12px;color:var(--dim);font-weight:500;border-bottom:1px solid #cbd5e1}}
  td.n{{color:#94a3b8;font-variant-numeric:tabular-nums;width:44px;font-size:12px}}
- td.nm{{white-space:nowrap}}
+ td.nm{{line-height:1.5}}
  td.nm a{{color:var(--tx);font-weight:600;text-decoration:none;border-bottom:1px dashed transparent}}
  td.nm a:hover{{border-bottom-color:var(--cy);color:var(--cy)}}
- td.dm{{font-family:ui-monospace,monospace;font-size:12.5px;color:#0f172a;white-space:nowrap}}
- td.src{{font-size:12px;color:var(--dim)}}
+ td.dm{{font-family:ui-monospace,monospace;font-size:12px;color:#0f172a;line-height:1.55;word-break:break-word}}
+ td.src{{font-size:12px;color:var(--dim);line-height:1.55;word-break:break-word}}
+ td.src .sm{{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}}
+ tr.pin td{{background:#f7fbfc}}
+ tr.pin td.nm a{{color:var(--cy)}}
  td.tm{{font-size:12px;color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums;width:128px}}
  td.op{{width:180px;white-space:nowrap;text-align:right}}
  .b{{display:inline-block;font-size:12px;padding:3px 9px;border:1px solid var(--ln);border-radius:6px;
@@ -129,6 +176,7 @@ def html(base: str = "") -> str:
 </header>
 <main>
 <table>
+  <colgroup><col style="width:46px"><col style="width:25%"><col style="width:23%"><col><col style="width:96px"><col style="width:126px"></colgroup>
   <thead><tr><th>#</th><th>名称</th><th>关键尺寸 (mm)</th><th>几何结构</th><th>建立时间</th><th style="text-align:right">打开</th></tr></thead>
   <tbody>
 {rows}

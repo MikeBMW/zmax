@@ -1,0 +1,528 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""space/tray/scene 动作序列 (老倪 2026-12-12):
+    动作 1  顶视相机扫描桌面 → 给每只方盘/料盘定位 + 编号
+    动作 2+ 双臂分区同时作业: 把「方盘」里的绿色光模块逐个摆进「桌上的 tray 盘」
+            每件: 吸住 → 抬 50mm 到安全高度 → 移到 tray 上方 → 下降 → 摆盘 → 抬起
+    约束:
+      · 左右手不交叉: 右臂只碰 y<台心 的方盘 + y 小侧的 tray, 左臂只碰另一侧 (沿用 _side_plan 的分区)
+      · 不碰桌子 / 不从桌下绕: 每个 waypoint 都是「上方 50mm → 垂直下降 → 垂直抬起」,
+        水平位移只发生在 z = 槽面+50 的安全层, 没有任何 z 低于槽面的过渡点
+      · 真值复用: 位姿和条数与 /space/tray/scene/plan.json 完全同源 (同一次 _side_plan),
+        这里只截取每侧前 N 个「上料」件并重新编号, 不另造几何
+"""
+import json
+import os
+
+import space_tray_scene_page as _P
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CACHE = os.path.join(ROOT, "zmax_data", "space_tray_scene_task_ik.json")
+
+N_MOD = 24         # 每侧搬几件 = 桌面两只方盘全空 (12+12) → 摆进本侧 tray 前 24 槽; ×6 播放约 40s
+TOOL_LEN = 86.6    # 法兰端面 → 工件中心 = EOAT 81.6 (法兰→吸嘴端面) + 5 (半模块厚)
+                   #   吸嘴端面正好落在模块上表面 (不压进模块), 抬升/摆盘都按这个基准
+UP_MM = 50.0       # 安全抬升高度
+GAP_PAN = getattr(_P, "GAP_PAN", 2.0)   # 方盘内件间距 (真源在页面)
+
+
+def _table_pan_ids(d):
+    """桌面方盘的真 id (tab0..tab3) ← 按坐标匹配, 供页面按盘的实时位姿摆模块"""
+    m = {}
+    for s in (d.get("pan", {}).get("stack_pos") or []):
+        if s.get("on") == "table":
+            m[tuple(round(float(v), 1) for v in s["xyz"])] = s["id"]
+    return m
+
+
+
+def _occ_set(hx):
+    """30 位掩码 (位序 = r*10+c) → {(r,c)}; 空/非法 → 空集"""
+    try:
+        v = int(str(hx or "").strip() or "0", 16)
+    except Exception:                                                   # noqa: BLE001
+        v = 0
+    return {(i // 10, i % 10) for i in range(30) if (v >> i) & 1}
+
+
+def _nn_order(pool):
+    """摆盘顺序: 先做 x 最小的件, 之后每步挑「件源离上一个落点最近」的那件 (少来回跑)"""
+    rest = list(pool)
+    out, cur = [], None
+    while rest:
+        if cur is None:
+            j = min(range(len(rest)), key=lambda i: rest[i]["mod"]["xyz"][0])
+        else:
+            j = min(range(len(rest)),
+                    key=lambda i: (rest[i]["mod"]["xyz"][0] - cur[0]) ** 2 + (rest[i]["mod"]["xyz"][1] - cur[1]) ** 2)
+        o = rest.pop(j)
+        out.append(o)
+        cur = o["slot"]["xyz"]
+    return out
+
+
+def task_plan(n=None, occ=None):
+    n = int(n or N_MOD)
+    pl = _P.plan_payload()
+    if not pl.get("ok"):
+        return pl
+    d = _P.scene_payload()
+    tabby = _table_pan_ids(d)
+
+    # 编号口径: 先按「侧」再按 x 排, D1..D4 (右臂侧两个先编), T1/T2 同理
+    pans = []
+    for st in (d.get("pan", {}).get("stack_pos") or []):
+        if st.get("on") != "table":
+            continue
+        pans.append({"id": st["id"], "xyz": st["xyz"],
+                     "side": "R" if st["xyz"][1] < d["table"]["pos_mm"][1] else "L"})
+    pans.sort(key=lambda o: (0 if o["side"] == "R" else 1, o["xyz"][0]))
+    for i, o in enumerate(pans, 1):
+        o["no"] = i
+        o["label"] = "D%d" % i
+    lbl_by_id = {o["id"]: o["label"] for o in pans}
+
+    occ = occ or {}
+    sides = []
+    for sp in pl["sides"]:
+        side = sp.get("side") or sp.get("arm")
+        busy = occ.get(side) or set()
+        # 候选件: 本侧 load 件里「目标槽还空着」的; 先按就近顺序, 再取前 n 件
+        cand = [s for s in sp["steps"]
+                if s.get("kind") == "mod" and s.get("phase") == "load"
+                and tuple(s["slot"]["rc"]) not in busy]
+        cand = _nn_order(cand) if cand else []
+        mods = cand[:n]
+        steps = []
+        for i, src in enumerate(mods, 1):
+            s = dict(src)
+            s["i"] = i
+            key = tuple(round(float(v), 1) for v in s["pan_xyz"])
+            if key in tabby:                       # 换成真盘 id, 页面才能跟踪盘的实时位姿
+                s["pan_id"] = tabby[key]
+            s["pan_label"] = lbl_by_id.get(s["pan_id"], "D?")
+            s["tray_label"] = "T%d" % (1 if side == "R" else 2)
+            # 末端执行器全长 81.6 (法兰 → 吸嘴端面): 规划点给的是「抓取点」, IK 需要「法兰位置」⇒ wps 整体 +TOOL_LEN
+            s["wps"] = [dict(w, xyz=[w["xyz"][0], w["xyz"][1], round(w["xyz"][2] + TOOL_LEN, 2)]) for w in s["wps"]]
+            s["what"] = "%s 槽%d → %s [r%dc%d] 吸住·抬50·移·降·摆" % (
+                s["pan_label"], s["k"] + 1, s["tray_label"],
+                s["slot"]["rc"][0] + 1, s["slot"]["rc"][1] + 1)
+            # 安全自检: 抬升段必须正好 +50, 水平段不许低于槽面+50
+            wz = [w["xyz"][2] for w in s["wps"]]
+            s["safe_ok"] = bool(abs((wz[2] - wz[1]) - UP_MM) < 0.6 and abs((wz[3] - wz[4]) - UP_MM) < 0.6
+                                and min(wz) >= min(s["mod"]["xyz"][2], s["slot"]["xyz"][2]) - 0.01)
+            steps.append(s)
+        sides.append({"side": side, "arm": side, "steps": steps, "n": len(steps), "tool_len": TOOL_LEN})
+
+    # 顶视相机要"看到"的料盘清单
+    trays = []
+    for st in (d.get("tray", {}).get("stacks") or []):
+        trays.append({"id": st["ids"][0], "xyz": st["xyz"][0], "side": st["side"],
+                      "label": "T%d" % (1 if st["side"] == "R" else 2), "slots": 30})
+    trays.sort(key=lambda o: 0 if o["side"] == "R" else 1)
+
+    nmod = sum(s["n"] for s in sides)
+    return {"ok": True, "unit": "mm", "up_mm": UP_MM, "tool_len": TOOL_LEN, "n_mod": nmod,
+            "n": max(s["n"] for s in sides),
+            "sides": sides, "pans": pans, "trays": trays,
+            "scan": {"cam": "顶视相机 (space/topcam SPEC: 立柱 φ140×h328 @ x=0,y=+250, 俯 35°)",
+                     "found": len(pans), "trays": len(trays)},
+            "task": "顶视相机扫描定位编号 → 双臂分区同时把方盘里的绿色光模块摆进桌上的 tray 盘",
+            "note": ("右臂只在 y<台心 一侧作业, 左臂在另一侧, 两臂不交叉; 每件 吸住→抬 50mm→水平转移→下降→摆盘;"
+                     " 全程水平位移只发生在槽面 +50mm 安全层, 不碰桌、不从桌下绕"),
+            "safe_all": all(s["safe_ok"] for sp in sides for s in sp["steps"]),
+            "occ": {k: sorted(list(v)) for k, v in (occ or {}).items()},
+            "note_occ": "已占槽由页面视觉检查给出 (30 位掩码), 只往空槽摆; 顺序 = 就近 (件源离上一落点最近)",
+            "src": "space_tray_scene_page.plan_payload() 的 load 件 (同一次规划, 未另造几何)"}
+
+
+def _task_ik_cached():
+    """任务序列的双臂 IK 预解 (缓存; 页面直接播)"""
+    try:
+        import space_tray_scene_ik as _IK
+        srcs = [os.path.abspath(__file__), os.path.abspath(_P.__file__), os.path.abspath(_IK.__file__)]
+        if os.path.exists(CACHE) and os.path.getmtime(CACHE) >= max(os.path.getmtime(p) for p in srcs):
+            return open(CACHE, "rb").read()
+        pl = task_plan()
+        d = _P.scene_payload()
+        r = _IK.build(pl, d["urdf"], d["arms"]["arms"])
+        r["ok"] = True
+        r["n"] = sum(len(s["kf"]) for s in r["sides"])
+        b = json.dumps(r, ensure_ascii=False).encode("utf-8")
+        try:
+            os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+            open(CACHE, "wb").write(b)
+        except Exception:                                          # noqa: BLE001
+            pass
+        return b
+    except Exception as e:                                         # noqa: BLE001
+        return json.dumps({"ok": False, "err": str(e)}).encode("utf-8")
+
+
+def _parse_q(occ, n):
+    """occ='R:3f,L:0' / n='18,24' → (occ_dict, nR, nL)"""
+    o = {}
+    for part in str(occ or "").split(","):
+        if ":" in part:
+            k, v = part.split(":", 1)
+            k = k.strip().upper()
+            if k in ("R", "L"):
+                o[k] = _occ_set(v)
+    ns = [x.strip() for x in str(n or "").split(",") if x.strip()]
+    try:
+        nR = int(ns[0]) if len(ns) > 0 else N_MOD
+        nL = int(ns[1]) if len(ns) > 1 else nR
+    except Exception:                                                  # noqa: BLE001
+        nR = nL = N_MOD
+    return o, max(0, nR), max(0, nL)
+
+
+def _slot_xyz(txyz, rc, ts):
+    """tray 槽位世界坐标 (与页面 traySlotWorld 同式; 桌面盘 rz=0)"""
+    mX, mY, gap, nX, nY = ts["mX"], ts["mY"], ts["gap"], ts["nX"], ts["nY"]
+    spanX, spanY = nX * mX + (nX - 1) * gap, nY * mY + (nY - 1) * gap
+    lx = -spanX / 2 + mX / 2 + rc[0] * (mX + gap)
+    ly = -spanY / 2 + mY / 2 + rc[1] * (mY + gap)
+    return [round(txyz[0] + lx, 2), round(txyz[1] + ly, 2), round(txyz[2] + 1.0, 2)]
+
+
+def _pan_mod_xyz(pxyz, k, ps):
+    """方盘第 k 件世界坐标 (桌面方盘 rz=90°, 沿 y 排; 与页面 panSlotWorld 同式)"""
+    mW, mH, H = ps["modW"], ps["modH"], ps["H"]
+    n, pt = 12, mW + GAP_PAN
+    lx = -n * pt / 2 + mW / 2 + k * pt
+    return [round(pxyz[0], 2), round(pxyz[1] + lx, 2), round(pxyz[2] + H / 2 - mH / 2 - 4.0, 2)]
+
+
+def _snake(free):
+    """摆盘顺序: 沿 tray 长轴蛇形 (r0 正扫 → r1 反扫 → r2 正扫), 少空跑"""
+    rows = {}
+    for r, c in free:
+        rows.setdefault(r, []).append(c)
+    out = []
+    for r in sorted(rows):
+        cs = sorted(rows[r], reverse=(r % 2 == 1))
+        out += [(r, c) for c in cs]
+    return out
+
+
+def _parse_src(src):
+    """'r_R_tab0_3@R_tab0:3;...' → [{'id','pan_id','k'}] (顺序即页面给的顺序)"""
+    out = []
+    for part in str(src or "").split(";"):
+        part = part.strip()
+        if not part or "@" not in part:
+            continue
+        mid, rest = part.split("@", 1)
+        if ":" not in rest:
+            continue
+        pid, k = rest.rsplit(":", 1)
+        try:
+            out.append({"id": mid.strip(), "pan_id": pid.strip(), "k": int(k)})
+        except Exception:                                              # noqa: BLE001
+            continue
+    return out
+
+
+def task_plan2(occ="", n="", src=""):
+    """摆盘: 只往「视觉检查判定为空」的 tray 槽摆, 槽序蛇形, 每槽挑离它最近的方盘件"""
+    o, nR, nL = _parse_q(occ, n)
+    seen = _parse_src(src)
+    d = _P.scene_payload()
+    ts, ps = d["tray"]["spec"], d["pan"]["spec"]
+    tbl_y = d["table"]["pos_mm"][1]
+    pans = []
+    for stt in (d["pan"].get("stack_pos") or []):
+        if stt.get("on") != "table":
+            continue
+        pans.append({"id": stt["id"], "xyz": stt["xyz"],
+                     "side": "R" if stt["xyz"][1] < tbl_y else "L"})
+    pans.sort(key=lambda q: (0 if q["side"] == "R" else 1, q["xyz"][0]))
+    for i, q in enumerate(pans, 1):
+        q["no"], q["label"] = i, "D%d" % i
+    lbl = {q["id"]: q["label"] for q in pans}
+
+    sides = []
+    for side, cap in (("R", nR), ("L", nL)):
+        st = [q for q in d["tray"]["stacks"] if q["side"] == side][0]
+        tid, txyz = st["ids"][0], st["xyz"][0]
+        label = "T%d" % (1 if side == "R" else 2)
+        busy = o.get(side) or set()
+        free = [(r, c) for r in range(ts["nX"]) for c in range(ts["nY"]) if (r, c) not in busy]
+        seq = _snake(free)
+        # 本侧两只桌面方盘 × 12 件 = 源件池
+        pool = []
+        by_id = {q["id"]: q for q in pans}
+        if seen:                        # 页面视觉检查报的「此刻真在方盘里的件」
+            for e in seen:
+                q = by_id.get(e["pan_id"])
+                if not q or q["side"] != side:
+                    continue
+                pool.append({"pan": q, "k": e["k"], "xyz": _pan_mod_xyz(q["xyz"], e["k"], ps),
+                             "id": e["id"]})
+        if not pool:
+            for q in [x for x in pans if x["side"] == side]:
+                for k in range(12):
+                    pool.append({"pan": q, "k": k, "xyz": _pan_mod_xyz(q["xyz"], k, ps),
+                                 "id": "%s_%s_%d" % (side.lower(), q["id"], k)})
+        nmod = min(cap, len(seq), len(pool))
+        steps, cur = [], None
+        for i in range(nmod):
+            rc = seq[i]
+            sxyz = _slot_xyz(txyz, rc, ts)
+            if cur is None:
+                src = min(pool, key=lambda q: (q["xyz"][0] - sxyz[0]) ** 2 + (q["xyz"][1] - sxyz[1]) ** 2)
+            else:                       # 每槽挑「离这个槽最近」的件 (臂不来回跑)
+                src = min(pool, key=lambda q: (q["xyz"][0] - sxyz[0]) ** 2 + (q["xyz"][1] - sxyz[1]) ** 2)
+            pool.remove(src)
+            tgt = [sxyz[0], sxyz[1], sxyz[2]]
+            up = UP_MM
+            wps = [{"n": "approach", "xyz": [src["xyz"][0], src["xyz"][1], src["xyz"][2] + up], "grip": 0},
+                   {"n": "pick",     "xyz": list(src["xyz"]),                                    "grip": 0},
+                   {"n": "lift",     "xyz": [src["xyz"][0], src["xyz"][1], src["xyz"][2] + up], "grip": 1},
+                   {"n": "over",     "xyz": [tgt[0], tgt[1], tgt[2] + up],                     "grip": 1},
+                   {"n": "place",    "xyz": list(tgt),                                          "grip": 1},
+                   {"n": "retreat",  "xyz": [tgt[0], tgt[1], tgt[2] + up],                     "grip": 0}]
+            # 规划点给的是「抓取点」, IK 要「法兰位置」⇒ +TOOL_LEN
+            wps = [dict(w, xyz=[w["xyz"][0], w["xyz"][1], round(w["xyz"][2] + TOOL_LEN, 2)]) for w in wps]
+            wz = [w["xyz"][2] for w in wps]
+            steps.append({
+                "i": i + 1, "kind": "mod", "phase": "load", "mod_id": src["id"],
+                "pi": 0, "k": src["k"], "pan_xyz": list(src["pan"]["xyz"]),
+                "pan_xyz_src": list(src["pan"]["xyz"]), "pan_id": src["pan"]["id"],
+                "pan_label": lbl.get(src["pan"]["id"], "D?"), "tray_label": label,
+                "mod": {"pan": [src["pan"]["xyz"][0], src["pan"]["xyz"][1]], "k": src["k"], "xyz": src["xyz"]},
+                "slot": {"tray": 1, "id": tid, "rc": [rc[0], rc[1]], "xyz": sxyz},
+                "wps": wps,
+                "what": "%s 槽%d → %s [r%dc%d] 吸住·抬50·移·降·摆" % (
+                    lbl.get(src["pan"]["id"], "D?"), src["k"] + 1, label, rc[0] + 1, rc[1] + 1),
+                "safe_ok": bool(abs((wz[2] - wz[1]) - up) < 0.6 and abs((wz[3] - wz[4]) - up) < 0.6),
+                "cur": cur,
+            })
+            cur = sxyz
+        sides.append({"side": side, "arm": side, "steps": steps, "n": len(steps),
+                      "tool_len": TOOL_LEN, "busy": sorted(list(busy)), "free": len(seq), "label": label})
+
+    trays = []
+    for q in (d["tray"].get("stacks") or []):
+        trays.append({"id": q["ids"][0], "xyz": q["xyz"][0], "side": q["side"],
+                      "label": "T%d" % (1 if q["side"] == "R" else 2)})
+    trays.sort(key=lambda q: 0 if q["side"] == "R" else 1)
+    nmod = sum(sp["n"] for sp in sides)
+    return {"ok": True, "unit": "mm", "up_mm": UP_MM, "tool_len": TOOL_LEN, "n_mod": nmod,
+            "n": max([sp["n"] for sp in sides] or [0]),
+            "sides": sides, "pans": pans, "trays": trays,
+            "task": "摆盘: 视觉检查托盘已占槽 → 只往空槽摆, 每槽挑最近的方盘件",
+            "occ": {k: sorted([list(x) for x in v]) for k, v in (o or {}).items()},
+            "note": ("已占槽由页面视觉检查给出 (30 位掩码), 不覆盖; 顺序 = 沿 tray 长轴蛇形; "
+                     "每件 吸住→抬 50 →移→降→摆, 水平位移只在槽面 +50 安全层"),
+            "safe_all": all(st_["safe_ok"] for sp in sides for st_ in sp["steps"]),
+            "src": "scene_payload() 的 tray 槽位 + 桌面方盘 12 槽位 (与页面 panSlotWorld/traySlotWorld 同式)"}
+
+
+def plan_bytes(occ="", n="", src=""):
+    return json.dumps(task_plan2(occ=occ, n=n, src=src), ensure_ascii=False).encode("utf-8")
+
+
+def task_ik(occ="", n="", src=""):
+    """带占位/件数参数时现解 (不读缓存)"""
+    if occ or n or src:
+        try:
+            import space_tray_scene_ik as _IK
+            pl = task_plan2(occ=occ, n=n, src=src)
+            d = _P.scene_payload()
+            r = _IK.build(pl, d["urdf"], d["arms"]["arms"])
+            r["ok"] = True
+            r["n"] = sum(len(s["kf"]) for s in r["sides"])
+            return json.dumps(r, ensure_ascii=False).encode("utf-8")
+        except Exception as e:                                         # noqa: BLE001
+            return json.dumps({"ok": False, "err": str(e)}).encode("utf-8")
+    return _task_ik_cached()
+
+
+if __name__ == "__main__":
+    t = task_plan()
+    print("ok", t["ok"], "n_mod", t["n_mod"], "safe_all", t["safe_all"])
+    for sp in t["sides"]:
+        print(sp["side"], sp["n"], "步", sp["steps"][0]["what"], "|", sp["steps"][0]["safe_ok"])
+    print("pans", [(p["label"], p["id"], p["xyz"]) for p in t["pans"]])
+    print("trays", [(q["label"], q["id"], q["xyz"]) for q in t["trays"]])
+    import time
+    t0 = time.time()
+    r = json.loads(task_ik())
+    print("ik ok", r.get("ok"), "points", r.get("n"), "%.1fs" % (time.time() - t0),
+          [(s["side"], s["errMax"]) for s in r.get("sides", [])])
+
+# ── 补满 tray: 每侧余 6 个空槽 (rc 2,4..2,9) ← 架顶补上来的那只满盘 (换盘之后它在桌面方盘位上)
+FILL_FROM = 24      # 前 24 件已摆完 (2 只方盘 × 12)
+FILL_N = 6          # 每侧再补 6 件 → tray 30 槽摆满
+
+
+def fill_plan():
+    pl = _P.plan_payload()
+    if not pl.get("ok"):
+        return pl
+    d = _P.scene_payload()
+    tcy = d["table"]["pos_mm"][1]
+    sides, ntot = [], 0
+    for sp in pl["sides"]:
+        side = sp.get("side") or sp.get("arm")
+        mods = [s for s in sp["steps"] if s.get("kind") == "mod" and s.get("phase") == "load"]
+        tail = mods[FILL_FROM:FILL_FROM + FILL_N]
+        steps = []
+        for i, src in enumerate(tail, 1):
+            s = dict(src)
+            s["i"] = i
+            s["wps"] = [dict(w, xyz=[w["xyz"][0], w["xyz"][1], round(w["xyz"][2] + TOOL_LEN, 2)]) for w in s["wps"]]
+            s["tray_label"] = "T%d" % (1 if side == "R" else 2)
+            s["what"] = "%s 第%d件 → %s [r%dc%d] 吸住·抬50·移·降·摆 (补满)" % (
+                "架顶补盘" if s.get("pan_id") else "方盘", FILL_FROM + i, s["tray_label"],
+                s["slot"]["rc"][0] + 1, s["slot"]["rc"][1] + 1)
+            wz = [w["xyz"][2] for w in s["wps"]]
+            s["safe_ok"] = bool(abs((wz[2] - wz[1]) - UP_MM) < 0.6 and abs((wz[3] - wz[4]) - UP_MM) < 0.6)
+            steps.append(s)
+        ntot += len(steps)
+        sides.append({"side": side, "arm": side, "steps": steps, "n": len(steps), "tool_len": TOOL_LEN})
+    return {"ok": True, "unit": "mm", "up_mm": UP_MM, "tool_len": TOOL_LEN, "n_mod": ntot,
+            "n": max(len(s["steps"]) for s in sides) if sides else 0, "sides": sides,
+            "task": "补满", "note": "每侧补 6 件, 填满 tray 剩下的 6 个槽 (第3排 r2c4..r2c9)",
+            "safe_all": all(s["safe_ok"] for sp_ in sides for s in sp_["steps"]),
+            "src": "plan_payload 每侧 load 件的第 25..30 个 (架顶补盘那只满盘的件)"}
+
+
+def fill_ik():
+    try:
+        import space_tray_scene_ik as _IK
+        pl = fill_plan()
+        d = _P.scene_payload()
+        r = _IK.build(pl, d["urdf"], d["arms"]["arms"])
+        r["ok"] = True
+        r["n"] = sum(len(s["kf"]) for s in r["sides"])
+        return json.dumps(r, ensure_ascii=False).encode("utf-8")
+    except Exception as e:                                         # noqa: BLE001
+        return json.dumps({"ok": False, "err": str(e)}).encode("utf-8")
+
+
+def fill_bytes():
+    return json.dumps(fill_plan(), ensure_ascii=False).encode("utf-8")
+
+# ── 第 5 步「上车」: 摆满的 tray 盘 → 蓝色箱式小车上, 落在车上那只 tray 上面 ──────────
+TRAY_H = 10.0
+CART_XY = (1300.0, 250.0)          # 蓝色箱式小车落位
+CART_TRAY_DY = (-300.0, 300.0)     # 车上两只 tray 相对车心 (沿车宽 Y, 车绕 Z 转 180°)
+CART_TRAY_Z = 5.0                  # 车上 tray 中心 z (盘厚 10, 坐在车顶板 z=0)
+
+
+GRIP_OFF = 200.0    # 吸盘作用点在盘心 -200mm 处 (沿 +X 朝车): 545 长的 tray 要落到 x=1300 的车盘上,
+                    # 臂展只有 ~1100mm —— 抓盘边而不是抓盘心, 盘子往车那边悬出去, 腕部就不用伸到极限
+
+
+def _tray_wps(src, dst):
+    """搬 tray: 6 waypoint, 水平位移只在 顶面+50 那一层 (与换盘同一套口径)"""
+    tl = TOOL_LEN - 5.0 + TRAY_H / 2.0                # 法兰 → 盘心 (81.6 + 半盘厚 5 = 86.6)
+    fz = src[2] + tl
+    tz = dst[2] + tl
+    sx, sy, dx, dy = src[0] - GRIP_OFF, src[1], dst[0] - GRIP_OFF, dst[1]
+    wps = [
+        {"n": "approach", "xyz": [sx, sy, round(fz + UP_MM, 2)], "grip": 0},
+        {"n": "pick",     "xyz": [sx, sy, round(fz, 2)],          "grip": 1},
+        {"n": "lift",     "xyz": [sx, sy, round(fz + UP_MM, 2)],  "grip": 1},
+        {"n": "over",     "xyz": [dx, dy, round(tz + UP_MM, 2)],  "grip": 1},
+        {"n": "place",    "xyz": [dx, dy, round(tz, 2)],          "grip": 0},
+        {"n": "retreat",  "xyz": [dx, dy, round(tz + UP_MM, 2)],  "grip": 0},
+    ]
+    wz = [w["xyz"][2] for w in wps]
+    ok = (abs((wz[2] - wz[1]) - UP_MM) < 0.6 and abs((wz[5] - wz[4]) - UP_MM) < 0.6
+          and min(wz) >= min(fz, tz) - 0.01)
+    return wps, bool(ok), round(tl, 2)
+
+
+def cart_plan():
+    """每侧一只满 tray: 桌面 → 蓝箱式小车顶的 tray 上 (叠放). 右臂取 R_tray1, 左臂取 L_tray1."""
+    d = _P.scene_payload()
+    st = d["tray"]
+    stacks = st.get("stacks") or ([st["stack"]] if st.get("stack") else [])
+    tcy = d["table"]["pos_mm"][1]
+    sides, ntot, tls = [], 0, set()
+    for sd in ("R", "L"):
+        mine = [s for s in stacks if s.get("side") == sd]
+        if not mine:
+            continue
+        sk = mine[0]
+        ids = sk.get("ids") or []
+        src = list(sk.get("xyz") or [])[0]                     # 第 0 层 = 桌面那只 (摆满的)
+        pid = ids[0] if ids else ("%s_tray1" % sd)
+        # 车上的落点: 同侧那一只 (R → 车宽 -300 侧, L → +300 侧), 叠在车上 tray 上面
+        idx = 0 if sd == "R" else 1
+        dst = [CART_XY[0], CART_XY[1] + CART_TRAY_DY[idx], CART_TRAY_Z + TRAY_H]   # 中心 z = 车上盘顶 10 + 盘半厚 5
+        wps, ok, tl = _tray_wps(src, dst)
+        tls.add(tl)
+        sides.append({"side": sd, "arm": sd, "n": 1, "tool_len": tl, "steps": [{
+            "i": 1, "kind": "tray", "phase": "cart",
+            "pan": {"id": pid, "from": src, "to": dst},
+            "what": "满 tray 盘 (%s, %d 件) → 蓝箱式小车 top tray (叠放) 吸住·抬50·移·降·落" % (pid, 30),
+            "wps": wps, "safe_ok": ok}]})
+        ntot += 1
+    return {"ok": True, "unit": "mm", "up_mm": UP_MM, "tool_len": sorted(tls)[0] if tls else 0,
+            "n_mod": ntot, "n": 1, "sides": sides, "task": "上车",
+            "note": ("把摆满的 tray 盘 (30 槽) 从桌面搬到蓝色箱式小车顶的 tray 上, 叠放; "
+                     "右臂 R_tray1 → 车宽 -300 侧, 左臂 L_tray1 → +300 侧; 抬 50mm → 安全层横移 → 垂直落位"),
+            "safe_all": all(s["safe_ok"] for x in sides for s in x["steps"]),
+            "src": "space_tray_scene_page.scene_payload().tray.stacks (桌面 tray 真值) + 蓝车落位 (1300,250) / 车顶 tray 中心 z=5"}
+
+
+def cart_ik():
+    try:
+        import space_tray_scene_ik as _IK
+        pl = cart_plan()
+        d = _P.scene_payload()
+        r = _IK.build(pl, d["urdf"], d["arms"]["arms"])
+        r["ok"] = True
+        r["n"] = sum(len(s["kf"]) for s in r["sides"])
+        return json.dumps(r, ensure_ascii=False).encode("utf-8")
+    except Exception as e:                                         # noqa: BLE001
+        return json.dumps({"ok": False, "err": str(e)}).encode("utf-8")
+
+
+def cart_bytes():
+    return json.dumps(cart_plan(), ensure_ascii=False).encode("utf-8")
+
+# ── 第 6 步「下车」: 空 tray 从蓝车搬回桌面 (盘里剩的件不再倒回方盘, 到桌面后直接清掉) ──
+def unload_plan():
+    d = _P.scene_payload()
+    stacks = d["tray"].get("stacks") or ([d["tray"]["stack"]] if d["tray"].get("stack") else [])
+    tray_home = {s.get("side"): (s.get("xyz") or [[650, 50, 5]])[0] for s in stacks}
+    sides = []
+    for side in ("R", "L"):
+        tray_id = "R_tray1" if side == "R" else "L_tray1"
+        home = tray_home.get(side) or [650.0, 50.0 if side == "R" else 450.0, 5.0]
+        cart = [CART_XY[0], CART_XY[1] + (CART_TRAY_DY[0] if side == "R" else CART_TRAY_DY[1]),
+                CART_TRAY_Z + TRAY_H]
+        wps, ok, tl = _tray_wps(cart, home)
+        sides.append({"side": side, "arm": side, "n": 1, "tool_len": tl, "steps": [{
+            "i": 1, "kind": "tray", "phase": "back", "clear": True,
+            "pan": {"id": tray_id, "from": list(cart), "to": list(home)},
+            "what": "tray 盘 (%s) 蓝车 → 桌面 tray 位 吸住·抬50·移·降·落 (到桌后清空)" % tray_id,
+            "wps": wps, "safe_ok": ok}]})
+    return {"ok": True, "unit": "mm", "up_mm": UP_MM, "tool_len": TOOL_LEN, "n_mod": 0, "n": 1,
+            "sides": sides, "task": "下车",
+            "note": "把 tray 盘从蓝色箱式小车搬回桌面原位; 盘里的件不倒回方盘, 到桌面后清空",
+            "safe_all": all(s["safe_ok"] for x in sides for s in x["steps"]),
+            "src": "scene_payload().tray.stacks (桌面 tray 位) + 蓝车顶 tray 位"}
+
+
+def unload_ik():
+    try:
+        import space_tray_scene_ik as _IK
+        pl = unload_plan()
+        d = _P.scene_payload()
+        r = _IK.build(pl, d["urdf"], d["arms"]["arms"])
+        r["ok"] = True
+        r["n"] = sum(len(s["kf"]) for s in r["sides"])
+        return json.dumps(r, ensure_ascii=False).encode("utf-8")
+    except Exception as e:                                             # noqa: BLE001
+        return json.dumps({"ok": False, "err": str(e)}).encode("utf-8")
+
+
+def unload_bytes():
+    return json.dumps(unload_plan(), ensure_ascii=False).encode("utf-8")
