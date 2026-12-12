@@ -236,6 +236,8 @@ canvas 不能右键复制，必须叠一层真 `<img>`:
 
 🔴 **取景/包围盒前必须 `scene.updateMatrixWorld(true)`**: 场景里物件先建好再算 `boxAll`/`_CORNERS`, 但各 Group 的 `position` 未刷过世界矩阵(只有渲染时才刷) ⇒ `setFromObject` 拿到的还是**原点**, 桌子、箱体全挤在原点那一坨, 取景框不到新增物件(看上去像“没加”)。加一台对向箱体后这个 bug 才暴露: 初始视角看不到第二台。
 
+🔴 **首帧取景可能在画布还没排版时算完(宿主宽高为 0)** ⇒ 相机距离被算成上万、整幅只剩中间一小块(看上去像"没加载"或"模型没进来"), 甚至首帧空白; 点一下轴测/动词类按钮就正常。定式: 排版稳定后再触发一次尺寸/取景 —— `setTimeout(()=>window.dispatchEvent(new Event('resize')), 350)`(页面自己的 `resize()` 里已有 `setSize + place + draw`)。自查: `browser_console` 读 `window.__S.cam.position.length()` 与 `SIZE.length()*1.22` 比, 差两倍以上就是取景按错尺寸算过; 截图的判据是「物件占幅是否接近 84%」, 不是只要"看得见"就算过。
+
 **多台同规格物件 → 抽 `buildCart(pos, yawDeg, withCam)` 函数**, 返回 `{group,cam}`, 本侧 `(pos,0)` / 对向 `(pos,180)`。绕 Z 转 180° 同时把前脸 HMI、镜头方向翻到对侧 —— 不要重写一份镜像坐标。对向落位算 x = 桌心 + 桌 X 半宽 + 50 缝 + 箱体长/2(`Math.min(size[0],size[1])` 才是桌的 X 向尺寸, 长边在 Y)。
 
 ## 末端执行器: 只画执行器本身 (不挂工件占位)
@@ -413,7 +415,10 @@ canvas 不能右键复制，必须叠一层真 `<img>`:
 1. **规划在服务端, 页面只播**: `space_tray_scene_task.py` 出 `task_plan()`(步骤) + `task_ik()`(关节), 页面 `fetch` 后走 `applyPlan()` —— 和全流程共用一套 `SIDES/kf/advance/placeMods`, 不要再写第二套动画器。
 2. 🔴 **tool_len 决定工件挂在谁身上**: 规划点若给的是「抓取点」, 而 IK 用的是「法兰」, 就得在服务端把 wps 整体抬高 `EOAT 长 + 半工件厚`(=81.6+5=86.6), 并把 `tool_len` 随 JSON 下发; 页面搬运时工件画在 `tcp - tool_len`。少了这一步, 吸嘴扎进工件 10mm、工件浮在吸盘口上方, 近景一眼就假。
 3. **不交叉靠分区, 不靠规划器避让**: 每侧只碰自己那两只方盘和那只 tray (右臂基座 y=0 → y<250 的目标; 左臂 y=500 → y>250), 判据写进规划里 (`safe_ok`), 别指望 IK 自己躲。
-4. 🔴 **左侧面板必须按按钮块实际高度往下排**: `#stat`/`#seq` 是 `position:absolute`, 按钮一换行(15 个按钮必换行)就被盖住, 表现为「点了按钮没反应」——点击落在 #stat 上。定式: `layoutLeft()` 读 `#btns.getBoundingClientRect().bottom` 再设 top, resize/建面板/延时各调一次。
+4. 🔴 **左侧面板必须按按钮块实际高度往下排, 且坐标要换算到 offsetParent**: `#stat`/`#seq` 是 `position:absolute`, 按钮一换行(十几个按钮必换行)就被盖住, 表现为「点了按钮没反应」——点击落在 #stat 上。定式: `layoutLeft()` 读 `#btns.getBoundingClientRect().bottom` 再设 top, resize/建面板/延时各调一次。
+   🔴 **`getBoundingClientRect()` 是页面坐标, `style.top` 是相对 offsetParent(`#stage`, 页头 46px 之下)⇒ 直接赋值会整体下沉 46px**, 看着像「留了一条空档、没对齐」而不报错。必须 `const y0=stage.getBoundingClientRect().top; const rel=el=>el.getBoundingClientRect().bottom-y0;` 再 `sb.style.top=rel(btns)+8+'px'`。
+   🔴 **首帧量到的尺寸可能是排版前的旧值**(字体/换行让工具条变矮) ⇒ 只在 0/400ms 各调一次仍会停在错的位置。定式: `new ResizeObserver(()=>layoutLeft())` 观察 `#btns/#seqbtns/#stat`, 再补 `0/150/500/1200ms` 几次; 验证用 `browser_console` 读三块的 `getBoundingClientRect()` 断言 `btns.bottom+8==seqbtns.top`、`seqbtns.bottom+8==stat.top`(差值恒 8px 才算过), 不要拿截图眼估。
+   **序列按钮是「左侧竖排三步」, 不放顶部工具条**: 老倪的口径固定 —— 屏幕左侧竖排、带圆形序号徽标、从上到下 **1 上料 → 2 换盘 → 3 补盘**(文字只有这两个字, 不写「动作序列 方盘→tray」「空盘上架·满盘上桌」这种长描述, 那些进 `title`), 三个按钮下依次是状态行 → 动作清单。视觉、导出、播放控制留在顶部工具条。改文案时连 `title` 一起改, 按钮 id(`bTask/bHo/bFill`)不要跟着改名, 免得 `onclick` 绑定和自查脚本全废。
 5. 🔴 **加载与任务竞态**: `loadPlan()` 的 IK 循环慢(数秒), 它收尾时会把 `PLAN/SIDES/stat` 写回全流程, 把正在跑的动作序列顶掉。定式: 全局 `LOADGEN`, `applyPlan()` 里 `++LOADGEN`, `loadPlan` 每完成一段就 `if(gen!==LOADGEN) return;`。
 6. **清单不要重复编号**: `<ol>` 自带 1./2. 再叠自己的 `NN` 就是 `10.03 L D3`。用 `list-style:none` + 自己的两位序号(动作1 = 扫描, 之后 02..17)。
 7. **全部跑完别把高亮清空**: `seqSync()` 在双方 `done` 时 `cur={}` ⇒ 所有行都掉 class, 清单看起来「一条都没做过」。先判 `SIDES.every(s=>s.done)` 统一标 `done` 再返回。
@@ -454,6 +459,118 @@ canvas 不能右键复制，必须叠一层真 `<img>`:
 - 盘里的件不会自动跟走：`placeMods()` 开头就 `if(o.kind!=='mod') return`，对整盘步**根本不进循环**。跟随逻辑必须放在 `setMods()`/`finishSide()` 里，否则搬完只剩空盘，件原地留着（实测：盘到位了但桌面 0 个模块）。
 - 抓件归属用固定偏移对位：件心 = 盘心 + 盘高/2 - 件高/2 - 4（本地 Z≈11），判据用 `|dz-11|<=8`；用容差 45mm 会把上下相邻那只盘的件一起拽走（架顶 8 层盘 40 一层，非常容易误抓）。
 - 架子车中层位（levels_z[1]）比桌面低 315mm，先算跟臂展的余量再报可做。
+
+## tray 盘「擺滿」口径
+
+一个 tray 30 槽 (3排×10), 两只方盘只给 24 件 —— 剩下的 6 槽必须另有来源。`plan_payload()` 的 load 步第 25..30 个已经就是「架顶补盘 → 桌上方盘 → tray」的模型 (`pan_xyz`=桌盘位, `pan_xyz_src`=架顶盘位, `k` 从 0 重数)，不用自造几何：取 `mods[24:30]` 就是补满那一步。
+
+注意 `pan_xyz`+`k` 是页面找件 mesh 的 key：如果 25..30 直接用桌盘位 + k=0..5，就会跟 1..6 指到同一只件（已经搬进 tray 了），所以必须带上 `pan_xyz_src`（架顶盘），页面优先按 `mod_id` 找件。
+
+## 「视觉引导」要单独成一步, 不要藏在动作序列里
+
+客户口径: 上料 = 视觉引导 (定位/编号) + 上料 (搬件)。拆开后:
+
+- 视觉引导是**只读**步: 不动臂, 只扫 (一条竖直青色扫描面带过桌面) + 逐盘亮起编号 + 左侧列出识别到的位姿 (方盘中心 + Rz + 件数 / 料盘中心 + 槽数 / 模块总数)。
+- 列表数据源用**场景里的对象** (`PANBY_ID` / `TRAYS` + group.position/rotation.z), 不要去读 `TASK.pans` —— 页面里那个全局的键名不一定是 `pans`, 拿错了会“识别到 0 只”。
+- 叠放的料盘 (`TRAYS`) 同一 x,y 有多层 (5 层 × 2 位 = 10 个条目), 必须按 (x,y) 去重再报数, 否则“料盘 10 只”。
+- 上料的动作清单不要再把扫描当“动作1”混进来: 表头写清「位姿来自 ① 视觉引导」, 行号按本侧顺序 01..N 重数。
+
+## 只读步 (视觉引导/扫描) 绝不调 resetItems()
+
+坑: 页面加载时 `applyPlan()` 就把全流程 plan 装进 SIDES (每侧 400+ 件, 含 unload 段)。此时 `resetItems()` → `placeMods(sd,0,0)` 会把 **unload 项摆到 tray 槽位**, 桌面凭空多出上百个模块把原盘盖住 — 客户一眼看到就是“你怎么加了那么多光模块”。
+
+只读步只允许动: 标签/编号 sprite、扫描光带、左侧清单、状态行。要“回到上料前”只能由真正的动作步 (摆盘/换盘) 自己做 reset。验收判据: 点只读步前后, 桌面区域的件数必须相等 (扫 `isGroup && 4个mesh子节点` 分组计数)。
+
+## 整盘搬运: 件必须跟着盘走 (两套判据)
+
+`panKids()` 按盘心附近的件去认领, 但方盘和料盘尺寸差很多, 不能共用一套窗口:
+
+- 方盘 315×230: `hx=170, hy=175, |dz-11|<=8` (件心固定高 11mm, 不能抖上下层)
+- 料盘 545×380 装 30 件: `hx=290, hy=200, dz in [-2,12]`; 而且 `setMods` 里要一并触发 (`kind==='pan'||kind==='tray'`)
+
+漏掉料盘那一组 → 盘搬到车上、30 件留在桌上。验收: 搬完后数车上区域内的件数 = 槽数×盘数。
+
+## 臂展不够时: 抓盘边, 不要抓盘心
+
+车顶盘心在 x=1300, 臂展 ~1100 → 直接抓盘心 IK 残差 **127mm** (废)。把吸盘作用点放到盘心 −200mm (`GRIP_OFF=200`, 盘子往目标那边悬出去), 腕部只到 1100 → 残差 **0.7mm**。
+盘是刚体, 偏距抓取物理上成立 (吸盘直径 ⌀15–50 远小于盘), 但别偏到重心得靠气密捧住。
+
+## 「件已上到够不到的车/架」这类清空步
+
+件搬到蓝色小车顶之后 (x=1300) 机械臂搆不到, 不要再排「逐件吸回」的 IK 计划 —— 客户只要求「被清空」。
+做法: 纯前端 `clear` 动作 —— 按小车 tray footprint 筛 mesh, 按 1.2s 总时长分批 `visible=false`, 状态行报 `n/N 件已取走`。
+判据: 前后总件数守恒 (`visible+hidden` 不变), 车上可见件归 0。
+
+## 反复换盘: 垛层必须按实时位置算 (三个坑)
+
+1. **不能每次 reset 到 home**: `resetItems()` 里把 `PANS/TRAYS` 全量拉回 `userData.home` 会让上一轮换盘搬过的盘全部回原位, 垛层白算。
+   正确: 只摆「本步规划里的盘」(`inPlan`), 它们的起点用 `o.from` (就是规划时的真实位置)。
+2. **中层垛高 = 已堆几层 × 40**: 目标 `z = -295 + n*40` (n = 该列中层层内盘数); 上限 7 层 (再高碰上层板)。
+3. **架顶取「当前最上面那只」**: 按列筛 `z>=0` 后取 max z, 不要用静态 payload 的 lvl7 —— 换过一轮后 lvl7 已经在桌面上了。
+
+只能搬「空盘上架」: 盘内件数 >0 就拒绝并提示先摆盘, 否则会把满盘塞进中层。
+
+页面把搬盘动作直接报给服务端 (`mv=id@from>to;…`), 服务端只做 wps+IK —— 物流由页面按实时状态定。
+
+## /space/list 清单页排版坑 (两条)
+
+1. **`td.dm{white-space:nowrap}` + 长尺寸字符串会把整张表撑出屏**（其他列被挤到 1 字宽、行高炸开到几百 px，看着像“前两条坏了”）。长说明一律截断 + `title` 悬浮看全文，并用 `table-layout:fixed` + `<colgroup>` 固定列宽。
+2. 要固定在清单最前的条目：`ITEMS` 顺序即显示顺序（无需额外排序），再加 `tr.pin` 高亮就会置顶；改完 `systemctl restart zmax-space-8888`，用 `?` 列表页 headless 截图 + `list.json` 两处一起对顺序。
+
+## HMI 界面图进 PPT / 交付件 (三条实操)
+
+1. **出图用 `?figure=1`（免登录）**: `?figure=1&pane=ov|flw|ctl|cfg` 直接出对应页，`&demo=<步>` 先跳步再截图，这样生产指标显示真实读数（实测 298 件 / 880 UPH / 4.09 s）而不是待机横线。
+2. **snap 版 chromium 的 `--screenshot` 必须写 `$HOME` 下的绝对路径**，写 `/tmp/x.png` 会报 `written to file` 但文件不存在（snap 沙箱），且 WebGL 要加 `--enable-unsafe-swiftshader` 才渲染。
+3. **多窗口 HMI 别整页截**: 16:9 里 1fr+148px 的行布局会让两个小窗只剩一条。要么把窗口拉高到 2048×1700 再裁，要么（推荐）**一窗一图分别出**（canvas 直出 `toDataURL` + cap_srv，或 `?cam=topcam|top` 单画面截），PPT 里平铺三张，观感与可读性都比整页截图好。
+
+## HMI 多画面 (场景 / 顶视相机 / 俯视) 的四个坑
+
+1. **iframe 里的 canvas 会变成扁带**: 场景页 `#stage{height:calc(100vh-46px)}` 优先于 embed 的 `inset:0`, 内嵌后 canvas 只剩 76px (aspect 5) → 画面缩成一小团。修: `body.embed #stage{inset:0;height:auto!important;width:auto!important}`, 并在 iframe load 后再补两次 `contentWindow.dispatchEvent(new Event('resize'))`。
+2. **重场景别在 HTML 里直接写 src**: 3 个场景 iframe 会把宿主页 load 事件拖住 (工具导航直接超时)。改成 `data-src` + `window.addEventListener('load', ...)` 后再错峰挂载 (120/900/1700ms)。
+3. **侧窗用 `?lite=1`**: 场景页 `lite=1` 跳过 plan.json/ik.json (1.3MB), 只进静态几何; 主窗仍拉全量。
+4. **点哪个放大只能改 grid-area, 不要搬 DOM**: 移动 iframe 节点会重载页面。`click → .big 加 grid-area:1/1/2/3, 其余按顺序落 2/1/3/2 与 2/2/3/3`; 小窗上盖一层 `.catcher` 拦点击 (iframe 吃不到外层事件), 大窗去掉该层保留拖拽。
+
+## HMI 实时生产指标 (UPH/节拍) 的两个坑
+
+1. **id 不能与总览重名**: `#kUph` / `#kCt` 在总览卡片里已存在, 作业流程页再写同名 `id` 时 `querySelector` 只命中第一个, 数字写进了看不见的卡 (表现: 大字显示「—」但副行已更新)。卡名加后缀 (`kUphL`/`kCtL`)。
+2. **节拍口径用 plan 的 `t_s`, 不要用播放时间×倍速**: 动画时长按 300mm/s 算且不含定位/吸放固定时, 拿它反推会虚高 (实测 2.6s/件 → 1378 UPH)。正确: 把已完成步的 `steps[i].t_s` 累加 = 机器时间, 件数 = 已完成 `kind==='mod'` 步数 × 2 (双臂并行只取一侧), `ct=t_s/p`, `UPH=3600/ct` → 实测 4.05~4.13s/件 ≈ 872~888 UPH, 与配置1 的 880 对得上。
+
+## 重跑「摆盘」必须由视觉状态驱动 (两个坑)
+
+客户反复点同一个按钮往下接 (摆盘→换盘→再摆盘), 静态 plan 会错在两处:
+
+1. **件身份错了**: plan 里写死 `r_R_tab0_0..11`, 但换盘后桌上方盘里是架顶盘搬来的件 (`r_R_rack0l7_k`)。再摆盘会去“搬”已经坐在 tray 里的旧件 —— 动画看正常, 实际没动真实源件。
+   做法: 页面把关态扫描结果报给服务端 —— `src=<id>@<盘>:<k>;…` (只报真在桌面方盘里的可见件), 服务端按这个池排步。
+2. **槽位重复**: 按静态序列摆会往已有件的槽里再压一件。做法: 页面算 30 位占位掩码 `occ=R:<hex>,L:<hex>` 传过去, 服务端过滤 `slot.rc ∈ busy` 并报空槽数。
+
+槽序用蛇形 (r0 正扫 → r1 反扫 → r2 正扫), 每槽挑“离它最近的源件”。
+
+🔴 **视觉检查要画出来, 不能只写成状态文本**: 给 tray 每个槽铺一张 `PlaneGeometry(140,33)` 平贴槽面 (z=槽面+4), 已占绿 `0x22c55e` / 空槽青 `0x22d3ee`, 抓图前停 ~1.4s 再清掉。客户说「你要用视觉看一下当前的槽位」时要的是能看到的判据图, 不是一句话。
+
+🔴 **没东西可摆时必须说「下一步做哪步」, 不许静默不动**: 空点击一次, 客户会判定「看不到光模块 / 按钮坏了」。按状态分支给原因: 盘不在桌面位 → 先做下车; 方盘 0 件 → 先做换盘; 两只 tray 都满 → 先做上车。
+
+## 「隐藏件」= 已离场, 任何搬用路径必须复活
+
+清空/下车这类步用 `visible=false` 表示件被取走 (件数守恒靠 `visible+hidden`)。之后凡是把这些件重新搬上来的路径, 都必须在画它的时候 `mesh.visible=true` —— 放在 `placeMods()` 的每帧循环里和 `finishSide()` 落位处各一句。
+漏了这一句的现象非常难判: 状态行报「已摆 N 件」、坐标全对、件数也对, 但盘子里一个件都看不见 —— 客户只会说「接着摆放, 怎么看不到 tray 盘的光模块」。
+同时: 占位/在位扫描只认可见件, 所以隐藏过的槽不算已占 (语义正确, 别为了「看起来有件」把它们算成占位)。
+
+## 件的 position 是局部坐标 (盘组子节点)
+
+播完一条序列前, 件 mesh 挂在盘组下 (父组带平移+90° 旋转) ⇒ `m.position` **不是世界坐标**, 用它判占位/在位会把 24 件数成 12 件。
+一律用 `m.getWorldPosition(v)`; 页面只在播放开始时 `scene.attach()` 把件挂回 scene。
+
+## 自定义 mod 步必须带 pan_xyz
+
+页面的 `buildItems()` 第一句就是 `const off=[st.mod.xyz[0]-st.pan_xyz[0], ...]` —— 自己拼的倒盘/摆盘 mod 步如果只给 `slot/mod/dst_pan_id/k` 而不给 `pan_xyz`, 直接报
+`Cannot read properties of undefined (reading '0')`, 且是在点按钮时才炸。
+
+口径: `pan_xyz` = **目标盘中心** (于是 `off` 就是件在目标盘里的局部偏移), `dst_pan_id`+`k` 给页面每帧用 `panSlotWorld()` 现算落点, `slot.id` = 源料盘 id (让件从料盘里出来)。
+
+## 倒盘 (料盘→方盘) 的容量账
+
+一?? 一只 tray 30 槽, 方盘 12 槽 —— 30 件回不到 2 只方盘 (24)。做法: 12 → 盘 A, 12 → 盘 B, 剩 6 → **架顶那只被「补盘」摸空 6 槽的盘** (它正好空 6 格, 也伸得到)。
+排计划时直接用 `task_plan()` 的 24 步 + `fill_plan()` 的 6 步反着走, 件 id / tray 槽位都是现成的, 不要重算几何。
 
 ## 页面「导出 Excel」按钮 (带甘特/统计表)
 
@@ -509,11 +626,46 @@ canvas 不能右键复制，必须叠一层真 `<img>`:
 
 ## 把 Visio/线框图做成可点 HMI (嵌 3D 场景)
 
+被问「之前做的 HMI 哪去了」时先报四处位置, 不要重建: 页面模块 `tools/space_tray_hmi_page.py`、在线 `/space/tray/hmi`、桌面图标 `~/Desktop/Z-MAX-HMI.desktop`、全屏启动脚本 `~/bin/zmax_hmi_fullscreen.sh` (chromium `--app` 无浏览器边框 + 独立 profile)。它和 `/space/tray/scene` 是两个页: HMI 是外壳(导航/作业流程/配置/KPI), 场景页是被 iframe 进去的那块。
+
 - 页面 `tools/space_tray_hmi_page.py` + 路由 `/space/tray/hmi`, 场景用 `?hmi=1` 内嵌 (`body.embed` 隐掉工具栏/清单/状态条, 背景改深色与面板同色)。
 - **切页不能 `display:none`**: 被隐掉的 iframe 会被浏览器节流 rAF, 动画就停; 用 `.pane{position:absolute;inset:0}` 叠放, 总览永远保持显示, 其他页用不透明背景盖在上面。
 - 每个控制块标「已接/预留」徽标: 本工位只有机械臂可真驱 (改 iframe 内 FK 关节角 q), 吸盘/夹爪/变距无执行机构就只记事件, 不能假装动作。
 - 场景页对外提供 `__S.setArmQ/resetArm/armQ/armTcp/stepInfo/play/frameAge/animStep`; HMI 用 `setInterval(300ms)` 轮询 `stepInfo()` 得出工序高亮/KPI, 不重算节拍。
 - 嵌入页冷启动要 5–20s (plan+ik.json 745KB), iframe 里 ik 拉取失败要重试 3 次 + HMI 侧 9s 未就绪自动重载一次。
+
+### 「配置选择」页加机种/工艺主数据表
+
+- 🔴 **整表要能一次看全, 不要塞进固定高度的小滚动框**: 先写 `max-height:330px;overflow:auto` 时 11 行只露 5 行, 客户第一眼就是「怎么就这几行?」。定式: 表格 `max-height:none;overflow:visible`, 让外层 `.pane{overflow:auto}` 整页滚, 表头 `position:sticky;top:0` 仍可留。
+- 一个机种带多个型号变体(`GEN2 AWS` / `GEN2 OSFP112 DR8`)时, 变体写**机种名下的小字第二行**(蓝灰 11px), 不要丢掉、也不要挤进同一行把列撑宽。
+- 状态类取值用色标加重音: 散热片=橙 / 平顶=青、翻转180=黄 / 不翻转=绿、目标状态=浅蓝; 表尾补一行口径说明(哪类翻转、哪类不翻转、目标统一什么) —— 客户会把这张表当工艺口径查。
+- 验收: `document.querySelectorAll('table.mt tbody tr').length === 11` 且 `#p-cfg.scrollHeight > clientHeight`(整页可滚), 再滚到底截图确认最后一行不截断、不压字。
+
+### 「作业流程」页的固定口径: 上料/下料各五步 + 生产指标
+
+这张页的内容是客户定死的, 改动时照抄文字, 不要自拟工序名:
+
+- 上料: ① 取方盘 → ② 吸取并上料 → ③ 满 Tray 盘 → ④ 换盘 → ⑤ 完成
+- 下料: ① 取 Tray 盘 → ② 吸取并下料 → ③ 满方盘 → ④ 换盘 → ⑤ 完成
+- 下半部分「生产指标」三块: 产量 3600 个 / UPH (Unit per hour) 900 个/小时 / 生产节拍 4 秒/个
+
+- 两行各五张卡 + `▶` 分隔 (`.flow{display:flex}` 内插 `.arrow{flex:0 0 12px}`), 行首用「上料/下料」色标徽标区分两条流。
+- 当前工序高亮由 `procOf(info)` 映射到 0..4: `pan` 且 what 不含「回」= 取盘 / `mod` = 吸取 / `tray` = 满盘 / `pan` 含「回」= 换盘 / `done` = 完成; 再按 `info.phase==='unload'` 决定高亮上料行还是下料行 (`lu0..lu4` / `ld0..ld4`), 按钮文案 `#kProc` 也从同一条映射取。
+- 生产指标卡是大字**口径表**, 不跟实时数联动; 实时步号/件数单独放底部一行 `.liveline` (步 N/总 · 动作 · 上料/下料 · 已完成 N 件 + 进度条)。两者混在一张卡里会被要求拆开。
+
+### 改 pane 结构后必查「JS 还在写哪个 id」
+
+删掉一个卡片/表格后, 初始化函数里残留的 `$('#id').textContent=…` 会抛 `Cannot set properties of null`, 而且**boot 顺序里它后面的 render 与按钮绑定全部不执行** —— 现象是页面大半正常 (静态 HTML 全在)、某几个按钮点了毫无反应、`js_errors` 只有一条**消息为空**的 exception。
+
+- 落笔前 `grep -n "'#[a-zA-Z]*'" <页面>.py` 把每个 `$('#…')` 的 id 与 HTML 对一遍: 删掉的 id 要么一起删赋值, 要么改成 `const e=$('#x'); if(e) e.textContent=…`。
+- 判据不看截图: `browser_console` 里逐个 `try{renderXxx()}catch(e){e.message}` 跑初始化函数, 谁的 message 里带 `null` 就是它 (静态区块渲染正常 ≠ 页面健康, 初始化没跑完按钮就绑不上)。
+
+### 同局域网怎么访问 (被问「别人怎么打开」)
+
+- `127.0.0.1` 只对本机有效; 给别人一律换成本机局域网 IP (`hostname -I` 第一个): `http://<ip>:8888/space/tray/hmi`。
+- 逐条核三件事: `ss -ltnp | grep 8888` 必须是 `0.0.0.0:8888` (不是 127.0.0.1)、`sudo ufw status` 为 inactive、自己 `curl` 该 IP 的路径回 200。
+- WiFi 是 DHCP ⇒ IP 会变; 对方打不开时先让他 `ping` 再 telnet 端口, 不要先怀疑页面。
+- 这些页没有登录鉴权, 同网段谁都能点; 交付时一句说清「HMI 上的按钮只作用于 3D 演示场景, 不下发真机」。
 
 ### 站内帮助文档 + 实拍配图 + 导出 PDF
 
@@ -554,6 +706,15 @@ canvas 不能右键复制，必须叠一层真 `<img>`:
   ```
   状态推进仍在 rAF 里按 dt 走(动画时长不受影响), 只把**绘制**限到 30fps; `draw(true)` 留给切视图/导出 PNG 这类必须立刻出图的地方。`PLAY.lastDraw` 继续喂给 `frameAge()`, 所以帧龄读数还是真的(30fps ⇒ ~0.03s)。
 - 改完这类"顺手重写一大段"的补丁, 先看服务吐的字节里有没有新代码: `curl -s '…/scene?v=N' | grep -c '_RL'` 为 0 就是没重启服务, 别在旧代码上查为什么没生效。
+
+## 「给我一个能双击打开的 HTML」= 单文件离线导出
+
+- 🔴 **先说明局限再交付**: 摆盘/换盘这类**服务端现算**的功能离线只对第一遍有效(用内嵌快照), 按实时垛层的第二遍会不准; 纯前端动作(播动画/编号/清空)照常能点 —— 一句话讲清, 别等他点第二次才发现。
+- 三步: `three.module.js` 转 data URL 内联 → 各 JSON 塞成 `EMB` 常量 → 在**所有页面脚本之前**拦 `window.fetch`, 按文件名返回 `new Response(JSON.stringify(EMB[k]))`, 页面业务代码一行不改。
+- 内嵌 JSON 必须 `json.dumps(...).replace("</", "<\\/")`, 否则内容里的 `</script>` 会截断文档。
+- 验收走 `file://`: `browser_navigate` + `browser_console` 读件数(`visible+hidden` 守恒)/按钮数/`js_errors`=0, 再点一个纯前端按钮看步号推进。
+
+完整配方(库内联/fetch 拦截层/坑)见 `references/standalone-html-export.md`。
 
 ## URL 参数
 
