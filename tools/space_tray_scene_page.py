@@ -74,7 +74,7 @@ def arm_joints():
 PAN_STACK_LEVELS = 1     # 桌上料盘单层
 RACK_STACKS = 2         # 架子车顶上两组
 RACK_STACK_LEVELS = 8   # 每组 8 盘
-TRAY_STACK_LEVELS = 6   # tray 向上最多叠 6 只
+TRAY_STACK_LEVELS = 1   # 桌面每侧只放 1 只 tray (6 层堆叠属于红车备料垛, 不要建在桌面上)
 TRAY_GAP_MM = 20.0          # 两只 tray 并排的缝 (需求未给, 取 20; ?gap= 可改)
 
 
@@ -215,9 +215,11 @@ def scene_payload():
         return out
 
     # 架子车落位: 桌近端外侧、向机械臂一侧偏 250mm (实测: 桌心正前时远端两摞超臂展)
+    # 架子车外移 225mm (贴 50 → 275): 换盘要下探中层 z=-295, 贴太近时前臂必然越过台面边缘往下
+    # 穿过台面 (包络实测 -19mm); 外移后可在"台面外、架子车前的空隙"垂直下降再横向进入
     rack_pos_r = [pay["table"]["pos_mm"][0] - 250.0,
-                  (pay["table"]["pos_mm"][1] - pay["table"]["size_mm"][1] / 2) - rs["W"] / 2 - 50.0]
-    st_gap = 60.0                                  # 两组之间留 60mm, 一眼能看出是"两摞"而不是一摞
+                  (pay["table"]["pos_mm"][1] - pay["table"]["size_mm"][1] / 2) - rs["W"] / 2 - float(__import__("os").environ.get("ZMAX_RACK_GAP", "50"))]
+    st_gap = float(__import__("os").environ.get("ZMAX_ST_GAP", "150"))   # 两摞之间留缝; 换盘时夹爪要从中间下去
     for side in SIDE_NAMES:
         rp = list(rack_pos_r) if side == "R" else [rack_pos_r[0], MIR(rack_pos_r[1])]
         gx = [rp[0] - (sp["W"] / 2 + st_gap / 2), rp[0] + (sp["W"] / 2 + st_gap / 2)]
@@ -313,9 +315,11 @@ def _side_plan(d, side):
 
     def slot_xyz(txyz, ij):
         i, j = ij
+        # 件坐在料盘盘面之上: 盘心 + 盘厚/2 + 半模块高。
+        # 旧式 (T-mH)/2 = 0 把 10mm 高的件整个埋进 10mm 厚底板里 ⇒ 摆完在画面上一件都看不见
         return [round(txyz[0] - spanX_t / 2 + ts["mX"] / 2 + i * (ts["mX"] + ts["gap"]), 2),
                 round(txyz[1] - spanY_t / 2 + ts["mY"] / 2 + j * (ts["mY"] + ts["gap"]), 2),
-                round(txyz[2] + (T - mH) / 2, 2)]
+                round(txyz[2] + T / 2.0 + mH / 2.0, 2)]
 
     # 空盘/满盘的停放位 = 每只方盘自己的真实位置 (桌面位 or 架子车上车位的真实 xyz)
     #   不再合成"叠 7 层、pitch 40mm"的假存货位: 那会把方盘顶到 z=300 / 沉到 z=-610, 模块跟着飘
@@ -328,10 +332,14 @@ def _side_plan(d, side):
                 {"n": "place",    "xyz": list(to),                      "grip": 1},
                 {"n": "retreat",  "xyz": [to[0], to[1], to[2] + UP],    "grip": 0}]
     def wps_pan(frm, to):
+        # 过顶: 抬到 max(两端)+260 再平移, 下落段垂直 —— 旧版水平段放在 to+50 上, 高度差大时斜穿旁边的盘
+        ztr = max(frm[2], to[2]) + 260.0
         return [{"n": "approach", "xyz": [frm[0], frm[1], frm[2] + PAN_UP], "grip": 0},
                 {"n": "pick",     "xyz": list(frm),                          "grip": 0},
                 {"n": "lift",     "xyz": [frm[0], frm[1], frm[2] + PAN_UP],  "grip": 1},
-                {"n": "over",     "xyz": [to[0], to[1], to[2] + PAN_UP],     "grip": 1},
+                {"n": "up",       "xyz": [frm[0], frm[1], ztr],              "grip": 1},
+                {"n": "over",     "xyz": [to[0], to[1], ztr],                "grip": 1},
+                {"n": "down",     "xyz": [to[0], to[1], to[2] + PAN_UP],     "grip": 1},
                 {"n": "place",    "xyz": list(to),                           "grip": 1},
                 {"n": "retreat",  "xyz": [to[0], to[1], to[2] + PAN_UP],     "grip": 0}]
     # 节拍参数 (保守控制口径, 单一真源): SPD_MM_S / FIX_S 见模块顶部
@@ -351,15 +359,18 @@ def _side_plan(d, side):
     placed = {}                                    # (tray 层号, 槽序) → 模块 id, 供 B 阶段反查
 
     def wps_tray(k, add=True):
-        tv = trays[k]; off = 150.0 if add else -150.0
-        hi = [tv[0], tv[1], tv[2] + off]; lo = [tv[0], tv[1], tv[2]]
-        if add:                                    # 从上方降到层位
+        tv = trays[k]
+        # 拆/加 tray 都是「先到层位 → 提到层位上方 150」: 加是 hi→lo, 拆是 lo→hi
+        # (2026-12-12: 拆盘原写 off=-150 ⇒ hi 落在台面以下 145mm, 整条臂要钻到桌子底下, 是症状真因)
+        hi = [tv[0], tv[1], tv[2] + 150.0]; lo = [tv[0], tv[1], tv[2]]
+        if add:                                    # 从上方降到层位, 再抬回高处
             return [{"n": "approach", "xyz": hi, "grip": 0},
                     {"n": "place", "xyz": lo, "grip": 1},
-                    {"n": "retreat", "xyz": [lo[0], lo[1], lo[2] + 50.0], "grip": 0}], hi, lo
-        return [{"n": "approach", "xyz": lo, "grip": 0},   # 拆: 抓到上方
-                {"n": "place", "xyz": hi, "grip": 1},
-                {"n": "retreat", "xyz": [hi[0], hi[1], hi[2] + 50.0], "grip": 0}], lo, hi
+                    {"n": "retreat", "xyz": hi, "grip": 0}], hi, lo
+        # 拆: 也必须"从上方下去抓"—— 旧版 approach 直接写在层位 lo, 前臂贴着台面(净空负)才算违规
+        return [{"n": "approach", "xyz": hi, "grip": 0},
+                {"n": "pick", "xyz": lo, "grip": 1},
+                {"n": "lift", "xyz": hi, "grip": 1}], lo, hi
 
     def tray_step(phase, k, add=True):
         w, frm, to = wps_tray(k, add)
@@ -560,12 +571,11 @@ SCENE_HTML = r"""<!DOCTYPE html>
 <div id="stage">
   <div id="seqbtns">
     <button class="sb vs" id="bVis" title="视觉引导: 顶视相机扫描桌面, 定位方盘/料盘/光模块位姿并编号 (只读, 不动臂)"><b>1</b>视觉引导</button>
-    <button class="sb" id="bTask" title="摆盘: 按视觉引导给出的位姿, 双臂分区把方盘里的绿色光模块摆进 tray 盘 (每侧 24 件)"><b>2</b>摆盘</button>
+    <button class="sb" id="bTask" title="上料: 按 ① 视觉引导 给出的计划, 双臂逐件把方盘里的光模块放进 tray (抬50 → 平移 → 对准 → 下降 → 放); 不重扫、不切视角"><b>2</b>上料</button>
     <button class="sb ho" id="bHo" title="换盘: 空方盘叠到三层架子车中层垛顶(+40mm/层), 架顶垛顶那只满盘搬回桌面 (可反复换)"><b>3</b>换盘</button>
-    <button class="sb fn" id="bFill" title="补盘: 每侧再搬 6 件, 把 tray 剩下的 6 个槽补满"><b>4</b>补盘</button>
-    <button class="sb ct" id="bCart" title="上车: 把摆满的 tray 盘搬到蓝色箱式小车上, 落在车上那只 tray 上面 (叠放)"><b>5</b>上车</button>
-    <button class="sb cl" id="bClear" title="清空: 把车上 tray 盘里的光模块全部取走 (60 件, 双侧同时清)"><b>6</b>清空</button>
-    <button class="sb dn" id="bDown" title="下车: 空 tray 盘从蓝车搬回桌面原位"><b>7</b>下车</button>
+    <button class="sb ct" id="bCart" title="上车: 把摆满的 tray 盘搬到蓝色箱式小车上, 落在车上那只 tray 上面 (叠放)"><b>4</b>上车</button>
+    <button class="sb cl" id="bSwap" title="换车: 站台上装满的车整台开走(盘和件随车), 停着的另一台车(两侧空 tray)顶上站台; 之后点 ⑥ 下车 把新车上的空盘搬回桌面"><b>5</b>换车</button>
+    <button class="sb dn" id="bDown" title="下车: 空 tray 盘从蓝车搬回桌面原位"><b>6</b>下车</button>
   </div>
   <div id="btns">
     <button class="b" data-v="iso">轴测</button>
@@ -576,13 +586,17 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" id="bCam" title="顶视相机(具身智能第三视角): 立柱 φ140 h328 (=1轴高) @ 两臂中线 y=+250 + 法兰 φ189×12 + D435 模板相机 90×25×25 俯角 35° 朝 +X">📷 顶视相机 开</button>
     <button class="b" id="bPng">导出 PNG</button>
     <button class="b" id="bCopy">复制图片</button>
+    <button class="b" id="bShot" title="把当前画面(含件数看板)上传到服务端 zmax_data/screenshots/, 便于远端逐像素排查" style="border-color:#8a2be2;color:#8a2be2">📤 上报画面</button>
     <button class="b" id="bXls" title="导出节拍/UPH Excel (含甘特图)" style="border-color:#2e7d32;color:#2e7d32">⬇ 导出 Excel</button>
     <button class="b" id="bPlay" style="border-color:#0b7f8b;color:#0b7f8b">▶ 播放全流程</button>
     <button class="b" id="bStop">■ 停止</button>
+    <button class="b" id="bResetScene" title="复位场景: 所有件回到方盘、料盘回桌面、车回原位 (等于重新打开页面)" style="border-color:#b45309;color:#b45309">↺ 复位场景</button>
     <button class="b" id="bFull" title="切回全流程规划 (上料 180 + 倒盘 180)">↺ 全流程</button>
     <button class="b" id="bSpd" title="播放倍速">速度 ×6</button>
   </div>
   <div id="stat">—</div>
+  <div id="cnt" style="font:12px ui-monospace,monospace;color:#8fb3c9;padding:2px 10px 6px">件数看板 …</div>
+  <div id="alarm" style="display:none;font:bold 12px ui-monospace,monospace;color:#fecaca;background:#7f1d1d;border:1px solid #ef4444;border-radius:4px;margin:0 10px 6px;padding:3px 8px"></div>
   <div id="seq"><h4>动作序列 <span id="seqSub" style="color:#5b6673;font-weight:400"></span></h4><ol id="seqList"></ol></div>
   <div id="hint">拖动=旋转 · 滚轮=缩放 · 单击空白处无操作(场景只读)</div>
   <div id="card"><h3>场景对象 (尺寸取真源)</h3><div id="list">—</div></div>
@@ -684,7 +698,7 @@ let TABLE=null;
    本侧 = place_cells [0,250]; 桌子对面 = 同规格箱体绕 Z 转 180°, 与本体对向。
    两个坑: ① armY 是世界 y(0/500), 组内要先 −pos[1] (=∓250);
            ② 场景是 z-up, CylinderGeometry 默认轴沿 Y, 必须 rotation.x=π/2 才立得起来。 */
-let CART=null, CART2=null;
+let CART=null, CART2=null, CART3=null, PARK=null;
 let TOPCAM=null, TOPCAM2=null;
 function buildCart(pos, yawDeg, withCam, pal, opts){
   const s=D.cart.spec;
@@ -717,7 +731,9 @@ function buildCart(pos, yawDeg, withCam, pal, opts){
   let cam=null;
   if(withCam){
     const T={colD:140,colH:328,flangeD:189,flangeH:12,bodyW:90,bodyH:25,bodyD:25,gap:6,tilt:35};
-    const CL=(s.camY||250)-(pos[1]||0);               // 相机中线: 组内局部 0 = 两臂 0/500 正中
+    // 相机立柱装在**车自己顶面正中** (组内局部 0): 车上两只 tray 在 y=∓300, 立柱正好夹在中间;
+    // 旧式 (s.camY-pos[1]) 会把立柱推到车外 1150mm (s.camY=1400 是"第三视角"世界坐标口径)
+    const CL = (OV.cl!==undefined) ? OV.cl : 0;
     const q=new THREE.Group(); q.name='topcam';
     const fl=new THREE.Mesh(new THREE.CylinderGeometry(T.flangeD/2,T.flangeD/2,T.flangeH,36),
       new THREE.MeshStandardMaterial({color:0x202a35,roughness:.6}));
@@ -772,10 +788,19 @@ function buildCart(pos, yawDeg, withCam, pal, opts){
   // 对向车不装臂, 法兰位置正好被料盘占用(盘 z0..10 与法兰 z0..10 实打实干涉) ⇒ 不画法兰
   const b=buildCart([x2,y2],180,true,BLUE,{W:1000,noPad:true});   // 800 装不下: 两盘 380×2 + 柱法兰 189 = 949
   CART2={group:b.group, topZ:0, pos:[x2,y2]}; TOPCAM2=b.cam;
+  /* 红车: 与蓝车同一套几何 (箱体+顶板+中央顶视相机+两侧空 tray), 只换车漆;
+     停在桌前侧停车位, ⑤ 换车 时与站台车对开 (对开不交叉: 站台车开到另一侧空位) */
+  const RED={body : new THREE.MeshStandardMaterial({color:0xc22a1e,roughness:.5,metalness:.25}),
+             plate: new THREE.MeshStandardMaterial({color:0x8c1c12,roughness:.45,metalness:.3}),
+             edge : new THREE.MeshStandardMaterial({color:0xfcb4ab,roughness:.4,metalness:.2})};
+  const r3g=buildCart([x2,y2-1150],180,true,RED,{W:1000,noPad:true});
+  CART3={group:r3g.group, topZ:0, pos:[x2,y2-1150], cam:r3g.cam};
+  PARK={st:[x2,y2], fwd:[x2,y2-1150], aft:[x2,y2+1400]};
 }
 
 /* ---------- 料盘 (space/tray 资产: 545×380×10 · 3 排 × 10 槽 = 30 · 桌上两只并排) ---------- */
 const TRAYS=[], TRAY_IDX={}, TRAYBY_ID={};
+let ORIG_TRAY={R:null,L:null};   // 桌面两只料盘的原始对象 (复位用)
 const TROT=(+QS.get('rot')||0)*Math.PI/180;
 {
   const t=D.tray, sp=t.spec, Lx=sp.Lx, Ly=sp.Ly, T=sp.T;
@@ -810,29 +835,87 @@ const TROT=(+QS.get('rot')||0)*Math.PI/180;
     const geo=new THREE.BufferGeometry(); geo.setAttribute('position',new THREE.Float32BufferAttribute(seg.slice(),3));
     g.add(new THREE.LineSegments(geo, M.slotL));
     TRAYS.push({group:g, n:nx*ny, rot:+(+QS.get('rot')||0), size:[Lx,Ly,T], pos:pos, idx:k, lvl:k});
+/* 复位用: 记住桌面两只料盘的原始对象 (换车后 TRAYBY_ID 会被重定向到车上的盘) */
+ORIG_TRAY={R:TRAYBY_ID['R_tray1']||(TRAYS[0]&&TRAYS[0].group), L:TRAYBY_ID['L_tray1']||(TRAYS[1]&&TRAYS[1].group)};
     TRAY_IDX[pos.map(v=>Math.round(v*10)/10).join('|')]=g;
     TRAYBY_ID[it.id]=g;
   });
 }
 
 
+/* 排号标注: 桌面两只料盘外侧各写 r1/r2/r3 (r1 = x 最大那排 = 最靠观察者), 计划里 r1c7 一眼对得上画面 */
+{
+  const mkLabel=(txt,color)=>{
+    const c=document.createElement('canvas'); c.width=128; c.height=64;
+    const g=c.getContext('2d'); g.fillStyle='rgba(14,20,28,0.85)'; g.fillRect(0,0,128,64);
+    g.strokeStyle=color; g.lineWidth=5; g.strokeRect(3,3,122,58);
+    g.fillStyle=color; g.font='bold 40px system-ui, sans-serif'; g.textAlign='center'; g.textBaseline='middle';
+    g.fillText(txt,64,34);
+    const tx=new THREE.CanvasTexture(c); tx.anisotropy=4;
+    const sp2=new THREE.Sprite(new THREE.SpriteMaterial({map:tx, transparent:true, depthWrite:false, depthTest:false}));
+    sp2.scale.set(120,60,1); sp2.userData.role='rowLabel'; sp2.renderOrder=5;
+    return sp2;
+  };
+  const spc=(D.tray&&D.tray.spec)||{}, mX=spc.mX||149.7, gap=spc.gap||15, nX=spc.nX||3;
+  const spanX=nX*mX+(nX-1)*gap;
+  const cols=['#38bdf8','#22c55e','#f59e0b'];
+  [[50,'R'],[450,'L']].forEach(function(pair){
+    const ty=pair[0];
+    for(let i=0;i<nX;i++){                       // i=0 → lx 最大 → x 最大 → r1
+      const lx=+spanX/2-mX/2-i*(mX+gap);
+      const s2=mkLabel('r'+(i+1), cols[i%3]);
+      s2.position.set(650+lx, ty-215, 26);
+      scene.add(s2);
+    }
+  });
+}
 /* ---------- 蓝车顶面: 顶视相机左右各一只 tray (同一份 space/tray 资产, clone 不另造) ----------
    左右 = 沿车宽 Y; 盘 380 + 柱法兰 189 + 盘 380 = 949 ⇒ 蓝车箱体 Y 由 800 加宽到 1000 (各留 15.5 缝) */
 {
-  if(CART2 && TRAYS.length){
-    const src=TRAYS[0].group, Ly=TRAYS[0].size[1];
-    [-300,300].forEach(yy=>{
+  if(TRAYS.length){
+    const src=TRAYS[0].group;
+    const TT=TRAYS[0].size[2];                        // 盘厚 10
+    /* 蓝车: 两侧各 1 只 (接满盘用)
+       红车(备车): 两侧各一垛 **6 层空 tray 堆叠** (每层 +10mm); ⑥ 下车每边取最上层 1 只 ⇒ 6→5 */
+    const addTray=(ct,yy,zc,tag,skirt)=>{
       const c=src.clone(true);
-      c.position.set(0,yy,TRAYS[0].size[2]/2);
+      c.position.set(0,yy,zc);
       c.rotation.z=0; c.visible=true;
-      c.userData.role='cartTray'; c.userData.cy=yy;
+      c.userData.role='cartTray'; c.userData.cy=yy; c.userData.cart=ct; c.userData.stack=tag;
       c.traverse(o=>{ if(o.isMesh) o.userData.role='cartTray'; });
-      CART2.group.add(c);
-    });
+      if(skirt){   // 堆叠层: 盘底加一圈浅色裙边 (550×385×1.6), 否则 6 层贴死看不出层数
+        const sk=new THREE.Mesh(new THREE.BoxGeometry(550,385,1.6),
+          new THREE.MeshStandardMaterial({color:0xb9c4cf, roughness:.55, metalness:.25}));
+        sk.position.set(0,0,-5+0.8); sk.userData.role='cartTray'; c.add(sk);
+      }
+      ct.group.add(c);
+      return c;
+    };
+    if(CART2){
+      CART2.trays={};
+      CART2.trays.R=addTray(CART2,-300,TT/2,'R');
+      CART2.trays.L=addTray(CART2, 300,TT/2,'L');
+    }
+    if(CART3){
+      CART3.trays={}; CART3.stack=[]; CART3.stacks={R:[],L:[]};
+      /* 红车两侧各 6 层空 tray 备料垛 (底→顶 z = 5,15,25,35,45,55).
+         ⑥ 下车 每边只取「最上层那 1 只」→ 每边 6 变 5, 不是整垛飞走。 */
+      /* 红车绕 Z 转了 180° ⇒ 局部 y=+300 才是世界 y=-50 (R 侧); 写死 -300 会把 R/L 搞反 */
+      [[300,'R'],[-300,'L']].forEach(function(pair){
+        const yy=pair[0], sd=pair[1];
+        for(let i=0;i<6;i++){
+          const c=addTray(CART3,yy,TT/2+i*TT,'stack'+sd+i,true);
+          CART3.stacks[sd].push(c);
+        }
+        CART3.trays[sd]=CART3.stacks[sd][CART3.stacks[sd].length-1];   // 最上层 = 当前可用盘
+      });
+      CART3.stack=CART3.stacks.R.slice();
+    }
   }
 }
 
 /* ---------- 方盘 (space/pan 315×230×40) + 光模块 (8797 MOD30 同款, 绿拉环) ---------- */
+const BUILD='__BUILD__';   // 页面构建戳: 旧页面没有这行/时间不对 ⇒ 浏览器缓存了旧版, 必须 Ctrl+Shift+R
 const PANS=[], MODS=[], PAN_IDX={}, PANBY_ID={};
 {
   const pn=D.pan, md=D.module;
@@ -841,9 +924,12 @@ const PANS=[], MODS=[], PAN_IDX={}, PANBY_ID={};
     const tcy=(D.table.pos_mm||[650,250,0])[1];
     const FILL=(QS.get('fill')||(md&&md.fill_side)||'neg');   // neg=近端(画面左) / pos=远端 / both
     const cMat=new THREE.MeshStandardMaterial({color:0x232a33, roughness:.8});
+    /* 盘壁半透: 模块是坐进盘腔里(顶面比盘口低 4mm), 不透的话任何斜视角都"看不见件", 只有空盘的样子 */
+    const wMat=new THREE.MeshStandardMaterial({color:0x46525e, roughness:.72, transparent:true,
+      opacity:0.34, depthWrite:false, side:THREE.DoubleSide});
 const matMetal=new THREE.MeshStandardMaterial({color:0xcdd5dd, roughness:.35, metalness:.55});
     const matPlast=new THREE.MeshStandardMaterial({color:0x2b333d, roughness:.7});
-    const matRing =new THREE.MeshStandardMaterial({color:0x2ee05f, roughness:.55, emissive:0x0d5c25});
+    const matRing =new THREE.MeshStandardMaterial({color:0x3ff07a, roughness:.45, emissive:0x1fbf4a, emissiveIntensity:1.0});
     const matHole =new THREE.MeshStandardMaterial({color:0x0d2f16, roughness:.9});
     // 槽位轮廓 (12 竖放: 长轴沿盘 230 边)
     const mw0=md?md.W:22.58, ml0=md?md.L:149.7, n0=md?md.n:12;
@@ -862,10 +948,10 @@ const matMetal=new THREE.MeshStandardMaterial({color:0xcdd5dd, roughness:.35, me
       scene.add(g);
       const addM=(w,d,h,mat,x,y,z)=>{const m=box(w,d,h,mat); m.position.set(x,y,z); g.add(m); return m;};
       addM(L,W,base,cMat, 0,0,-H/2+base/2);                    // 盘底
-      addM(L,wall,H,cMat, 0,(W-wall)/2,0);                     // ±Y 长边壁
-      addM(L,wall,H,cMat, 0,-(W-wall)/2,0);
-      addM(wall,W-2*wall,H,cMat, (L-wall)/2,0,0);              // ±X 短边壁
-      addM(wall,W-2*wall,H,cMat, -(L-wall)/2,0,0);
+      addM(L,wall,H,wMat, 0,(W-wall)/2,0);                     // ±Y 长边壁
+      addM(L,wall,H,wMat, 0,-(W-wall)/2,0);
+      addM(wall,W-2*wall,H,wMat, (L-wall)/2,0,0);              // ±X 短边壁
+      addM(wall,W-2*wall,H,wMat, -(L-wall)/2,0,0);
       const geo=new THREE.BufferGeometry();
       geo.setAttribute('position',new THREE.Float32BufferAttribute(seg.slice(),3));
       g.add(new THREE.LineSegments(geo, M.slotL));
@@ -1035,7 +1121,7 @@ const matRing =new THREE.MeshStandardMaterial({color:0x2ee05f, roughness:.55, em
 const matHole =new THREE.MeshStandardMaterial({color:0x0d2f16, roughness:.9});
 const statEl=document.getElementById('stat');
 let PLAN=null, MODMESH=[], KF=null, LOADGEN=0;
-const PLAY={on:false, k:0, t:0, speed:6, lastT:0};
+const PLAY={on:false, k:0, t:0, speed:6, lastT:0, frame:0};
 
 function makeModule(md, xyz){
   const g=new THREE.Group(), L=md.L, W=md.W, H=md.H, rh=md.ring_h;
@@ -1061,6 +1147,7 @@ function mountTo(obj, pan, wx, wy, wz){
 if(D.pan && (D.pan.mods||[]).length){
   D.pan.mods.forEach(m=>{
     const g=makeModule(D.module, m.xyz); MODALL.push(g);
+    g.userData.home=m.xyz.slice();                 // 看门狗归位用: 这只件的"原件位"世界坐标
     const pz=m.pan_xyz||[m.pan[0],m.pan[1],20];
     MODBY[pz.map(v=>Math.round(v*10)/10).join('|')+'|'+m.k]=g;
     if(m.id) MODBY_ID[m.id]=g;
@@ -1123,6 +1210,7 @@ let IKSIDES=null;          // 服务端预解的 IK (ik.json): 5000+ 点浏览�
 function panKey(a){ return a.map(v=>Math.round(v*10)/10).join('|'); }
 function buildItems(sd){
   const ITEMS=sd.items; ITEMS.length=0;
+  const USED=new Set();                      // 本侧已占用的件 (一只件只允许被一个步骤搬)
   sd.toolLen=(sd.plan && sd.plan.tool_len)||0;      // 末端执行器长 (法兰→吸嘴); 0 = 老规划(夹爪/TCP=抓取点)
   const steps=sd.plan.steps;
   steps.forEach((st,i)=>{
@@ -1136,7 +1224,23 @@ function buildItems(sd){
   const tmp=[];
   steps.forEach((st,i)=>{
     if(st.kind!=='mod') return;
-    const m=(st.mod_id && MODBY_ID[st.mod_id]) || MODBY[panKey(st.pan_xyz_src||st.pan_xyz)+'|'+st.k] || null;
+    let m=null;
+    /* ① 先按计划里那只件的实测坐标找最近的件 (几何真值, 不受换盘后 id/k 排序变化影响);
+       并且「一只件只能被一个步骤占用」—— 否则两只步会指到同一只件: 同一槽叠两件 (碰撞报警)
+       或少搬一件 (料盘 29/30)。候选按距离排序, 取第一只还没被占用的。 */
+    if(st.mod && st.mod.xyz){
+      const t=st.mod.xyz, cand=[];
+      modMeshes().forEach(function(g){ if(!g.visible) return; if(USED.has(g)) return; const q=wpos(g);
+        const d=(q[0]-t[0])*(q[0]-t[0])+(q[1]-t[1])*(q[1]-t[1])+(q[2]-t[2])*(q[2]-t[2]);
+        if(d<=1600) cand.push([d,g]); });                 // 40mm 内候选
+      cand.sort(function(a,b){ return a[0]-b[0]; });
+      if(cand.length){ m=cand[0][1]; USED.add(m); }
+    }
+    /* ② 退路: 按 id / 盘位+序号 */
+    if(!m){
+      const a=(st.mod_id && MODBY_ID[st.mod_id]) || MODBY[panKey(st.pan_xyz_src||st.pan_xyz)+'|'+st.k] || null;
+      if(a && !USED.has(a)){ m=a; USED.add(a); }
+    }
     const pm=(st.pan_id && PANBY_ID[st.pan_id])?PANBY_ID[st.pan_id]:null;
     const dm=(st.dst_pan_id && PANBY_ID[st.dst_pan_id])?PANBY_ID[st.dst_pan_id]:null;
     const load=(st.phase==='load');
@@ -1259,7 +1363,7 @@ fetch('/space/tray/scene/task.json',{cache:'no-store'}).then(r=>r.json())
   .then(t=>{ try{ paintPanNumbers(t.pans||[]); draw(true); }catch(e){} }).catch(()=>{});
 
 function seqBuild(T){
-  const head='<span class="ph">摆盘</span> 方盘 D1/D2/D3/D4 → 料盘 T1/T2 · 位姿来自 ① 视觉引导 · 两侧并行不交叉';
+  const head='<span class="ph">上料</span> 方盘 D1/D2/D3/D4 → 料盘 T1/T2 · 位姿来自 ① 视觉引导 · 两侧并行不交叉';
   const rows=[{h:head}];
   T.sides.forEach(sp=>{ (sp.steps||[]).forEach((st,j)=>{
     rows.push({h:'<span class="ph">'+String(j+1).padStart(2,'0')+'</span> <b>'+sp.side+'</b> '+st.what,
@@ -1293,8 +1397,8 @@ function seqSync(){
 async function scanPhase(T){
   seqEl.style.display='block';
   const head=seqList.querySelector('li[data-head]'); if(head) head.classList.add('cur');
-  setView('top');
-  statEl.textContent='顶视相机 扫描中 … 在桌面找方盘与料盘';
+  /* 不切俯视: 全程保持用户当前视角 (老倪要求) */
+  statEl.textContent='视觉扫描中 … 在桌面找方盘与料盘';
   buildTags();
   for(let i=0;i<TAGS.length;i++){
     TAGS[i].visible=true;
@@ -1308,8 +1412,126 @@ async function scanPhase(T){
     +') · 料盘 '+T.trays.length+' 只 ('+T.trays.map(t=>t.label).join(',')+') · '+T.n_mod+' 件待摆';
   await new Promise(r=>setTimeout(r,520));
 }
+/* 用页面实时占用改写"上料目标槽位": 服务器按静态 payload 排的槽位, 页面搬过盘/换过盘后
+   会和实际占用的槽位错开 ⇒ 有的件被放到已占槽位(两件重合 = 碰撞报警)。这里按实时 mask 重排。 */
+function retargetLoadSlots(PL){
+  const TID={R:'R_tray1', L:'L_tray1'}, occ=trayOccupancy(), sp=D.tray.spec;
+  ['R','L'].forEach(function(sd){
+    const o=occ[sd], tid=TID[sd]; if(!o||!TRAYBY_ID[tid]) return;
+    const free=[];
+    for(let r=0;r<sp.nX;r++) for(let c=0;c<sp.nY;c++){
+      if(!(o.mask&(1<<(r*sp.nY+c)))) free.push([r,c]);
+    }
+    (PL.sides||[]).filter(x=>x.side===sd).forEach(function(s){
+      let i=0;
+      (s.steps||[]).forEach(function(st){
+        if(st.kind!=='mod'||st.phase!=='load') return;
+        const rc=free[i++]; if(!rc) return;
+        const p=traySlotWorld(tid,rc); if(!p) return;
+        st.slot=Object.assign({},(st.slot||{}),{xyz:p, rc:rc});
+      });
+    });
+  });
+  return PL;
+}
+/* ── 上料计划就地生成 (页面实时状态口径) ──
+   服务端的 task.json 是按"静态场景"排的槽位; 一旦换过盘/搬过盘, 槽位占用就和实际不一致,
+   会出现"把件往已占槽位放"(两件重合⇒碰撞报警)。这里按页面实时状态重新配对:
+     源 = 现在真在桌面方盘里的件 (按盘 x → 件 x 排序)
+     目标 = 料盘现在真正空着的槽 (按 r,c 排序)
+   机械臂 IK 用页面自带解算器就地解 (只在上料时, 件数少, 不卡)。 */
+let PANS_MOVED=false;                     // 换过盘 ⇒ 上料计划必须就地重算
+function liveLoadPlan(){
+  const TID={R:'R_tray1', L:'L_tray1'}, sp=D.tray.spec, tcy=(D.table.pos_mm||[650,250,0])[1];
+  const occ=trayOccupancy(), MODH=(D.module&&D.module.H)||10;
+  const sides=[];
+  ['R','L'].forEach(function(sd){
+    const tid=TID[sd], o=occ[sd];
+    if(!o || !TRAYBY_ID[tid]) return;
+    const pans=[];
+    Object.entries(PANBY_ID).forEach(function(e){
+      const id=e[0], g=e[1], w=g.getWorldPosition(g.position.clone());
+      if(id[0]!==sd) return;
+      if(Math.abs(w.z-20)>25) return;                      // 只要桌面方盘 (z=20); 架子车中层/架顶不算
+      if(Math.abs(w.x-650)>330 || Math.abs(w.y-tcy)>790) return;   // 桌面范围外 (架子车在 y≈-825) 一律不取
+      if((w.y<tcy)!==(sd==='R')) return;
+      pans.push({id:id, x:w.x, y:w.y, z:w.z});
+    });
+    pans.sort(function(a,b){ return b.x-a.x; });           // r1 = 最靠观察者 (x 大) 先取
+    const free=[];
+    for(let r=0;r<sp.nX;r++) for(let c=0;c<sp.nY;c++)
+      if(!(o.mask&(1<<(r*sp.nY+c)))) free.push([r,c]);
+    const steps=[]; let fi=0;
+    pans.forEach(function(p){
+      const inpan=[];
+      modMeshes().forEach(function(m){ if(!m.visible) return; const q=wpos(m);
+        if(Math.abs(q[0]-p.x)<125 && Math.abs(q[1]-p.y)<150 && q[2]>p.z+5 && q[2]<p.z+20) inpan.push({m:m, q:q}); });
+      inpan.sort(function(a,b){ return a.q[1]-b.q[1]; });  // 盘内按 y 顺取
+      inpan.forEach(function(o2,k){
+        const rc=free[fi]; if(!rc) return;
+        const dst=traySlotWorld(tid, rc); if(!dst) return;
+        fi++;
+        const sx=o2.q, wz=sx[2];
+        const dlab='D'+((pans.indexOf(p))%10+1);
+        steps.push({i:steps.length+1, kind:'mod', phase:'load', k:k,
+          pan_label:dlab, tray_label:(sd==='R'?'T1':'T2'), mod_measured:true,
+          pan_id:p.id, pan_xyz:[p.x,p.y,p.z], pan_xyz_src:[p.x,p.y,p.z],
+          slot:{id:tid, rc:rc, xyz:dst}, mod:{xyz:[sx[0],sx[1],sx[2]]},
+          what:'件 → '+tid+' r'+(rc[0]+1)+'c'+(rc[1]+1),
+          wps:[{n:'approach', xyz:[sx[0],sx[1],wz+50], grip:0},
+               {n:'pick',     xyz:[sx[0],sx[1],wz],    grip:1},
+               {n:'lift',     xyz:[sx[0],sx[1],wz+50], grip:1},
+               /* 目标位姿带高度: 转移高度 = 槽位 z + 50 (不是取件高度, 也不是常量 0);
+                  放置 = 悬在槽位上方 10mm 放开 (不压进槽, 落下这段由重力约束完成) */
+               {n:'over',     xyz:[dst[0],dst[1],dst[2]+50], grip:1},
+               {n:'place',    xyz:[dst[0],dst[1],dst[2]+10], grip:0},
+               {n:'retreat',  xyz:[dst[0],dst[1],dst[2]+60], grip:0}]});
+      });
+    });
+    sides.push({side:sd, arm:sd, n:steps.length, tool_len:86.6, steps:steps});
+  });
+  const nt=sides.reduce(function(a,x){ return a+(x.n||0); },0);
+  return {ok:true, unit:'mm', up_mm:50.0, tool_len:86.6, task:'上料(实时)', sides:sides, n:nt,
+          n_mod_load:nt, n_mod_back:0,
+          round:{steps_per_side:{R:(sides[0]||{}).n||0, L:(sides[1]||{}).n||0}}};
+}
 async function runTask(){
-  if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动动作序列'; return; }
+  try{ unparentDeskTrays(); }catch(e){}
+  if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动'; return; }
+  if(ESTOP){ statEl.textContent='⛔ 处于碰撞急停状态 — 先点 ↺ 复位场景 解除, 再重来'; return; }
+  /* ② 上料: ① 视觉引导 已经把本轮计划(含逐件起点→终点 + IK)算好了 ⇒ 直接执行, 不重扫、不切视角 */
+  if(!ROUNDTASK || !ROUNDIKS){
+    statEl.textContent='上料: 取本轮计划 (① 视觉引导 的结果) …';
+    try{ await planRound(); }catch(e){}
+  }
+  /* ② 只执行 ① 视觉引导 冻结的计划: 不重算、不改槽位、不换源 (源永远是桌面方盘) */
+  if(PLAN_RUN){
+    try{
+      if(!FULLPLAN && PLAN && !PLAN.task){ FULLPLAN=PLAN; FULLIKS=IKSIDES; }
+      resetPanClaims(); clearSlotMarks();
+      applyPlan(PLAN_RUN, PLAN_RUN_IK);            // 用 ① 冻结的那份计划 + IK, 一个字不改
+      resetItems();
+      seqBuild(PLAN_RUN); seqSub.textContent+=' · 按①视觉引导冻结的计划执行 (源=桌面方盘)';
+      seqEl.style.display='block'; SEQON=true;
+      const sp=(PLAN_RUN.round&&PLAN_RUN.round.steps_per_side)||{};
+      statEl.textContent='上料: 按①的计划执行 · R '+(sp.R||0)+' 步 / L '+(sp.L||0)+' 步 · 源=桌面方盘 (不上架子车)';
+      draw(true); playPlan(); return;
+    }catch(e){ statEl.textContent='上料失败: '+e.message; return; }
+  }
+  if(!PLAN_RUN){ statEl.textContent='上料: 先点 ① 视觉引导 出本轮计划 (② 只执行, 不改方案)'; return; }
+  if(ROUNDTASK && ROUNDIKS){
+    try{
+      if(!FULLPLAN && PLAN && !PLAN.task){ FULLPLAN=PLAN; FULLIKS=IKSIDES; }
+      resetPanClaims(); clearSlotMarks();
+      applyPlan(ROUNDTASK, ROUNDIKS);
+      resetItems();
+      seqBuild(ROUNDTASK); seqSub.textContent+=' · 按①视觉引导的计划上料';
+      seqEl.style.display='block'; SEQON=true;
+      const sp=(ROUNDTASK.round&&ROUNDTASK.round.steps_per_side)||{};
+      statEl.textContent='上料: 按①的计划执行 · R '+(sp.R||0)+' 步 / L '+(sp.L||0)+' 步 · 逐件 抬50 → 平移 → 对准 → 下降 → 放';
+      draw(true); playPlan(); return;
+    }catch(e){ statEl.textContent='上料失败: '+e.message; return; }
+  }
   try{
     /* ① 视觉检查: 托盘哪些槽有件 → 只往空槽摆 */
     const occ=trayOccupancy(), av=panAvail();
@@ -1327,9 +1549,12 @@ async function runTask(){
         if(Math.abs(g.position.x-h[0])>20||Math.abs(g.position.y-h[1])>20||Math.abs(g.position.z-h[2])>20) off.push('T'+(sd==='R'?1:2));
       }
       let why='没有「空槽+有件」的可摆对';
-      if(off.length) why='盘 '+off.join('/')+' 不在桌面位 (在别处/车上) → 先做 ⑦ 下车';
-      else if(src.R.length+src.L.length===0) why='方盘里没有件了 → 先做 ③ 换盘 (架顶满盘上桌)';
-      else if(t1.free+t2.free===0) why='两只 tray 都摆满了 → 先做 ⑤ 上车';
+      if(off.length) why='盘 '+off.join('/')+' 不在桌面位 (在别处/车上) → 先做 ⑥ 下车';
+      else if(src.R.length+src.L.length===0) why='方盘里没有件了';
+      else if(t1.free+t2.free===0) why='两只 tray 都摆满了 → 先做 ④ 上车';
+      /* 方盘空了 = 上一轮已摆完: 自动先做 ③ 换盘 把架顶满盘换上来, 再接着摆 (否则点了"没动作")
+         —— 老倪反复报"点了摆盘不显示", 真因就是这一步没人告诉他 */
+      if(!off.length && src.R.length+src.L.length===0 && t1.free+t2.free>0) why='桌面方盘里 0 件 (上一轮已摆完) → 先点 ③ 换盘 把架顶满盘换上来';
       statEl.textContent+=' | '+why; return;
     }
     await new Promise(r=>setTimeout(r,1400));      // 让「绿=有件 / 青=空槽」标记停 1.4s 可看
@@ -1337,9 +1562,13 @@ async function runTask(){
     const q='?occ=R:'+t1.mask.toString(16)+',L:'+t2.mask.toString(16)+'&n='+nR+','+nL
       +'&src='+encodeURIComponent(src.R.join(';')+';'+src.L.join(';'))+'&t='+Date.now();
     TASK=null;
-    statEl.textContent+=' | 取摆盘规划 …';
-    const r=await fetch('/space/tray/scene/task.json'+q,{cache:'no-store'});
+    statEl.textContent+=' | 取上料规划 …';
+    const qNoT=q.replace(/&t=\d+$/,'');
+    let r=null;
+    if(ROUNDQ===qNoT && ROUNDTASK){ r={json:async()=>ROUNDTASK}; statEl.textContent+=' (复用视觉引导的本轮计划)'; }
+    else r=await fetch('/space/tray/scene/task.json'+q,{cache:'no-store'});
     TASK=await r.json(); if(!TASK.ok) throw new Error(TASK.err||'task ok=false');
+    ROUNDQ=qNoT; ROUNDTASK=TASK;
     const ir=await fetch('/space/tray/scene/task_ik.json'+q,{cache:'no-store'});
     const ij=await ir.json(); if(!ij.ok) throw new Error(ij.err||'ik ok=false');
     TASKIKS=ij.sides;
@@ -1420,7 +1649,14 @@ function traySlotWorld(trayId, rc){
   const spanX=nX*mX+(nX-1)*gap, spanY=nY*mY+(nY-1)*gap;
   const lx=-spanX/2+mX/2+rc[0]*(mX+gap), ly=-spanY/2+mY/2+rc[1]*(mY+gap);
   const rz=g.rotation.z||0, c=Math.cos(rz), s=Math.sin(rz);
-  return [g.position.x+lx*c-ly*s, g.position.y+lx*s+ly*c, g.position.z + 1.0];  // 坐在 2mm 底板上, 顶面与盘沿齐平
+  // 2026-12-12: 原来 +1.0 是把件埋进 10mm 厚料盘底板里(件只露出 1mm) ⇒ 画面上「摆进去的件看不见」
+  // 现在: 料盘顶面 (=z+T/2) + 半模块高 = 件坐在盘面上, 一眼能看到
+  const T=(sp.T||10), mH=(D.module&&D.module.H)||10;
+  /* 必须用世界位姿: 盘被挂到车上之后 g.position 是局部坐标, 直接加会算出错误的高度 */
+  const W=g.getWorldPosition(g.position.clone());
+  const rz2=(function(){ try{ const e=new THREE.Euler().setFromQuaternion(g.getWorldQuaternion(new THREE.Quaternion())); return e.z; }catch(x){ return rz; } })();
+  const c2=Math.cos(rz2), s2=Math.sin(rz2);
+  return [W.x+lx*c2-ly*s2, W.y+lx*s2+ly*c2, W.z + T/2 + mH/2];
 }
 /* ── 视觉检查: 数当前 tray 槽位谁有件 / 桌面方盘还剩几件 (只读, 不动件) ── */
 const VIS_MARKS=new THREE.Group(); VIS_MARKS.name='visMarks'; scene.add(VIS_MARKS);
@@ -1482,10 +1718,275 @@ function panSources(){
         if(d<bd){ bd=d; best=st; bk=k; }
       }
     }
-    if(best&&bd<900) out[best.xyz[1]<250?'R':'L'].push(id+'@'+best.id+':'+bk);   // 30mm 内算这个槽
+    if(best&&bd<900) out[best.xyz[1]<250?'R':'L'].push(id+'@'+best.id+':'+bk+'@'
+      +[p[0],p[1],p[2]].map(v=>Math.round(v*10)/10).join(','));   // 30mm 内算这个槽; 末段是实测坐标
   }
   return out;
 }
+let ROUNDQ=null, ROUNDTASK=null, ROUNDIKS=null;
+/* 当前状态 → 本轮查询串 (occ 占位掩码 / n 件数 / src 视觉实测源件) */
+function roundQuery(){
+  const occ=trayOccupancy(), src=panSources();
+  const t1=occ.R||{mask:0,free:30}, t2=occ.L||{mask:0,free:30};
+  const nR=Math.max(0,Math.min(t1.free,src.R.length)), nL=Math.max(0,Math.min(t2.free,src.L.length));
+  return {t1:t1, t2:t2, nR:nR, nL:nL, src:src,
+    q:'?occ=R:'+t1.mask.toString(16)+',L:'+t2.mask.toString(16)+'&n='+nR+','+nL
+      +'&src='+encodeURIComponent(src.R.join(';')+';'+src.L.join(';'))};
+}
+function roundOf(j){
+  const r=j.round||{}, sp=r.steps_per_side||{};
+  return {steps:{R:sp.R||0,L:sp.L||0}, n_mod:r.n_mod||0, travel_mm:r.travel_mm||0,
+          t_s:r.t_s||0, n_measured:r.n_measured||0, n_assumed:r.n_assumed||0};
+}
+/* 视觉引导第三步: 定位完立刻规划本轮路径与步数 (同一份结果留给 ② 摆盘, 不再重算) */
+/* 带超时的 fetch: 服务重启或网络中断时, promise 永远不 resolve ⇒ 按钮点了没反应("卡住")。
+   统一 9s 超时, 失败就让状态栏说清楚, 而不是一直转圈。 */
+function fetchT(url, ms){
+  ms=ms||9000;
+  try{
+    const ac=new AbortController(), t=setTimeout(()=>{ try{ac.abort();}catch(e){} }, ms);
+    return fetch(url,{cache:'no-store',signal:ac.signal}).finally(()=>clearTimeout(t));
+  }catch(e){ return fetch(url,{cache:'no-store'}); }
+}
+/* 本轮计划 = 页面按实时状态算的一份定稿 (① 视觉引导 出, ② 上料 原样执行, 不许临时改) */
+let PLAN_RUN=null, PLAN_RUN_IK=null;
+async function solvePlanIk(LP){
+  for(let i=0;i<(LP.sides||[]).length;i++){
+    const sp=LP.sides[i];
+    if(!sp.steps||!sp.steps.length){ sp.kf=[]; continue; }
+    const tmp={side:sp.side, arm:sp.arm||sp.side, plan:sp};
+    solveSideKf(tmp);
+    sp.kf=tmp.kf||[]; sp.errMax=tmp.errMax;
+    await new Promise(r=>setTimeout(r,0));            // 让出主线程, 别把页面卡住
+  }
+  return LP;
+}
+async function buildFrozenPlan(){
+  const LP=liveLoadPlan();
+  if(!LP||!LP.n) return LP;
+  await solvePlanIk(LP);
+  return LP;
+}
+function planRows(LP){
+  const rows=['<li data-vis="1" class="sep">—— 本轮计划 (已冻结 · ② 原样执行) ——</li>'];
+  const r0=LP.sides[0]||{n:0}, r1=LP.sides[1]||{n:0};
+  rows.push('<li data-vis="1">步数 <b>R '+r0.n+' 步 / L '+r1.n+' 步</b> · 取件 <b>'+LP.n+
+    ' 件</b> · 源 = <b>桌面方盘</b> (不上架子车) · 目标 = T1/T2 空槽</li>');
+  const err=(LP.sides||[]).map(x=>x.side+' '+(x.errMax==null?'?':x.errMax.toFixed(1))+'mm').join(' · ');
+  rows.push('<li data-vis="1">就地解 IK 残差 '+err+'</li>');
+  rows.push('<li data-vis="1" class="sep">—— 每件动作 (起点 → 终点) ——</li>');
+  let n=0;
+  (LP.sides||[]).forEach(function(sp){
+    (sp.steps||[]).forEach(function(st){
+      n++; const m=st.mod.xyz, sl=st.slot.xyz, rc=st.slot.rc||[0,0];
+      rows.push('<li data-vis="1">'+String(n).padStart(2,'0')+' '+sp.side+' · '+(st.pan_label||'D?')+
+        ' 槽'+((st.k||0)+1)+' ('+m.map(Math.round).join(',')+') → '+(st.tray_label||'T?')+
+        ' [r'+((rc[0]||0)+1)+'c'+((rc[1]||0)+1)+'] ('+sl.map(Math.round).join(',')+')</li>');
+    });
+  });
+  return rows;
+}
+async function planRound(){
+  const k=roundQuery();
+  if(ROUNDQ===k.q && ROUNDTASK && ROUNDIKS) return roundOf(ROUNDTASK);
+  const r=await fetchT('/space/tray/scene/task.json'+k.q);
+  if(!r.ok) return null;
+  const j=await r.json(); if(!j.ok) return null;
+  let iks=null;
+  try{ const ir=await fetchT('/space/tray/scene/task_ik.json'+k.q);
+       if(ir.ok){ const ij=await ir.json(); if(ij.ok&&ij.sides) iks=ij.sides; } }catch(e){}
+  ROUNDQ=k.q; ROUNDTASK=j; ROUNDIKS=iks;
+  return roundOf(j);
+}
+/* 常驻件数看板: 画面里到底有几件、在哪 (方盘/料盘/被隐藏), 用来区分「数据没了」还是「画不出来」 */
+function modCounts(){
+  const out={panR:0,panL:0,trayR:0,trayL:0,rack:0,hidden:0,total:0,other:0};
+  const all=(D.pan&&D.pan.stack_pos)||[];
+  const tabs=all.filter(s=>s.on==='table');
+  const racks=all.filter(s=>s.on!=='table');
+  const tr=[{k:'R',g:TRAYBY_ID['R_tray1']},{k:'L',g:TRAYBY_ID['L_tray1']}];
+  /* 料盘用「世界坐标 + 盘面足迹」判件, 不用盘组的局部坐标 (换车后盘挂在车下, 局部坐标会错位) */
+  const tw=tr.map(function(t){ return {k:t.k, p: t.g? t.g.getWorldPosition(t.g.position.clone()) : null}; });
+  scene.traverse(function(o){
+    if(!(o.isGroup&&o.children.length===4&&o.children.every(x=>x.isMesh))) return;
+    out.total++; if(!o.visible){ out.hidden++; return; }
+    const v=o.getWorldPosition(o.position.clone());
+    for(const t of tabs){
+      if(Math.abs(v.x-t.xyz[0])<125 && Math.abs(v.y-t.xyz[1])<175 && v.z>18 && v.z<70){
+        (t.xyz[1]<250?out.panR++:out.panL++); return; }
+    }
+    for(const t of racks){                       // 架子车上的方盘件: 单独一栏, 不算"其他位置"
+      if(Math.abs(v.x-t.xyz[0])<125 && Math.abs(v.y-t.xyz[1])<175 &&
+         v.z>t.xyz[2]-30 && v.z<t.xyz[2]+70){ out.rack++; return; }
+    }
+    for(const t of tw){
+      if(!t.p) continue;
+      if(Math.abs(v.x-t.p.x)<=282 && Math.abs(v.y-t.p.y)<=198 &&
+         v.z>t.p.z+2 && v.z<t.p.z+30){
+        (t.k==='R'?out.trayR++:out.trayL++); return; }
+    }
+    out.other++;                      // 不在方盘也不在料盘: 显式报出来, 不要静默吞掉
+  });
+  return out;
+}
+/* 全局硬保证: 任何"件"都不许丢 —— 只要它跑到合理范围外(被写坏/被搬到虚空), 立刻按 home 归位。
+   有效范围: 台面/架子车/两台车所在区域 (x -300..1700, y -1600..2100, z -100..900)。 */
+function healMods(){
+  let fixed=0;
+  MODALL.forEach(g=>{
+    if(!g||!g.userData||!g.userData.home) return;
+    const v=g.getWorldPosition(g.position.clone());
+    const bad = (v.z<-60 || v.z>900 || v.x<-400 || v.x>1800 || v.y<-1700 || v.y>2300);
+    if(!bad) return;
+    const h=g.userData.home;
+    if(g.parent && g.parent!==scene){
+      const pan=g.parent, p=pan.position.clone();
+      const rz=pan.rotation.z||0, c=Math.cos(rz), sn=Math.sin(rz);
+      const dx=h[0]-p.x, dy=h[1]-p.y;
+      g.position.set(dx*c+dy*sn, -dx*sn+dy*c, h[2]-p.z);
+    } else {
+      g.position.set(h[0],h[1],h[2]);
+    }
+    g.visible=true; fixed++;
+  });
+  if(fixed) draw(true);
+  return fixed;
+}
+/* 全局碰撞约束: 任何两个"已渲染"的光模块在空间上重合(中心距 < 各自半尺寸之和) ⇒ 报警。
+   模块本体 149.7×22.58×10 ⇒ 沿三轴重合判据 |dx|<149.7 且 |dy|<22.58 且 |dz|<10 (同型件互相重合)。 */
+const COL={n:0, first:null};
+/* 2D OBB 分离轴 + Z 差判据: 件 149.7×22.58×10, 允许 0.6mm 贴边公差 (含旋转, 不能用轴对齐近似) */
+function modOBB(g){
+  const v=g.getWorldPosition(g.position.clone());
+  const e=g.matrixWorld.elements;
+  return {x:v.x, y:v.y, z:v.z, th:Math.atan2(e[1], e[0]), hx:74.85, hy:11.29, hz:5.0};
+}
+function obbHit(a,b){
+  const TOL=0.6;
+  if(Math.abs(b.z-a.z) >= (a.hz+b.hz-TOL)) return false;
+  const dx=b.x-a.x, dy=b.y-a.y;
+  const ca=Math.cos(a.th), sa=Math.sin(a.th), cb=Math.cos(b.th), sb=Math.sin(b.th);
+  const axes=[[ca,sa],[-sa,ca],[cb,sb],[-sb,cb]];
+  for(let i=0;i<4;i++){
+    const ax=axes[i][0], ay=axes[i][1];
+    const ra=Math.abs(a.hx*(ax*ca+ay*sa))+Math.abs(a.hy*(-ax*sa+ay*ca));
+    const rb=Math.abs(b.hx*(ax*cb+ay*sb))+Math.abs(b.hy*(-ax*sb+ay*cb));
+    if(Math.abs(dx*ax+dy*ay) > ra+rb-TOL) return false;
+  }
+  return true;
+}
+/* 正在被吸盘搬的件 (空中掠过别的件不算碰撞: 夹爪本身不在碰撞模型内, 只有自由件才参与) */
+const CARRY=new Set();
+const HOVT=new Map();      // 件悬空不动计时 (只给"停在空中"的件加锚, 别抢正在搬的件)
+function checkCollisions(){
+  const list=[];
+  MODALL.forEach(function(g){
+    if(!g || g.visible===false) return;
+    if(CARRY.has(g)) return;                       // 在吸盘上 ⇒ 不参与自由件碰撞
+    g.updateMatrixWorld();
+    list.push(modOBB(g));
+  });
+  const cell=200, map=new Map();
+  for(let i=0;i<list.length;i++){
+    const m=list[i], k=Math.floor(m.x/cell)+'_'+Math.floor(m.y/cell)+'_'+Math.floor(m.z/cell);
+    let a=map.get(k); if(!a){ a=[]; map.set(k,a); } a.push(m);
+  }
+  const hits=[];
+  map.forEach(function(a){
+    for(let i=0;i<a.length;i++) for(let j=i+1;j<a.length;j++){
+      if(obbHit(a[i],a[j])) hits.push([a[i],a[j]]);
+    }
+  });
+  COL.n=hits.length;
+  COL.first=hits.length? {a:[+hits[0][0].x.toFixed(1),+hits[0][0].y.toFixed(1),+hits[0][0].z.toFixed(1)],
+                          b:[+hits[0][1].x.toFixed(1),+hits[0][1].y.toFixed(1),+hits[0][1].z.toFixed(1)]} : null;
+  /* 急停不该变成"死锁": 重叠如果已经被重力/穿模修复解决掉了, 每 250ms 的这次检查就自动解除,
+     否则用户看到的就是"点了没反应/一直吸不走" (实际是被急停闸住, 没人告诉他) */
+  if(!hits.length && ESTOP){
+    ESTOP=false;
+    const el=document.getElementById('alarm');
+    if(el){ el.style.display='none'; el.textContent=''; el.onclick=null; }
+    try{ statEl.textContent='重叠已消失 · 急停自动解除'; }catch(e){}
+  }
+  if(hits.length && PLAY.on){
+    const a=hits[0][0], b=hits[0][1];
+    emergencyStop(hits.length+' 对光模块重合 · A('+a.x.toFixed(1)+','+a.y.toFixed(1)+','+a.z.toFixed(1)+') B('+b.x.toFixed(1)+','+b.y.toFixed(1)+','+b.z.toFixed(1)+')');
+  }
+  const el=document.getElementById('alarm');
+  if(el){
+    if(hits.length){
+      el.style.display='block';
+      el.textContent='⚠ 碰撞报警: '+hits.length+' 对光模块重合 · 首对 A('+COL.first.a.join(',')+') B('+COL.first.b.join(',')+')';
+    } else if(!ESTOP){ el.style.display='none'; el.textContent=''; }
+  }
+  return COL.n;
+}
+let ESTOP=false;
+/* 碰撞急停: 冻结在当前姿态(不回 q0), 停止播放, 红条报警; 处理完点 ↺ 复位场景 解除 */
+/* 急停横幅里直接给解除按钮: 否则所有按钮都被 ESTOP 挡住, 看上去就是"页面卡住了" */
+function estopBannerBtn(){
+  try{
+    const al=document.getElementById('alarm'); if(!al) return;
+    if(document.getElementById('bEstopReset')) return;
+    const b=document.createElement('button');
+    b.id='bEstopReset'; b.textContent='↺ 解除急停 (复位场景)';
+    b.style.cssText='margin-left:10px;padding:3px 10px;border-radius:6px;border:1px solid rgba(255,255,255,.5);'+
+      'background:#dc2626;color:#fff;font:600 12px system-ui;cursor:pointer';
+    b.onclick=function(){ try{ resetScene(); }catch(e){} };
+    al.appendChild(b);
+  }catch(e){}
+}
+/* 停机/急停时把"还在吸盘上"的件放掉: 记锚后自由落体竖直落到底 (不能吊在半空) */
+function dropCarried(){
+  try{
+    CARRY.forEach(function(m){ if(m && m.parent){ releasedSet(m); } });
+    CARRY.clear();
+  }catch(e){}
+}
+function emergencyStop(reason){
+  if(!PLAY.on && !ESTOP) return;
+  dropCarried();
+  PLAY.on=false; ESTOP=true;
+  draw(true);
+  const el=document.getElementById('alarm');
+  if(el){ el.style.display='block'; el.textContent='⛔ 碰撞急停 — '+reason; estopBannerBtn(); }
+  statEl.textContent='⛔ 碰撞急停: '+reason+' · 播放已停 (点 ↺ 复位场景 解除后重来)';
+}
+setInterval(function(){
+  try{ checkCollisions(); }catch(e){}
+  /* 全局自由落体: 任何"不在吸盘上、又没有落位锚"的件, 只要离支撑面还有空隙就让它竖直落下 */
+  try{
+    MODALL.forEach(function(m){
+      if(!m||m.visible===false) return;
+      if(CARRY.has(m)) return;
+      if(m.userData && m.userData._rel) return;                    // 已有锚, 守卫每次 50ms 在管
+      const p=wpos(m);
+      if(p[2]<-40 || p[2]>900) return;
+      const s=supportOf(p[0],p[1],p[2]);
+      if(!s) return;
+      if(p[2] - s.wz > 1.5){
+        /* 只有在空中"停住不动"的件才交给重力。
+           否则正在被吸盘举起/搬运的件会被扫到并锚回盘面 —— 表现就是「一直吸不走」 */
+        const h=HOVT.get(m), t0=(typeof performance!=='undefined'?performance.now():Date.now());
+        if(!h || Math.abs(h.p[0]-p[0])>0.6 || Math.abs(h.p[1]-p[1])>0.6 || Math.abs(h.p[2]-p[2])>0.6){
+          HOVT.set(m, {p:[p[0],p[1],p[2]], t:t0});
+        } else if(t0-h.t > 1200){
+          releasedSet(m); HOVT.delete(m);
+        }
+      } else { HOVT.delete(m); }
+    });
+  }catch(e){}
+}, 250);
+function refreshCnt(){
+  const el=document.getElementById('cnt'); if(!el) return;
+  const fixed=healMods();
+  const ncol=checkCollisions();
+  const c=modCounts();
+  el.textContent='件数: 桌面方盘 R'+c.panR+'/L'+c.panL+' (共48) · 桌面料盘 R'+c.trayR+'/L'+c.trayL
+    +' · 架子车 '+c.rack+' · 隐藏 '+c.hidden+' · 场景总件 '+c.total+(c.other?(' · 其他位置 '+c.other):'')
+    +(fixed?(' · 已自动归位 '+fixed+' 件'):'')+(ncol?(' · ⚠ 碰撞 '+ncol+' 对'):'');
+}
+setInterval(refreshCnt, 700);
 function paintSlotMarks(occ){
   while(VIS_MARKS.children.length){ const o=VIS_MARKS.children.pop(); VIS_MARKS.remove(o); o.geometry.dispose(); o.material.dispose(); }
   const sp=D.tray.spec;
@@ -1514,48 +2015,192 @@ function wpsAt(o, idx, f, tcp, tl){
   if(tl) p=[p[0],p[1],p[2]-tl];          // 工件挂在吸嘴端面 = 法兰 - 工具长
   return p;
 }
+/* 世界上坐标 → 会处理「件被挂在盘的组里」这种情况:
+   件是 pan 的子物体(换盘时整盘一起走), 这时 position 是局部坐标, 直接写世界坐标会把它甩到盘外(+535/-297),
+   表现就是「盘看着是空的, 件不见了」—— 实测就是这么消失的 */
+function setWorldPos(mesh, p){
+  const par=mesh.parent;
+  if(par && par!==scene){
+    const v=new THREE.Vector3(p[0],p[1],p[2]);
+    par.updateMatrixWorld();
+    par.worldToLocal(v);
+    mesh.position.copy(v);
+  } else {
+    mesh.position.set(p[0],p[1],p[2]);
+  }
+}
+/* ── 全局重力约束 (老倪要求的硬约束) ──
+   件一旦脱离吸盘: ① 不许横向移动 (x/y 锁死) ② 只许下降不许上升 ③ 落到支撑面(方盘底/料盘面)即停。
+   目的: 现场看到的"放下后自己横着飞到 r3"在物理上不可能发生。 */
+/* 托住这只件的容器 (方盘/料盘): 命中足迹就返回 group + 件心的局部落位 z。
+   件挂进容器后就是"有摩擦地跟着盘走" —— 盘被搬走/上车/换车, 件一个坐标都不用重写。 */
+function supportOf(x,y,curZ){
+  try{
+    const mh=((D.module&&D.module.H)||10), T=((D.tray&&D.tray.spec&&D.tray.spec.T)||10);
+    let best=null;
+    TRAYS.forEach(function(t){ const g=t.group||t; if(!g||!g.visible) return;
+      const w=g.getWorldPosition(g.position.clone());
+      if(Math.abs(x-w.x)<=282 && Math.abs(y-w.y)<=198){
+        const fl=T/2+mh/2;                                   // 件心相对盘心
+        const wz=w.z+fl;
+        if(wz<=curZ+1.2 && (!best||wz>best.wz)) best={g:g, floor:fl, wz:wz};
+      } });
+    Object.keys(PANBY_ID).forEach(function(k){ const g=PANBY_ID[k]; if(!g) return;
+      const w=g.getWorldPosition(g.position.clone());
+      const H=((D.pan&&D.pan.spec&&D.pan.spec.H)||40);
+      if(Math.abs(x-w.x)<=165 && Math.abs(y-w.y)<=165){
+        const fl=H/2-mh/2-4.0;
+        const wz=w.z+fl;
+        if(wz<=curZ+1.2 && (!best||wz>best.wz)) best={g:g, floor:fl, wz:wz};
+      } });
+    if(!best) best=planeSupport(x,y,curZ);
+    return best;
+  }catch(e){ return null; }
+}
+function releasedSet(m){
+  if(!m) return;
+  const p=wpos(m);
+  const sup=supportOf(p[0],p[1],p[2]);
+  if(!m.userData) m.userData={};
+  if(sup && sup.g){
+    /* 有容器: 记成"相对容器的锚" —— 盘怎么动件怎么动 (摩擦), 件在盘内不许横向滑, 只许落到盘面。
+       注意不要 reparent: 件脱离盘后还要能回到场景坐标, 挂进盘会把后续写坐标的口径弄乱。 */
+    const w=sup.g.getWorldPosition(sup.g.position.clone());
+    m.userData._rel={g:sup.g, ox:p[0]-w.x, oy:p[1]-w.y, oz:Math.min(p[2]-w.z, sup.floor), floor:sup.floor};
+  } else if(sup){
+    /* 只有平面支撑 (台面 / 架子车层板): 锁 x/y, 竖直落到那个面 */
+    m.userData._rel={x:p[0], y:p[1], z:Math.min(p[2], sup.wz)};
+  } else {
+    m.userData._rel={x:p[0], y:p[1], z:p[2]};
+  }
+}
+function _panFloorZ(g){
+  const w=g.getWorldPosition(g.position.clone());
+  const H=((D.pan&&D.pan.spec&&D.pan.spec.H)||40), mh=((D.module&&D.module.H)||10);
+  return {x:w.x, y:w.y, z:w.z + H/2 - mh/2 - 4.0, hx:165, hy:165};
+}
+/* 全平面支撑面: 台面与架子车层板 (没有这两片, 落到台面/架上的件会被判"无支撑"一直悬空) */
+function planeSupport(x,y,curZ){
+  let best=null;
+  try{
+    const mh=((D.module&&D.module.H)||10);
+    if(Math.abs(x-650)<=300 && Math.abs(y-250)<=800){ const wz=0+mh/2; if(wz<=curZ+1.2) best={floor:mh/2, wz:wz}; }
+    const racks=(D.rack&&D.rack.inst?D.rack.inst:[]);
+    racks.forEach(function(r){ const p=(r.pos||[0,0,0]);
+      if(Math.abs(x-p[0])<=300 && Math.abs(y-p[1])<=225){
+        [120,650,750].forEach(function(L){ const wz=(p[2]+L-750)+mh/2;   // 层板顶面世界 z
+          if(wz<=curZ+1.2 && (!best||wz>best.wz)) best={floor:mh/2, wz:wz}; }); } });
+  }catch(e){}
+  return best;
+}
+function supportZAt(x,y,curZ){
+  let z=null;
+  try{
+    TRAYS.forEach(function(t){ const g=t.group||t; if(!g) return;
+      const w=g.getWorldPosition(g.position.clone());
+      if(Math.abs(x-w.x)<=282 && Math.abs(y-w.y)<=198){
+        const top=w.z+10;                                  // 料盘面 + 件高一半
+        if(top<=curZ+0.8 && (z===null||top>z)) z=top; } });
+    Object.keys(PANBY_ID).forEach(function(k){ const g=PANBY_ID[k]; if(!g) return;
+      const f=_panFloorZ(g);
+      if(Math.abs(x-f.x)<=f.hx && Math.abs(y-f.y)<=f.hy){
+        if(f.z<=curZ+0.8 && (z===null||f.z>z)) z=f.z; } });
+  }catch(e){}
+  return z;
+}
+let GRAV_T=0;
+setInterval(function(){
+  const now=performance.now(); const dt=Math.min(0.1,(now-(GRAV_T||now))/1000); GRAV_T=now;
+  modMeshes().forEach(function(m){
+    if(!m||!m.visible) return;
+    const r=m.userData&&m.userData._rel; if(!r) return;
+    if(r.g){                                       // 在容器里: 跟着容器走 (摩擦), 只管竖直
+      if(!r.g.parent){ delete m.userData._rel; return; }
+      let oz=Math.min(r.oz, r.floor);
+      if(oz > r.floor+0.4) oz=Math.max(r.floor, oz - Math.max(0.025, 1.2*dt));
+      if(oz < r.floor-0.4) oz=r.floor;              // 穿模: 抬到盘面
+      r.oz=oz;
+      const w=r.g.getWorldPosition(r.g.position.clone());
+      const tgt=[w.x+r.ox, w.y+r.oy, w.z+oz];
+      const p2=wpos(m);
+      if(Math.abs(p2[0]-tgt[0])>0.05 || Math.abs(p2[1]-tgt[1])>0.05 || Math.abs(p2[2]-tgt[2])>0.05)
+        setWorldPos(m, tgt);                        // ox/oy 恒定 ⇒ 盘内绝不横向滑动
+      return;
+    }
+    const p=wpos(m);
+    let x=r.x, y=r.y, z=Math.min(p[2], r.z);        // 横向锁死 + 不许上升
+    const sup=supportZAt(x,y,z);
+    if(sup!==null && z > sup+0.4) z=Math.max(sup, z - Math.max(25, 1200*dt));   // 竖直下落
+    /* 已经沉到支撑面以下 (放的目标比盘面还低): 这不是"上升", 是消除穿模 —— 直接抬到盘面并锁定,
+       否则它会一直嵌在盘里, 每 250ms 报一次"碰撞重合", 永远缓不过来 (= 用户看到的"又碰撞了") */
+    if(sup!==null && z < sup-0.4){ z=sup; r.z=sup; }
+    if(sup!==null && Math.abs(z-sup)<=0.6){ z=sup; r.z=sup; }
+    if(Math.abs(p[0]-x)>0.05 || Math.abs(p[1]-y)>0.05 || Math.abs(p[2]-z)>0.05)
+      setWorldPos(m,[x,y,z]);
+  });
+}, 50);
 function placeMods(sd, k, f, tcp){
   const kf=sd.kf; if(!kf) return;
+  CARRY.clear();                                  // 每帧重算: 只有当前被抱着的件免碰撞
   const cur=kf[k], si=cur.step-1, idx=WPN.indexOf(cur.wp);
   sd.items.forEach(o=>{
     if(o.kind!=='mod' || !o.mesh) return;
     let p=null;
     if(o.i===si){                                  // 正在搬这一个
+      CARRY.add(o.mesh); HOVT.delete(o.mesh);
+      if(o.mesh.userData) delete o.mesh.userData._rel;   // 被吸盘接管 ⇒ 解除重力束缚
+      o._relDone=0;
       p=wpsAt(o, idx, f, tcp, sd.toolLen) || o.from;
-    } else if(o.i<si){                             // 已搬完 → 停在目标
-      p = (o.phase==='load') ? traySlotWorld(o.trayId, o.rc) : panSlotWorld(o.dstPanId, o.k);
-      if(!p) p=o.to;
-    } else {                                       // 还没轮到 → 在源里
-      p = (o.phase==='load') ? panSlotWorld(o.srcPanId, o.k) : traySlotWorld(o.trayId, o.rc);
-      if(!p) p=o.from;
+    } else if(o.i<si){                             // 已搬完 → 停在它被放下的地方 (不再按槽重算)
+      /* 旧写法每帧按 traySlotWorld(o.rc) 重写: 一旦 rc 与机械臂实际放的位置不一致,
+         件会被瞬间横向拽到另一行 (现场看到"放下后自己飞到 r3")。
+         新口径: 放下即锁定, 只允许竖直下降 (见 gravityGuard)。 */
+      o.mesh.visible=true;
+      if(!o._relDone){ releasedSet(o.mesh); o._relDone=1; }
+      return;
+    } else {                                       // 还没轮到 → 就让它待在原处, 一个坐标都不写
+      /* 旧写法按 (o.srcPanId,o.k) 重算源槽位: 一旦方盘被 ③换盘 搬过, id 指向的盘已不在原位,
+         12 个件会被整组画到别处 ⇒ 桌面方盘看着"件没了"。⇒ 未轮到的件一律不动。 */
+      o.mesh.visible = true;
+      return;
     }
-    o.mesh.position.set(p[0], p[1], p[2]);
+    setWorldPos(o.mesh, p);                        // 见 setWorldPos: 挂在盘里的件必须按局部坐标写
     o.mesh.visible = true;                         // 被「清空/下车」隐藏过的件, 一上料就要现身 (否则盘子里看不见)
   });
 }
 /* 盘里属于这只盘的光模块 (第一次调用时抓基线偏移, 之后每帧跟随) */
 function panKids(o){
+  /* 关键: 件可能是**盘的子物体**(mountTo 把 432 个件挂进各自方盘), 它们的 position 是局部坐标。
+     旧代码拿局部 d=m.position 去减盘的世界坐标 p=o.mesh.position, off 变成 (局部−世界),
+     再把 p+off 直接写回 position ⇒ 件被搬到"局部坐标当世界坐标"的位置(桌面方盘的件瞬间飞到原点附近看不见,
+     看着就像"12 个只剩 1 个")。 ⇒ 一律走世界坐标 + setWorldPos(带父级变换)。 */
+  const pw=o.mesh.getWorldPosition(o.mesh.position.clone());
   if(!o._kids){
-    const p=o.mesh.position;
     const isTray=(o.kind==='tray');                       // 料盘 545×380 里装 30 件; 方盘 315×230 里装 12 件
     const hx=isTray?290:170, hy=isTray?200:175;
     o._kids=[];
     scene.traverse(m=>{
-      if(!(m.isGroup&&m.children.length===4&&m.children.every(x=>x.isMesh))) return;
+      if(!(m.isGroup&&m.children.filter(c=>c.isMesh).length===4)) return;
       if(m.userData._pclaim) return;
-      const d=m.position, dz=d.z-p.z;
-      const inZ = isTray ? (dz>=-2 && dz<=12) : (Math.abs(dz-11)<=8);   // 方盘: 盘心→件心 11mm (不抓上下层)
-      if(Math.abs(d.x-p.x)<=hx && Math.abs(d.y-p.y)<=hy && inZ){
+      const mw=m.getWorldPosition(m.position.clone()), dz=mw.z-pw.z;
+      const inZ = isTray ? (dz>=0 && dz<=22) : (Math.abs(dz-11)<=8);    // 方盘: 盘心→件心 11mm (不抓上下层)
+      if(Math.abs(mw.x-pw.x)<=hx && Math.abs(mw.y-pw.y)<=hy && inZ){
         m.userData._pclaim=1;
-        o._kids.push({m:m, off:[d.x-p.x, d.y-p.y, d.z-p.z]});
+        o._kids.push({m:m, off:[mw.x-pw.x, mw.y-pw.y, mw.z-pw.z]});
       }
     });
   }
-  const p=o.mesh.position;
-  o._kids.forEach(k=>k.m.position.set(p.x+k.off[0], p.y+k.off[1], p.z+k.off[2]));
+  o._kids.forEach(k=>{
+    if(k.m.parent===o.mesh) return;          // 已经是这只盘的子物体: 盘动它就动, 再写一次反而会错位
+    setWorldPos(k.m, [pw.x+k.off[0], pw.y+k.off[1], pw.z+k.off[2]]);
+  });
 }
+let _CARRY_FRAME=0;
 function setMods(sd, k, f, tcp){
   const kf=sd.kf, cur=kf[k], si=cur.step-1, idx=WPN.indexOf(cur.wp);
+  /* 每帧(同一台架的两次 setMods)只清一次, 否则第二只臂会把第一只臂的"在吸盘上"冲掉 */
+  const fn=(typeof PLAY!=='undefined'&&PLAY.frame)||0;
+  if(fn!==_CARRY_FRAME){ CARRY.clear(); _CARRY_FRAME=fn; }
   placeMods(sd, k, f, tcp);
   sd.items.forEach(o=>{
     if(o.kind==='mod' || !o.mesh) return;          // 只剩盘 / 料盘
@@ -1598,7 +2243,9 @@ function advance(dt){
     const kf=sd.kf;
     const a=kf[sd.k], b=kf[Math.min(sd.k+1,kf.length-1)];
     const d=Math.hypot(a.xyz[0]-b.xyz[0],a.xyz[1]-b.xyz[1],a.xyz[2]-b.xyz[2]);
-    const dur=Math.max(240/PLAY.speed, (d/(300*PLAY.speed))*1000);
+    // 时长不只按直线距离: 关节要转得多就多给时间(按 200°/s), 否则一帧内甩腕 = 画面上的「绕大回环」
+    let dj=0; if(a.q&&b.q) for(let i=0;i<6;i++) dj=Math.max(dj, Math.abs(b.q[i]-a.q[i]));
+    const dur=Math.max(240/PLAY.speed, (d/(300*PLAY.speed))*1000, (dj*57.2958/200)*1000/PLAY.speed);
     sd.t+=dt;
     const f=Math.min(1, sd.t/dur);
     const arm=ARMS[sd.arm];
@@ -1606,7 +2253,7 @@ function advance(dt){
     const tcp=arm?updateArm(arm):null;
     setMods(sd, sd.k, f, tcp);
     const st=sd.plan.steps[a.step-1]||{};
-    txt.push(sd.arm+' 步'+a.step+'/'+sd.plan.n+' '+((st.kind==='mod')?((st.phase==='unload')?'倒盘':'摆盘'):(st.what||a.wp)));
+    txt.push(sd.arm+' 步'+a.step+'/'+sd.plan.n+' '+((st.kind==='mod')?((st.phase==='unload')?'倒盘':'上料'):(st.what||a.wp)));
     if(f>=1){
       sd.k++; sd.t=0;
       if(sd.k>=kf.length-1){ sd.k=kf.length-1; sd.done=true; finishSide(sd); }
@@ -1618,12 +2265,25 @@ function advance(dt){
   draw();
   return allDone;
 }
+/* 播放看门狗: 帧不再前进 (异常/隐藏标签页/断线) 就自动停播, 否则 PLAY.on=true 会把按钮锁死 → 看起来"卡住" */
+setInterval(function(){
+  try{
+    if(!PLAY.on) return;
+    const t=performance.now();
+    if(PLAY.lastT && (t-PLAY.lastT)>6000){
+      PLAY.on=false;
+      if(typeof statEl!=='undefined'&&statEl) statEl.textContent='播放卡住已自动停止 (再点一次继续, 或点 ↺ 复位场景)';
+    }
+  }catch(e){}
+}, 1500);
 function tick(now){
   if(!PLAY.on) return;
+  PLAY.frame=(PLAY.frame||0)+1;                 // 帧号: 每帧给 CARRY 一次"该清了"的信号
   if(!PLAY.lastT) PLAY.lastT=now;
   const dt=Math.min(90, now-PLAY.lastT); PLAY.lastT=now;
   const allDone=advance(dt);
   if(allDone){
+    dropCarried();
     PLAY.on=false;
     statEl.textContent = (PLAN.task==='下车')
       ? '完成: 空 tray 盘已回到桌面原位 (每侧 1 盘)'
@@ -1632,9 +2292,9 @@ function tick(now){
       : (PLAN.task==='补满')
       ? '完成: tray 补满 · 每侧 6 件 → 第3排 6 个空槽 (双侧并行 · 每件抬 '+PLAN.up_mm+'mm)'
       : (PLAN.task==='换盘')
-      ? '完成: 换盘 · 空方盘已上架子车中层 · 架顶满盘已上桌面方盘位 (双侧并行 · 每步抬 '+PLAN.up_mm+'mm)'
+      ? '完成: 换盘 · 空方盘先上架子车中层(外侧绕入) · 架顶满盘再落桌面方盘位 (双侧并行 · 每步抬 '+PLAN.up_mm+'mm)'
       : (PLAN.n_mod_load==null)
-      ? '完成: 动作序列 '+PLAN.n_mod+' 件 · 方盘→tray 摆盘 (双侧并行 · 每件抬 '+PLAN.up_mm+'mm · 不交叉)'
+      ? '完成: 上料 '+PLAN.n_mod+' 件 · 方盘→tray (双侧并行 · 每件抬 '+PLAN.up_mm+'mm · 不交叉)'
       : '完成: 双臂各上料 '+PLAN.n_mod_load/2+' 个 → 6 只 tray 满 → 倒盘 '+PLAN.n_mod_back/2
         +' 个回空方盘 (空盘取自架子车, 满盘回存货位) · 全程无漂浮';
     draw(); return;
@@ -1651,6 +2311,8 @@ function resetItems(){
     });
     if(sd.items.length && sd.kf){ try{ placeMods(sd, 0, 0, null); }catch(e){} }
   });
+  /* 硬保证: 播放中任何"件"都不许被隐藏 —— 方盘里的件必须一直在画面上(老倪要求) */
+  scene.traverse(o=>{ if(o.isGroup && o.children && o.children.filter(c=>c.isMesh).length===4) o.visible=true; });
   resetPanClaims();
   /* 只把「本步规划里的盘」摆好; 其它盘保持当前所在位置 (否则换盘搬过的盘会被全部拉回 home, 垛层就白算了) */
   const inPlan=new Set();
@@ -1658,6 +2320,23 @@ function resetItems(){
   TRAYS.forEach(t=>{ const g=t.group||t; if(inPlan.has(g)||!g.userData||!g.userData.home) return;
     g.visible=((g.userData.lvl||0)===0); });
   ['R','L'].forEach(k=>{ const a=ARMS[k]; if(a){ a.q=a.q0.slice(); updateArm(a); } });
+}
+/* 就地解一臂的关键帧 (没有服务端 ik.json 时用; 上料实时计划走这条) */
+function solveSideKf(sd){
+  const arm=ARMS[sd.arm]||ARMS[sd.side]; if(!arm||!sd.plan) return;
+  let q=arm.q.slice(); const out=[]; let worst=0;
+  sd.plan.steps.forEach(function(st){
+    (st.wps||[]).forEach(function(w){
+      let best=ikSolve(q, w.xyz, 45), t=tcpOf(best, arm.base);
+      let bestE=Math.hypot(t[0]-w.xyz[0], t[1]-w.xyz[1], t[2]-w.xyz[2]);
+      if(bestE>3){ for(let r=0;r<2;r++){ const qq=ikSolve(best, w.xyz, 70); const t2=tcpOf(qq, arm.base);
+        const e=Math.hypot(t2[0]-w.xyz[0], t2[1]-w.xyz[1], t2[2]-w.xyz[2]);
+        if(e<bestE){ bestE=e; best=qq; } } }
+      q=best.slice(); if(bestE>worst) worst=bestE;
+      out.push({step:st.i, wp:w.n, grip:w.grip, q:q.slice(), xyz:w.xyz, err:+bestE.toFixed(1)});
+    });
+  });
+  sd.kf=out; sd.errMax=+worst.toFixed(1);
 }
 function playPlan(){
   if(!PLAN){ statEl.textContent='还没有规划数据 (plan.json 没取到)'; return; }
@@ -1671,7 +2350,18 @@ function playPlan(){
 }
 if(QS.get('lite')==='1'){ statEl.textContent='只读画面 (lite) · 未加载 plan/ik'; }   // HMI 侧窗: 只要静态几何
 else loadPlan();
-document.getElementById('bPlay').onclick=()=>playPlan();
+/* ▶ 播放全流程 = ① 视觉引导(冻结计划) + ② 上料(原样执行) —— 同一条验证过的链路。
+   旧的 432 步演示规划是早期生成的, 槽位与净空都已过期 (会在第 101 步冲进已满的方盘 →
+   看起来像「多出来一个件」+ 碰撞急停), 不再让它跑。 */
+document.getElementById('bPlay').onclick=async()=>{
+  if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动'; return; }
+  if(ESTOP){ statEl.textContent='⛔ 处于碰撞急停状态 — 先点 ↺ 复位场景 解除, 再重来'; return; }
+  await runVision();
+  /* runVision 里的 await/setTimeout 不一定等得到 PLAN_RUN 落定 ⇒ 显式等计划真的冻结 (最多 12s) */
+  for(let i=0;i<40 && !PLAN_RUN;i++) await new Promise(r=>setTimeout(r,300));
+  if(!PLAN_RUN){ statEl.textContent='① 没生成计划 (槽位/取件都不满足): '+(document.getElementById('stat').textContent||''); return; }
+  await runTask();
+};
 document.getElementById('bTask').onclick=()=>runTask();
 
 /* ── 视觉引导 (上料的第一步): 顶视相机扫描 → 方盘/料盘/模块位姿 + 编号, 不动机械臂 ── */
@@ -1734,28 +2424,73 @@ function runVision(){
       +' 光模块 <b>'+nMod+'</b> 个 · 位姿已写入 (方盘内 12/盘, 含拉环朝向)</li>');
     seqList.innerHTML=rows.join('');
     statEl.textContent='视觉引导完成: 方盘 '+pans.length+' 只 + 料盘 '+trays.length+' 只 + 模块 '+nMod
-      +' 个位姿 → 位姿已就绪, 可以点 ② 摆盘 (只读感知, 未动机械臂)';
+      +' 个位姿 → 正在按当前状态规划本轮路径 …';
     layoutLeft(); draw(true);
+    planRound().then(function(rd){
+      if(!rd){ statEl.textContent+=' | 规划失败(看服务是否在线)'; return; }
+      rows.push('<li data-vis="1" class="sep">—— 本轮计划 ——</li>');
+      rows.push('<li data-vis="1">步数 <b>R '+rd.steps.R+' 步 / L '+rd.steps.L+' 步</b> · 取件 '
+        +rd.n_mod+' 件 · 空槽 R'+roundQuery().t1.free+'/L'+roundQuery().t2.free+'</li>');
+      rows.push('<li data-vis="1">路径 合计 '+(rd.travel_mm/1000).toFixed(2)+' m · 预计播放 '
+        +rd.t_s.toFixed(1)+' s (300mm/s + 每点 240ms 口径)</li>');
+      rows.push('<li data-vis="1">定位来源 实测 '+rd.n_measured+' 件 / 盘中推算 '+rd.n_assumed+' 件</li>');
+      /* 每件一条: 起点(盘/槽/坐标) → 终点(料盘/行列/坐标), 这就是本轮要执行的动作清单 */
+      const T=ROUNDTASK||{}, ss=(T.sides||[]);
+      rows.push('<li data-vis="1" class="sep">—— 每件动作 (起点 → 终点) ——</li>');
+      let n=0;
+      ss.forEach(function(sp){
+        (sp.steps||[]).forEach(function(st){
+          n++;
+          const m=(st.mod&&st.mod.xyz)||[0,0,0], sl=(st.slot&&st.slot.xyz)||[0,0,0];
+          const rc=(st.slot&&st.slot.rc)||[0,0];
+          const tag = st.mod_measured ? ' ✓实测'
+            : (st.mod_delta ? ' Δ'+st.mod_delta.map(function(v){return v.toFixed(1);}).join('/') : '');
+          rows.push('<li data-vis="1">'+String(n).padStart(2,'0')+' '+sp.side+' · '
+            +(st.pan_label||'D?')+' 槽'+((st.k||0)+1)+' ('+m.map(Math.round).join(',')+')'
+            +' → '+(st.tray_label||'T?')+' [r'+((rc[0]||0)+1)+'c'+((rc[1]||0)+1)+'] ('
+            +sl.map(Math.round).join(',')+')'+tag+'</li>');
+        });
+      });
+      seqList.innerHTML=rows.join('');
+      statEl.textContent='视觉引导完成: 本轮 R '+rd.steps.R+' 步 / L '+rd.steps.L+' 步 ('+n+' 件, 逐件见下) · 路径 '
+        +(rd.travel_mm/1000).toFixed(2)+' m · 预计 '+rd.t_s.toFixed(1)+'s → 点 ② 上料 直接执行';
+      layoutLeft(); draw(true);
+      /* 视觉引导 = 本轮计划的唯一来源: 冻结服务端按实时状态排定的计划 (含 IK), ② 上料 原样执行。
+         服务端的计划只从桌面方盘取件 (架子车上的盘不参与), 不做临时改方案。 */
+      const _sp=(ROUNDTASK&&ROUNDTASK.round&&ROUNDTASK.round.steps_per_side)||{};
+      if(ROUNDTASK && ROUNDIKS && ((_sp.R||0)+(_sp.L||0))>0){
+        PLAN_RUN=ROUNDTASK; PLAN_RUN_IK=ROUNDIKS;
+        const sp=(ROUNDTASK.round&&ROUNDTASK.round.steps_per_side)||{};
+        statEl.textContent='视觉引导完成 · 计划已冻结: R '+(sp.R||0)+' 步 / L '+(sp.L||0)+' 步 · 共 '
+          +((ROUNDTASK.round&&ROUNDTASK.round.n_mod)||0)+' 件 · 源=桌面方盘 目标=T1/T2 空槽 → 点 ② 上料 按此执行';
+        draw(true);
+      } else if(!ROUNDTASK || !ROUNDIKS){ statEl.textContent+=' | 计划不可用 (服务端 plan/IK 缺失)'; }
+      else { PLAN_RUN=null; PLAN_RUN_IK=null;
+             statEl.textContent='视觉引导完成: 桌面方盘已空 · 本轮 0 件可取 (不会去架子车取) → 先 ③ 换盘 再来'; }
+    });
   }
   requestAnimationFrame(frame);
 }
 document.getElementById('bVis').onclick=()=>runVision();
 let HOPLAN=null, HOIKS=null;
-function resetPanClaims(){ scene.traverse(o=>{ if(o.userData) delete o.userData._pclaim; }); }
+function resetPanClaims(){ scene.traverse(o=>{ if(o.userData) delete o.userData._pclaim; if(o._kids) delete o._kids; }); }
 /* 换盘按「实时垛层」算搬盘动作: 空盘叠到架子中层 (+40mm/层), 取架子顶层那只满盘回桌面 */
 function handoverMoves(){
-  const PAN_H=40, MIDZ=-295, CAP=7, TOLM=30;
+  const PAN_H=40, CAP=7, TOLM=30;
+  const MIDZ=((D.rack&&D.rack.levels_z&&D.rack.levels_z[1]!=null)?D.rack.levels_z[1]:-100)+PAN_H/2;
   const tabs=(D.pan&&D.pan.stack_pos?D.pan.stack_pos:[]).filter(s=>s.on==='table');
   const pans=[]; Object.entries(PANBY_ID||{}).forEach(([id,g])=>pans.push({id, p:g.position}));
   const f=(v)=>v.toFixed(1);
   const mv=[], free=[], note=[];
   for(const side of ['R','L']){
-    const ry = side==='R' ? -825 : 1325;
+    const ry = (D.racks&&D.racks[side]&&D.racks[side].pos_mm) ? D.racks[side].pos_mm[1] : (side==='R' ? -1050 : 1550);
     const myTabs = tabs.filter(t=>(t.xyz[1]<250)===(side==='R'));
     const mine = pans.filter(q=>Math.abs(q.p.y-ry)<=140);
+    // 两摞的 x 从实时盘位取 (架子车两摞间距会变, 不能再写死 255/545)
+    const colX=[...new Set(mine.filter(q=>q.p.z>=0).map(q=>Math.round(q.p.x)))].sort((a,b)=>a-b);
     for(let c=0;c<2;c++){
       const t=myTabs[c]; if(!t) continue;
-      const mx = c===0?280:520;
+      const mx = (colX[c]!==undefined)?colX[c]:(c===0?280:520);
       const nMid = mine.filter(q=>Math.abs(q.p.x-mx)<=TOLM && q.p.z<0).length;      // 中层垛已有几层
       let best=null,bd=1e9;                                                          // 桌面这只盘
       for(const q of pans){
@@ -1767,14 +2502,15 @@ function handoverMoves(){
       const nb=modMeshes().filter(m=>{ const p=wpos(m);
         return Math.abs(p[0]-best.p.x)<=170 && Math.abs(p[1]-best.p.y)<=175
             && Math.abs(p[2]-best.p.z)>=8 && Math.abs(p[2]-best.p.z)<=14; }).length;
-      if(nb>0){ note.push('D'+(c+1)+' 里还有 '+nb+' 件 → 先做 ② 摆盘再换盘'); continue; }
+      if(nb>0){ note.push('D'+(c+1)+' 里还有 '+nb+' 件 → 先做 ② 上料再换盘'); continue; }
       const dz=MIDZ+nMid*PAN_H;
       if(nMid>=CAP){ note.push('中层垛已满 '+CAP+' 层'); continue; }
       mv.push(best.id+'@'+f(best.p.x)+','+f(best.p.y)+','+f(best.p.z)+'>'+f(mx)+','+f(ry)+','+f(dz));
       free.push(t.xyz.slice());
     }
     for(let c=0;c<2;c++){
-      const col = pans.filter(q=>Math.abs(q.p.x-(c===0?255:545))<=TOLM && Math.abs(q.p.y-ry)<=140 && q.p.z>=0);
+      const _cx = (colX[c]!==undefined)?colX[c]:(c===0?255:545);
+      const col = pans.filter(q=>Math.abs(q.p.x-_cx)<=TOLM && Math.abs(q.p.y-ry)<=140 && q.p.z>=0);
       if(!col.length){ note.push('T'+(side==='R'?1:2)+' 架顶第'+(c+1)+'垛已空'); continue; }
       const top = col.reduce((a,b)=>b.p.z>a.p.z?b:a, col[0]);
       const dst = free.shift();
@@ -1784,89 +2520,264 @@ function handoverMoves(){
   }
   return {str:mv.join(';'), n:mv.length, note:note.join(' · ')};
 }
+/* ── 换盘 / 上车 / 下车: 不用机械臂, 盘自己飞到目的地 (老倪 2026-12-12) ──
+   手臂一动不动; 盘沿世界坐标做缓动飞行; 落地后可选择挂到新父节点 (上车挂车上, 下车挂回场景) */
+function flyMoves(moves, ms){
+  /* 盘/料盘自己飞到目的地 (不用机械臂):
+     - 移动体与其内部的件按同一位移插值 (件不是盘的子物体, 必须一起搬)
+     - 件归属: 用「归一化距离最近」判给唯一一个移动体, 避免两只盘相邻时把邻居的件带走 */
+  return new Promise(resolve=>{
+    const t0=performance.now(), items=[], modList=[];
+    moves.forEach(m=>{
+      const g=m&&m.g; if(!g) return;
+      const w0=g.getWorldPosition(new THREE.Vector3());
+      if(g.parent!==scene) scene.attach(g);
+      const p1=new THREE.Vector3(m.to[0], m.to[1], m.to[2]);
+      items.push({id:m.id||'?', g:g, p0:g.position.clone(), p1:p1, d:p1.clone().sub(w0),
+                  hw:m.hw||[270,190], dz:(m.dz===undefined?15:m.dz), tol:(m.tol===undefined?10:m.tol),
+                  kids:[], noKids:!!m.noKids, reparent:m.reparent||null});
+    });
+    if(!items.length){ resolve(0); return; }
+    window.__FLY=(window.__FLY||[]);
+    modMeshes().forEach(k=>{ if(!k.visible) return;
+      modList.push({m:k, p:k.getWorldPosition(new THREE.Vector3())}); });
+    modList.forEach(o=>{
+      let best=null, bd=1e9;
+      items.forEach(it=>{
+        if(it.noKids) return;                                 // 下车: 空 tray 飞回去, 件留在车上
+        { let a=o.m.parent, inside=false; while(a){ if(a===it.g){ inside=true; break; } a=a.parent; }
+          if(inside) return; }                                // 已经是该盘子物体 ⇒ 跟着走, 不要再插值一次
+        const w0=it.p0;                                               // attach 后 position 就是起始世界坐标
+        // 件的绝对高度按"容器顶面 + 层高"判: 盘叠放 40mm 一层, 只用 z 窗口会把上下层的件一起带走
+        const dx=Math.abs(o.p.x-w0.x)/it.hw[0], dy=Math.abs(o.p.y-w0.y)/it.hw[1],
+              dz=Math.abs(o.p.z-(w0.z+it.dz))/it.tol;
+        if(dx>1||dy>1||dz>1) return;
+        const d=Math.max(dx,dy,dz);
+        if(d<bd){ bd=d; best=it; }
+      });
+      if(best){ window.__FLY.push([best.id, Math.round(o.p.x), Math.round(o.p.y), Math.round(o.p.z)]);
+                if(o.m.parent!==scene) scene.attach(o.m);
+                best.kids.push({m:o.m, p0:o.m.position.clone()}); }
+    });
+    (function step(){
+      const k=Math.min(1,(performance.now()-t0)/Math.max(1,ms));
+      const e=(k<0.5)?2*k*k:1-Math.pow(-2*k+2,2)/2;
+      items.forEach(it=>{ it.g.position.lerpVectors(it.p0,it.p1,e);
+        it.kids.forEach(kd=>kd.m.position.copy(kd.p0).addScaledVector(it.d,e)); });
+      draw(true);
+      if(k<1){ requestAnimationFrame(step); return; }
+      items.forEach(it=>{
+        if(it.reparent){ it.reparent.attach(it.g); }
+      });
+      draw(true); resolve(items.length);
+    })();
+  });
+}
+/* 换盘后重新登记"件 ↔ 盘"的索引:
+   服务器给的计划是按盘位坐标/盘 id 找件的 (r_<side>_<panId>_<k>), 而换盘把整只盘连件搬走了,
+   旧 id 还指着已经去架子车的盘 ⇒ 第二轮上料会去搬 tray 里的件。这里按件的真实位置重建一遍。 */
+function reindexMods(){
+  const pans=[];
+  Object.entries(PANBY_ID).forEach(([id,g])=>{ const w=g.getWorldPosition(new THREE.Vector3());
+    pans.push({id:id, g:g, x:w.x, y:w.y, z:w.z, side:id[0]}); });
+  const buckets={};
+  // 料盘里的件不算"盘里件": 料盘边缘与桌面方盘边沿贴在一起, 不排掉会把 tray 的件误登记成方盘的件
+  const trays=Object.entries(TRAYBY_ID).map(([id,g])=>g.getWorldPosition(new THREE.Vector3()));
+  modMeshes().forEach(m=>{ if(!m.visible) return; const q=wpos(m);
+    for(const t of trays){ if(Math.abs(q[0]-t.x)<272 && Math.abs(q[1]-t.y)<190 && q[2]>t.z-5 && q[2]<t.z+60) return; }
+    let best=null, bd=1e9;
+    pans.forEach(p=>{ const dx=Math.abs(q[0]-p.x)/125, dy=Math.abs(q[1]-p.y)/150, dz=Math.abs(q[2]-(p.z+11))/14;
+      if(dx>1||dy>1||dz>1) return; const d=Math.max(dx,dy,dz); if(d<bd){bd=d;best=p;} });
+    if(best){ (buckets[best.id]=buckets[best.id]||[]).push({m:m, x:q[0]}); }
+  });
+  Object.entries(buckets).forEach(([pid,arr])=>{
+    arr.sort((a,b)=>a.x-b.x);
+    const p=pans.find(o=>o.id===pid);
+    arr.forEach((o,k)=>{
+      MODBY[[Math.round(p.x*10)/10, Math.round(p.y*10)/10, Math.round(p.z*10)/10].join('|')+'|'+k]=o.m;
+      MODBY_ID['r_'+p.side+'_'+pid+'_'+k]=o.m;
+    });
+  });
+}
 async function runHandover(){
   if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动'; return; }
   try{
     resetPanClaims();
     const HM=handoverMoves();
     if(!HM.n){ statEl.textContent='换盘: 没有可换的盘 '+(HM.note?('('+HM.note+')'):''); return; }
-    statEl.textContent='取换盘规划 ('+HM.n+' 个搬盘动作, 按实时垛层) …';
-    const q='?mv='+encodeURIComponent(HM.str)+'&t='+Date.now();
-    const r=await fetch('/space/tray/scene/handover.json'+q,{cache:'no-store'}); HOPLAN=await r.json();
-    if(!HOPLAN.ok) throw new Error(HOPLAN.err||'handover ok=false');
-    const ir=await fetch('/space/tray/scene/handover_ik.json'+q,{cache:'no-store'}); const ij=await ir.json();
-    if(!ij.ok) throw new Error(ij.err||'handover ik ok=false');
-    HOIKS=ij.sides;
-    if(!FULLPLAN && PLAN && !PLAN.task){ FULLPLAN=PLAN; FULLIKS=IKSIDES; }
-    applyPlan(HOPLAN, HOIKS);
-    resetItems();
+    const mv=HM.str.split(';').filter(Boolean).map(s=>{
+      const id=s.split('@')[0], to=s.split('>')[1].split(',').map(Number);
+      return {g:PANBY_ID[id], to:to, hw:[128,140], dz:11, tol:6, id:id};
+    });
     seqEl.style.display='none'; SEQON=false;
-    setView('iso');
-    statEl.textContent='换盘: 空方盘 → 架子中层 (每层 +40mm) · 架顶垛顶满盘 → 桌面 (每侧 '+HOPLAN.n+' 步) · IK '+
-      HOIKS.map(k=>k.side+' '+k.errMax.toFixed(1)+'mm').join(' · ')+(HM.note?(' · '+HM.note):'');
-    playPlan();
+    statEl.textContent='换盘: '+mv.length+' 只方盘直接飞到位 (不用机械臂) …';
+    await flyMoves(mv, 1500);
+    reindexMods();                       // 换盘后按真实位置重建 件↔盘 索引, 第二轮上料才对
+    PANS_MOVED=true; PLAN_RUN=null;      // 换过盘 ⇒ 旧计划作废, 需重新 ① 视觉引导
+    refreshCnt();
+    statEl.textContent='完成: 换盘 · 空方盘已飞上架子车中层 · 架顶满盘已飞回桌面方盘位 (不用机械臂)'
+      +(HM.note?(' · '+HM.note):'');
   }catch(e){ statEl.textContent='换盘失败: '+e.message; }
 }
 document.getElementById('bHo').onclick=()=>runHandover();
 let CPLAN=null, CIKS=null;
 async function runCart(){
+  try{ unparentDeskTrays(); }catch(e){}
   if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动'; return; }
   try{
     if(!CPLAN){
       statEl.textContent='取上车规划 …';
-      const r=await fetch('/space/tray/scene/cart.json',{cache:'no-store'}); CPLAN=await r.json();
+      const r=await fetchT('/space/tray/scene/cart.json'); CPLAN=await r.json();
       if(!CPLAN.ok) throw new Error(CPLAN.err||'cart ok=false');
-      const ir=await fetch('/space/tray/scene/cart_ik.json',{cache:'no-store'}); const ij=await ir.json();
-      if(!ij.ok) throw new Error(ij.err||'cart ik ok=false');
-      CIKS=ij.sides;
     }
-    if(!FULLPLAN && PLAN && !PLAN.task){ FULLPLAN=PLAN; FULLIKS=IKSIDES; }
     resetPanClaims();
-    applyPlan(CPLAN, CIKS);
-    resetItems();
-    seqEl.style.display='none'; SEQON=false;
-    setView('iso');
-    statEl.textContent='上车: 满 tray → 蓝色箱式小车顶 tray (叠放) · 每侧 1 盘 30 件 · IK '+
-      CIKS.map(k=>k.side+' '+k.errMax.toFixed(1)+'mm').join(' · ');
-    playPlan();
+    const mv=[];
+    (CPLAN.sides||[]).forEach(sd=>(sd.steps||[]).forEach(st=>{
+      if(st.kind!=='tray') return;
+      mv.push({g:TRAYBY_ID[st.pan.id], to:st.pan.to, reparent:(CART2?CART2.group:null)});
+    }));
+    seqEl.style.display='none'; SEQON=false; PLAN_RUN=null;      // 盘已上车 ⇒ 旧计划作废
+    /* 先让件"粘"在盘上 (摩擦), 再让盘飞: 这样盘飞的过程中件一直跟着, 不是飞到一半件留在桌上 */
+    let adopted=0;
+    mv.forEach(function(m){ if(m.g) adopted+=adoptKids(m.g,[280,200],10,8); });
+    statEl.textContent='上车: '+mv.length+' 只 tray ('+adopted+' 件粘在盘上) 直接飞上车顶 (不用机械臂) …';
+    await flyMoves(mv, 1600);
+    mv.forEach(function(m){ if(m.g&&m.rehome) rehomeTray(m.g, m.rehome.id, m.to); });
+    refreshCnt();
+    statEl.textContent='完成: 上车 · 满 tray 已飞上蓝色箱式小车顶 (叠放) · 每侧 24 件 · 件已挂到盘上(随车走) '+
+      adopted+' 件 (不用机械臂)';
   }catch(e){ statEl.textContent='上车失败: '+e.message; }
 }
 document.getElementById('bCart').onclick=()=>runCart();
 let DPLAN=null, DIKS=null;
+/* 车上的盘飞到桌面后, 要"改判"成桌面托盘: 脱离车体、落到桌面世界坐标、重新登记 TRAYBY_ID/TRAYS,
+   否则下一步上料还指着车上的旧对象 (件会往车里放)。 */
+function rehomeTray(g, id, to){
+  try{
+    const w=new THREE.Vector3(to[0],to[1],to[2]);
+    if(g.parent) g.parent.remove(g);
+    scene.add(g);
+    g.position.copy(w); g.rotation.set(0,0,(typeof TROT==='number'?TROT:0));
+    g.userData.home=[to[0],to[1],to[2]]; g.userData.role='deskTray';
+    g.visible=true;
+    const old=TRAYBY_ID[id];
+    TRAYBY_ID[id]=g;
+    let t=TRAYS.find(function(x){ return x.group===g; });
+    if(!t){ t=TRAYS.find(function(x){ return x.group===old; }); }
+    if(t){ t.group=g; t.pos=to; }
+    return true;
+  }catch(e){ return false; }
+}
+/* 件挂到盘上: 盘→车 之后件还是 scene 的子物体, 车开走件会留在站台 (下一只盘飞去时把它们一路拖到桌面)。
+   用 attach 保持世界坐标, 之后件随盘随车一起动。 */
+function adoptKids(g, hw, dz, tol){
+  hw=hw||[270,190]; dz=(dz===undefined)?15:dz; tol=tol||10;
+  const w0=g.getWorldPosition(new THREE.Vector3());
+  let n=0;
+  modMeshes().forEach(m=>{
+    if(!m.visible) return;
+    let a=m.parent, inside=false; while(a){ if(a===g){ inside=true; break; } a=a.parent; }
+    if(inside) return;
+    const p=m.getWorldPosition(new THREE.Vector3());
+    if(Math.abs(p.x-w0.x)/hw[0]>1||Math.abs(p.y-w0.y)/hw[1]>1) return;
+    if(Math.abs(p.z-(w0.z+dz))/tol>1) return;
+    g.attach(m); n++;
+    if(m.userData) delete m.userData._rel;   // 已成为盘的子物体 ⇒ 天然跟盘走, 不再需要锚
+  });
+  return n;
+}
 async function runUnload(){
+  try{ unparentDeskTrays(); }catch(e){}
   if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动'; return; }
   try{
     if(!DPLAN){
       statEl.textContent='取下车规划 …';
-      const r=await fetch('/space/tray/scene/unload.json',{cache:'no-store'}); DPLAN=await r.json();
+      const r=await fetchT('/space/tray/scene/unload.json'); DPLAN=await r.json();
       if(!DPLAN.ok) throw new Error(DPLAN.err||'unload ok=false');
-      const ir=await fetch('/space/tray/scene/unload_ik.json',{cache:'no-store'}); const ij=await ir.json();
-      if(!ij.ok) throw new Error(ij.err||'unload ik ok=false');
-      DIKS=ij.sides;
     }
-    if(!FULLPLAN && PLAN && !PLAN.task){ FULLPLAN=PLAN; FULLIKS=IKSIDES; }
     resetPanClaims();
-    applyPlan(DPLAN, DIKS);
-    resetItems();
+    /* 下车口径: 每边只从红车备料垛取「最上层 1 只」→ 每边 6 变 5, 飞到桌面空位。
+       不是整垛飞走, 也不动车上其余层。 */
+    const mv=[], took={R:0,L:0};
+    (DPLAN.sides||[]).forEach(sd=>{
+      const side=sd.side, st=(sd.steps||[]).find(x=>x.kind==='tray'); if(!st) return;
+      const stack=(CART3&&CART3.stacks&&CART3.stacks[side])||[];
+      const g=stack.length?stack[stack.length-1]:TRAYBY_ID[st.pan.id];
+      if(!g) return;
+      if(stack.length) stack.pop();                 // 6 -> 5 (取走最上层)
+      if(CART3&&CART3.stacks) CART3.trays[side]=stack.length?stack[stack.length-1]:null;
+      mv.push({g:g, to:st.pan.to, noKids:true, rehome:{id:side+'_tray1', side:side}});
+      took[side]=1;
+    });
     seqEl.style.display='none'; SEQON=false;
-    setView('iso');
-    statEl.textContent='下车: 空 tray 盘 蓝车 → 桌面原位 (每侧 1 盘) · IK '+
-      DIKS.map(k=>k.side+' '+k.errMax.toFixed(1)+'mm').join(' · ');
-    playPlan();
+    statEl.textContent='下车: 每边取红车最上层 1 只 (6→5), '+mv.length+' 只飞回桌面 (不用机械臂) …';
+    await flyMoves(mv, 1600);
+    refreshCnt();
+    statEl.textContent='完成: 下车 · 每边 6→5 (R 剩 '+(((CART3||{}).stacks||{}).R||[]).length+
+      ' / L 剩 '+(((CART3||{}).stacks||{}).L||[]).length+') · 各 1 只空 tray 回桌面 · 件留在车上';
   }catch(e){ statEl.textContent='下车失败: '+e.message; }
 }
 document.getElementById('bDown').onclick=()=>runUnload();
+/* 自测/取证用只读句柄 (页面内置, 不影响交互) */
+/* 现场心跳: 每 3s 把"状态栏/播放进度/在飞请求/JS 报错"回传给服务端。
+   用户报"卡住了"时, 不靠猜 —— 直接看他浏览器那一刻到底停在哪。 */
+let _ERRLOG=[];
+window.addEventListener('error', function(e){
+  _ERRLOG.push('ERR '+(e.message||'')+' @'+(e.filename||'').split('/').pop()+':'+(e.lineno||0));
+  if(_ERRLOG.length>6) _ERRLOG.shift();
+});
+window.addEventListener('unhandledrejection', function(e){
+  _ERRLOG.push('REJ '+String((e.reason&&e.reason.message)||e.reason||'').slice(0,120));
+  if(_ERRLOG.length>6) _ERRLOG.shift();
+});
+let _FETCH_N=0;
+(function beatLoop(){
+  setInterval(function(){
+    try{
+      const d={build:(typeof BUILD==='string'?BUILD:''), stat:(statEl&&statEl.textContent||'').slice(0,120),
+        play:!!(PLAY&&PLAY.on), estop:(typeof ESTOP!=='undefined'&&!!ESTOP),
+        plan:(PLAN_RUN?(((PLAN_RUN.round&&PLAN_RUN.round.steps_per_side)||{}).R+'/'+((PLAN_RUN.round&&PLAN_RUN.round.steps_per_side)||{}).L):'none'),
+        nstep:(SIDES&&SIDES[0]?SIDES[0].k:null), err:_ERRLOG.slice(-3), fetchN:_FETCH_N, w:innerWidth, h:innerHeight};
+      const im=new Image(); im.src='/space/tray/scene/beat?d='+encodeURIComponent(JSON.stringify(d))+'&t='+Date.now();
+    }catch(e){}
+  }, 3000);
+})();
+/* 新版检测: 我改完页面要重启服务, 老页面不会自己知道 ⇒ 空闲时比对构建戳, 不一致就亮一个"载入新版"按钮
+   (只在用户点它时才 reload, 绝不自己刷新, 不自己改视角) */
+function _curBuild(){ try{ const m=(document.body.innerText||'').match(/build (\d{4}-\d\d-\d\dT[\d:]{8})/); return m?m[1]:''; }catch(e){ return ''; } }
+setInterval(function(){
+  try{
+    if(PLAY.on) return;
+    if(document.getElementById('bNewBuild')) return;
+    fetchT(location.pathname, 5000).then(function(r){ return r.text(); }).then(function(t){
+      const m=(t||'').match(/const BUILD='([^']*)'/); if(!m) return;
+      const cur=String(typeof BUILD==='string'?BUILD:''); if(!cur || m[1]===cur) return;
+      if(document.getElementById('bNewBuild')) return;
+      const b=document.createElement('button');
+      b.id='bNewBuild'; b.textContent='⟳ 有新版 · 点这里载入';
+      b.style.cssText='position:fixed;right:14px;top:14px;z-index:99;padding:8px 14px;border-radius:8px;'+
+        'background:#0b7f8b;color:#fff;border:0;font:600 13px system-ui;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.35)';
+      b.onclick=function(){ location.reload(); };
+      document.body.appendChild(b);
+    }).catch(function(){});
+  }catch(e){}
+}, 20000);
+window.__DBG={get pans(){return PANBY_ID;}, get trays(){return TRAYBY_ID;},
+  get scene(){return scene;}, get D(){return D;}, get arms(){return ARMS;},
+  get stat(){return statEl.textContent;}};
 /* ── 第 6 步 清空: 车上 tray 盘里的件被取走 (件在车上够不到, 直接按"取走"处理) ── */
 const CART_TRAYS={x:1300.0, ys:[-50.0, 550.0], hx:300, hy:220};
+/* 车上 tray 里的件: 必须用「世界坐标」判, 不能用 position —
+   件可能是方盘/料盘的子物体(局部坐标), 用局部坐标判会把桌面方盘里的件误判成"车上的" ⇒ 清空就清错了 */
 function cartTrayMods(){
   const out=[];
   scene.traverse(m=>{
-    if(!(m.isGroup&&m.children.length===4&&m.children.every(x=>x.isMesh))) return;
-    const p=m.position;
-    if(Math.abs(p.x-CART_TRAYS.x)>CART_TRAYS.hx) return;
-    if(p.z<5||p.z>45) return;
-    if(!CART_TRAYS.ys.some(y=>Math.abs(p.y-y)<=CART_TRAYS.hy)) return;
+    if(!(m.isGroup&&m.children.filter(c=>c.isMesh).length===4)) return;
     if(m.visible===false) return;
+    const p=m.getWorldPosition(m.position.clone());
+    if(Math.abs(p.x-CART_TRAYS.x)>CART_TRAYS.hx) return;          // 只有蓝车那两只盘 (x≈1300)
+    if(p.z<6||p.z>42) return;                                     // 坐在车顶盘面上
+    if(!CART_TRAYS.ys.some(y=>Math.abs(p.y-y)<=CART_TRAYS.hy)) return;
     out.push(m);
   });
   return out;
@@ -1874,7 +2785,7 @@ function cartTrayMods(){
 function runClear(){
   if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动'; return; }
   const mods=cartTrayMods();
-  if(!mods.length){ statEl.textContent='车上 tray 里没有件 (先做 ⑤ 上车)'; return; }
+  if(!mods.length){ statEl.textContent='车上 tray 里没有件 (先做 ④ 上车)'; return; }
   mods.sort((a,b)=>a.position.y-b.position.y||a.position.x-b.position.x);
   const T0=performance.now(), DUR=Math.max(1200, mods.length*26);
   statEl.textContent='清空 tray: 车上 0/'+mods.length+' …';
@@ -1884,39 +2795,111 @@ function runClear(){
     statEl.textContent='清空 tray: 车上 '+k+'/'+mods.length+' 件已取走 …';
     draw(true);
     if(k<mods.length) requestAnimationFrame(step);
-    else statEl.textContent='完成: 车上 2 只 tray 盘的 '+mods.length+' 件已清空 (tray 已空, 可做 ⑦ 下车)';
+    else {
+      const c=modCounts();
+      statEl.textContent='完成: 车上 2 只 tray 盘的 '+mods.length+' 件已清空 (tray 已空, 可做 ⑥ 下车) · '
+        +'桌面方盘 R'+c.panR+'/L'+c.panL+' 件未动';
+    }
   }
   requestAnimationFrame(step);
 }
-document.getElementById('bClear').onclick=()=>runClear();
+/* ── ⑤ 换车: 站台上的车带着已满的盘和件整台开走, 停着的另一台车(两侧空 tray + 中央顶视相机)顶上 ──
+   两台车在两个停车位之间对开 (站台车永远开到"对面"空位), 不会交叉穿过对方。 */
+let STATION_CART='blue';
+function unparentDeskTrays(){                      // 桌面料盘若被换车挂到车上, 先摘回场景再用世界坐标搬
+  ['R_tray1','L_tray1'].forEach(id=>{
+    const t=TRAYBY_ID[id];
+    if(t && t.parent!==scene) scene.attach(t);
+  });
+}
+function slideGroup(g,to,ms){
+  return new Promise(res=>{
+    const p0=g.position.clone(), t0=performance.now();
+    (function step(){
+      const k=Math.min(1,(performance.now()-t0)/Math.max(200,ms));
+      const e=k<.5 ? 2*k*k : 1-Math.pow(-2*k+2,2)/2;          // ease-in-out
+      g.position.set(p0.x+(to[0]-p0.x)*e, p0.y+(to[1]-p0.y)*e, p0.z);
+      draw(true);                                   // 页面是"按需重绘": 纯程序移动必须自己触发渲染
+      if(k<1) requestAnimationFrame(step); else res();
+    })();
+  });
+}
+function attachCargo(cart){                        // 已叠在车上的 tray + 件 → 挂到这台车上, 随车走
+  const g=cart.group, pick=[];
+  ['R_tray1','L_tray1'].forEach(id=>{
+    const t=TRAYBY_ID[id]; if(!t || pick.indexOf(t)>=0) return;
+    const v=t.getWorldPosition(t.position.clone());
+    if(Math.abs(v.x-g.position.x)<330 && Math.abs(v.y-g.position.y)<580) pick.push(t);
+  });
+  cartTrayMods().forEach(m=>{ if(pick.indexOf(m)<0) pick.push(m); });
+  pick.forEach(o=>{ if(o.parent!==g) g.attach(o); });
+  return pick.length;
+}
+async function runSwap(){
+  if(PLAY.on){ statEl.textContent='先按 ■ 停止 再换车'; return; }
+  if(!CART3 || !PARK){ statEl.textContent='换车失败: 红车未建'; return; }
+  const a=(STATION_CART==='blue')?CART2:CART3;          // 站台上的车
+  const b=(STATION_CART==='blue')?CART3:CART2;          // 停着的车
+  const an=(STATION_CART==='blue')?'蓝车':'红车', bn=(STATION_CART==='blue')?'红车':'蓝车';
+  const dest=(b.pos[1] > PARK.st[1]) ? PARK.fwd : PARK.aft;   // 开到对面空位, 不交叉
+  const n=attachCargo(a);
+  statEl.textContent='换车 1/2: '+an+' 带盘带件开走 ('+n+' 件挂在车上) …';
+  await slideGroup(a.group, dest, Math.abs(dest[1]-a.pos[1])/320*1000);
+  a.pos=dest.slice();
+  statEl.textContent='换车 2/2: '+bn+' 上位站台 …';
+  await slideGroup(b.group, PARK.st, Math.abs(PARK.st[1]-b.pos[1])/320*1000);
+  b.pos=PARK.st.slice();
+  STATION_CART=(STATION_CART==='blue')?'red':'blue';
+  if(b.trays){                                          // 新车两侧的空 tray 接管成"桌面料盘"口径
+    if(b.trays.R) TRAYBY_ID['R_tray1']=b.trays.R;
+    if(b.trays.L) TRAYBY_ID['L_tray1']=b.trays.L;
+  }
+  draw(true);
+  const c=modCounts();
+  statEl.textContent='换车完成: 站台 = '+bn+' (两侧 2 只空 tray · 中央顶视相机) · '+an
+    +' 已整台开走 (盘和件都在车上) → 点 ⑥ 下车 把新车空盘搬回桌面 · 桌面方盘 R'+c.panR+'/L'+c.panL;
+}
+document.getElementById('bSwap').onclick=()=>runSwap();
 let FILLPLAN=null, FILLIKS=null;
 async function runFill(){
   if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动'; return; }
   try{
-    if(!FILLPLAN){
-      statEl.textContent='取补满规划 …';
-      const r=await fetch('/space/tray/scene/fill.json',{cache:'no-store'}); FILLPLAN=await r.json();
-      if(!FILLPLAN.ok) throw new Error(FILLPLAN.err||'fill ok=false');
-      const ir=await fetch('/space/tray/scene/fill_ik.json',{cache:'no-store'}); const ij=await ir.json();
-      if(!ij.ok) throw new Error(ij.err||'fill ik ok=false');
-      FILLIKS=ij.sides;
-    }
+    /* 补盘 = 按「视觉定位到的件 + 当前空槽」补指定件数 (默认每侧 6 件), 不照抄全流程点位 */
+    const LIM=6, k=roundQuery();
+    const nR=Math.min(LIM,k.t1.free,k.src.R.length), nL=Math.min(LIM,k.t2.free,k.src.L.length);
+    if(nR+nL===0){ statEl.textContent='补盘: 没有「空槽 + 有件」可补 → 先 ① 视觉引导 或 ③ 换盘'; return; }
+    const q='&limit='+LIM+'&occ=R:'+k.t1.mask.toString(16)+',L:'+k.t2.mask.toString(16)
+      +'&n='+nR+','+nL+'&src='+encodeURIComponent(k.src.R.join(';')+';'+k.src.L.join(';'));
+    statEl.textContent='补盘: 视觉定位 方盘 R'+k.src.R.length+'/L'+k.src.L.length+' 件 · 空槽 R'+k.t1.free+'/L'+k.t2.free
+      +' → 本轮补 R'+nR+'/L'+nL+' 件 · 规划中 …';
+    const r=await fetch('/space/tray/scene/fill.json?'+q,{cache:'no-store'}); const fp=await r.json();
+    if(!fp.ok) throw new Error(fp.err||'fill ok=false');
+    const ir=await fetch('/space/tray/scene/fill_ik.json?'+q,{cache:'no-store'}); const ij=await ir.json();
+    if(!ij.ok) throw new Error(ij.err||'fill ik ok=false');
+    FILLPLAN=fp; FILLIKS=ij.sides;
     if(!FULLPLAN && PLAN && !PLAN.task){ FULLPLAN=PLAN; FULLIKS=IKSIDES; }
-    applyPlan(FILLPLAN, FILLIKS);
-    seqEl.style.display='none'; SEQON=false;
-    setView('iso');
-    statEl.textContent='补满 tray: 每侧 6 件 → 第3排 r3c5..r3c10 · IK '+
-      FILLIKS.map(k=>k.side+' '+k.errMax.toFixed(1)+'mm').join(' · ');
-    playPlan();
-  }catch(e){ statEl.textContent='补满失败: '+e.message; }
+    applyPlan(fp, FILLIKS);
+    const rd=fp.round||{};
+    seqEl.style.display='block'; SEQON=true; layoutLeft();
+    const rows=['<li data-vis="1" class="sep">—— 本轮补盘 (按视觉定位) ——</li>',
+      '<li data-vis="1">步数 <b>R '+nR+' 步 / L '+nL+' 步</b> · 补件 '+((rd.n_mod)||0)+' 件</li>',
+      '<li data-vis="1">空槽 补前 R'+k.t1.free+' / L'+k.t2.free+' → 补后 R'+(k.t1.free-nR)+' / L'+(k.t2.free-nL)+'</li>',
+      '<li data-vis="1">路径 '+((rd.travel_mm||0)/1000).toFixed(2)+' m · 预计播放 '+((rd.t_s)||0).toFixed(1)+' s</li>',
+      '<li data-vis="1">源件 实测 '+((rd.n_measured)||0)+' 件 / 推算 '+((rd.n_assumed)||0)+' 件</li>'];
+    (fp.sides||[]).forEach(sp=>(sp.steps||[]).forEach(s=>{ rows.push('<li data-vis="1">'+sp.side+' · '+s.what+'</li>'); }));
+    seqList.innerHTML=rows.join('');
+    seqSub.textContent='· 补盘上限 '+LIM+' 件/侧 · 源件=视觉实测坐标 · 只往空槽补';
+    statEl.textContent='补盘: 本轮 R'+nR+'/L'+nL+' 件 · 路径 '+((rd.travel_mm||0)/1000).toFixed(2)+' m · IK '
+      +FILLIKS.map(x=>x.side+' '+x.errMax.toFixed(1)+'mm').join(' · ');
+    setView('iso'); layoutLeft(); draw(true); playPlan();
+  }catch(e){ statEl.textContent='补盘失败: '+e.message; }
 }
-document.getElementById('bFill').onclick=()=>runFill();
 document.getElementById('bFull').onclick=()=>restoreFull();
 document.getElementById('bSpd').onclick=()=>{
   const seq=[1,2,4,6,8,16,32,64]; const i=seq.indexOf(PLAY.speed);
   PLAY.speed=seq[(i+1)%seq.length]; document.getElementById('bSpd').textContent='速度 ×'+PLAY.speed;
 };
-document.getElementById('bStop').onclick=()=>{ PLAY.on=false;
+document.getElementById('bStop').onclick=()=>{ dropCarried(); PLAY.on=false;
   ['R','L'].forEach(k=>{ const a=ARMS[k]; if(a){ a.q=a.q0.slice(); updateArm(a); } }); draw();
   statEl.textContent='已停止 (复位到当前真机姿态)'; };
 
@@ -1994,11 +2977,14 @@ renderer.domElement.addEventListener('wheel', e=>{
 }, {passive:false});
 
 const VIEWS={iso:[-52,26], front:[0,6], side:[90,6], top:[-90,88]};
-function setView(v){ const a=VIEWS[v]||VIEWS.iso; V.yaw=a[0]*Math.PI/180; V.pitch=a[1]*Math.PI/180;
+/* 硬约束(老倪要求): 代码里任何地方都不许自己改视角 —— setView 保留为空实现,
+   只有用户点视图按钮/初始化时才走 setViewRaw。*/
+function setView(v){ void v; return; }
+function setViewRaw(v){ const a=VIEWS[v]||VIEWS.iso; V.yaw=a[0]*Math.PI/180; V.pitch=a[1]*Math.PI/180;
   document.querySelectorAll('#btns .b[data-v]').forEach(b=>b.classList.toggle('on', b.dataset.v===v));
   V.dist=FIT; fitView(); }
-document.querySelectorAll('#btns .b[data-v]').forEach(b=>b.onclick=()=>setView(b.dataset.v));
-document.getElementById('bReset').onclick=()=>{ setView('iso'); };
+document.querySelectorAll('#btns .b[data-v]').forEach(b=>b.onclick=()=>setViewRaw(b.dataset.v));
+document.getElementById('bReset').onclick=()=>{ setViewRaw('iso'); };
 { const b=document.getElementById('bCam');
   if(b){
     const cams=()=>[TOPCAM,TOPCAM2].filter(Boolean);
@@ -2017,9 +3003,64 @@ document.getElementById('bReset').onclick=()=>{ setView('iso'); };
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(()=>{ b.textContent=txt; b.disabled=false; }, 2500);
   });
+/* 复位场景 (原地, 不刷新页面/不动视角): 件全部回各自方盘(重新挂回盘内), 料盘回桌面, 车回原位 */
+function resetScene(){ PLAN_RUN=null;
+  try{
+    PLAY.on=false; ESTOP=false;
+    /* 1) 432 个件: 回各自的方盘 + 盘内原位, 全部可见 */
+    const pn=D.pan, mods=(pn&&pn.mods)||[];
+    mods.forEach(m=>{
+      const g=MODBY_ID[m.id]; if(!g) return;
+      const pz=m.pan_xyz||[m.pan[0],m.pan[1],20];
+      const pm=PAN_IDX[pz.map(v=>Math.round(v*10)/10).join('|')];
+      if(pm) mountTo(g, pm, m.xyz[0], m.xyz[1], m.xyz[2]);
+      else { if(g.parent!==scene) scene.attach(g); g.position.set(m.xyz[0],m.xyz[1],m.xyz[2]); }
+      g.visible=true;
+    });
+    /* 2) 方盘: 回 stack_pos 原位/朝向/层可见性 */
+    ((pn&&pn.stack_pos)||[]).forEach(sp=>{
+      const g=PANBY_ID[sp.id] || PAN_IDX[sp.xyz.map(v=>Math.round(v*10)/10).join('|')];
+      if(!g) return;
+      g.position.set(sp.xyz[0],sp.xyz[1],sp.xyz[2]);
+      g.rotation.z=((pn.rot_deg||0)*Math.PI/180);
+      g.visible=true;
+    });
+    /* 3) 桌面料盘: 回桌面原位, 从车上摘回来 */
+    if(ORIG_TRAY.R){ const t=ORIG_TRAY.R; if(t.parent!==scene) scene.attach(t);
+      t.position.set(650,50,5); t.rotation.z=TROT; t.visible=true; TRAYBY_ID['R_tray1']=t; }
+    if(ORIG_TRAY.L){ const t=ORIG_TRAY.L; if(t.parent!==scene) scene.attach(t);
+      t.position.set(650,450,5); t.rotation.z=TROT; t.visible=true; TRAYBY_ID['L_tray1']=t; }
+    /* 4) 车: 蓝车站台, 红车回前侧停车位 */
+    if(CART2&&PARK){ CART2.group.position.set(PARK.st[0],PARK.st[1],0); CART2.pos=PARK.st.slice(); }
+    if(CART3&&PARK){ CART3.group.position.set(PARK.fwd[0],PARK.fwd[1],0); CART3.pos=PARK.fwd.slice(); }
+    STATION_CART='blue';
+    /* 5) 机械臂回初始姿态 + 清规划缓存 */
+    ['R','L'].forEach(k=>{ const a=ARMS[k]; if(a&&a.q0){ a.q=a.q0.slice(); updateArm(a); } });
+    ROUNDTASK=null; ROUNDIKS=null; ROUNDQ=null; TASK=null; SEQON=false; seqEl.style.display='none';
+    resetPanClaims();
+    /* 6) 重启预览动画帧 + 看板 */
+    refreshCnt(); draw(true);
+    statEl.textContent='已复位: 方盘 R24/L24 (432 件全部回盘) · 桌面料盘空 · 蓝车站台/红车备位 · 视角未变';
+  }catch(e){ statEl.textContent='复位失败: '+e.message; }
+}
+document.getElementById('bResetScene').onclick=()=>resetScene();
 document.getElementById('bPng').onclick=()=>{
   const a=document.createElement('a'); a.href=renderer.domElement.toDataURL('image/png');
   a.download='tray_scene.png'; a.click(); };
+document.getElementById('bShot').onclick=function(){
+  try{
+    const url=renderer.domElement.toDataURL('image/png');
+    statEl.textContent='上报中 …';
+    fetch('/space/tray/scene/shot',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({png:url, build:BUILD, view:(document.querySelector('.b.on')||{}).textContent||'',
+        cnt:document.getElementById('cnt').innerText, stat:statEl.textContent,
+        alarm:(document.getElementById('alarm').textContent||''), estop:+!!ESTOP, err:_ERRLOG.slice(-4),
+        plan:PLAN_RUN?('R'+((PLAN_RUN.round&&PLAN_RUN.round.steps_per_side)||{}).R+'/L'+((PLAN_RUN.round&&PLAN_RUN.round.steps_per_side)||{}).L):'none',
+        play:PLAY.on, k:PLAY.k, ua:navigator.userAgent, wh:[innerWidth,innerHeight], dpr:devicePixelRatio})})
+    .then(r=>r.json()).then(j=>{ statEl.textContent = j.ok ? ('画面已上报: '+j.path) : ('上报失败: '+j.err); })
+    .catch(e=>{ statEl.textContent='上报失败: '+e; });
+  }catch(e){ statEl.textContent='上报失败: '+e; }
+};
 document.getElementById('bCopy').onclick=async ()=>{
   try{ const blob=await new Promise(r=>renderer.domElement.toBlob(r,'image/png'));
        await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);
@@ -2046,6 +3087,8 @@ function renderCard(){
   rows.push(['箱体小车 (桌子对面)','<b>'+c.size_mm[0]+'×1000×'+c.size_mm[2]+'</b> <span style="color:#93c5fd">(蓝色)</span>, 本体 '+c.spec.HB+'+板 '+c.spec.plateT+
              ', 轮 φ'+c.spec.wheelD+'×4 · 绕 Z 转 180°(前脸/HMI 朝本侧) · <b>车宽 Y 800→1000</b> (原 800 装不下两盘: 380×2 + 柱法兰 189 = 949)',
              'space_cart_page.SPEC (CHS) + 车宽加宽 @['+(CART2&&CART2.pos?CART2.pos.join(', '):'—')+']']);
+  rows.push(['红车 (备车, 与蓝车同规格)','<b>600×1000×750</b> <span style="color:#fca5a5">(红色)</span>, 本体 680+板 20, 轮 φ150×4 · 绕 Z 转 180° · 车宽 Y 1000 (装两盘) · 中央顶视相机 (立柱 φ140×328 + 法兰) · <b>两侧各 6 层空 tray 备料垛</b> (y=∓300, 每层 +10mm, z=5..55) · ⑥ 下车每边取最上层 1 只 (6→5)',
+           'space_cart_page.SPEC 同蓝车几何 · 停车位 @[1300, -900] · ⑤ 换车 与站台车对开上位']);
   rows.push(['蓝车载料盘 ×2','<b>545×380×10</b> · 3 排 × 10 槽 = 30 槽/盘 · 顶视相机左右各一只 (y=∓300, 与柱法兰留 15.5) · 与桌上料盘同一份 space/tray 几何 (clone)',
              'space_tray_page.SPEC (MOD30) · 坐在蓝车顶板 z=0']);
   rows.push(['顶视相机 (桌子对面)',
@@ -2080,18 +3123,18 @@ function renderCard(){
   if(PLAN && PLAN.ok){
     rows.push(['上料动作 (右臂 R)',
       '<b>'+PLAN.n+' 步</b> = '+PLAN.n_mod+' 上料 + '+PLAN.n_pan+' 换盘 + '+PLAN.n_tray+' 加 tray · 每步: 夹起 → 抬 '+PLAN.up_mm+'mm → 平移 → 对准(Δ0°) → 下降 '+PLAN.up_mm+'mm → 放入; 换盘 = 空盘→架子车存货位 + 架上满盘→上料位 (@600mm/s); 满 30 槽自动加 tray (6 层) · 合计 '+PLAN.summary_t_s+'s @模块'+PLAN.speed_mm_s+'/换盘'+(PLAN.speed_pan_mm_s||600)+'mm/s',
-      'plan.json (服务端按真源几何编排; IK 残差 ≤2.6mm; 播完 180/180 落槽误差 ≤0.05mm, 6 只 tray 叠满) 点「② 摆盘」']);
+      'plan.json (服务端按真源几何编排; IK 残差 ≤2.6mm; 播完 180/180 落槽误差 ≤0.05mm, 6 只 tray 叠满) 点「② 上料」']);
   }
   const tot=TRAYS.reduce((a,x)=>a+x.n,0);
-  rows.push(['合计','桌子 1 · 小车 '+((CART?1:0)+(CART2?1:0))+' · 单臂 '+Object.keys((D.arms&&D.arms.arms)||{}).length+
-             ' · 顶视相机 '+[TOPCAM,TOPCAM2].filter(o=>o&&o.visible).length+' · 料盘 '+(TRAYS.length+2)+' (桌上 '+TRAYS.length+' + 蓝车 2) · 槽 '+tot+' · 方盘 '+PANS.length+' (桌面 '+((D.pan.pos_mm||[]).length)+' + 架顶 '+((D.rack&&D.rack.n_pans)||0)+') · 架子车 2 · 光模块 '+((D.pan&&D.pan.mods||[]).length), '—']);
+  rows.push(['合计','桌子 1 · 小车 '+((CART?1:0)+(CART2?1:0)+(CART3?1:0))+' · 单臂 '+Object.keys((D.arms&&D.arms.arms)||{}).length+
+             ' · 顶视相机 '+[TOPCAM,TOPCAM2,CART3&&CART3.cam].filter(o=>o&&o.visible).length+' · 料盘 '+(TRAYS.length+14)+' (桌上 '+TRAYS.length+' + 蓝车 2 + 红车 12: 6+6 层堆叠) · 槽 '+tot+' · 方盘 '+PANS.length+' (桌面 '+((D.pan.pos_mm||[]).length)+' + 架顶 '+((D.rack&&D.rack.n_pans)||0)+') · 架子车 2 · 光模块 '+((D.pan&&D.pan.mods||[]).length), '—']);
   listEl.innerHTML = '<table>'+rows.map(r=>'<tr><td class="k">'+r[0]+'</td><td>'+
     r[1]+'<div class="mono" style="color:#8b95a1">'+r[2]+'</div></td></tr>').join('')+'</table>';
 }
 renderCard();
 
 /* ---------- 自查句柄 ---------- */
-window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN, SIZE, FIT, TOPCAM, TOPCAM2, CART2,
+window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN, SIZE, FIT, TOPCAM, TOPCAM2, CART2, CART3, PARK,
   anim:PLAY, modList:()=>MODMESH, keyframes:()=>KF, planData:()=>PLAN,
   get sides(){return SIDES;}, setMods, get ik(){return IKSIDES;},
   setView:(t,y,p,d)=>{ TARGET.set(t[0],t[1],t[2]); V.yaw=y*Math.PI/180; V.pitch=p*Math.PI/180; V.dist=d; place(); draw(); },
@@ -2122,7 +3165,9 @@ window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN
 };
 
 resize();
-setView('iso');
+setViewRaw('iso');
+try{ const h=document.getElementById('hint'); if(h && !h.dataset.b) { h.dataset.b='1'; h.textContent += ' · build '+BUILD; } }catch(e){}
+
 /* ?cam=iso|top|topcam — 固定机位 (HMI 多窗口用):
    top     : 正上方俯视 (88°, 避免 up 与视线平行)
    topcam  : 顶视相机镜头处的视角 (立柱在 x=0/y=250, 镜头高 ~350, 俯 35°, 垂直 FOV 58°) */
@@ -2170,9 +3215,15 @@ def ik_bytes() -> bytes:
     """双臂 IK 预解 (缓存文件): 页面直接播, 不在浏览器里解 5000+ 点"""
     try:
         import space_tray_scene_ik as _IK
-        if (os.path.exists(IK_CACHE) and
-                os.path.getmtime(IK_CACHE) >= max(os.path.getmtime(os.path.abspath(__file__)),
-                                                  os.path.getmtime(_IK.__file__))):
+        # 有缓存就发 —— 绝不在 HTTP 请求里现解 5000+ 点 (那会把页面卡住几分钟, 实测 6 分钟)
+        # 缓存过期只记日志, 刷新走 tools/space_tray_scene_rebuild_ik.py
+        if os.path.exists(IK_CACHE):
+            try:
+                if os.path.getmtime(IK_CACHE) < max(os.path.getmtime(os.path.abspath(__file__)),
+                                                   os.path.getmtime(_IK.__file__)):
+                    print("[ik] 缓存比源码旧, 仍按缓存发; 需要刷新请跑 space_tray_scene_rebuild_ik.py", flush=True)
+            except Exception:                                      # noqa: BLE001
+                pass
             return open(IK_CACHE, "rb").read()
         d, pl = scene_payload(), plan_payload()
         r = _IK.build(pl, d["urdf"], d["arms"]["arms"])

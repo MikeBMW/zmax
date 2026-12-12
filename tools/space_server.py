@@ -13,10 +13,13 @@
       /healthz 健康检查
 """
 import argparse
+import base64
 import json
 import math
 import os
 import re
+import time
+import time as _clock
 class _UphCache:            # /space/tray/scene/export.xlsx 的 120s 缓存
     data = None
     name = ""
@@ -375,6 +378,9 @@ bind('cFr',drawFront); bind('cSd',drawSide);
 </script></body></html>"""
 
 
+_BEATS = []
+_BEAT = {}
+
 class H(BaseHTTPRequestHandler):
     server_version = "space-tray/1.0"
 
@@ -393,6 +399,36 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def do_POST(self):                                        # noqa: N802
+        """页面「上报画面」: 接收当前 canvas PNG + 看板/状态, 落盘到 zmax_data/screenshots/
+        用途: 老倪看到画面异常时一键把**他看到的那一帧**送到服务端, 便于逐像素定位。"""
+        u = urlparse(self.path).path
+        if u != "/space/tray/scene/shot":
+            return self._send(404, "404", "text/plain")
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(max(0, min(n, 40 * 1024 * 1024)))
+            j = json.loads(raw.decode("utf-8"))
+            b64 = (j.get("png") or "").split(",", 1)[-1]
+            data = base64.b64decode(b64)
+            if not data.startswith(b"\x89PNG"):
+                return self._send(400, json.dumps({"ok": False, "err": "not png"}), "application/json")
+            d = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                             "zmax_data", "screenshots")
+            os.makedirs(d, exist_ok=True)
+            ts = time.strftime("%Y%m%d_%H%M%S")
+            fp = os.path.join(d, "tray_scene_%s.png" % ts)
+            with open(fp, "wb") as f:
+                f.write(data)
+            meta = {k: v for k, v in j.items() if k != "png"}
+            meta.update(ts=ts, bytes=len(data), png=fp)
+            with open(fp.replace(".png", ".json"), "w", encoding="utf-8") as f:
+                json.dump(meta, f, ensure_ascii=False, indent=1)
+            return self._send(200, json.dumps({"ok": True, "path": fp, "bytes": len(data)}),
+                              "application/json")
+        except Exception as e:                                # noqa: BLE001
+            return self._send(500, json.dumps({"ok": False, "err": str(e)}), "application/json")
 
     def _serve_update(self, rel):
         """deploy/update/<最新版>/ 下的静态文件 (升级页 + 包 + 校验)"""
@@ -424,6 +460,29 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         p = u.path.rstrip("/") or "/"
         qs = parse_qs(u.query)
+        # 页面心跳: 用户在真浏览器里"卡住"时, 用它把现场(状态栏/播放/报错/在飞请求)带回来
+        if p in ("/space/tray/scene/beat", "/space/tray/scene/beats"):
+            global _BEAT
+            d = qs.get("d", [""])[0]
+            if d:
+                try:
+                    o = json.loads(d)
+                except Exception:
+                    o = {"raw": d[:400]}
+                o["_ts"] = _clock.strftime("%H:%M:%S")
+                o["_ip"] = self.client_address[0]
+                _BEATS.append(o)
+                del _BEATS[:-40]
+                try:
+                    fp = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "zmax_data", "tray_scene_beats.json")
+                    with open(fp, "w") as f:
+                        json.dump(_BEATS[-10:], f, ensure_ascii=False, indent=1)
+                except Exception:
+                    pass
+                _BEAT = o
+            return self._send(200, json.dumps({"ok": True, "n": len(_BEATS),
+                                               "last": _BEAT}, ensure_ascii=False),
+                              "application/json; charset=utf-8")
         if p in ("/agent/catalog.json", "/agent/catalog", "/catalog.json"):
             try:
                 return self._send(200, json.dumps(catalog(self.headers.get("Host") or ""),
@@ -651,7 +710,12 @@ class H(BaseHTTPRequestHandler):
         if p in ("/space/tray/scene", "/space/tray/scene.html"):
             try:
                 import space_tray_scene_page as _TS
-                return self._send(200, _TS.page_bytes(), "text/html; charset=utf-8")
+                import os as _os, time as _time
+                src = getattr(_TS, "__file__", "")
+                stamp = _time.strftime("%Y-%m-%dT%H:%M:%S",
+                                       _time.localtime(_os.path.getmtime(src))) if src and _os.path.exists(src) else "?"
+                html = _TS.page_bytes().decode("utf-8").replace("__BUILD__", stamp + " (部署)")
+                return self._send(200, html, "text/html; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "tray scene page: %s" % e, "text/plain; charset=utf-8")
         # 🎛 Z100FD 摆盘工位 HMI (按 Visio 规格做的可点界面) — tools/space_tray_hmi_page.py
@@ -742,14 +806,24 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "cart ik: %s" % e, "text/plain; charset=utf-8")
         if p in ("/space/tray/scene/fill.json", "/space/tray/scene/fill"):
-            try:                                   # 补满 tray: 每侧余 6 槽
+            try:                                   # 补盘: 带状态就按「视觉定位的件 + 当前空槽 + 指定件数」现排
                 import space_tray_scene_task as _TK
+                occ, nq, srcq = qs.get("occ", [""])[0], qs.get("n", [""])[0], qs.get("src", [""])[0]
+                lim = qs.get("limit", ["6"])[0] or "6"
+                if occ or nq or srcq:
+                    return self._send(200, json.dumps(_TK.fill_plan2(occ, nq, srcq, int(lim)),
+                                                     ensure_ascii=False).encode("utf-8"),
+                                      "application/json; charset=utf-8")
                 return self._send(200, _TK.fill_bytes(), "application/json; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "fill json: %s" % e, "text/plain; charset=utf-8")
         if p in ("/space/tray/scene/fill_ik.json", "/space/tray/scene/fill_ik"):
             try:
                 import space_tray_scene_task as _TK
+                occ, nq, srcq = qs.get("occ", [""])[0], qs.get("n", [""])[0], qs.get("src", [""])[0]
+                lim = qs.get("limit", ["6"])[0] or "6"
+                if occ or nq or srcq:
+                    return self._send(200, _TK.fill_ik2(occ, nq, srcq, int(lim)), "application/json; charset=utf-8")
                 return self._send(200, _TK.fill_ik(), "application/json; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "fill ik: %s" % e, "text/plain; charset=utf-8")
