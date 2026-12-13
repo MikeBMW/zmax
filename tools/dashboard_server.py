@@ -207,7 +207,18 @@ def _json_hints(body: bytes):
 
 
 def _local_version():
-    """本机部署版本 (VERSION.txt 首行, 如 v5.50.785)。只给「本机」服务兜底用。"""
+    """本机版本: 真源 = update_checker.CURRENT_VERSION (每请求热读);
+    退而读 VERSION.txt 首行 (部署戳, 由 deploy_to_dzmax.sh 写, 容易陈旧)。"""
+    try:
+        p = os.path.join(ROOT, "tools", "gui", "update_checker.py")
+        with open(p, encoding="utf-8", errors="ignore") as fh:
+            for line in fh:
+                if "CURRENT_VERSION" in line and "=" in line:
+                    v = line.split("=", 1)[1].strip().strip('"\' ')
+                    if v:
+                        return v
+    except OSError:
+        pass
     try:
         with open(os.path.join(ROOT, "VERSION.txt"), encoding="utf-8", errors="ignore") as fh:
             first = fh.readline().strip()

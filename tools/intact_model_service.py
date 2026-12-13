@@ -239,8 +239,234 @@ class _UnixHTTPServer(ThreadingHTTPServer):
         socketserver.UnixStreamServer.server_activate(self)
 
 
+# ═══════════════ 模块级拆分调用: ViT(Encoder) / Projector / Predictor / Inverse Actor ═══════════════
+#
+# 真源 (external/INTACT-JEPA/paper_runtime, 一字不改):
+#   jepa.py:46   encode(info)      ViT(encoder) 出 cls token → projector(MLP) → info["emb"] (B,T,D)
+#                                  有 info["action"] 时 → action_encoder → info["act_emb"] (B,T,A_emb)
+#   jepa.py:65   predict_delta(emb, act_emb)   predictor → pred_proj → 潜增量 (B,T,D)
+#   jepa.py:76   predict(emb, act_emb)         emb + pred_delta  (predict_residual)
+#   module.py:326 inverse_actor(z, z_next, prev_act_emb) → (mean, log_std) 动作高斯
+#   module.py:361 goal_distribution(z, z_goal, prev_act_emb, steps_remaining, max_horizon)
+#   jepa.py:642  get_action(info, horizon)     完整链: obs 编码 → goal 编码 → 逐步 predict+inverse
+#
+# 拆分原则: **无状态** —— 每个端点只吃一个 npz "张量袋子"(bag) 里的键, 不偷偷记历史;
+# 想串起来就自己把上一步的输出 npz 传给下一步。中间量都在 npz 里, 字段名就是模型内部键名。
+
+STAGE_GRAPH = {
+    "graph": [
+        {"stage": "encode", "module": "ViT(encoder) + projector",
+         "in": {"pixels": "[B,T,3,H,W] float32 (H=W=224 或符合 patch/pos 插值)"},
+         "opt_in": {"action": "[B,T,A] float32 → 同时给 act_emb"},
+         "out": {"emb": "[B,T,D]", "act_emb": "[B,T,A_emb]"},
+         "src": "paper_runtime/jepa.py:46 encode()"},
+        {"stage": "predict", "module": "predictor(+pred_proj, 残差)",
+         "in": {"emb": "[B,T,D]", "act_emb": "[B,T,A_emb]"},
+         "out": {"z_pred": "[B,T,D]", "delta": "[B,T,D]"},
+         "src": "paper_runtime/jepa.py:65 predict_delta() / :76 predict()"},
+        {"stage": "inverse", "module": "inverse_actor",
+         "in": {"z": "[...,D]", "z_next 或 z_goal": "[...,D]", "prev_act_emb": "[...,A_emb]"},
+         "out": {"action_mean": "[...,A]", "action_log_std": "[...,A]"},
+         "src": "paper_runtime/module.py:326 forward() / :361 goal_distribution()"},
+        {"stage": "pipeline", "module": "get_action (官方完整链)",
+         "in": {"pixels": "[B,T,3,H,W]", "goal": "[1,3,H,W] 或 [B,1,3,H,W]"},
+         "out": {"actions": "[B,horizon,A]", "z_t": "[B,D]", "z_goal": "[B,D]", "delta_norm": "scalar"},
+         "src": "paper_runtime/jepa.py:642 get_action()"},
+    ],
+    "transport": "每个数组都走 npz 文件 (路径传参), JSON 只回形状/统计; 大张量不进 JSON",
+    "honesty": "无真实输入时不会自动造数据; /stage/* 只按你给的 bag 算, 缺键就报缺哪个",
+}
+
+
+def _model():
+    """取已加载的 JEPA 模块。"""
+    rt = _RT["rt"]
+    if rt is None or not _ST["loaded"]:
+        raise RuntimeError("模型未加载 —— 先 POST /warmup")
+    m = getattr(rt, "model", None)
+    if m is None:
+        raise RuntimeError("Runtime 里没有 model (加载失败: %s)" % (_ST.get("reason") or "?"))
+    if not getattr(rt, "trained", False):
+        raise RuntimeError("模型未就绪: %s" % (getattr(rt, "reason", "") or ""))
+    return m
+
+
+def _bag(req: dict) -> tuple[dict, str]:
+    """一个 npz 装所有中间量; 也接受 inline {"tensors": {...}}。"""
+    import numpy as np                                       # noqa: PLC0415
+    src = req.get("bag") or req.get("input_npz")
+    if src and not os.path.isabs(str(src)):
+        src = os.path.join(ROOT, str(src))                   # 相对路径按仓库根解析
+    bag = {}
+    if src and os.path.isfile(str(src)):
+        z = np.load(str(src), allow_pickle=True)
+        for k in z.files:
+            if z[k].dtype != object:
+                bag[k] = z[k]
+        return bag, "npz:%s" % src
+    if isinstance(req.get("tensors"), dict):
+        for k, v in req["tensors"].items():
+            bag[k] = np.asarray(v, dtype="float32")
+        return bag, "inline"
+    raise RuntimeError("缺少输入: 传 bag=<npz 路径> 或 tensors={...} (键名见 /stage/graph)")
+
+
+def _t(bag, key, dev, dt):
+    import torch                                             # noqa: PLC0415
+    if key not in bag:
+        raise RuntimeError("bag 缺少键 %r (现有: %s)" % (key, ",".join(sorted(bag)) or "空"))
+    return torch.from_numpy(bag[key]).to(device=dev, dtype=dt)
+
+
+def _stats(a) -> dict:
+    import numpy as np                                       # noqa: PLC0415
+    x = np.asarray(a)
+    return {"shape": list(x.shape), "dtype": str(x.dtype),
+            "min": round(float(x.min()), 5), "max": round(float(x.max()), 5),
+            "mean": round(float(x.mean()), 5), "std": round(float(x.std()), 5)}
+
+
+def _save_out(name: str, arrays: dict) -> str:
+    import numpy as np                                       # noqa: PLC0415
+    d = os.path.join(ROOT, "reports", "intact_stage")
+    os.makedirs(d, exist_ok=True)
+    p = os.path.join(d, "%s_%s.npz" % (name, time.strftime("%Y%m%d_%H%M%S")))
+    np.savez(p, **arrays)
+    return p
+
+
+def _head(m):
+    import torch                                             # noqa: PLC0415
+    p = next(m.parameters())
+    return p.device, p.dtype
+
+
+def _stage_encode(req: dict) -> dict:
+    import torch                                             # noqa: PLC0415
+    m = _model()
+    dev, dt = _head(m)
+    bag, src = _bag(req)
+    info = {"pixels": _t(bag, "pixels", dev, dt)}
+    if "action" in bag:
+        info["action"] = _t(bag, "action", dev, dt)
+    t0 = time.time()
+    with torch.no_grad():
+        out = m.encode(info)
+    ms = round((time.time() - t0) * 1000, 1)
+    arrays = {"emb": out["emb"].detach().cpu().numpy()}
+    if "act_emb" in out and torch.is_tensor(out["act_emb"]):
+        arrays["act_emb"] = out["act_emb"].detach().cpu().numpy()
+    p = _save_out("encode", arrays)
+    return {"ok": True, "stage": "encode", "ms": ms, "src": src, "out_npz": p,
+            "tensors": {k: _stats(v) for k, v in arrays.items()},
+            "note": "emb = ViT 的 cls token 过 projector; 把它连同 act_emb 一起喂 /stage/predict"}
+
+
+def _stage_predict(req: dict) -> dict:
+    import torch                                             # noqa: PLC0415
+    m = _model()
+    dev, dt = _head(m)
+    bag, src = _bag(req)
+    emb = _t(bag, "emb", dev, dt)
+    act_emb = _t(bag, "act_emb", dev, dt)
+    t0 = time.time()
+    with torch.no_grad():
+        delta = m.predict_delta(emb, act_emb)
+        z_pred = m.predict(emb, act_emb)
+    ms = round((time.time() - t0) * 1000, 1)
+    arrays = {"delta": delta.detach().cpu().numpy(), "z_pred": z_pred.detach().cpu().numpy()}
+    p = _save_out("predict", arrays)
+    return {"ok": True, "stage": "predict", "ms": ms, "src": src, "out_npz": p,
+            "tensors": {k: _stats(v) for k, v in arrays.items()},
+            "residual": bool(getattr(m, "predict_residual", False)),
+            "note": "z_pred = emb + delta (predict_residual=True 时); 也可当作 inverse 的 z_next"}
+
+
+def _stage_inverse(req: dict) -> dict:
+    import torch                                             # noqa: PLC0415
+    m = _model()
+    dev, dt = _head(m)
+    if getattr(m, "inverse_actor", None) is None:
+        return {"ok": False, "reason": "该权重没有 inverse_actor (只能前向预测, 不能反解动作)"}
+    bag, src = _bag(req)
+    mode = str(req.get("mode") or "goal").lower()
+    z = _t(bag, "z", dev, dt)
+    prev = _t(bag, "prev_act_emb", dev, dt)
+    t0 = time.time()
+    with torch.no_grad():
+        if mode == "transition":
+            z_next = _t(bag, "z_next", dev, dt)
+            mean, log_std = m.inverse_actor(z, z_next, prev)
+            extra = {}
+        else:                                                # goal: 先试带 horizon 槽的 goal 分布
+            z_goal = _t(bag, "z_goal", dev, dt)
+            steps = int(req.get("steps_remaining") or req.get("horizon") or 8)
+            maxh = int(req.get("max_horizon") or steps)
+            try:
+                d = m.inverse_actor.goal_distribution(z, z_goal, prev, steps, maxh)
+                mean, log_std, extra = d["mean"], d["log_std"], {"kind": d.get("kind"), "path": "goal_distribution"}
+            except ValueError as _e:
+                # 本权重 feature_layout=delta_condition_product ⇒ relation 槽必须为空,
+                # 官方 get_action 实际走的就是"predictor 给 z_next + 纯 transition 反解"
+                mean, log_std = m.inverse_actor(z, z_goal, prev)
+                extra = {"kind": "gaussian", "path": "transition_fallback",
+                         "why": "本权重 %s; goal_distribution 需要空 relation 槽 → 退回 transition" % (_e,)}
+    ms = round((time.time() - t0) * 1000, 1)
+    arrays = {"action_mean": mean.detach().cpu().numpy(),
+              "action_log_std": log_std.detach().cpu().numpy()}
+    p = _save_out("inverse", arrays)
+    return {"ok": True, "stage": "inverse", "mode": mode, "ms": ms, "src": src, "out_npz": p,
+            "tensors": {k: _stats(v) for k, v in arrays.items()}, **extra}
+
+
+def _stage_pipeline(req: dict) -> dict:
+    import torch                                             # noqa: PLC0415
+    m = _model()
+    dev, dt = _head(m)
+    bag, src = _bag(req)
+    pixels = _t(bag, "pixels", dev, dt)
+    goal = _t(bag, "goal", dev, dt)
+    horizon = int(req.get("horizon") or 8)
+    rec: list = []
+    orig = m.encode
+
+    def _spy(info):
+        out = orig(info)
+        if isinstance(out, dict) and torch.is_tensor(out.get("emb")):
+            rec.append(out["emb"].detach().float().cpu())
+        return out
+
+    m.encode = _spy
+    t0 = time.time()
+    try:
+        with torch.no_grad():
+            acts = m.get_action({"pixels": pixels, "goal": goal}, horizon=horizon)
+    finally:
+        try:
+            del m.encode
+        except AttributeError:
+            pass
+    ms = round((time.time() - t0) * 1000, 1)
+    z_t = rec[0][:, -1] if rec else None                     # obs 编码的最后一步
+    z_goal = rec[-1][:, -1] if len(rec) > 1 else None        # goal 编码
+    import numpy as np                                       # noqa: PLC0415
+    arrays = {"actions": acts.detach().float().cpu().numpy()}
+    if z_t is not None:
+        arrays["z_t"] = z_t.numpy()
+    if z_goal is not None:
+        arrays["z_goal"] = z_goal.numpy()
+        arrays["delta"] = (z_goal - z_t).numpy()
+    p = _save_out("pipeline", arrays)
+    out = {"ok": True, "stage": "pipeline", "ms": ms, "src": src, "horizon": horizon,
+           "out_npz": p, "encode_calls": len(rec),
+           "tensors": {k: _stats(v) for k, v in arrays.items()}}
+    if "delta" in arrays:
+        out["delta_norm"] = round(float(np.linalg.norm(arrays["delta"])), 5)
+    return out
+
+
 class H(BaseHTTPRequestHandler):
-    server_version = "zmax-intact-model/1.0"
+    server_version = "zmax-intact-model/1.1"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *a):                          # noqa: A003
@@ -273,10 +499,24 @@ class H(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "ts": _now()})
         if p == "/status":
             return self._json(200, _status())
+        if p in ("/stage/graph", "/graph"):
+            return self._json(200, {"ok": True, "ts": _now(), **STAGE_GRAPH})
         return self._json(404, {"ok": False, "reason": "unknown path %s" % self.path})
 
     def do_POST(self):                                       # noqa: N802
         p = self.path.split("?")[0].rstrip("/").lower()
+        # 模块级拆分: 每个端点只吃一个 npz "张量袋子", 无状态
+        _STAGES = {"/stage/encode": _stage_encode, "/stage/predict": _stage_predict,
+                   "/stage/inverse": _stage_inverse, "/pipeline": _stage_pipeline}
+        if p in _STAGES:
+            body = self._body()
+            with _LOCK:
+                try:
+                    return self._json(200, _STAGES[p](body))
+                except Exception as e:                       # noqa: BLE001
+                    return self._json(200, {"ok": False, "stage": p.strip("/"), "reason":
+                                            "%s: %s" % (type(e).__name__, e),
+                                            "trace": traceback.format_exc()[-900:]})
         if p == "/warmup":
             with _LOCK:
                 return self._json(200, _warmup())

@@ -347,6 +347,27 @@ def _node_font(pt, bold=False):
     return f
 
 
+
+_CODE_CACHE = {"mtime": None, "map": {}}
+
+
+def _node_code(name):
+    """节点名 → VEH.5.xx 编号 (唯一依据 = 画布 exec.order/names; 带 mtime 缓存)"""
+    try:
+        _p = os.path.join(_repo_root_path(),
+                          "data/database/zmax/sources/canvas/state_space_obs.json")
+        _m = os.path.getmtime(_p)
+        if _CODE_CACHE.get("mtime") != _m:
+            _d = json.load(open(_p, encoding="utf-8"))
+            _ex = _d.get("exec") or {}
+            _ids = _ex.get("order") or []
+            _nms = _ex.get("names") or []
+            _CODE_CACHE["map"] = {nm: i for i, nm in zip(_ids, _nms)}
+            _CODE_CACHE["mtime"] = _m
+        return _CODE_CACHE["map"].get(name, "")
+    except Exception:
+        return ""
+
 def _node_mono(pt, bold=False):
     """参数值/日志用的等宽字体 (同样用像素字号; 本机没有 Arial/Consolas, 用 DejaVu Sans Mono)。"""
     f = QFont(NODE_MONO_FONT)
@@ -3192,6 +3213,28 @@ class SimNodeItem(QGraphicsObject):
         # 🧩 2026-10-17: 画完节点本体后统一盖"中间件加载态"徽标 (所有节点类型都覆盖)
         self._paint_core(painter, opt, widget)
         self._mw_badge(painter)
+        self._paint_code_badge(painter)     # 🔢 编号最后画 ⇒ 不被任何徽标盖住
+
+    def _paint_code_badge(self, painter):
+        """🔢 节点右下角编号 VEH.5.xx (老倪 2026-12-04)"""
+        try:
+            if self.node.get("type") == "row_bg":
+                return
+            _code = _node_code(self.node.get("name", ""))
+            if not _code:
+                return
+            painter.save()
+            painter.setFont(_node_mono(10))
+            _fw = painter.fontMetrics().horizontalAdvance(_code) + 12
+            _r = QRectF(max(2.0, self.w - _fw - 4), self.h - 19, _fw, 16)
+            painter.setPen(QPen(QColor(120, 132, 150, 170), 1))
+            painter.setBrush(QBrush(QColor(8, 10, 14, 215)))
+            painter.drawRoundedRect(_r, 4, 4)
+            painter.setPen(QColor("#d7dee8") if _CUR_THEME == "dark" else QColor("#20242b"))
+            painter.drawText(_r, Qt.AlignCenter, _code)
+            painter.restore()
+        except Exception:
+            pass
 
     def _paint_core(self, painter, opt, widget=None):
         t = self.node["type"]
@@ -4479,15 +4522,44 @@ class SimCanvas(QGraphicsView):
     def drawBackground(self, painter, rect):
         # 网格点 (Simulink 画布风格) — 颜色走主题 (2026-08-05 修复: 硬编码 #f0f2f5 浅色
         # 每次重绘盖住深色 backgroundBrush → 画布永远白色, palette 设置无效)
+        # 🔴 2026-12-04 老倪「控制台卡死」: 原来是双重 for 循环逐点 drawPoint,
+        # 画布缩到 0.1 倍时一次重绘要画 8 万多个点(224×156 格以上), 主线程 75% 钉在
+        # drawBackground 里 → 整个控制台假死。改为「缓存点位图 + drawTiledPixmap」,
+        # 单次重绘开销恒定 (与视口大小/缩放无关)。
         pal = THEMES[_CUR_THEME]
         painter.fillRect(rect, QColor(pal["canvas"]))
         grid = 40
-        left = int(rect.left()) - (int(rect.left()) % grid)
-        top = int(rect.top()) - (int(rect.top()) % grid)
-        painter.setPen(QPen(QColor(pal["grid"]), 1))
-        for x in range(left, int(rect.right()), grid):
-            for y in range(top, int(rect.bottom()), grid):
-                painter.drawPoint(x, y)
+        sc = float(painter.transform().m11()) or 1.0
+        step = grid * sc
+        if step < 4:
+            return  # 缩得太远: 点距 <4 屏幕像素已看不清, 不画 (这一步省掉全部开销)
+        while step < 8 and grid < 4000:  # 点距过小 → 合并成稀疏网格, 屏幕间距 ≥8px
+            grid *= 2
+            step = grid * sc
+        cache = getattr(self, "_grid_pm_cache", None)
+        if cache is None:
+            cache = self._grid_pm_cache = {}
+        key = (pal["canvas"], pal["grid"], grid)
+        pm = cache.get(key)
+        if pm is None:
+            dpr = 1.0
+            try:
+                dpr = float(painter.device().devicePixelRatioF())
+            except Exception:                                            # noqa: BLE001
+                pass
+            pm = QPixmap(int(grid * dpr), int(grid * dpr))
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(QColor(pal["canvas"]))
+            p2 = QPainter(pm)
+            p2.setPen(QPen(QColor(pal["grid"]), 1))
+            p2.drawPoint(0, 0)  # 每格左上角一个点 → 平铺后就是整片网格
+            p2.end()
+            if len(cache) > 24:
+                cache.clear()
+            cache[key] = pm
+        ox = -int(rect.left()) % grid
+        oy = -int(rect.top()) % grid
+        painter.drawTiledPixmap(rect, pm, QPointF(ox, oy))
 
     # 🎯 2026-10-09 老倪: 单步跟随 —— 画布太大, "单步到底跑到哪个节点了"必须自动跳过去
     def focus_node(self, node_id, min_scale=0.45, max_scale=1.6):
@@ -5833,6 +5905,22 @@ class SimulinkModule(QWidget):
         super().__init__(parent)
         self.setObjectName("simulink")  # 🌐 2026-08-09 老倪: Simulink 页识别 (VEH-5 功能卡编号 — VEH.5.xx)
         self.nodes = []    # [{id,type,name,x,y,w,params,inputs,outputs,actions}]
+
+        # 🔢 2026-12-04 老倪「单步运行, 从节点1到节点86, 你来自动运行, 我看着」
+        #   ZMAX_AUTOSTEP_MS=1500 → 画布载入后每隔 1.5s 自动点一次「⏭ 单步」, 走完自动停
+        if _os_mod.environ.get("ZMAX_AUTOSTEP_MS"):
+            try:
+                _as = QTimer(self)
+                _as.setInterval(2000)
+
+                def _as_wait():
+                    if len([n for n in self.nodes if n.get("type") != "row_bg"]) >= 10:
+                        _as.stop()
+                        self._autostep_start()
+                _as.timeout.connect(_as_wait)
+                _as.start()
+            except Exception:
+                pass
         self.links = []    # [{id,f,t,f_port,t_port}]
         self._items = {}   # node_id -> SimNodeItem
         self._link_items = []
@@ -6227,6 +6315,17 @@ class SimulinkModule(QWidget):
             "  · 已有窗口时不重复开, 只置顶",
             self.open_monitor_window, "#58a6ff")
         tl.addWidget(self.btn_monitor)
+        if not hasattr(self, "btn_station_overview"):
+            # 🛰 2026-12-05 老倪「工位总览哪里去了？」—— v5.47.2 把「工位总览」改名成「产品服务」并
+            #   把指向改成 8788 总索引 ⇒ 8793/station(6 路同屏) 只剩索引里一张卡, 现场找不到。
+            #   这里恢复**直达**按钮: 直接开 8793/station, 不经过索引、不走内嵌 WebEngine。
+            self.btn_station_overview = mk_btn(
+                "🛰 工位总览",
+                "工位总览 = 6 路同屏 + 右侧手动控制区 (:8793/station)\n"
+                "  · 直达入口, 不经过「产品服务」总索引\n"
+                "  · 外部浏览器打开 (内嵌 WebEngine 在本机会把进程带走)",
+                self.open_station_overview, "#58a6ff")
+        tl.addWidget(self.btn_station_overview)
         if not hasattr(self, "btn_station"):
             # 🗂 2026-10-11 「工位总览 → 产品大屏」; 2026-11-25 再改「产品大屏 → 产品服务」,
             #   指向也变了: 现在是所有服务的总索引 :8788 (8793/station 降级为回退 + 索引里的一张卡)
@@ -6675,6 +6774,11 @@ class SimulinkModule(QWidget):
         try:
             from model_tree import ModelTreeDock
             self.model_tree = ModelTreeDock(self)
+            # 🖥 2026-12-05 老倪: 右栏头部「▶ 收起」→ 整栏 0px 隐藏 (与左侧栏同款)
+            try:
+                self.model_tree.collapse_requested.connect(self._collapse_model_tree)
+            except Exception:                                                # noqa: BLE001
+                pass
             # 🖱 画布最小宽也要放下来: 否则 画布最小 + 右栏最小 一起顶死分隔条 (老倪"横向不动了")
             try:
                 self._mdi.setMinimumWidth(320)
@@ -8903,6 +9007,125 @@ class SimulinkModule(QWidget):
         self._refresh_status()
         self._tutorial_on_action("step")
 
+    def side_toggle(self, hide=None):
+        """🧾 右侧「主参数 M / 数据字典」栏 隐藏/显示 (老倪 2026-12-04: 先收缩隐藏再单步)"""
+        try:
+            mt = getattr(self, "model_tree", None)
+            if mt is None:
+                self._log("🧾 没有右侧栏 (model_tree=None)")
+                return False
+            hide = bool(mt.isVisible()) if hide is None else bool(hide)
+            if hide:
+                mt.setVisible(False)
+                self._log("🧾 右侧主参数栏 → 已隐藏 (画布占满)")
+            else:
+                mt.setVisible(True)
+                try:
+                    mt.setMinimumWidth(580)
+                except Exception:
+                    pass
+                self._log("🧾 右侧主参数栏 → 已显示")
+            return True
+        except Exception as _e:
+            self._log(f"🧾 侧栏切换失败: {_e}")
+            return False
+
+    def autostep_go(self, ms=None):
+        """🔢 按需启动自动单步 (命令通道 ss_step <ms>)"""
+        try:
+            if ms:
+                os.environ["ZMAX_AUTOSTEP_MS"] = str(int(ms))
+            _old = getattr(self, "_as_timer", None)
+            if _old is not None:
+                try:
+                    _old.stop()
+                except Exception:
+                    pass
+            self._ss_step_order = None
+            self._ss_step_idx = 0
+            self._step_order = None
+            self._step_idx = 0
+            for n in self.nodes:
+                if n.get("status") in ("success", "failed", "step_active"):
+                    n["status"] = None
+            self._autostep_start()
+            return True
+        except Exception as _e:
+            self._log(f"🔢 自动单步启动失败: {_e}")
+            return False
+
+    def _autostep_start(self):
+        """🔢 自动单步 01→86 (老倪 2026-12-04「你来自动运行, 我看着」)"""
+        _ms = int(_os_mod.environ.get("ZMAX_AUTOSTEP_MS", "0") or 0)
+        if _ms <= 0:
+            return
+        # 顺序来源兜底: 模块没拿到 exec.order 就直接读唯一依据文件 (保证 01→86 全量)
+        if not (getattr(self, "_exec_order", None) or []):
+            try:
+                _cp = os.path.join(_repo_root_path(),
+                                   "data/database/zmax/sources/canvas/state_space_obs.json")
+                _c = json.load(open(_cp, encoding="utf-8"))
+                self._exec_order = [str(x) for x in ((_c.get("exec") or {}).get("order") or [])]
+                self._step_order = None
+                self._ss_step_order = None
+                self._log(f"🔢 顺序取自唯一依据: {len(self._exec_order)} 条 (VEH.5.01→86)")
+            except Exception as _e:
+                self._log(f"⚠️ 读顺序失败: {_e}")
+        # ⏱ 远端服务不可达时 (如 192.168.23.70:8800 SYN-SENT) 会把单步卡死 → 给个 3s 上限
+        if not getattr(self, "_autostep_sock_set", False):
+            try:
+                import socket as _sk
+                _sk.setdefaulttimeout(3.0)
+                self._autostep_sock_set = True
+                self._log("🔢 自动单步: 全局 socket 超时 3s (远端服务不可达时快速失败, 不卡整轮)")
+            except Exception:
+                pass
+        self._as_timer = QTimer(self)
+        self._as_timer.setInterval(_ms)
+        self._as_timer.timeout.connect(self._autostep_tick)
+        self._as_n = len([n for n in self.nodes if n.get("type") != "row_bg"])
+        self._as_idle = 0
+        self._log(f"🔢 自动单步启动 · 间隔 {_ms}ms · 目标 {self._as_n} 节点")
+        try:
+            with open("/tmp/zmax_autostep.log", "a", encoding="utf-8") as _f:
+                _f.write(f"{time.strftime('%H:%M:%S')} 启动 间隔{_ms}ms 目标{self._as_n} 顺序{len(getattr(self,'_exec_order',[]) or [])}\n")
+        except Exception:
+            pass
+        self._as_timer.start()
+        QTimer.singleShot(300, self._autostep_tick)
+
+    def _autostep_tick(self):
+        """每拍推进一步; 走完或连续 3 拍无进展即停 (进度逐拍写文件, 便于取证)"""
+        try:
+            _before = int(getattr(self, "_ss_step_idx", 0) or 0)
+            self.step_sim()
+            _ord = getattr(self, "_ss_step_order", None) or []
+            _after = int(getattr(self, "_ss_step_idx", 0) or 0)
+            _total = len(_ord) or int(getattr(self, "_as_n", 0) or 0)
+            _msg = f"[{_after}/{_total}] step_idx={_after}"
+            try:
+                with open("/tmp/zmax_autostep.log", "a", encoding="utf-8") as _f:
+                    _f.write(f"{time.strftime('%H:%M:%S')} {_msg}\n")
+            except Exception:
+                pass
+            if _total and _after >= _total:
+                if getattr(self, "_as_timer", None):
+                    self._as_timer.stop()
+                self._log(f"✅ 自动单步结束 · {_after}/{_total}")
+                return
+            if _after <= _before:
+                self._as_idle = int(getattr(self, "_as_idle", 0)) + 1
+                if self._as_idle >= 3:
+                    if getattr(self, "_as_timer", None):
+                        self._as_timer.stop()
+                    self._log(f"⚠️ 自动单步停在第 {_after}/{_total} 步 (连续 3 拍未推进)")
+            else:
+                self._as_idle = 0
+        except Exception as e:
+            if getattr(self, "_as_timer", None):
+                self._as_timer.stop()
+            self._log(f"⚠️ 自动单步异常停止: {e}")
+
     def _state_space_step(self):
         """🧮 状态空间画布 ⏭单步 = 与 ▶运行同源 (2026-08-31 老倪: 单步/运行逻辑必须一致)
         首次点击先跑 StateSpaceSim 引擎 (与 _start_state_space_sim 同源, io_every=25),
@@ -8925,11 +9148,44 @@ class SimulinkModule(QWidget):
             # 🐛 2026-09-09: 排除开关类节点 (能力档位 radio) — 单步执行它 = 触发切档副作用
             # 🐛 2026-09-09: 按能力档位过滤 — L2 档单步只走 L2 行功能, L4 行不高亮 (老倪实锤)
             # 🐛 2026-09-09: 排除观察器/质量门 (viz_kind/verif_layer) — 单步执行=弹窗轰炸
-            _cnum = self._ss_cap_num()
-            self._ss_step_order = [n for n in self.nodes if n.get("type") != "row_bg"
-                                   and not n.get("params", {}).get("cap_switch")
-                                   and not self._ss_is_observer(n)
-                                   and self._ss_node_cap_level(n) <= _cnum]
+            # 🔢 2026-12-04 老倪: 画布带 exec.order (VEH.5.01→86) ⇒ 单步严格按编号 01→86 全量走
+            _seq = self._seq_from_file()
+            _byid = {n["id"]: n for n in self.nodes}
+            _ord = [_byid[i] for i in _seq
+                    if i in _byid and _byid[i].get("type") != "row_bg"]
+            if len(_ord) < max(3, len(_seq) // 2):
+                # 画布内存 id 与磁盘编号不一致 (GUI 会重生成 nXXXX id) ⇒ 按节点名对齐顺序
+                _nm = getattr(self, "_exec_names", None) or []
+                try:
+                    _cf = os.path.join(_repo_root_path(),
+                                       "data/database/zmax/sources/canvas/state_space_obs.json")
+                    _nm = [str(x) for x in ((json.load(open(_cf, encoding="utf-8")).get("exec") or {}).get("names") or [])]
+                except Exception:
+                    pass
+                _byname = {}
+                for _n in self.nodes:
+                    _byname.setdefault(_n.get("name"), _n)
+                _ord2 = [_byname[x] for x in _nm
+                         if x in _byname and _byname[x].get("type") != "row_bg"]
+                if len(_ord2) > len(_ord):
+                    _ord = _ord2
+            # 🔢 能力档位节点保留在顺序里 (编号 01→86 与 VSCode 逐节点对齐)
+            #    但它真执行=真切档 ⇒ 单步时只高亮不切档 (见下面 cap_switch 分支)
+            try:
+                with open("/tmp/zmax_autostep.log", "a", encoding="utf-8") as _f:
+                    _f.write(f"  [step] inst={id(self)} nodes={len(self.nodes)} seq={len(_seq)} ord={len(_ord)} "
+                             f"ids0={[n['id'] for n in self.nodes if n.get('type')!='row_bg'][:2]}\n")
+            except Exception:
+                pass
+            if _ord:
+                self._ss_step_order = _ord
+                self._log(f"🔢 单步顺序 = 画布编号 VEH.5.01→{len(_ord):02d} ({len(_ord)} 节点)")
+            else:
+                _cnum = self._ss_cap_num()
+                self._ss_step_order = [n for n in self.nodes if n.get("type") != "row_bg"
+                                       and not n.get("params", {}).get("cap_switch")
+                                       and not self._ss_is_observer(n)
+                                       and self._ss_node_cap_level(n) <= _cnum]
             self._ss_step_idx = 0
             self.btn_run.setText("▶ 运行")
             self.btn_run.setEnabled(True)
@@ -8962,14 +9218,42 @@ class SimulinkModule(QWidget):
         _trn = len(io_trace)
         _snap_i = min(int(self._ss_step_idx / max(1, _nn - 1) * max(0, _trn - 1)), _trn - 1) if _trn else 0
         snap = io_trace[_snap_i][1] if io_trace else {}
-        self._log(f"⏭ 单步 [{self._ss_step_idx + 1}/{len(self._ss_step_order)}] {n['name']}")
+        _cd = _node_code(n.get("name", ""))
+        self._log(f"⏭ 单步 [{self._ss_step_idx + 1}/{len(self._ss_step_order)}] "
+                  f"{(_cd + '  ') if _cd else ''}{n['name']}")
         self._log("   " + self._impl_line(n))     # 🎯 实现位置 (全面检查每个节点实现)
         self._follow_to(n)                        # 🎯 画布跳到当前节点
+        # 🎛 能力档位 = 切档开关: 单步只高亮不执行 (真切档会弹框/改档, 打断整轮)
+        if n.get("params", {}).get("cap_switch"):
+            self._log("   🎛 能力档位开关 · 自动单步只高亮不切档 (需要时手动点)")
+            self._ss_step_idx += 1
+            self._refresh_status()
+            return
+        # 🌐 远端模型服务节点 (INTACT / DeepSeek / Qwen / SmolVLA / VLM): 服务不可达时连接会
+        #   卡在 SYN-SENT 把整轮单步拖死 ⇒ 自动单步只高亮 + 报实现位置, 真推理请手动跑或起服务
+        _HEAVY = ("INTACT", "DeepSeek", "Qwen", "SmolVLA", "VLM", "视觉语言")
+        if any(k in n.get("name", "") for k in _HEAVY):
+            self._log("   🌐 远端模型服务节点 · 自动单步只高亮不执行 (服务不可达会卡 SYN-SENT)")
+            self._ss_step_idx += 1
+            self._refresh_status()
+            return
+        # 🔭 观察器/质量门 (viz_kind/verif_layer): 只高亮不执行 —— 自动执行=弹窗轰炸/跑用例
+        if self._ss_is_observer(n):
+            self._log("   🔭 观察器节点 · 自动运行时只高亮不打开 (需要时双击)")
+            self._ss_step_idx += 1
+            self._refresh_status()
+            return
         # 🐛 2026-08-31 老倪: 节点逻辑真实执行 (断点可进) — 引擎轨迹只提供数值展示,
         #   节点行为走 execute_node_logic (node_metaworld_data 等注册函数真被调用)
         try:
             from node_logic import execute_node_logic
-            execute_node_logic(self, n, label=f"单步 {self._ss_step_idx + 1}/{len(self._ss_step_order)}")
+            # 🐛 2026-12-05: 自动单步也要开逐行 trace, 否则画布里永远只看得到"实现位置"一行
+            _wt = getattr(self, "_trace_nodes", False)
+            self._trace_nodes = True
+            try:
+                execute_node_logic(self, n, label=f"单步 {self._ss_step_idx + 1}/{len(self._ss_step_order)}")
+            finally:
+                self._trace_nodes = _wt
         except Exception:
             pass
         io = snap.get(n.get("name", ""))
@@ -9152,10 +9436,26 @@ class SimulinkModule(QWidget):
         # 每行输出代码 + 变量数值变化 (execute_node_logic 读 _trace_nodes)
         was_trace = getattr(self, "_trace_nodes", False)
         self._trace_nodes = True
+        # 🐛 2026-12-05: 逐行 trace 的开关和数据口在 engineering 包上 (runtime 读 module._trace_nodes
+        #    / module._log), 之前只设了窗口自己的属性 ⇒ 画布里永远没逐行输出。这里一并设上。
+        _eng = None
+        _eng_was = None
+        try:
+            import lerobot.engineering as _eng
+            _eng_was = (getattr(_eng, "_trace_nodes", False), getattr(_eng, "_log", None))
+            _eng._trace_nodes = True
+            _eng._log = self._log
+        except Exception:
+            _eng = None
         try:
             self._dispatch_run_node(node, label, keep_active)
         finally:
             self._trace_nodes = was_trace
+            if _eng is not None:
+                try:
+                    _eng._trace_nodes, _eng._log = _eng_was
+                except Exception:
+                    pass
 
     def _dispatch_run_node(self, node, label=None, keep_active=True):
         name = node.get("name", "?")
@@ -9333,8 +9633,37 @@ class SimulinkModule(QWidget):
             self.lbl_sys_state.setStyleSheet("color:#57606a; font-size:11pt; font-weight:600; background:transparent; border:none;")
         self.lbl_rt.setText(f"t = {self._sim_t:.2f}s · dt = {self._sim_dt}s")
 
+    def _seq_from_file(self):
+        """🔢 exec.order 兜底: 模块没拿到就直读唯一依据画布 (老倪 2026-12-04)"""
+        _o = getattr(self, "_exec_order", None) or []
+        if _o:
+            return _o
+        try:
+            _cp = os.path.join(_repo_root_path(),
+                               "data/database/zmax/sources/canvas/state_space_obs.json")
+            _c = json.load(open(_cp, encoding="utf-8"))
+            _o = [str(x) for x in ((_c.get("exec") or {}).get("order") or [])]
+            _nm = [str(x) for x in ((_c.get("exec") or {}).get("names") or [])]
+            if _o:
+                self._exec_order = _o
+            if _nm:
+                self._exec_names = _nm
+        except Exception:
+            _o = []
+        return _o
+
     def _topo_sort(self):
-        """DAG 拓扑排序 (连线确定执行顺序)"""
+        """DAG 拓扑排序 (连线确定执行顺序)
+
+        🔢 2026-12-04: 画布带 exec.order (VEH.5.01→86) 时优先按编号执行 —— 单线程一口一个节点;
+        环境变量 ZMAX_EXEC_SEQ=0 可强制回到拓扑序 (回退开关)。
+        """
+        _seq = self._seq_from_file()
+        if _seq and _os_mod.environ.get("ZMAX_EXEC_SEQ", "1") != "0":
+            _ids = {n["id"] for n in self.nodes}
+            _ord = [i for i in _seq if i in _ids]
+            _ord += [n["id"] for n in self.nodes if n["id"] not in _ord]
+            return _ord
         adj = {n["id"]: [] for n in self.nodes}
         indeg = {n["id"]: 0 for n in self.nodes}
         for l in self.links:
@@ -9688,6 +10017,16 @@ class SimulinkModule(QWidget):
 
     def load_flow(self, flow):
         self.clear()
+        # 🔢 2026-12-04 老倪: 单线程按画布编号 01→86 依次执行 (画布 exec.order 优先于拓扑)
+        _no = [str(x) for x in (((flow or {}).get("exec") or {}).get("order") or [])]
+        if _no:
+            self._exec_order = _no          # 🔢 只在新画布确实带顺序时才覆盖 (工程存档可能不带 exec 段)
+        else:
+            self._exec_order = getattr(self, "_exec_order", None) or []
+        _nn = [str(x) for x in (((flow or {}).get("exec") or {}).get("names") or [])]
+        if _nn:
+            self._exec_names = _nn
+        self._exec_mode = str(((flow or {}).get("exec") or {}).get("mode") or "")
         for n in flow.get("nodes", []):
             node = dict(n)
             # 🐛 2026-08-22 老倪"字大框小": JSON 里固化 w=150/180 旧尺寸, setdefault
@@ -10222,6 +10561,9 @@ class SimulinkModule(QWidget):
         # 2026-11-27 老倪:「控制台的总索引 产品服务, 应该打开 8888 服务」
         #   原来硬编码 127.0.0.1:8788, Windows 上没有 8788 网关 ⇒ 点了只弹不可达。
         #   改走 portal_urls 候选链: 环境变量 > 本机 8788 > 中枢 :8888 > 登记主机 > 8799。
+        # 🔴 2026-12-05: 内嵌 WebEngine 开 8788 在本机必崩 (trap int3 in libQt5WebEngineCore),
+        #   AA_ShareOpenGLContexts + --disable-gpu/--no-sandbox 都试过无效 ⇒ 默认走外部浏览器,
+        #   要内嵌请显式 ZMAX_PORTAL_EMBED=1。
         url = os.environ.get("ZMAX_PORTAL_URL")
         if not url:
             try:
@@ -10231,6 +10573,13 @@ class SimulinkModule(QWidget):
             except Exception as _e:                                        # noqa: BLE001
                 self._log("⚠ portal_urls 不可用(%s) — 退回 127.0.0.1:8788" % _e)
                 url = "http://127.0.0.1:8788/"
+        if os.environ.get("ZMAX_PORTAL_EMBED") != "1":
+            self._log("🖥 产品服务 · 总索引 (外部浏览器): %s" % url)
+            try:
+                self._open_page_window(url, "Z-MAX 产品服务", "zmax_portal_profile", "portal")
+            except Exception as _e:                                        # noqa: BLE001
+                self._log("⚠ 产品服务打开失败: %r" % (_e,))
+            return url
         try:
             _w = getattr(self, "_portal_win", None)
             if _w is not None and _w.isVisible():
@@ -10277,6 +10626,29 @@ class SimulinkModule(QWidget):
             return url
         except Exception:                                                  # noqa: BLE001
             return None
+
+    def open_station_overview(self):
+        """🛰 工位总览 (6 路同屏 · :8793/station) —— 直达入口 (2026-12-05 找回)。
+
+        与 open_station_page 的区别: 那个走「产品服务总索引 8788」, 8793/station 只是索引里一张卡;
+        这个直接就开 8793/station, 且走外部浏览器 (内嵌 QtWebEngine 在 Xorg + 本机会 abort)。
+        """
+        import urllib.request
+        url = "http://127.0.0.1:8793/station"
+        ok = False
+        try:
+            with urllib.request.urlopen(url, timeout=2.5) as _r:
+                ok = (_r.status == 200)
+        except Exception:                                                  # noqa: BLE001
+            ok = False
+        if not ok:
+            self._log("🛰 工位总览: %s 不可达 —— 视频流服务没在跑 (tools/cam_live_stream.py)" % url)
+            return
+        self._log("🛰 工位总览: %s (外部浏览器打开)" % url)
+        try:
+            self._open_page_window(url, "Z-MAX 工位总览", "zmax_station_profile", "station")
+        except Exception as _e:                                            # noqa: BLE001
+            self._log("❌ 工位总览打开失败: %r" % (_e,))
 
     def open_station_page(self):
         # 🔴 2026-11-08 老倪「我要一个完整功能的 windows 版本」: Windows 上没有 bash/snap/产线常驻服务,
@@ -14306,6 +14678,59 @@ class SimulinkModule(QWidget):
         """恢复模块库左侧栏"""
         self.library.set_collapsed(False)
         self._log("📚 模块库已展开")
+
+    # ── 📚 右侧栏 (主参数 M / 数据总线 / 参数中心) 收放 ───────────────────────────
+    # 🖥 2026-12-05 老倪: 「跟左侧栏一样, 增加一个右侧栏的按钮, 点击后全部隐藏」
+    #   收起 = setVisible(False) ⇒ QSplitter 自动把宽度全部让给画布 (真 0px, 不留条);
+    #   展开 = 按收起前的宽度还原 (窗口不够宽就按比例收), 再不行给 640。
+    def toggle_model_tree(self):
+        """收/放右侧栏; 返回 True=展开后可见, False=已隐藏"""
+        mt = getattr(self, "model_tree", None)
+        if mt is None:
+            self._log("⚠️ 右侧栏还没建立 (画布页未就绪)")
+            return False
+        sp = getattr(self, "_main_splitter", None)
+        if not getattr(self, "_mt_hidden", False):
+            # 宽度口径以 splitter 的 sizes 为准 (dock 自身 width 在收起过程中会变 0)
+            _sz = []
+            try:
+                _sz = list(sp.sizes()) if sp is not None else []
+            except Exception:                                                # noqa: BLE001
+                _sz = []
+            self._mt_w = int(_sz[1]) if len(_sz) >= 2 and _sz[1] > 0 else max(240, int(mt.width()))
+            mt.setVisible(False)
+            self._mt_hidden = True
+            self._log("📚 右侧栏已完全隐藏 (视图菜单 / Ctrl+Shift+B 展开)")
+            return False
+        mt.setVisible(True)
+        self._mt_hidden = False
+        # 🐛 show 的同一拍 setSizes 会被 QSplitter 用「隐藏时的 0 宽」覆盖 ⇒ 延后两拍再落宽度
+        self._apply_mt_sizes()
+        try:
+            QTimer.singleShot(60, self._apply_mt_sizes)
+            QTimer.singleShot(200, self._apply_mt_sizes)
+        except Exception:                                                    # noqa: BLE001
+            pass
+        self._log("📚 右侧栏已展开 (宽 %dpx)" % int(getattr(self, "_mt_w", 0) or 0))
+        return True
+
+    def _apply_mt_sizes(self):
+        """按收起前宽度还原右侧栏 (窗口不够宽就按比例收; 上限留 320 给画布)"""
+        try:
+            sp = getattr(self, "_main_splitter", None)
+            mt = getattr(self, "model_tree", None)
+            if sp is None or mt is None or sp.count() < 2 or not mt.isVisible():
+                return
+            _tot = max(700, sp.width())
+            _right = int(getattr(self, "_mt_w", 0) or 0) or min(max(640, int(_tot * 0.4)), _tot - 320)
+            _right = min(max(240, _right), _tot - 320)
+            sp.setSizes([_tot - _right, _right])
+        except Exception:                                                    # noqa: BLE001
+            pass
+
+    def _collapse_model_tree(self):
+        """右栏头部「▶ 收起」按钮的槽 (收起态再触发=展开, 幂等)"""
+        self.toggle_model_tree()
 
     def _show_nonmodal(self, dlg, on_accept=None):
         """🖥 通用非模态对话框 (2026-08-05 根治: exec_ 模态在 WSLg 下弹窗不可见 →

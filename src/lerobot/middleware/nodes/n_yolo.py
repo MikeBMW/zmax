@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""🎯 YOLO 目标检测  ·  节点 ssyolo
+"""🎯 YOLO 目标检测  ·  节点 VEH.5.252
 
 工程连线 (唯一依据 flows/state_space_obs.json —— 端口就是从这些线推出来的):
-    in  in1   ← ssdata, ss_l5
-    out out1  → ssvlm, ss2d3d, ssaoi, swds, ss_seg, ssplan
+    in  in1   ← VEH.5.501, VEH.5.516
+    out out1  → VEH.5.347, VEH.5.254, VEH.5.255, VEH.5.183, VEH.5.253, VEH.5.507
 
 输出 / 输入代码:
     ctx[port] = {"value": …, "age_s": …, "fresh": bool}     ← 从总线取 (bus.latest)
     返回 {输出端口: 值}                                      → 发回总线 (bus.publish)
-话题 =  ss.node.ssyolo.<port>
+话题 =  ss.node.VEH.5.252.<port>
 
 实现绑定: registry key=`ss_yolo` · src/lerobot/policies/left_right/state_space/perception_3d.py:class YoloStateAligner
 执行口径: EXEC_MODE=pure · PURE=True (口径已逐一验证 ⇒ 允许计算面真跑)
@@ -17,10 +17,10 @@
    契约  src/lerobot/middleware/nodes/n_yolo.py              ← 就是本文件
    实现  src/lerobot/middleware/nodes/impl/ss_yolo.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
    算法  src/lerobot/policies/left_right/state_space/perception_3d.py                                             ← 纯计算 (模型/几何/控制律)
-   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("ssyolo")
+   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("VEH.5.252")
 """
 
-NODE_ID = 'ssyolo'
+NODE_ID = 'VEH.5.252'
 NAME = '🎯 YOLO 目标检测'
 LAYER = ''
 TYPE = 'model'
@@ -34,7 +34,7 @@ PORT_LABELS = {}
 IMPL_KEY = 'ss_yolo'
 SOURCE = 'src/lerobot/policies/left_right/state_space/perception_3d.py'
 SOURCE_SYMBOL = 'class YoloStateAligner'
-PARAMS = {'model': 'yolov8s', 'classes': 'peg/hole/hand', 'state_space': True, 'source': 'src/lerobot/policies/left_right/state_space/perception_3d.py', 'desc': '[基础·分段小模型] 感知层·B1 目标识别定位: YOLO 检测光模块/插座/料盘/缺陷等 22 个目标 (类别/位姿/方向, 指标含 mAP/推理时间); 双击=目标清单, 右下角导出=Excel', 'detection_targets': True, 'source_symbol': 'class YoloStateAligner', 'pure_verified': True, 'source_line': 73}
+PARAMS = {'model': 'yolov8s', 'classes': 'peg/hole/hand', 'state_space': True, 'source': 'src/lerobot/policies/left_right/state_space/perception_3d.py', 'desc': '[基础·分段小模型] 感知层·B1 目标识别定位: YOLO 检测光模块/插座/料盘/缺陷等 22 个目标 (类别/位姿/方向, 指标含 mAP/推理时间); 双击=目标清单, 右下角导出=Excel', 'detection_targets': True, 'source_symbol': 'class YoloStateAligner', 'pure_verified': True, 'source_line': 73, 'orig_id': 'ssyolo', 'code': 'VEH.5.204'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = True

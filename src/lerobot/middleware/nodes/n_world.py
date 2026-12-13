@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""🌍 物理世界  ·  节点 ssworld
+"""🌍 物理世界  ·  节点 VEH.5.278
 
 工程连线 (唯一依据 flows/state_space_obs.json —— 端口就是从这些线推出来的):
-    in  in1   ← ssact
-    out out1  → ssinnov, ssfeat, ssvideo, ss3d_view, ssvideo2, swworld
+    in  in1   ← VEH.5.277
+    out out1  → VEH.5.262, VEH.5.179, VEH.5.182, VEH.5.185, VEH.5.184, VEH.5.441
 
 输出 / 输入代码:
     ctx[port] = {"value": …, "age_s": …, "fresh": bool}     ← 从总线取 (bus.latest)
     返回 {输出端口: 值}                                      → 发回总线 (bus.publish)
-话题 =  ss.node.ssworld.<port>
+话题 =  ss.node.VEH.5.278.<port>
 
 实现绑定: registry key=`ss_world` · src/lerobot/policies/left_right/state_space/execution.py:def tcp_pose_now
 执行口径: EXEC_MODE=pure · PURE=False (数据面直通; 逐个验证口径后再置 True)
@@ -17,10 +17,10 @@
    契约  src/lerobot/middleware/nodes/n_world.py              ← 就是本文件
    实现  src/lerobot/middleware/nodes/impl/ss_world.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
    算法  src/lerobot/policies/left_right/state_space/execution.py                                             ← 纯计算 (模型/几何/控制律)
-   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("ssworld")
+   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("VEH.5.278")
 """
 
-NODE_ID = 'ssworld'
+NODE_ID = 'VEH.5.278'
 NAME = '🌍 物理世界'
 LAYER = ''
 TYPE = 'hardware'
@@ -34,7 +34,7 @@ PORT_LABELS = {}
 IMPL_KEY = 'ss_world'
 SOURCE = 'src/lerobot/policies/left_right/state_space/execution.py'
 SOURCE_SYMBOL = 'def tcp_pose_now'
-PARAMS = {'state_space': True, 'desc': '[基础·分段小模型] 物理世界: 执行结果 → 传感器反馈 z_k → 卡尔曼校正闭环', 'source': 'src/lerobot/policies/left_right/state_space/execution.py', 'source_symbol': 'def tcp_pose_now', 'source_line': 122}
+PARAMS = {'state_space': True, 'desc': '[基础·分段小模型] 物理世界: 执行结果 → 传感器反馈 z_k → 卡尔曼校正闭环', 'source': 'src/lerobot/policies/left_right/state_space/execution.py', 'source_symbol': 'def tcp_pose_now', 'source_line': 122, 'orig_id': 'ssworld', 'code': 'VEH.5.230'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False

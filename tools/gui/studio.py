@@ -197,6 +197,36 @@ def _open_portal_in_app(parent=None, url=None):
     ⇒ 与 8810 切面页同一套做法: QWebEngineView 应用内开窗, 再点一次只置顶刷新。
     外挂浏览器仅作最后回退。
     """
+    # 🔴 2026-12-05 老倪「打开产品服务，怎么崩溃了」(第二次): 内嵌 QtWebEngine 打开 8788 后约 4 秒,
+    #   Chromium 内核 abort (`traps: python trap int3 ... libQt5WebEngineCore.so.5`), 整个控制台被带走。
+    #   已试过 AA_ShareOpenGLContexts + --disable-gpu/--no-sandbox 全套, 仍崩 ⇒ 这条路在本机不可用。
+    #   ⇒ 默认改为**外部浏览器**打开 (与工位总览/场景叠加同一条成熟链路); 需要内嵌时显式 ZMAX_PORTAL_EMBED=1。
+    if os.environ.get("ZMAX_PORTAL_EMBED") != "1":
+        _u0 = url or os.environ.get("ZMAX_PORTAL_URL") or "http://127.0.0.1:8788/"
+        try:
+            import subprocess as _sp
+            import shutil as _sh
+            import webbrowser as _wb
+            _env = dict(os.environ)
+            if str(_env.get("DBUS_SESSION_BUS_ADDRESS", "")).startswith("disabled"):
+                _env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/run/user/%d/bus" % os.getuid()
+            _prof = os.path.expanduser("~/snap/chromium/common/zmax_portal_profile")
+            try:
+                os.makedirs(_prof, exist_ok=True)
+            except OSError:
+                _prof = ""
+            _exe = next((e for e in ("chromium", "chromium-browser", "google-chrome") if _sh.which(e)), None)
+            if _exe:
+                _cmd = [_exe] + (["--user-data-dir=" + _prof] if _prof else []) + \
+                       ["--no-first-run", "--no-default-browser-check", "--new-window", _u0]
+                _log = open("/tmp/zmax_portal_browser.log", "ab")
+                _sp.Popen(_cmd, stdout=_log, stderr=_sp.STDOUT, start_new_session=True, env=_env)
+            else:
+                _wb.open(_u0)
+            print("🖥 产品服务 · 总索引 (外部浏览器): %s" % _u0, flush=True)
+        except Exception as _e:                                            # noqa: BLE001
+            print("⚠ 产品服务打开失败: %r" % (_e,), flush=True)
+        return _u0
     # 2026-11-27: 不再硬编码 127.0.0.1:8788 —— 走 portal_urls 的候选链(含中枢 :8888)
     tried = []
     if not url:
@@ -1322,7 +1352,7 @@ class SystemSidebar(QFrame):
         """)
         btn_collapse.clicked.connect(self.collapse_requested.emit)
         logo_row.addWidget(btn_collapse)
-        ver = QLabel("Z-MAX v5.50.786")  # 品牌版本小字 (菜单栏右侧有同款, 此处紧凑显示)
+        ver = QLabel("Z-MAX v5.50.787")  # 品牌版本小字 (菜单栏右侧有同款, 此处紧凑显示)
         ver.ensurePolished()                     # 先套上样式再量字, 否则 sizeHint 按默认字体算
         ver.setToolTip("版本号在此 (侧栏品牌位)\n"
                        "顶栏标题 = 产品标识「XSpace ZMAX <产品号>」, 与配置中心产品配置同源 (config/platform/zmax_product.json)\n"
@@ -7372,6 +7402,14 @@ QPushButton:checked{{border:3px solid {C_CYAN}; background:#0d3b33; color:{C_WHI
         from datetime import datetime
         timestamp = datetime.now().strftime("%H:%M:%S")
         text = f"[{timestamp}] {message}"
+        # 📝 ZMAX_LOG_TEE=/path → 同时落盘 (取证: 逐行 trace 输出可 grep; 默认关, 不影响正常使用)
+        _tee = os.environ.get("ZMAX_LOG_TEE")
+        if _tee:
+            try:
+                with open(_tee, "a", encoding="utf-8") as _f:
+                    _f.write(text + "\n")
+            except Exception:
+                pass
         try:
             import threading as _th
             if _th.current_thread() is _th.main_thread():
@@ -13008,6 +13046,8 @@ class StudioMainWindow(QMainWindow):
         self._set_console_title()
         # 🐛 2026-09-01 老倪: 调试自检 — 直接 python studio.py 启动时 VSCode 断点永不生效
         from PyQt5.QtCore import QTimer as _QTimer
+        # v5.50.787: v5.50.787: 版本同步服务搬到 550C(局域网 git 中转 + 打开标签页即自动同步); 修功能卡切页下标漂移(全局数据空间串成 Simulink 画布); AOI 走 550C 反代 + 深度图改 Orin JPEG/PNG 中继; 表面检测保存图移后台队列不拖节拍
+        # v5.50.786: Windows 工位机在役版(冻结 exe)。补记版本锚点 —— 本轮之前改号只改了三处显示串(studio 三处/update_checker/version_sync), changelog 与 VERSION.md 漏行, 导致 bump 工具找不到 v5.50.786 锚点
         # v5.50.785: v5.50.785 Windows/macOS 跨平台发布版（业务容器 + AI模型分离）：控制台内嵌产品服务总索引(18服务/缩略图/健康灯)；模型引擎 319 条权重全量显示+设为在役+一键训练；硬件工具箱 12 行设备改跟真机真值(8793 同源, 塔灯无反馈如实标)；系统架构/全局数据空间/实时监控/评估分析四页对齐当前版本(评估"当前"由写死 5.50.735 改读 VERSION.md 真源, 基线仍锁 5.50.735; 监控摘除 2026-11-12 已删的 8 个 ECS 云端端点 18→10)；修 Simulink 卡片打开错页(懒建下标漂移, 改按 widget 切页)；界面 lerobot 文案统一改「状态空间」
         # v5.50.784: 产品大屏→产品服务：控制台内嵌 QtWebEngine 开窗 + 全服务总索引(18 服务缩略图/健康灯/反代复制链接) + 网关 /thumb 与自探测短路；根因三条 —— 外挂浏览器是 snap chromium 从 studio cgroup 拉不起来(点了没反应)、QDialog 的 Dialog 位让 GNOME 禁掉最大化、开机 NTP 回拨 8h 使 time.time() 节流的渲染循环 sleep 8 小时(8802 出图冻结)，已全部改 monotonic+钳位并实测
         # v5.50.783: 六维卡拉比-丘切面固化: 亏格g=6孔洞可视化(残差3.6e-15)+8810标准服务(systemd/health/version/服务清单)+画布双击内嵌窗; 另含 restart_studio 缺 unit 回落、十维节点落盘可观察
@@ -13603,15 +13643,20 @@ class StudioMainWindow(QMainWindow):
                   flush=True)
         except Exception:                                                           # noqa: BLE001
             pass
-        self.setMinimumSize(1280, 820)
+        self.setMinimumSize(900, 560)     # 2026-12-05 老倪: 「窗口不能再缩小了」→ 1280x820 硬下限放开
         self.resize(1400, 900)
+        # 🖥 2026-12-05 老倪: 「屏幕大小我已经调整好了, 你不要动, 重启也要记住这个尺寸」
+        #   尺寸/位置落盘 ~/.config/ZMAX/studio_window.json, 启动优先还原 (还原成功就不再被
+        #   下面的 1400x900 / 大屏最大化覆盖); 手工拖过就按手工的来。
+        self._geo_restored = self._restore_window_geometry()
         # 🖥 2026-08-25 老倪: UI 重新适配 — 3200x2000 屏上固定 1400x900 只占 27% 面积,
         #   工具栏被迫折行 + 模块库 560px 挤占画布 → 大屏(宽≥2560)直接最大化启动。
         # 🐛 2026-09-06: show 前 setWindowState(Maximized) → Mutter map 异常窗口 Iconic/Unmapped
         #   (XCB 日志: MAP→CLIENT_MESSAGE→UNMAP)。最大化延迟到 main() _show_ready show 后设置。
         try:
             _ag = QApplication.primaryScreen().availableGeometry()
-            if _ag.width() >= 2560 and not os.environ.get("ZMAX_FORCE_SMALL"):
+            if _ag.width() >= 2560 and not os.environ.get("ZMAX_FORCE_SMALL") \
+                    and not getattr(self, "_geo_restored", False):
                 self.resize(int(_ag.width() * 0.95), int(_ag.height() * 0.94))
         except Exception:
             pass
@@ -13807,19 +13852,12 @@ class StudioMainWindow(QMainWindow):
         # 侧边栏 (可隐藏 — 2026-08-06 老倪: XSpace Studio 列表栏要能隐藏, 终于实现)
         self.sidebar = SystemSidebar()
         self.sidebar.layer_clicked.connect(self._on_nav)
-        self._sb_expand_bar = QPushButton("▶")
-        self._sb_expand_bar.setFixedWidth(16)
-        self._sb_expand_bar.setToolTip("展开左侧栏 (XSpace ZMAX)")
-        self._sb_expand_bar.setStyleSheet(f"""
-            QPushButton {{ background:{C_BG2}; color:{C_BLUE}; border:none;
-                           border-right:1px solid {C_BORDER}; font-size:20px; font-weight:700; }}
-            QPushButton:hover {{ background:{C_CARD}; }}
-        """)
-        self._sb_expand_bar.clicked.connect(self._expand_sidebar)
-        self._sb_expand_bar.setVisible(False)
+        # 🖥 2026-12-05 老倪「要全部隐藏」: 收起后**不留任何浮条/占位** —— 布局 0px, 左缘也不放 ▶。
+        #   展开入口: 视图菜单「👁 显示/隐藏 左侧栏 (Ctrl+B)」/ 命令通道 `sidebar`。
+        self._sb_collapsed = False
         self.sidebar.collapse_requested.connect(self._collapse_sidebar)
         root.addWidget(self.sidebar)
-        root.addWidget(self._sb_expand_bar)
+        # (展开 ▶ 不再进布局 —— 它是 central 上的浮层, 收起时布局 0px)
 
         # 页面堆叠
         self.stack = QStackedWidget()
@@ -14015,7 +14053,7 @@ class StudioMainWindow(QMainWindow):
         #   ⇒ 状态栏右下角那组控件 (_latency_label「延迟: xx ms」+ _engine_status「● 本地就绪」+
         #      _engine_combo「ACT (Local · 1ms)」) 整组删除, 不再建、不再挂到状态栏。
         #      保留 sb.showMessage(...) 的一行总览, 界面上不再有这组无用读数 (引擎实际由画布/工程配置决定)。
-        sb.showMessage("Z-MAX v5.50.786  |  Sys-1 + Sys-2 + Sys-11 + Sys-12")
+        sb.showMessage("Z-MAX v5.50.787  |  Sys-1 + Sys-2 + Sys-11 + Sys-12")
 
         # 🔴 2026-10-12 老倪(定规矩): 「点开启动图标后, 3D场景不要自动启动, 我要先检查任务配置, 然后启动工程」
         #   本段以下所有自动开窗/自动运行**一律只在显式 env 下触发**(ZMAX_AUTO_*), 正常双击图标时:
@@ -14224,6 +14262,32 @@ class StudioMainWindow(QMainWindow):
                                 print("🖼 simulink nav 取证失败:", repr(_e), flush=True)
 
                         _oneshot(self, 1200, _rec_sim)
+                    elif line in ("side_hide", "side_show"):
+                        _hide = (line == "side_hide")
+                        _oneshot(self, 200, lambda h=_hide: self.simulink.side_toggle(h)
+                                 if getattr(self, "simulink", None) is not None else None)
+                    elif line.startswith("ss_step"):
+                        _parts = line.split()
+                        _ms = int(_parts[1]) if len(_parts) > 1 and _parts[1].isdigit() else 1100
+                        _oneshot(self, 200, lambda m=_ms: self.simulink.autostep_go(m)
+                                 if getattr(self, "simulink", None) is not None else None)
+                    elif line.startswith("ss_hl"):
+                        # 🎯 后端 headless 跑节点时, 让画布跟随 (老倪 2026-12-05)
+                        _nid = (line.split(None, 1) + [""])[1].strip()
+                        print("🟡 ss_hl 收到:", _nid, flush=True)
+                        _oneshot(self, 40, lambda i=_nid: self._ss_hl_cmd(i))
+                    elif line == "ss_fit":
+                        def _fit():
+                            _s = getattr(self, "simulink", None)
+                            for _o, _m in ((_s, "fit_all_nodes"), (getattr(_s, "canvas", None), "fit_all")):
+                                _f = getattr(_o, _m, None)
+                                if _f:
+                                    try:
+                                        _f()
+                                    except Exception:
+                                        pass
+                            print("🔍 ss_fit: 已恢复全览", flush=True)
+                        _oneshot(self, 100, _fit)
                     elif line == "ss_canvas":
                         _oneshot(self, 600, self._open_ss_canvas_cmd)
                     # 🧮 2026-10-16 老倪: 流形引擎可视化落在「主参数 M」侧栏页 ⇒ 命令通道加直达
@@ -14253,6 +14317,54 @@ class StudioMainWindow(QMainWindow):
                     #   用法: echo portal > /tmp/zmax_nav_cmd
                     elif line == "portal":
                         _oneshot(self, 300, lambda: _open_portal_in_app(self))
+                    # 🛰 2026-12-05: 命令通道直达「工位总览」(8793/station 6 路同屏, 外部浏览器)
+                    #   用法: echo station > /tmp/zmax_nav_cmd
+                    elif line == "station":
+                        _oneshot(self, 200, lambda: self.simulink.open_station_overview()
+                                 if getattr(self, "simulink", None) is not None else None)
+                    # 🖥 2026-12-05: 命令通道收放**主窗口左侧栏** (0px 真隐藏; 取证/不用去拖鼠标)
+                    #   用法: echo sidebar > /tmp/zmax_nav_cmd   (再发一次 = 展开)
+                    elif line in ("sidebar", "main_sidebar"):
+                        _oneshot(self, 200, self._toggle_sidebar)
+                    # 🖥 2026-12-05: 右侧栏 (主参数 M / 数据总线 / 参数中心) 收放 —— 收起 0px 全隐藏
+                    #   用法: echo rsidebar > /tmp/zmax_nav_cmd   (再发一次 = 展开)
+                    elif line in ("rsidebar", "right_sidebar"):
+                        _oneshot(self, 300, self._toggle_right_sidebar)
+                    elif line.startswith("ss_ping "):
+                        # 2026-12-05: VSCode 逐行单步 → 画布同步「跳到并高亮」对应节点 (不弹窗, 不双击)
+                        _kw = line[len("ss_ping "):].strip()
+
+                        def _ping_node(_n=0, _kw=_kw):
+                            _nodes = getattr(getattr(self, "simulink", None), "nodes", None) or []
+                            _h = None
+                            for _x in _nodes:
+                                _pid = str((_x.get("params") or {}).get("id") or "")
+                                _oid = str((_x.get("params") or {}).get("orig_id") or "")
+                                if _kw and (_kw in (str(_x.get("id", "")), _pid, _oid)
+                                            or _kw in str(_x.get("name", ""))):
+                                    _h = _x
+                                    break
+                            if _h is not None:
+                                try:
+                                    _cv = getattr(self.simulink, "canvas", None)
+                                    if _cv is not None and hasattr(_cv, "focus_node"):
+                                        _cv.focus_node(_h.get("id"), min_scale=0.5, max_scale=1.2)
+                                except Exception:                                    # noqa: BLE001
+                                    pass
+                                try:
+                                    self.simulink._highlight_node(_h, ms=4000, follow=True)
+                                except Exception:                                    # noqa: BLE001
+                                    pass
+                                print("🧿 ss_ping: %s → id=%s %s"
+                                      % (_kw, str(_h.get("id", ""))[:14], str(_h.get("name", ""))[:30]), flush=True)
+                                return
+                            if _n == 0:
+                                try:
+                                    self._open_ss_canvas_cmd()
+                                except Exception:                                    # noqa: BLE001
+                                    pass
+                                _oneshot(self, 2500, lambda: _ping_node(1))
+                        _ping_node()
                     elif line.startswith("ss_node "):
                         _kw = line[len("ss_node "):].strip()
 
@@ -14676,6 +14788,64 @@ class StudioMainWindow(QMainWindow):
             pass
         # 🚀 2026-10-21 老倪: 两条打开路径都要——550B 打开工程后自动起 VSCode 状态空间工程
         self._vscode_autostart_after_open("加载工程文件")
+
+    def _ss_hl_cmd(self, nid):
+        """高亮指定节点 (后端 ss_backend_run.py 每跑一个节点发一次)"""
+        sim = getattr(self, "simulink", None)
+        print("🟡 _ss_hl_cmd 进来:", nid, "simulink=", type(sim).__name__, flush=True)
+        if sim is None or not nid:
+            return
+        import time as _t
+        _t0 = _t.time()
+        try:
+            for nn in getattr(sim, "nodes", []) or []:
+                if nn.get("status") == "step_active":
+                    nn["status"] = "success"
+                    _it = sim._items.get(nn.get("id"))
+                    if _it:
+                        _it.update()
+            _all = sim.nodes or []
+            def _code_of(n):
+                try:
+                    return str((n.get("params") or {}).get("code") or "")
+                except Exception:
+                    return ""
+            tgt = next((n for n in _all if str(n.get("id")) == str(nid)), None)
+            if tgt is None:
+                tgt = next((n for n in _all if _code_of(n) == str(nid)), None)
+            if tgt is None:
+                tgt = next((n for n in _all if str(nid) in str(n.get("name", ""))), None)
+            if tgt is None:
+                print("⚠️ ss_hl 未命中 %s · 现有 id 样例: %s" % (nid, [str(x.get("id")) for x in _all[:4]]), flush=True)
+                return
+            print("🎯 ss_hl 命中:", tgt.get("id"), tgt.get("name", "")[:26], flush=True)
+            tgt["status"] = "step_active"
+            _it = sim._items.get(tgt.get("id"))
+            if _it:
+                _it.update()
+            for _fn in ("_follow_to", "follow_to", "_follow_to_node"):
+                _f = getattr(sim, _fn, None)
+                if _f:
+                    try:
+                        _f(tgt)
+                    except TypeError:
+                        _f(tgt, False)
+                    break
+            for _cn in ("canvas", "_canvas", "_view"):
+                _c = getattr(sim, _cn, None)
+                _sc = getattr(_c, "_scene", None) if _c is not None else None
+                if _sc is not None:
+                    _sc.update()
+                    break
+            print("⏱ ss_hl 耗时 %.0fms %s" % ((_t.time()-_t0)*1000, nid), flush=True)
+            try:
+                sim._log(f"🎯 后端节点 {nid} · {tgt.get('name','')}")
+            except Exception:
+                print(f"🎯 后端节点 {nid} · {tgt.get('name','')}", flush=True)
+        except Exception as _e:                                  # noqa: BLE001
+            import traceback
+            print("⚠️ ss_hl 失败:", repr(_e), flush=True)
+            traceback.print_exc()
 
     def _open_ss_canvas_cmd(self):
         # 🐛 2026-10-29 实测: 画布页是**懒创建**的 ⇒ 新起的进程里 self.simulink 还是 None,
@@ -15336,6 +15506,11 @@ class StudioMainWindow(QMainWindow):
         # 🔴 2026-10-25 老倪: 「用鼠标关不掉了」——实测 WM_DELETE/Ctrl+Q/SIGTERM 全不生效,
         #    只有 SIGKILL 能收。显式 accept, 保证清理跑完后窗口一定关得上。
         ev.accept()
+        # 🖥 2026-12-05: 关窗前先把窗口尺寸/位置落盘 (下次启动原样回来)
+        try:
+            self._save_window_geometry()
+        except Exception:                                                   # noqa: BLE001
+            pass
         # 🧹 关控制台 ⇒ 一起结束 L5 闭环子进程 (否则它变成孤儿, 下次启动就像"自动运行")
         try:
             _kill_orphan_l5(include_own=True)     # 自己起的也要一起收 (否则变孤儿)
@@ -15537,17 +15712,112 @@ class StudioMainWindow(QMainWindow):
         except Exception:
             pass
 
+    # ── 🖥 窗口几何落盘 (老倪 2026-12-05: 「屏幕大小我已经调整好了, 你不要动, 重启也要记住这个尺寸」)
+    def _geo_path(self):
+        return os.path.join(os.path.expanduser("~"), ".config", "ZMAX", "studio_window.json")
+
+    def _restore_window_geometry(self):
+        """启动还原上次的窗口尺寸/位置; 屏幕变了就夹到可用区内。返回 True=已还原"""
+        try:
+            _p = self._geo_path()
+            if os.environ.get("ZMAX_RESET_GEOMETRY") or not os.path.isfile(_p):
+                return False
+            _d = json.load(open(_p, encoding="utf-8")) or {}
+            _w, _h = int(_d.get("w") or 0), int(_d.get("h") or 0)
+            if _w < 400 or _h < 300:
+                return False
+            _ag = QApplication.primaryScreen().availableGeometry()
+            _w, _h = min(_w, _ag.width()), min(_h, _ag.height())
+            _x = min(max(int(_d.get("x") or _ag.x()), _ag.x() - _w + 120), _ag.x() + _ag.width() - 120)
+            _y = min(max(int(_d.get("y") or _ag.y()), _ag.y()), _ag.y() + _ag.height() - 80)
+            self.setGeometry(_x, _y, _w, _h)
+            print("🖥 窗口尺寸已还原: %dx%d @ (%d,%d) · 来自 %s" % (_w, _h, _x, _y, _p), flush=True)
+            return True
+        except Exception as _e:                                              # noqa: BLE001
+            print("⚠️ 窗口尺寸还原失败: %r" % (_e,), flush=True)
+            return False
+
+    def _save_window_geometry(self):
+        """把当前尺寸/位置写盘 (只写正常态; 最小化时不写)
+
+        🖥 2026-12-05: ZMAX_GEO_NO_SAVE=1 ⇒ 不写 (调试/副实例专用, 免得把老倪手工调好的尺寸覆盖掉)"""
+        try:
+            if os.environ.get("ZMAX_GEO_NO_SAVE"):
+                return
+            if not self.isVisible() or self.isMinimized():
+                return
+            _g = self.geometry()
+            if _g.width() < 400 or _g.height() < 300:
+                return
+            _p = self._geo_path()
+            os.makedirs(os.path.dirname(_p), exist_ok=True)
+            _d = {"w": _g.width(), "h": _g.height(), "x": _g.x(), "y": _g.y(),
+                  "maximized": bool(self.isMaximized()),
+                  "saved_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+            _tmp = _p + ".tmp"
+            with open(_tmp, "w", encoding="utf-8") as _f:
+                _f.write(json.dumps(_d, ensure_ascii=False, indent=2))
+            os.replace(_tmp, _p)
+        except Exception:                                                    # noqa: BLE001
+            pass
+
+    def _geo_debounce(self):
+        """拖拽/缩放时防抖落盘 (600ms 内多次变化只写一次)"""
+        try:
+            _t = getattr(self, "_geoT", None)
+            if _t is None:
+                _t = _QTimerS(self)
+                _t.setSingleShot(True)
+                _t.setInterval(600)
+                _t.timeout.connect(self._save_window_geometry)
+                self._geoT = _t
+            _t.start()
+        except Exception:                                                    # noqa: BLE001
+            pass
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._geo_debounce()
+
+    def moveEvent(self, e):
+        super().moveEvent(e)
+        self._geo_debounce()
+
     def _collapse_sidebar(self):
-        """📚 隐藏 XSpace Studio 左侧栏 (2026-08-06 老倪: 列表栏要能隐藏)"""
+        """📚 隐藏 XSpace Studio 左侧栏 —— 完全隐藏: 布局 0px, 屏幕左缘不留按钮"""
         self.sidebar.setVisible(False)
-        self._sb_expand_bar.setVisible(True)
-        self.statusBar().showMessage("📚 左侧栏已收起 (点左缘 ▶ 展开)", 3000)
+        self._sb_collapsed = True
+        self.statusBar().showMessage("📚 左侧栏已完全隐藏 (Ctrl+B 展开)", 4000)
 
     def _expand_sidebar(self):
         """📚 恢复 XSpace Studio 左侧栏"""
+        self._sb_collapsed = False
         self.sidebar.setVisible(True)
-        self._sb_expand_bar.setVisible(False)
         self.statusBar().showMessage("📚 左侧栏已展开", 3000)
+
+    def _toggle_sidebar(self):
+        """👁 视图菜单 / Ctrl+B / 命令通道 `sidebar` 的收放入口"""
+        if getattr(self, "_sb_collapsed", False):
+            self._expand_sidebar()
+        else:
+            self._collapse_sidebar()
+
+    def _toggle_right_sidebar(self):
+        """👁 右侧栏 (主参数 M / 数据总线 / 参数中心) 收放 —— 与左侧栏同款: 收起后 0px 全隐藏
+
+        入口: 视图菜单 Ctrl+Shift+B / 命令通道 `rsidebar` / 右栏头部「▶ 收起」按钮
+        (按钮在栏内, 栏一收就跟着消失; 再展开用菜单或快捷键)。
+        """
+        try:
+            _s = getattr(self, "simulink", None)
+            if _s is None or not hasattr(_s, "toggle_model_tree"):
+                # 画布页可能还没真建 (按需建页) ⇒ 先切过去再收
+                self._on_nav("simulink")
+                _s = getattr(self, "simulink", None)
+            if _s is not None and hasattr(_s, "toggle_model_tree"):
+                _s.toggle_model_tree()
+        except Exception as _e:                                                 # noqa: BLE001
+            self.statusBar().showMessage("⚠️ 右侧栏收放失败: %s" % _e, 4000)
 
     def _on_nav(self, target):
         """导航切换"""
@@ -15647,15 +15917,31 @@ class StudioMainWindow(QMainWindow):
             target = self.layer_map[target]
 
         idx = self.modules.get(target, 0)
+        # 🆕 2026-12-04 老倪「全局数据空间 显示的是 simulink 画布」:
+        #   modules[key] 是**占位页创建时**记下的固定下标, 而 Simulink 页是启动 400ms 后
+        #   `_init_simulink` 才 insertWidget 进来的 ⇒ 它后面所有页(net dataspace/架构/…)真实下标整体 +1,
+        #   点卡片 setCurrentIndex(旧下标) 就**串到 Simulink 画布**上。
+        #   口径统一改成「按控件切页」: 取 _page_objs[target] → stack.indexOf → 回写下标 → 切页。
+        _pw = getattr(self, "_page_objs", {}).get(target)
+        if _pw is not None:
+            _pi = self.stack.indexOf(_pw)
+            if _pi >= 0:
+                self.modules[target] = idx = _pi
         self.stack.setCurrentIndex(idx)
 
         # 更新状态栏
-        names = ["首页", "数据集", "训练", "评估", "硬件", "配置", "监控", "3D场景", "版本同步", "推理服务", "Simulink", "数据空间", "架构总览"]  # v1.8.0: 与 self.modules 顺序一致 (13项)
-        self.statusBar().showMessage(f"● {names[idx]}  |  Z-MAX 三层解耦架构  |  Sys-0 + Sys-11 + Sys-12 + Sys-2")
+        # 🆕 2026-12-04: 原来按 names[idx] 取名 —— idx 一旦被页序变化影响(见上), 名字也跟着错。
+        #   改成按 target 查名 (名字与页序号解耦), 落盘页名口径不变。
+        _PAGE_NAMES = {"home": "首页", "dataset": "数据集", "training": "训练", "evaluation": "评估",
+                       "hardware": "硬件", "config": "配置", "monitor": "监控", "plugging": "3D场景",
+                       "version": "版本同步", "inference": "推理服务", "simulink": "Simulink",
+                       "dataspace": "数据空间", "architecture": "架构总览"}
+        _pn = _PAGE_NAMES.get(target) or ("第 %d 页" % idx)
+        self.statusBar().showMessage(f"● {_pn}  |  Z-MAX 三层解耦架构  |  Sys-0 + Sys-11 + Sys-12 + Sys-2")
         # 🚀 2026-10-12 标准打开流程: 当前页落盘 (/tmp/zmax_console_state.json)
         #   外部工具 (tools/zmax_open.py) 靠它核「第一步真的到了配置中心」, 不靠自述
         try:
-            self._write_console_state(page=names[idx], nav_target=target, page_index=idx)
+            self._write_console_state(page=_pn, nav_target=target, page_index=idx)
         except Exception:                                                       # noqa: BLE001
             pass
 
@@ -15867,6 +16153,17 @@ class StudioMainWindow(QMainWindow):
             act = QAction(label, self)
             act.triggered.connect(self._mk_nav_func(target))
             m_view.addAction(act)
+
+        # 🖥 2026-12-05 老倪「边栏要能全部隐藏」: 菜单/快捷键收放 (收起后布局 0px, 左缘不留 ▶)
+        act_sb = QAction("👁 显示/隐藏 左侧栏", self)
+        act_sb.setShortcut("Ctrl+B")
+        act_sb.triggered.connect(self._toggle_sidebar)
+        m_view.addAction(act_sb)
+        # 右侧栏 (主参数 M / 数据总线 / 参数中心) 同款收放: 收起 0px, 栏内「▶ 收起」按钮跟着消失
+        act_rsb = QAction("👁 显示/隐藏 右侧栏 (主参数 M)", self)
+        act_rsb.setShortcut("Ctrl+Shift+B")
+        act_rsb.triggered.connect(self._toggle_right_sidebar)
+        m_view.addAction(act_rsb)
 
         # 🖥 2026-09-29 老倪「窗口没有显示完全」: 一键把窗口按回屏幕内 (含尺寸/位置夹紧)
         m_view.addSeparator()
@@ -16566,7 +16863,7 @@ del "%~f0"
         mb.setWindowTitle("关于 Z-MAX")
         mb.setTextFormat(_Qt.RichText)
         mb.setText(f"""
-<b>Z-MAX v5.50.786</b> · 多模态动作专家<br>
+<b>Z-MAX v5.50.787</b> · 多模态动作专家<br>
 <b>Z700 轮式双臂精细操作机器人</b><br>
 <br>
 <b>核心能力</b><br>
@@ -17016,6 +17313,17 @@ def main():
         #   不执行(工程不自动保存)、无 core、无 OOM 记录。两次复现时间完全一致。
         #   ⇒ 必须在 QApplication 创建前把 AA_ShareOpenGLContexts 设上(Qt 官方唯一正解)。
         _QA.setAttribute(_Qt.AA_ShareOpenGLContexts, True)
+        # 🐛 2026-12-05 老倪「打开产品服务，怎么崩溃了」: 内嵌 WebEngine 开 8788 后约 5 秒整个控制台被
+        #   带走, 内核留痕 `traps: python trap int3 ... in libQt5WebEngineCore.so.5` (与 2026-11-29 同款)。
+        #   AA_ShareOpenGLContexts 已经设过仍崩 ⇒ 在 WebEngine 侧关掉 GPU 合成 (本地总索引页不需要 GL),
+        #   并禁用沙箱/共享内存 —— Chromium 在 Xorg 无 GPU 合成权限环境下的既定兜底。
+        try:
+            os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS",
+                                  "--disable-gpu --disable-gpu-compositing "
+                                  "--disable-dev-shm-usage --no-sandbox")
+            os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
+        except Exception:
+            pass
         # 🐛 2026-08-31 GNOME/Xorg 黑屏: AA_UseSoftwareOpenGL 软件 GL 在 Mutter 合成器下
         # 窗口内容渲染全黑 (WSLg 假死修复专用, 本机 GNOME 桌面不要开)
         # 🐛 2026-09-07 老倪 (大版本发布前回归实锤): v3.3.4 注释掉 AA_UseSoftwareOpenGL 后
@@ -17238,7 +17546,10 @@ def main():
         #   (太阳系 + 万有引力表整块) 需要 ~500+368 的高度, 1400x900 必然装不下 ⇒ 要么表被切、
         #   要么太阳系被压。改为**所有屏**都按可用工作区 96% 开窗 (原来只有 ≥2560 的屏才铺满),
         #   再由 _fit_window_to_screen 夹进屏内 ⇒ 高度够、四边都在屏里。
-        if geo is not None and not os.environ.get("ZMAX_FORCE_SMALL"):
+        if geo is not None and not os.environ.get("ZMAX_FORCE_SMALL") \
+                and not getattr(win, "_geo_restored", False):
+            # 🖥 2026-12-05 老倪: 「屏幕大小我已经调整好了, 你不要动, 重启也要记住这个尺寸」
+            #   ⇒ 已经按落盘几何还原过 (win._geo_restored) 就不再按屏幕重算/最大化。
             # 🖥 2026-08-25 老倪 UI 重新适配: 3200x2000 屏上预先固定 1400x900 只占 27% 面积
             #   (工具栏被迫折行, 模块库 560px 挤画布) → 大屏直接铺满可用工作区并最大化
             # 🐛 2026-09-06: setGeometry 精确铺满可用区(3068x1936) + show → Mutter 误判最小化
@@ -17262,11 +17573,12 @@ def main():
             #   ⇒ 起手不最大化: 直接 resize 到可用工作区 96% (3200x2000 → 3030x1830) 已经够用,
             #     需要满屏时用户自己双击标题栏最大化 (那时窗口已上屏, Mutter 不会再误判)。
             _want_max = False
-        elif geo is not None:
+        elif geo is not None and not getattr(win, "_geo_restored", False):
             win.setGeometry(max(0, min(60, geo.width() - 300)), max(0, min(40, geo.height() - 200)),
                             1400, 900)
-        else:
+        elif not getattr(win, "_geo_restored", False):
             win.setGeometry(60, 40, 1400, 900)
+        # (已按落盘几何还原 ⇒ 上面两处默认 1400x900 一律不覆盖)
         # 🖥 2026-09-29 老倪「窗口没有显示完全」: 起手就按回可用工作区 (尺寸/位置都夹紧)
         try:
             _ch, _why = _fit_window_to_screen(win)
@@ -17348,6 +17660,12 @@ def main():
                 # 🖥 2026-09-29: 非最大化时, show 之后再按一次 (show 后才有真实 frameGeometry)
                 def _do_fit():
                     try:
+                        if getattr(win, "_geo_restored", False):
+                            # 🖥 2026-12-05 老倪: 尺寸按落盘还原 ⇒ 不许再按屏幕重算, 只做屏内夹紧
+                            _ch, _why = _fit_window_to_screen(win)
+                            with open("/tmp/studio_show_diag.log", "a") as _df:
+                                _df.write(f"{time.time():.1f} restored-geo clamp changed={_ch} {_why}\n")
+                            return
                         # 🪟 2026-10-16 老倪: 「太阳系和万有引力表都要大 + 合力要看得到」——
                         #   show 之前要的尺寸会被 WM 缩回去 (实测 1658x973 ⇒ M 页只 656, 太阳系被压到地板)。
                         #   show 之后**再显式要一次** (窗口已 map, WM 会照办), 然后交给 fit 夹进屏内。

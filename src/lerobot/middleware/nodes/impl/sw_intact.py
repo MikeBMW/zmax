@@ -21,7 +21,9 @@ def node_sw_intact(ctx):
     root = str(ctx.get("root") or os.getcwd())
     tsk = "光模块插拔" if _sw_task(root) == "optical_insert" else "cube"
     _, fr, st, _ = _sw_paths(root)
-    d = _sw_wait(st, lambda s: bool(s.get("model_calls")), 300.0, log, "INTACT 策略")
+    # ⏱ 等待上限可配: 无头/调试跑时不该干等 300s (老倪「卡在33」就是这个)
+    _cap = float(os.environ.get("ZMAX_SW_WAIT_S", "300") or 300)
+    d = _sw_wait(st, lambda s: bool(s.get("model_calls")), _cap, log, "INTACT 策略")
     if not d:
         log("❌ INTACT 策略: 未拿到桥状态 (看 reports/intact_sw/bridge.log)")
         return False

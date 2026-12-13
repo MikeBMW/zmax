@@ -81,8 +81,9 @@ def _model_api(sub, method="GET", body=None, timeout=None):
             pass
 
 
-MODEL_API_GET = ("/status", "/health")
-MODEL_API_POST = ("/warmup", "/selftest", "/infer", "/reset")
+MODEL_API_GET = ("/status", "/health", "/stage/graph", "/graph")
+MODEL_API_POST = ("/warmup", "/selftest", "/infer", "/reset",
+                  "/stage/encode", "/stage/predict", "/stage/inverse", "/pipeline")
 
 CTYPES = {
     ".html": "text/html; charset=utf-8", ".json": "application/json; charset=utf-8",

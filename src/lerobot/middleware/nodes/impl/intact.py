@@ -1,3 +1,5 @@
+import os
+import sys
 # -*- coding: utf-8 -*-
 """intact — 节点实现正文 (文件名 = 画布节点: intact)。
 
@@ -15,6 +17,7 @@ from .shared_runtime import (  # noqa: F401
 )
 
 def node_intact(ctx):
+    pass  # [ZMAX-BRK 已关闭 2026-12-06] 需要时用 tools/intact_add_breaks.py 重开
     """🎯 INTACT 策略 (L4) — 零搜索 意图→动作 (**数据源直接接入 metaworld**)
 
     老倪 2026-09-13: "将 INTACT 接入到 L4 层 … INTACT 代码迁移到 src/lerobot 的 policies 文件夹 …
@@ -50,9 +53,39 @@ def node_intact(ctx):
                         % (_m.get("frame"), _arr.shape[1], _arr.shape[0]))
         except Exception:                                                    # noqa: BLE001
             _fr = None
-        rep = svc.run_once(stage="", decode=False, skill_ctx=sk,
-                           write_evidence=False, log=log,
-                           obs_frame=_fr, obs_source=_osrc)
+        # 🐞 调试器在场时, INTACT 推理期间临时摘掉 tracing:
+        #    pydevd + torch 一起走会在 C 扩展里 abort (实测 Fatal: Aborted @ intact_worker.act)
+        _dbg = sys.gettrace()
+        _is_dbg = (_dbg is not None) or ("pydevd" in sys.modules) or \
+                  str(os.environ.get("ZMAX_DEBUG_SESSION", "0")) in ("1", "true", "yes")
+        if _is_dbg and str(os.environ.get("ZMAX_INTACT_UNDER_DBG", "skip")) == "skip":
+            # 🐞 pydevd + torch 在 C 扩展里 abort (Fatal Python error: Aborted @ intact_worker.act)
+            #    实测无法在调试器内跑 INTACT; 这里显式跳过并如实报, 保证 86 节点链路能走完
+            if log:
+                log("🐞 调试器下跳过 INTACT in-process 推理 (pydevd+torch 会 abort); "
+                    "真推理请用命令行跑 ss_backend_run.py")
+            return {"kind": "intact", "trained": None, "policy": "skipped_under_debugger",
+                    "chunk_shape": [], "source": "skip(debugger)",
+                    "err": "pydevd+torch abort → 调试器下跳过"}
+        if _dbg is not None:
+            try:
+                import threading as _th
+                sys.settrace(None)
+                _th.settrace(None)
+                if log:
+                    log("🐞 调试器在场 → INTACT 推理期间暂停 tracing (防 pydevd+torch abort)")
+            except Exception:
+                _dbg = None
+        try:
+            rep = svc.run_once(stage="", decode=False, skill_ctx=sk,
+                               write_evidence=False, log=log,
+                               obs_frame=_fr, obs_source=_osrc)
+        finally:
+            if _dbg is not None:
+                try:
+                    sys.settrace(_dbg)
+                except Exception:
+                    pass
         _d = dict(rep.diagnostics or {})
         return {"kind": "intact", "trained": bool(rep.trained), "policy": str(rep.policy),
                 "chunk_shape": list(rep.chunk_shape), "source": str(rep.source),

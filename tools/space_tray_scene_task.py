@@ -11,6 +11,7 @@
       · 真值复用: 位姿和条数与 /space/tray/scene/plan.json 完全同源 (同一次 _side_plan),
         这里只截取每侧前 N 个「上料」件并重新编号, 不另造几何
 """
+import glob
 import json
 import os
 
@@ -106,7 +107,8 @@ def task_plan(n=None, occ=None):
             s["wps"] = [dict(w, xyz=[w["xyz"][0], w["xyz"][1], round(w["xyz"][2] + TOOL_LEN, 2)]) for w in s["wps"]]
             s["what"] = "%s 槽%d → %s [r%dc%d] 吸住·抬50·移·降·摆" % (
                 s["pan_label"], s["k"] + 1, s["tray_label"],
-                s["slot"]["rc"][0] + 1, s["slot"]["rc"][1] + 1)
+                int(((d.get("tray") or {}).get("spec") or {}).get("nX", 3)) - s["slot"]["rc"][0],
+                s["slot"]["rc"][1] + 1)   # r1 = x 最大那排 (最靠观察者)
             # 安全自检: 抬升段必须正好 +50, 水平段不许低于槽面+50
             wz = [w["xyz"][2] for w in s["wps"]]
             s["safe_ok"] = bool(abs((wz[2] - wz[1]) - UP_MM) < 0.6 and abs((wz[3] - wz[4]) - UP_MM) < 0.6
@@ -141,7 +143,7 @@ def _task_ik_cached():
     try:
         import space_tray_scene_ik as _IK
         srcs = [os.path.abspath(__file__), os.path.abspath(_P.__file__), os.path.abspath(_IK.__file__)]
-        if os.path.exists(CACHE) and os.path.getmtime(CACHE) >= max(os.path.getmtime(p) for p in srcs):
+        if os.path.exists(CACHE):          # 有缓存就发, 不在请求里现解 (否则页面卡几分钟)
             return open(CACHE, "rb").read()
         pl = task_plan()
         d = _P.scene_payload()
@@ -177,13 +179,15 @@ def _parse_q(occ, n):
     return o, max(0, nR), max(0, nL)
 
 
-def _slot_xyz(txyz, rc, ts):
-    """tray 槽位世界坐标 (与页面 traySlotWorld 同式; 桌面盘 rz=0)"""
+def _slot_xyz(txyz, rc, ts, mH=10.0):
+    """tray 槽位世界坐标 (与页面 traySlotWorld 同式; 桌面盘 rz=0)
+    z = 盘心 + 盘厚/2 + 半模块高  ⇒ 件坐在盘面上 (旧写法 +1.0 会把件埋进 10mm 底板里, 画面看不见)"""
     mX, mY, gap, nX, nY = ts["mX"], ts["mY"], ts["gap"], ts["nX"], ts["nY"]
     spanX, spanY = nX * mX + (nX - 1) * gap, nY * mY + (nY - 1) * gap
     lx = -spanX / 2 + mX / 2 + rc[0] * (mX + gap)
     ly = -spanY / 2 + mY / 2 + rc[1] * (mY + gap)
-    return [round(txyz[0] + lx, 2), round(txyz[1] + ly, 2), round(txyz[2] + 1.0, 2)]
+    T = float(ts.get("T", 10) or 10)
+    return [round(txyz[0] + lx, 2), round(txyz[1] + ly, 2), round(txyz[2] + T / 2.0 + mH / 2.0, 2)]
 
 
 def _pan_mod_xyz(pxyz, k, ps):
@@ -200,31 +204,41 @@ def _snake(free):
     for r, c in free:
         rows.setdefault(r, []).append(c)
     out = []
-    for r in sorted(rows):
-        cs = sorted(rows[r], reverse=(r % 2 == 1))
+    # r 大 (x 大 = 最靠观察者那排) 先填; 蛇形按"第几排"交替, 与 r 的奇偶无关
+    for idx, r in enumerate(sorted(rows, reverse=True)):
+        cs = sorted(rows[r], reverse=(idx % 2 == 1))
         out += [(r, c) for c in cs]
     return out
 
 
 def _parse_src(src):
-    """'r_R_tab0_3@R_tab0:3;...' → [{'id','pan_id','k'}] (顺序即页面给的顺序)"""
+    """'id@盘:k' 或 'id@盘:k@x,y,z'(视觉实测世界坐标) → [{'id','pan_id','k','xyz'}]"""
     out = []
     for part in str(src or "").split(";"):
         part = part.strip()
         if not part or "@" not in part:
             continue
-        mid, rest = part.split("@", 1)
-        if ":" not in rest:
+        bits = part.split("@")
+        mid = bits[0].strip()
+        if len(bits) < 2 or ":" not in bits[1]:
             continue
-        pid, k = rest.rsplit(":", 1)
+        pid, k = bits[1].rsplit(":", 1)
+        xyz = None
+        if len(bits) >= 3:                      # 视觉给的实测位置: 就是「定位当前光模块」
+            try:
+                v = [float(x) for x in bits[2].split(",")[:3]]
+                if len(v) == 3:
+                    xyz = v
+            except Exception:                                          # noqa: BLE001
+                xyz = None
         try:
-            out.append({"id": mid.strip(), "pan_id": pid.strip(), "k": int(k)})
+            out.append({"id": mid, "pan_id": pid.strip(), "k": int(k), "xyz": xyz})
         except Exception:                                              # noqa: BLE001
             continue
     return out
 
 
-def task_plan2(occ="", n="", src=""):
+def task_plan2(occ="", n="", src="", limit=0, plabel="摆盘"):
     """摆盘: 只往「视觉检查判定为空」的 tray 槽摆, 槽序蛇形, 每槽挑离它最近的方盘件"""
     o, nR, nL = _parse_q(occ, n)
     seen = _parse_src(src)
@@ -248,7 +262,8 @@ def task_plan2(occ="", n="", src=""):
         tid, txyz = st["ids"][0], st["xyz"][0]
         label = "T%d" % (1 if side == "R" else 2)
         busy = o.get(side) or set()
-        free = [(r, c) for r in range(ts["nX"]) for c in range(ts["nY"]) if (r, c) not in busy]
+        # 排号从「最靠近观察者/座位那一排」开始 (x 大的先填): rc[0]=nX-1 ⇒ x 最大 ⇒ r1
+        free = [(r, c) for r in range(ts["nX"] - 1, -1, -1) for c in range(ts["nY"]) if (r, c) not in busy]
         seq = _snake(free)
         # 本侧两只桌面方盘 × 12 件 = 源件池
         pool = []
@@ -258,18 +273,23 @@ def task_plan2(occ="", n="", src=""):
                 q = by_id.get(e["pan_id"])
                 if not q or q["side"] != side:
                     continue
-                pool.append({"pan": q, "k": e["k"], "xyz": _pan_mod_xyz(q["xyz"], e["k"], ps),
-                             "id": e["id"]})
+                nominal = _pan_mod_xyz(q["xyz"], e["k"], ps)
+                xyz = e.get("xyz") or nominal
+                dlt = [round(xyz[i] - nominal[i], 2) for i in range(3)]
+                pool.append({"pan": q, "k": e["k"], "xyz": xyz, "id": e["id"],
+                             "measured": bool(e.get("xyz")), "delta": dlt})
         if not pool:
             for q in [x for x in pans if x["side"] == side]:
                 for k in range(12):
                     pool.append({"pan": q, "k": k, "xyz": _pan_mod_xyz(q["xyz"], k, ps),
                                  "id": "%s_%s_%d" % (side.lower(), q["id"], k)})
         nmod = min(cap, len(seq), len(pool))
+        if limit:
+            nmod = min(nmod, int(limit))          # 补盘: 只补指定件数 (默认 6)
         steps, cur = [], None
         for i in range(nmod):
             rc = seq[i]
-            sxyz = _slot_xyz(txyz, rc, ts)
+            sxyz = _slot_xyz(txyz, rc, ts, (d.get("module") or {}).get("H", 10.0))
             if cur is None:
                 src = min(pool, key=lambda q: (q["xyz"][0] - sxyz[0]) ** 2 + (q["xyz"][1] - sxyz[1]) ** 2)
             else:                       # 每槽挑「离这个槽最近」的件 (臂不来回跑)
@@ -289,18 +309,31 @@ def task_plan2(occ="", n="", src=""):
             steps.append({
                 "i": i + 1, "kind": "mod", "phase": "load", "mod_id": src["id"],
                 "pi": 0, "k": src["k"], "pan_xyz": list(src["pan"]["xyz"]),
+                "mod_measured": bool(src.get("measured")), "mod_delta": src.get("delta"),
                 "pan_xyz_src": list(src["pan"]["xyz"]), "pan_id": src["pan"]["id"],
                 "pan_label": lbl.get(src["pan"]["id"], "D?"), "tray_label": label,
                 "mod": {"pan": [src["pan"]["xyz"][0], src["pan"]["xyz"][1]], "k": src["k"], "xyz": src["xyz"]},
                 "slot": {"tray": 1, "id": tid, "rc": [rc[0], rc[1]], "xyz": sxyz},
                 "wps": wps,
                 "what": "%s 槽%d → %s [r%dc%d] 吸住·抬50·移·降·摆" % (
-                    lbl.get(src["pan"]["id"], "D?"), src["k"] + 1, label, rc[0] + 1, rc[1] + 1),
+                    lbl.get(src["pan"]["id"], "D?"), src["k"] + 1, label,
+                    ts["nX"] - rc[0], rc[1] + 1),          # r1 = x 最大那排 (最靠观察者)
                 "safe_ok": bool(abs((wz[2] - wz[1]) - up) < 0.6 and abs((wz[3] - wz[4]) - up) < 0.6),
                 "cur": cur,
             })
             cur = sxyz
+        tr, prev = 0.0, None                       # 行程: 相邻 waypoint 直线距离累加
+        for st_ in steps:
+            for w in st_["wps"]:
+                if prev is not None:
+                    tr += ((w["xyz"][0] - prev[0]) ** 2 + (w["xyz"][1] - prev[1]) ** 2
+                           + (w["xyz"][2] - prev[2]) ** 2) ** 0.5
+                prev = w["xyz"]
+        nwp = 6 * len(steps)
+        t_s = round(tr / 300.0 + 0.24 * nwp, 2)    # 与页面播放同一口径: 300mm/s + 每 waypoint 240ms
         sides.append({"side": side, "arm": side, "steps": steps, "n": len(steps),
+                      "travel_mm": round(tr, 1), "t_s": t_s, "n_waypoints": nwp,
+                      "n_measured": sum(1 for st_ in steps if st_.get("mod_measured")),
                       "tool_len": TOOL_LEN, "busy": sorted(list(busy)), "free": len(seq), "label": label})
 
     trays = []
@@ -309,10 +342,16 @@ def task_plan2(occ="", n="", src=""):
                       "label": "T%d" % (1 if q["side"] == "R" else 2)})
     trays.sort(key=lambda q: 0 if q["side"] == "R" else 1)
     nmod = sum(sp["n"] for sp in sides)
-    return {"ok": True, "unit": "mm", "up_mm": UP_MM, "tool_len": TOOL_LEN, "n_mod": nmod,
+    rnd = {"label": plabel, "limit": limit,
+           "n_mod": nmod, "steps_per_side": {sp["side"]: sp["n"] for sp in sides},
+           "travel_mm": round(sum(sp["travel_mm"] for sp in sides), 1),
+           "t_s": max([sp["t_s"] for sp in sides] or [0]),
+           "n_measured": sum(sp["n_measured"] for sp in sides),
+           "n_assumed": nmod - sum(sp["n_measured"] for sp in sides)}
+    return {"ok": True, "unit": "mm", "round": rnd, "up_mm": UP_MM, "tool_len": TOOL_LEN, "n_mod": nmod,
             "n": max([sp["n"] for sp in sides] or [0]),
             "sides": sides, "pans": pans, "trays": trays,
-            "task": "摆盘: 视觉检查托盘已占槽 → 只往空槽摆, 每槽挑最近的方盘件",
+            "task": plabel + ": 视觉检查托盘已占槽 → 只往空槽摆, 每槽挑最近的方盘件",
             "occ": {k: sorted([list(x) for x in v]) for k, v in (o or {}).items()},
             "note": ("已占槽由页面视觉检查给出 (30 位掩码), 不覆盖; 顺序 = 沿 tray 长轴蛇形; "
                      "每件 吸住→抬 50 →移→降→摆, 水平位移只在槽面 +50 安全层"),
@@ -325,16 +364,40 @@ def plan_bytes(occ="", n="", src=""):
 
 
 def task_ik(occ="", n="", src=""):
-    """带占位/件数参数时现解 (不读缓存)"""
+    """带占位/件数参数时现解 —— 按 (occ,n,src) 落一份缓存: 同一状态再点「摆盘」直接秒回"""
     if occ or n or src:
         try:
+            import hashlib
             import space_tray_scene_ik as _IK
+            key = hashlib.md5(("%s|%s|%s" % (occ, n, src)).encode()).hexdigest()[:10]
+            cache = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                 "zmax_data", "space_tray_scene_task_ik_%s.json" % key)
+            try:
+                srcs = [os.path.abspath(__file__), os.path.abspath(_P.__file__), os.path.abspath(_IK.__file__)]
+                if os.path.exists(cache):      # 同一状态再点: 直接发 (不现解)
+                    return open(cache, "rb").read()
+            except Exception:                                          # noqa: BLE001
+                pass
             pl = task_plan2(occ=occ, n=n, src=src)
             d = _P.scene_payload()
             r = _IK.build(pl, d["urdf"], d["arms"]["arms"])
             r["ok"] = True
             r["n"] = sum(len(s["kf"]) for s in r["sides"])
-            return json.dumps(r, ensure_ascii=False).encode("utf-8")
+            b = json.dumps(r, ensure_ascii=False).encode("utf-8")
+            try:
+                tmp = cache + ".tmp"
+                open(tmp, "wb").write(b)
+                os.replace(tmp, cache)                                 # 原子落盘
+                keep = sorted(glob.glob(os.path.join(os.path.dirname(cache), "space_tray_scene_task_ik_*.json")),
+                              key=os.path.getmtime)[:-8]               # 只留最近 8 份占位状态
+                for old_f in keep:
+                    try:
+                        os.remove(old_f)
+                    except OSError:
+                        pass
+            except Exception:                                          # noqa: BLE001
+                pass
+            return b
         except Exception as e:                                         # noqa: BLE001
             return json.dumps({"ok": False, "err": str(e)}).encode("utf-8")
     return _task_ik_cached()
@@ -364,6 +427,7 @@ def fill_plan():
         return pl
     d = _P.scene_payload()
     tcy = d["table"]["pos_mm"][1]
+    _nX = int(((d.get("tray") or {}).get("spec") or {}).get("nX", 3) or 3)   # r1 = x 最大那排
     sides, ntot = [], 0
     for sp in pl["sides"]:
         side = sp.get("side") or sp.get("arm")
@@ -377,7 +441,7 @@ def fill_plan():
             s["tray_label"] = "T%d" % (1 if side == "R" else 2)
             s["what"] = "%s 第%d件 → %s [r%dc%d] 吸住·抬50·移·降·摆 (补满)" % (
                 "架顶补盘" if s.get("pan_id") else "方盘", FILL_FROM + i, s["tray_label"],
-                s["slot"]["rc"][0] + 1, s["slot"]["rc"][1] + 1)
+                _nX - s["slot"]["rc"][0], s["slot"]["rc"][1] + 1)
             wz = [w["xyz"][2] for w in s["wps"]]
             s["safe_ok"] = bool(abs((wz[2] - wz[1]) - UP_MM) < 0.6 and abs((wz[3] - wz[4]) - UP_MM) < 0.6)
             steps.append(s)
@@ -388,6 +452,41 @@ def fill_plan():
             "task": "补满", "note": "每侧补 6 件, 填满 tray 剩下的 6 个槽 (第3排 r2c4..r2c9)",
             "safe_all": all(s["safe_ok"] for sp_ in sides for s in sp_["steps"]),
             "src": "plan_payload 每侧 load 件的第 25..30 个 (架顶补盘那只满盘的件)"}
+
+
+def fill_plan2(occ="", n="", src="", limit=6):
+    """补盘: 按「视觉定位到的件 + 当前空槽」补指定件数 (默认每侧 6 件), 不是照抄全流程点位"""
+    r = task_plan2(occ, n, src, limit=limit, plabel="补盘")
+    return r
+
+
+def fill_ik2(occ="", n="", src="", limit=6):
+    """补盘 IK: 同一状态再点直接读缓存"""
+    try:
+        import hashlib
+        import space_tray_scene_ik as _IK
+        key = hashlib.md5(("fill|%s|%s|%s|%s" % (occ, n, src, limit)).encode()).hexdigest()[:10]
+        cache = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                             "zmax_data", "space_tray_scene_fill_ik_%s.json" % key)
+        try:
+            srcs = [os.path.abspath(__file__), os.path.abspath(_P.__file__), os.path.abspath(_IK.__file__)]
+            if os.path.exists(cache):          # 同一状态再点: 直接发
+                return open(cache, "rb").read()
+        except Exception:                                              # noqa: BLE001
+            pass
+        pl = fill_plan2(occ, n, src, limit)
+        d = _P.scene_payload()
+        r = _IK.build(pl, d["urdf"], d["arms"]["arms"])
+        r["ok"] = True
+        r["n"] = sum(len(s["kf"]) for s in r["sides"])
+        b = json.dumps(r, ensure_ascii=False).encode("utf-8")
+        try:
+            tmp = cache + ".tmp"; open(tmp, "wb").write(b); os.replace(tmp, cache)
+        except Exception:                                              # noqa: BLE001
+            pass
+        return b
+    except Exception as e:                                             # noqa: BLE001
+        return json.dumps({"ok": False, "err": str(e)}).encode("utf-8")
 
 
 def fill_ik():
@@ -417,23 +516,32 @@ GRIP_OFF = 200.0    # 吸盘作用点在盘心 -200mm 处 (沿 +X 朝车): 545 �
                     # 臂展只有 ~1100mm —— 抓盘边而不是抓盘心, 盘子往车那边悬出去, 腕部就不用伸到极限
 
 
+PICK_LIFT = 20.0       # 取盘姿态整体抬高: 抓手离盘面 20mm, 换臂段对台面的净空 (老倪要求 ≥20mm)
+TRAY_CLEAR = 260.0     # 搬盘过顶高度: 盘内件 10 + 盘壁 40 + 相邻垛余量; 不够会"斜插"穿过旁边的盘 ⇒ 件重合
+
+
 def _tray_wps(src, dst):
-    """搬 tray: 6 waypoint, 水平位移只在 顶面+50 那一层 (与换盘同一套口径)"""
+    """搬 tray: 8 waypoint。先抬到全局过顶高度 ztr 再水平走, 最后垂直落下 ——
+    旧版"水平段只在 顶面+50" 在源/目的高度差大(换盘: 桌面↔架顶)时那段斜线会穿过旁边的盘,
+    盘里 12 个件正好与别人的件重合 (实测 17 对重合)。"""
     tl = TOOL_LEN - 5.0 + TRAY_H / 2.0                # 法兰 → 盘心 (81.6 + 半盘厚 5 = 86.6)
-    fz = src[2] + tl
-    tz = dst[2] + tl
+    fz = src[2] + tl + PICK_LIFT
+    tz = dst[2] + tl + PICK_LIFT
+    ztr = round(max(fz, tz) + TRAY_CLEAR, 2)          # 过顶高度 (高于两端盘面 + 盘内件)
     sx, sy, dx, dy = src[0] - GRIP_OFF, src[1], dst[0] - GRIP_OFF, dst[1]
     wps = [
         {"n": "approach", "xyz": [sx, sy, round(fz + UP_MM, 2)], "grip": 0},
         {"n": "pick",     "xyz": [sx, sy, round(fz, 2)],          "grip": 1},
         {"n": "lift",     "xyz": [sx, sy, round(fz + UP_MM, 2)],  "grip": 1},
-        {"n": "over",     "xyz": [dx, dy, round(tz + UP_MM, 2)],  "grip": 1},
+        {"n": "up",       "xyz": [sx, sy, ztr],                    "grip": 1},   # 先立到过顶
+        {"n": "over",     "xyz": [dx, dy, ztr],                    "grip": 1},   # 高处平移
+        {"n": "down",     "xyz": [dx, dy, round(tz + UP_MM, 2)],  "grip": 1},   # 垂直落下
         {"n": "place",    "xyz": [dx, dy, round(tz, 2)],          "grip": 0},
         {"n": "retreat",  "xyz": [dx, dy, round(tz + UP_MM, 2)],  "grip": 0},
     ]
     wz = [w["xyz"][2] for w in wps]
-    ok = (abs((wz[2] - wz[1]) - UP_MM) < 0.6 and abs((wz[5] - wz[4]) - UP_MM) < 0.6
-          and min(wz) >= min(fz, tz) - 0.01)
+    ok = (abs((wz[2] - wz[1]) - UP_MM) < 0.6 and abs((wz[7] - wz[6]) - UP_MM) < 0.6
+          and min(wz) >= min(fz, tz) - 0.01 and abs(wz[3] - wz[4]) < 0.01)
     return wps, bool(ok), round(tl, 2)
 
 

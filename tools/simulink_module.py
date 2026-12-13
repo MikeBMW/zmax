@@ -9277,7 +9277,17 @@ class SimulinkModule(QWidget):
         self.lbl_rt.setText(f"t = {self._sim_t:.2f}s · dt = {self._sim_dt}s")
 
     def _topo_sort(self):
-        """DAG 拓扑排序 (连线确定执行顺序)"""
+        """DAG 拓扑排序 (连线确定执行顺序)
+
+        🔢 2026-12-04: 画布带 exec.order (VEH.5.01→86) 时优先按编号执行 —— 单线程一口一个节点;
+        环境变量 ZMAX_EXEC_SEQ=0 可强制回到拓扑序 (回退开关)。
+        """
+        _seq = getattr(self, "_exec_order", None)
+        if _seq and _os_mod.environ.get("ZMAX_EXEC_SEQ", "1") != "0":
+            _ids = {n["id"] for n in self.nodes}
+            _ord = [i for i in _seq if i in _ids]
+            _ord += [n["id"] for n in self.nodes if n["id"] not in _ord]
+            return _ord
         adj = {n["id"]: [] for n in self.nodes}
         indeg = {n["id"]: 0 for n in self.nodes}
         for l in self.links:
@@ -9631,6 +9641,9 @@ class SimulinkModule(QWidget):
 
     def load_flow(self, flow):
         self.clear()
+        # 🔢 2026-12-04 老倪: 单线程按画布编号 01→86 依次执行 (画布 exec.order 优先于拓扑)
+        self._exec_order = [str(x) for x in (((flow or {}).get("exec") or {}).get("order") or [])]
+        self._exec_mode = str(((flow or {}).get("exec") or {}).get("mode") or "")
         for n in flow.get("nodes", []):
             node = dict(n)
             # 🐛 2026-08-22 老倪"字大框小": JSON 里固化 w=150/180 旧尺寸, setdefault

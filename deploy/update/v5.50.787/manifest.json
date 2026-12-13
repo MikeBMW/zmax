@@ -2,232 +2,524 @@
   "ok": true,
   "version": "5.50.787",
   "tag": "v5.50.787",
-  "commit": "cd1394574aa66df61da3aab7fa4536c6accbeab1",
-  "commit_short": "cd139457",
-  "commit_time": "2026-12-07 08:41",
-  "commit_subject": "chore(update): 升级页统计口径 (数据改 GB) 重新生成 v5.50.787",
+  "commit": "fea97b73c05e8611f6bf78af465e7e7333229439",
+  "commit_short": "fea97b73",
+  "commit_time": "2026-12-10 11:19",
+  "commit_subject": "feat(space): YOLO 三页 — 输入张量 /space/tensor/YOLO + 主干中间层 BACKBONE + 主干结构(1数字1方块, 按层懒加载省资源); 新增 YOLO 调试入口与 VSCode launch 配置",
   "branch": "main",
   "dirty_files": 247,
-  "generated_at": "2026-12-07 08:42:09",
+  "generated_at": "2026-12-10 11:24:47",
   "source_host": "ubuntu",
   "repo": "zmax (MikeBMW/zmax)",
   "counts": {
-    "py": 5781,
-    "doc": 6468,
+    "py": 5803,
+    "doc": 6484,
     "skills": 2643,
-    "data_gb": 127.9
+    "data_gb": 83.3
   },
+  "notes": [
+    "space 服务改名: tools/space_server.py (旧名 space_tray_server.py 保留 18 行转发壳, 550C 旧 unit 不断)",
+    "space 三视图清单: 列名改「几何结构」+ 新增「建立时间」(stat -c %w 取文件创建时间), 14 项全部去掉人名, 描述改为形状/来源陈述",
+    "新增 /update/ 与 /agent/catalog.json 路由: 本机 8888 与 550C nginx 同一套升级页与机器可读服务目录",
+    "Windows 侧自验脚本 deploy/windows/intact_verify_windows.ps1 + README (uv py3.10 + torch 2.6.0+cu124, 官方 preflight)",
+    "文档补: INTACT 安装链路三处源码位置核对 (scripts/install.sh 无 fleet_env.sh / verify_install.py)"
+  ],
   "services": [
     {
       "id": "cam_live",
       "name": "工位总览 · 相机六路",
       "port": 8793,
       "host": "station",
-      "script": "cam_live_stream.py"
+      "host_ip": "192.168.23.100",
+      "script": "cam_live_stream.py",
+      "health": "/station/status",
+      "url": "http://192.168.23.100:8793"
     },
     {
       "id": "tcp_ar",
       "name": "AR 3D · 位姿桥",
       "port": 8797,
       "host": "station",
-      "script": "tcp_ar_server.py"
+      "host_ip": "192.168.23.100",
+      "script": "tcp_ar_server.py",
+      "health": "/api/tcp",
+      "url": "http://192.168.23.100:8797"
     },
     {
       "id": "dashboard",
       "name": "产品大屏 · 全局汇总",
       "port": 8799,
       "host": "station",
-      "script": "dashboard_server.py"
+      "host_ip": "192.168.23.100",
+      "script": "dashboard_server.py",
+      "health": "/api/services",
+      "url": "http://192.168.23.100:8799"
     },
     {
       "id": "ar_scene",
       "name": "AR 场景渲染",
       "port": 8802,
       "host": "station",
-      "script": "ar_scene_render_server.py"
+      "host_ip": "192.168.23.100",
+      "script": "ar_scene_render_server.py",
+      "health": "/health",
+      "url": "http://192.168.23.100:8802"
     },
     {
       "id": "agent_hub",
       "name": "Agent 中枢",
       "port": 8794,
       "host": "station",
-      "script": "agent_hub.py"
+      "host_ip": "192.168.23.100",
+      "script": "agent_hub.py",
+      "health": "/agent/log",
+      "url": "http://192.168.23.100:8794"
     },
     {
       "id": "arm_yolo",
       "name": "臂相机 YOLO 叠加流",
       "port": 8898,
       "host": "station",
-      "script": "arm_yolo_stream.py"
+      "host_ip": "192.168.23.100",
+      "script": "arm_yolo_stream.py",
+      "health": "/arm_yolo.jpg",
+      "url": "http://192.168.23.100:8898"
     },
     {
       "id": "orin_pose",
       "name": "Orin 位姿中继",
       "port": 8796,
       "host": "station",
-      "script": "orin_pose_relay.py"
+      "host_ip": "192.168.23.100",
+      "script": "orin_pose_relay.py",
+      "health": "/status",
+      "url": "http://192.168.23.100:8796"
     },
     {
       "id": "orin_mjpeg",
       "name": "Orin MJPEG 取流",
       "port": 8798,
       "host": "station",
-      "script": "orin_mjpeg_server.py"
+      "host_ip": "192.168.23.100",
+      "script": "orin_mjpeg_server.py",
+      "health": "/status",
+      "url": "http://192.168.23.100:8798"
     },
     {
       "id": "ss_infer",
       "name": "状态空间本地推理",
       "port": 8810,
       "host": "station",
-      "script": "ss_local_infer_server.py"
+      "host_ip": "192.168.23.100",
+      "script": "ss_local_infer_server.py",
+      "health": "/health",
+      "url": "http://192.168.23.100:8810"
     },
     {
       "id": "peg_pose",
       "name": "插拔位姿服务",
       "port": 8806,
       "host": "station",
-      "script": "peg_pose_server.py"
+      "host_ip": "192.168.23.100",
+      "script": "peg_pose_server.py",
+      "health": "/health",
+      "url": "http://192.168.23.100:8806"
     },
     {
       "id": "se3_geom",
       "name": "SE3 几何服务",
       "port": 8804,
       "host": "station",
-      "script": "se3_geom_server.py"
+      "host_ip": "192.168.23.100",
+      "script": "se3_geom_server.py",
+      "health": "/health",
+      "url": "http://192.168.23.100:8804"
     },
     {
       "id": "cy_slice",
       "name": "Calabi-Yau 流形切片",
       "port": 8805,
       "host": "station",
-      "script": "cy_slice_server.py"
+      "host_ip": "192.168.23.100",
+      "script": "cy_slice_server.py",
+      "health": "/health",
+      "url": "http://192.168.23.100:8805"
     },
     {
       "id": "fw_render",
       "name": "前馈渲染服务",
       "port": 8803,
       "host": "station",
-      "script": "fw_render_server.py"
+      "host_ip": "192.168.23.100",
+      "script": "fw_render_server.py",
+      "health": "/health",
+      "url": "http://192.168.23.100:8803"
     },
     {
       "id": "l2_watch",
       "name": "L2 过程监控",
       "port": 8807,
       "host": "station",
-      "script": "l2_watch_server.py"
+      "host_ip": "192.168.23.100",
+      "script": "l2_watch_server.py",
+      "health": "/health",
+      "url": "http://192.168.23.100:8807"
     },
     {
       "id": "mod_overlay",
       "name": "模块叠加服务",
       "port": 8808,
       "host": "station",
-      "script": "mod_overlay_server.py"
+      "host_ip": "192.168.23.100",
+      "script": "mod_overlay_server.py",
+      "health": "/health",
+      "url": "http://192.168.23.100:8808"
     },
     {
       "id": "ros_depth",
       "name": "ROS 深度流",
       "port": 8809,
       "host": "station",
-      "script": "ros_depth_stream.py"
+      "host_ip": "192.168.23.100",
+      "script": "ros_depth_stream.py",
+      "health": "/status",
+      "url": "http://192.168.23.100:8809"
     },
     {
       "id": "cam_guard",
       "name": "相机流守卫",
       "port": 0,
       "host": "station",
-      "script": "cam_stream_guard.py"
+      "host_ip": "192.168.23.100",
+      "script": "cam_stream_guard.py",
+      "health": "",
+      "url": ""
     },
     {
       "id": "hw_upload",
       "name": "硬件数据上载中继",
       "port": 8811,
       "host": "station",
-      "script": "hw_upload_relay.py"
+      "host_ip": "192.168.23.100",
+      "script": "hw_upload_relay.py",
+      "health": "/status",
+      "url": "http://192.168.23.100:8811"
     },
     {
       "id": "relay_train",
       "name": "训练中继",
       "port": 8813,
       "host": "station",
-      "script": "relay_train.py"
+      "host_ip": "192.168.23.100",
+      "script": "relay_train.py",
+      "health": "/status",
+      "url": "http://192.168.23.100:8813"
     },
     {
       "id": "ws_chat",
       "name": "对话 WebSocket",
       "port": 8814,
       "host": "station",
-      "script": "ws_chat_server.py"
+      "host_ip": "192.168.23.100",
+      "script": "ws_chat_server.py",
+      "health": "/health",
+      "url": "http://192.168.23.100:8814"
     },
     {
       "id": "gs_render",
       "name": "3DGS 实时渲染推流",
       "port": 8816,
       "host": "intel",
-      "script": "gs_render_stream_intel.py"
+      "host_ip": "192.168.23.70",
+      "script": "gs_render_stream_intel.py",
+      "health": "/",
+      "url": "http://192.168.23.70:8816"
     },
     {
       "id": "intel_cam",
       "name": "Intel 相机中继",
       "port": 8901,
       "host": "intel",
-      "script": ""
+      "host_ip": "192.168.23.70",
+      "script": "",
+      "health": "",
+      "url": "http://192.168.23.70:8901"
     },
     {
       "id": "intel_relay",
       "name": "Intel 中继",
       "port": 39053,
       "host": "intel",
-      "script": ""
+      "host_ip": "192.168.23.70",
+      "script": "",
+      "health": "",
+      "url": "http://192.168.23.70:39053"
     },
     {
       "id": "intel_pose",
       "name": "Intel 位姿真值中继",
       "port": 0,
       "host": "intel",
-      "script": "arm_pose_relay_intel.py"
+      "host_ip": "192.168.23.70",
+      "script": "arm_pose_relay_intel.py",
+      "health": "",
+      "url": ""
     },
     {
       "id": "orin_cam",
       "name": "Orin 相机帧",
       "port": 8792,
       "host": "orin",
-      "script": ""
+      "host_ip": "192.168.23.66",
+      "script": "",
+      "health": "/frame.jpg",
+      "url": "http://192.168.23.66:8792"
     },
     {
       "id": "orin_ctrl",
       "name": "Orin 位姿/控制桥",
       "port": 39061,
       "host": "orin",
-      "script": ""
+      "host_ip": "192.168.23.66",
+      "script": "",
+      "health": "/status",
+      "url": "http://192.168.23.66:39061"
     },
     {
       "id": "aoi_gold",
       "name": "AOI 金手指检测",
       "port": 10082,
       "host": "aoi",
-      "script": ""
+      "host_ip": "192.168.23.23",
+      "script": "",
+      "health": "/last_result",
+      "url": "http://192.168.23.23:10082"
     },
     {
       "id": "aoi_surface",
       "name": "AOI 表面检测",
       "port": 10083,
       "host": "aoi",
-      "script": ""
+      "host_ip": "192.168.23.23",
+      "script": "",
+      "health": "/last_result",
+      "url": "http://192.168.23.23:10083"
     }
   ],
+  "local_services": [
+    {
+      "id": "space_views",
+      "name": "space 三视图 · 14 项几何页",
+      "port": 8888,
+      "script": "space_server.py",
+      "host": "self",
+      "paths": [
+        "/space/",
+        "/space/list.json"
+      ]
+    },
+    {
+      "id": "update_hub",
+      "name": "升级站 · 说明页+包+机器清单",
+      "port": 8888,
+      "script": "space_server.py",
+      "host": "self",
+      "paths": [
+        "/update/",
+        "/update/manifest.json",
+        "/agent/catalog.json"
+      ]
+    }
+  ],
+  "space": [
+    {
+      "key": "tensor/YOLO/STRUCTURE",
+      "name": "YOLO 主干结构 · 1数字1方块",
+      "size": "27 个卷积层 · 1,267,632 个权重",
+      "structure": "每层 nn.Conv2d.weight 直接摊开: 1 个数字 = 1 个 1mm 方块 (x=输入通道 y=输出通道 z=核位置) · 真源 zmax_data/ss_live/yolo_backbone_voxel.json",
+      "created": "2026-12-10 10:50",
+      "page": "/space/tensor/YOLO/STRUCTURE",
+      "json": "/space/tensor/YOLO/STRUCTURE.json"
+    },
+    {
+      "key": "tensor/YOLO/BACKBONE",
+      "name": "YOLO 主干网中间层",
+      "size": "10 层 · 320²→20² · 通道 16→256",
+      "structure": "每层 forward hook 真实特征图 · 通道均值/峰值场 降采样 ≤64×64 · 真源 zmax_data/ss_live/yolo_backbone.json",
+      "created": "2026-12-10 10:45",
+      "page": "/space/tensor/YOLO/BACKBONE",
+      "json": "/space/tensor/YOLO/BACKBONE.json"
+    },
+    {
+      "key": "tensor/YOLO",
+      "name": "YOLO 输入张量",
+      "size": "640 × 640 × 3 · 张量 (1,3,640,640)",
+      "structure": "LetterBox(auto,stride32) → RGB → /255 → CHW · 真源 zmax_data/ss_live/yolo_input.json (yolo_input_snapshot.py 实跑落盘)",
+      "created": "2026-12-10 10:35",
+      "page": "/space/tensor/YOLO",
+      "json": "/space/tensor/YOLO.json"
+    },
+    {
+      "key": "tray",
+      "name": "左盘 tray",
+      "size": "545 × 380 × 10 · 30 模块 (3 排 × 10)",
+      "structure": "盒体 545×380×10 · 3 排 × 10 槽 · 槽 36×42 · 节距 49/124 (取 8797 场景 MOD30)",
+      "created": "2026-12-06 17:40",
+      "page": "/space/tray",
+      "json": "/space/tray.json"
+    },
+    {
+      "key": "pan",
+      "name": "4# 方盘 pan",
+      "size": "315 × 230 × 40 · 12 竖放 + 4 横放",
+      "structure": "盒体 315×230×40 · 内腔 305×220 · 底 4 · 竖放 12 + 横放 4 (8797 CARRY.JOBS.box.pan)",
+      "created": "2026-12-06 18:18",
+      "page": "/space/pan",
+      "json": "/space/pan.json"
+    },
+    {
+      "key": "gripper",
+      "name": "电动夹爪",
+      "size": "36 × 40 × 80 · 总高 110 · 开口 20",
+      "structure": "本体 36×40×80 · 两平行指 · 总高 110 · 开口 20 (需求给的尺寸区间内取值)",
+      "created": "2026-12-06 17:51",
+      "page": "/space/gripper",
+      "json": "/space/gripper.json"
+    },
+    {
+      "key": "eeprom",
+      "name": "EEPROM 设备",
+      "size": "100 × 100 × 50 · OSFP 槽 23.0×13.6",
+      "structure": "盒体 100×100×50 · 前端 OSFP 槽 23.0×13.6 (外形取自需求, 槽口按 OSFP 标准)",
+      "created": "2026-12-06 17:59",
+      "page": "/space/eeprom",
+      "json": "/space/eeprom.json"
+    },
+    {
+      "key": "table",
+      "name": "实验桌",
+      "size": "1600 × 600 × 30 · 台高 750",
+      "structure": "台面 1600×600×30 · 台高 750 (8797 cell.structure.table / floor, 地面 z=-750)",
+      "created": "2026-12-06 18:12",
+      "page": "/space/table",
+      "json": "/space/table.json"
+    },
+    {
+      "key": "operator",
+      "name": "女操作工",
+      "size": "身高 1600 · 腿占 43%",
+      "structure": "身高 1600 · 头 1/8 身高 · 腿根 0.475H · 肩 0.83H (人体比例, 主/侧/背三视)",
+      "created": "2026-12-06 18:34",
+      "page": "/space/operator",
+      "json": "/space/operator.json"
+    },
+    {
+      "key": "rack",
+      "name": "三层架子车",
+      "size": "600 × 450 × 750 · 层板 120/435/750",
+      "structure": "600×450×750 · 三层板 z=120/435/750 · 立柱 40×40 + 脚轮 (外形取自需求)",
+      "created": "2026-12-06 18:39",
+      "page": "/space/rack",
+      "json": "/space/rack.json"
+    },
+    {
+      "key": "switch",
+      "name": "800G 交换机",
+      "size": "438 × 850 × 177.8 (4U) · 72×OSFP",
+      "structure": "机箱 438×850×177.8 (4U) · 72 个 OSFP 口 · 单口 23×13.6 (NVIDIA Q3400-RA 规格)",
+      "created": "2026-12-06 19:39",
+      "page": "/space/switch",
+      "json": "/space/switch.json"
+    },
+    {
+      "key": "bi",
+      "name": "BI 老化机架",
+      "size": "700 × 560 × 1600 · 21 层 × 2 排 × 4",
+      "structure": "机架 700×560×1600 · 21 层 × 2 排 × 4 模块 = 168 · 层距 66 · 首层 160",
+      "created": "2026-12-06 20:23",
+      "page": "/space/bi",
+      "json": "/space/bi.json"
+    },
+    {
+      "key": "bipcb",
+      "name": "BI 测试 PCB 载板",
+      "size": "300 × 200 × 1.6 · 42 块 × 4 = 168",
+      "structure": "载板 300×200×1.6 · 每板 4 个 Cage · 42 板 × 4 = 168 (与 bi 同一套层距/列距)",
+      "created": "2026-12-06 20:39",
+      "page": "/space/bipcb",
+      "json": "/space/bipcb.json"
+    },
+    {
+      "key": "chamber",
+      "name": "老化箱",
+      "size": "内腔 1000×860×1900 · 外形 1200×1060×2100",
+      "structure": "内腔 1000×860×1900 · 保温 100 · 外形 1200×1060×2100 (按 BI 机架三向加余量外扩)",
+      "created": "2026-12-06 20:28",
+      "page": "/space/chamber",
+      "json": "/space/chamber.json"
+    },
+    {
+      "key": "arm",
+      "name": "单臂机器人(当前姿态)",
+      "size": "XMS5-R800 · TCP 实时",
+      "structure": "XMS5-R800 · 7 条 link 点云 + 9 关节链 · 姿态与 TCP 实时取 (8797 /api/urdf + /api/tcp)",
+      "created": "2026-12-06 21:22",
+      "page": "/space/arm",
+      "json": "/space/arm.json"
+    },
+    {
+      "key": "cart",
+      "name": "箱体小车(移动底盘)",
+      "size": "600 × 800 × 750 · 轮 φ150×4",
+      "structure": "底盘 600×800 · 本体高 680 · 总高 750 · 轮 φ150×4 (8797 tcp-ar.html CHS 常量)",
+      "created": "2026-12-06 21:25",
+      "page": "/space/cart",
+      "json": "/space/cart.json"
+    },
+    {
+      "key": "coc",
+      "name": "COC 料笼",
+      "size": "280 × 54 × 148 · 10 层 × 4 位 = 40 块裸板",
+      "structure": "外形 280×54×148 · 10 层 · 每层 4 位 · 位节距 66 (板 60 + 空 6) · 侧板+角柱+托条 (COC 工序常规)",
+      "created": "2026-12-06 21:49",
+      "page": "/space/coc",
+      "json": "/space/coc.json"
+    },
+    {
+      "key": "cy",
+      "name": "卡拉比-丘流形切面",
+      "size": "亏格 g=6 · 7200 顶点 / 13680 面",
+      "structure": "x⁵+y⁵=1 五次 Fermat 切面 (复二维→实二维) · 5 分支 · 孔洞数=亏格 6 · 逐点残差 3.6e-15 (calabi_yau.py 现算, 鼠标可旋转)",
+      "created": "2026-12-08 10:40",
+      "page": "/space/cy",
+      "json": "/space/cy.json"
+    }
+  ],
+  "endpoints": {
+    "page": "/update/",
+    "manifest": "/update/manifest.json",
+    "readme": "/update/README.md",
+    "sums": "/update/SHA256SUMS",
+    "skills": "/update/skills.zip",
+    "data": "/update/data_core.zip",
+    "ps1": "/update/sync_windows.ps1",
+    "catalog": "/agent/catalog.json",
+    "space_index": "/space/",
+    "space_json": "/space/list.json"
+  },
   "payloads": [
     {
       "file": "skills.zip",
       "bytes": 12698704,
       "n": 2983,
-      "sha256": "f8fab398f9ecd24d8ab6b3a8987f9370a5a32c3cfad371c159c7151f241cdd41",
+      "sha256": "7e02ceeaf1cba5a90128ff41c8105cd13abc87e76183489ac9e717da2fb213b2",
       "what": "技能库 + 记忆 (软链已解引用)"
     },
     {
       "file": "data_core.zip",
-      "bytes": 324371,
+      "bytes": 325152,
       "n": 11,
-      "sha256": "07264f0fa7425efdfc1537c589ba87d5e687f129787a7a9fd767f8ba9df86c9c",
+      "sha256": "90a32d8cbd4d8116548b3b0f40424007e7b1b19e48db9802384120316d120790",
       "what": "关键小数据 (点位/标定/ss_live/CPM记忆/服务清单)"
     }
   ],

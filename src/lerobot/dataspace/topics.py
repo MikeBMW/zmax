@@ -258,6 +258,20 @@ TOPICS = {
                        "发动机类比: 输入功率 P_in / 转速 ω / 扭矩 τ=P每循环做功 / 能量 E=τ·N / 效率 η=E/W_in。"
                        "1 CJ ≜ 把归一化势能下降 1.0 的能力 (逐层同口径); 总能量 E_total = Σ(存量+做功)"),
     },
+    "ss_state10d": {
+        "type": "zmax::SSState10D", "src": TYPES_SRC, "rate_hz": 20.0, "qos": "beat",
+        "producer": "agent harness src/lerobot/agent/harness.py 每拍写 "
+                    "zmax_data/ss_live/state10d_<station>.json → tools/dds/ss_daemon.py 转发上 DDS",
+        "consumers": ["控制台 数据空间页", "信号分析 (三档切换/G 对角)", "画布观测"],
+        "modes": ["diag", "calib", "test"],
+        "key_fields": ["ts", "station", "plan_id", "phase", "mode", "stage", "trust_tier",
+                       "stop", "mode_changed", "force_available", "speed_scale", "damping",
+                       "V", "cond_G", "g_xyz", "g_t", "g_fx", "g_fy", "g_fz",
+                       "g_sigma_t", "g_sigma_n", "g_c", "g_n"],
+        "quality": ["freshness", "finite", "no_zero_fake", "g_diag_len_10"],
+        "provenance": ("10D 引擎 tick 真值 (只读): xyz/t 是可控维, fx/fy/fz 是实测力 (无传感器则"
+                       "force_available=0), σt/σn 是工艺公差, c 是视觉置信; mode 决定 G 对角整块切换"),
+    },
     "ss_engine": {
         "type": "zmax::SSManifoldStep", "src": TYPES_SRC, "rate_hz": 10.0, "qos": "beat",
         "ros_alias": "/manifold_engine/step",
@@ -705,14 +719,15 @@ MODE_TOPICS = {   # 🧮 ss_cfg_names: 主参数节点已加载配置名称 (5s,
     # 🧾 ss_meta_task = 元任务清单 (主参数节点出口 5s) · 🧾 ss_meta_pred = 元任务**预测值**
     #    (输入=流形引擎驱动扭矩; 老倪 2026-10-14「将元任务预测的topic，放到信号分析」)
     "diag":  ["hw_state", "heartbeat", "ss_infer", "train_prog", "ss_diag", "ss_energy", "ss_torque",
-              "ss_cfg_names", "ss_engine", "ss_meta_task", "ss_meta_pred", "ss_stage",
+              "ss_cfg_names", "ss_engine", "ss_state10d", "ss_meta_task", "ss_meta_pred", "ss_stage",
               "ss_action_chunk"] + SKILL_TOPICS + FORCE_TOPICS,
     "calib": ["ss_state", "ss_action", "link_value", "hw_state", "heartbeat", "ss_calib", "ss_diag",
-              "ss_plan", "ss_energy", "ss_torque", "ss_cfg_names", "ss_engine",
+              "ss_plan", "ss_energy", "ss_torque", "ss_cfg_names", "ss_engine", "ss_state10d",
               "ss_meta_task", "ss_meta_pred", "ss_stage", "ss_action_chunk"] + SKILL_TOPICS + FORCE_TOPICS,
     "test":  ["hw_state", "heartbeat", "train_prog", "deploy_cmd", "link_value", "ss_state",
               "ss_action", "ss_infer", "ss_canvas", "ss_macro", "ss_nodes", "ss_calib",
               "ss_diag", "ss_test", "ss_plan", "ss_energy", "ss_torque", "ss_cfg_names", "ss_engine",
+              "ss_state10d",
               "ss_meta_task", "ss_meta_pred", "ss_stage", "ss_action_chunk"] + SKILL_TOPICS + FORCE_TOPICS,
 }
 MODE_TOPICS["dev"] = MODE_TOPICS["test"]
@@ -741,7 +756,7 @@ PRODUCERS = {
                         "publishes": ["ss_state", "ss_action", "ss_infer", "ss_calib", "ss_diag",
                                       "ss_test", "ss_canvas", "ss_macro", "ss_nodes", "ss_plan",
                                       "ss_energy", "ss_cfg_names", "ss_force_l2", "ss_force_l3",
-                                      "ss_force_l4", "ss_force_l5"]},
+                                      "ss_force_l4", "ss_force_l5", "ss_state10d"]},
     "流形引擎能量探针": {"unit": None, "path": "tools/manifold_energy_probe.py",
                         "publishes": ["ss_energy"],
                         "note": "写 tap zmax_data/ss_live/energy_*.jsonl; 由 ss_daemon 转发上 DDS"},

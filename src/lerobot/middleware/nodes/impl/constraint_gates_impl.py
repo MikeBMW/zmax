@@ -135,6 +135,38 @@ def run(ctx):
     _G["last_v"] = v.copy()
     _G["n"] += 1
 
+    # ♾ 11D 势场门控 (老倪 2026-12-05): 势升得太快 ⇒ 危险, 真裁剪/否决本拍速度
+    _m11 = {}
+    try:
+        from lerobot.manifold.core import mani11_bus as _mb
+        _m11 = _mb.latest()
+    except Exception:
+        _m11 = {}
+    if _m11:
+        _V = float(_m11.get("V", 0.0))
+        _Vp = float(_G.get("m11_V_prev", _V))
+        _dV = _V - _Vp
+        _G["m11_V_prev"] = _V
+        _dv_soft = float(os.environ.get("ZMAX_MANI11_DV_SOFT", "5e6"))
+        _dv_hard = float(os.environ.get("ZMAX_MANI11_DV_HARD", "2e7"))
+        _g11 = {"V": round(_V, 1), "dV": round(_dV, 1),
+                "Gzz": float(_m11.get("Gzz", 0)), "dz": float(_m11.get("dz", 0))}
+        if _dV > _dv_hard:
+            v = np.zeros_like(v)
+            why.append("11D势跃升%.2g→否决" % _dV)
+            _g11["gate"] = "veto"
+            if log:
+                log("🚫 11D 门控: 势跃升 %.3g (硬阈 %.1g) ⇒ 本拍速度归零" % (_dV, _dv_hard))
+        elif _dV > _dv_soft:
+            v = v * 0.5
+            why.append("11D势升%.2g→减半" % _dV)
+            _g11["gate"] = "half"
+            if log:
+                log("⚠️ 11D 门控: 势升 %.3g (软阈 %.1g) ⇒ 速度减半" % (_dV, _dv_soft))
+        if _g11.get("gate"):
+            _G["m11_gate"] = _g11["gate"]
+            _G["m11_n"] = int(_G.get("m11_n", 0)) + 1
+
     err = np.asarray(u_in, float)[:3] - v
     e_norm = float(np.linalg.norm(err))
     big = int(e_norm > float(os.environ.get("ZMAX_SKILL_BIG_ERR", "0.05")))
@@ -150,6 +182,8 @@ def run(ctx):
             "u_kin": [round(float(x), 6) for x in v],
             "u_out": [round(float(x), 6) for x in v] + [round(float(u_in[3]), 6)],
             "why": "+".join(why + why_d) or "可行",
+            "mani11": _g11 if _m11 else None,
+            "mani11_gate_n": int(_G.get("m11_n", 0)),
             "err": [round(float(x), 6) for x in err], "err_norm": round(e_norm, 6), "big": big,
             "s_travel_m": round(float(s_travel), 6), "over_travel": int(over),
             "limits": {"v_cap": float(p["v"]), "a_max": round(float(p["a_max"]), 4),

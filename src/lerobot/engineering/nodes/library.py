@@ -6629,6 +6629,46 @@ def node_ss_mani10(ctx):
     return out
 
 
+# ── 💰 十一维商业物理流形引擎 (2026-12-04 老倪: 成本作为第 11 维) ─────────────
+def node_ss_mani11(ctx):
+    """💰 十一维商业物理流形引擎 — 10D 物理态 ⊕ 1D 成本 C(元/件)。
+
+    真源: src/lerobot/manifold/manifold11d.py (cost_model / v_cost / arbitrate / step11)。
+    每拍: 4D 意图 + 成本权重卡 → 成本势梯度注入 → QP 物理约束 → 仲裁(硬怼/重试) +
+    止损(报废概率超线则回撤 3mm 并记账)。只出动作增量/门控/账单, **不下发运动**。
+    端口 in1/in2/in3 与 ss_mani10 兼容; in4 = 成本权重卡 (业务 Agent 下发, 可热更新)。
+    """
+    try:
+        from lerobot.manifold import manifold11d as _M11
+    except Exception as e:                                              # noqa: BLE001
+        return {"ok": False, "err": "import manifold11d: %s" % e}
+    try:
+        out = _M11.step11(ctx)
+    except Exception as e:                                              # noqa: BLE001
+        return {"ok": False, "err": "%s: %s" % (type(e).__name__, e)}
+    try:
+        _live(out, "mani11_live.json", {
+            "X11": out.get("X11"), "C": out.get("C"), "C_yuan": out.get("C_yuan"),
+            "C_tilde": out.get("C_tilde"), "cost": out.get("cost"), "V_cost": out.get("V_cost"),
+            "H": out.get("H"), "utilization": out.get("utilization"),
+            "action6": out.get("action6"), "arbitration": out.get("arbitration"),
+            "abort": out.get("abort"), "gate": out.get("gate"),
+            "cost_correction": out.get("cost_correction"), "src_engine": out.get("src_engine"),
+        })
+    except Exception:                                                  # noqa: BLE001
+        pass
+    return out
+
+
+_reg("ss_mani11", ["十一维流形", "十一维引擎", "成本流形", "mani11", "商业流形"],
+     "💰 十一维商业物理流形引擎 — 4D 时空 ⊕ 6D 物理场(力/公差/置信度) ⊕ 1D 成本 C; "
+     "G11 带 进度×力 耦合(ρ), 成本势 V_cost=C̃²/2+预算壁垒, 按《成本权重卡》(W_time/W_scrap/W_wear) "
+     "在「硬怼」与「温柔重试」间取期望成本最小, 报废概率超线则止损回撤并记账(ROI); "
+     "出 X11/C/V_cost/H/action6/arbitration/abort/gate, 不下发运动 "
+     "(源码 src/lerobot/manifold/core/manifold11d.py::step11)",
+     node_ss_mani11)
+
+
 _reg("ss_mani10", ["十维流形", "十维引擎", "mani10"],
      "🧮 十维流形引擎 — 4D 宏观时空(x,y,z,θ) ⊕ 6D 隐藏约束(力/公差/置信度); 块对角度规 "
      "G=blkdiag(G4,G6) + 各向异性(插孔径向重/轴向轻, IHS 散热齿 ×1000) + 隐藏量硬约束 "

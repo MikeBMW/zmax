@@ -20,7 +20,7 @@ import json
 import os
 import time
 
-ALLOWED_ENGINES = ("ss_mani_eng", "ss_mani10", "ss_mani_flow")
+ALLOWED_ENGINES = ("ss_mani_eng", "ss_mani10", "ss_mani11", "ss_mani_flow")
 MANUAL_ENGINES = ("manual_jog", "keyboard", "operator", "teach")
 _MODES = ("enforce", "warn", "off")
 _LOG_MAX = 5 * 1024 * 1024

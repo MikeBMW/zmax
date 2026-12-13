@@ -1,15 +1,16 @@
 # -*- coding: utf-8 -*-
-"""🌀 十维黎曼梯度流 (Δξ=−αG⁻¹∇V · Armijo 单调 · 每步投影回 M6)  ·  节点 ss_mani_flow
+"""🌀 十维黎曼梯度流 (Δξ=−αG⁻¹∇V · Armijo 单调 · 每步投影回 M6)  ·  节点 VEH.5.443
 
 工程连线 (唯一依据 flows/state_space_obs.json —— 端口就是从这些线推出来的):
-    in  in1   ← ss_mani10
-    out out1  → sssched
-    out out2  → ss_phase_view
+    in  in1   ← VEH.5.442
+    in  in2   ← VEH.5.444
+    out out1  → VEH.5.263
+    out out2  → VEH.5.425
 
 输出 / 输入代码:
     ctx[port] = {"value": …, "age_s": …, "fresh": bool}     ← 从总线取 (bus.latest)
     返回 {输出端口: 值}                                      → 发回总线 (bus.publish)
-话题 =  ss.node.ss_mani_flow.<port>
+话题 =  ss.node.VEH.5.443.<port>
 
 实现绑定: (未绑定注册表实现) · src/lerobot/manifold/core/flow10d.py:def run_flow
 执行口径: EXEC_MODE=pure · PURE=False (数据面直通; 逐个验证口径后再置 True)
@@ -18,24 +19,24 @@
    契约  src/lerobot/middleware/nodes/n_armijo.py              ← 就是本文件
    实现  src/lerobot/middleware/nodes/impl/_未绑定.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
    算法  src/lerobot/manifold/core/flow10d.py                                             ← 纯计算 (模型/几何/控制律)
-   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("ss_mani_flow")
+   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("VEH.5.443")
 """
 
-NODE_ID = 'ss_mani_flow'
+NODE_ID = 'VEH.5.443'
 NAME = '🌀 十维黎曼梯度流 (Δξ=−αG⁻¹∇V · Armijo 单调 · 每步投影回 M6)'
 LAYER = ''
 TYPE = 'model'
 EXEC_MODE = 'pure'
 
 # 输入端口 (从总线取) / 输出端口 (发到总线) —— 与工程 JSON 的连线一一对应
-PORTS_IN = ['in1']
+PORTS_IN = ['in1', 'in2']
 PORTS_OUT = ['out1', 'out2']
 PORT_LABELS = {}
 
 IMPL_KEY = ''
 SOURCE = 'src/lerobot/manifold/core/flow10d.py'
 SOURCE_SYMBOL = 'def run_flow'
-PARAMS = {'state_space': True, 'kind': 'real', 'src_engine': 'ss_mani_flow', 'role': 'Δξ = −α·G(u(X))⁻¹∇V + 每步硬投影; Armijo 保证 V 单调下降; 速率限幅保物理可执行', 'api': 'analytic_grad() · riemannian_step() · run_flow() · selftest_flow()', 'evidence': '解析∇V vs 有限差分 rel 7.4e-9 · 黎曼 43 步到 V=5.9e-10 · 欧氏同起点 300 步仍 4.44 · 越界 0', 'source': 'src/lerobot/manifold/core/flow10d.py', 'source_symbol': 'def run_flow', 'note': 'action6 取第一步位移(收敛后 ΔX≈0, 取末态等于不发动作)'}
+PARAMS = {'state_space': True, 'kind': 'real', 'src_engine': 'ss_mani_flow', 'role': 'Δξ = −α·G(u(X))⁻¹∇V + 每步硬投影; Armijo 保证 V 单调下降; 速率限幅保物理可执行', 'api': 'analytic_grad() · riemannian_step() · run_flow() · selftest_flow()', 'evidence': '解析∇V vs 有限差分 rel 7.4e-9 · 黎曼 43 步到 V=5.9e-10 · 欧氏同起点 300 步仍 4.44 · 越界 0', 'source': 'src/lerobot/manifold/core/flow10d.py', 'source_symbol': 'def run_flow', 'note': 'action6 取第一步位移(收敛后 ΔX≈0, 取末态等于不发动作)', 'orig_id': 'ss_mani_flow', 'code': 'VEH.5.422'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False

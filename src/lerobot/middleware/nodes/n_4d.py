@@ -1,42 +1,43 @@
 # -*- coding: utf-8 -*-
-"""🧮 十维流形引擎 (4D 宏观 ⊕ 6D 隐藏 · 块对角度规 · 隐藏量硬约束)  ·  节点 ss_mani10
+"""💰 十一维商业物理流形引擎 (4D 时空 ⊕ 6D 物理场 ⊕ 成本维 C · 成本权重卡)  ·  节点 VEH.5.444
 
 工程连线 (唯一依据 flows/state_space_obs.json —— 端口就是从这些线推出来的):
-    in  in1   ← sssensor
-    in  in2   ← ss_mani_eng
-    out out1  → ss_mani_flow
-    out out2  → ss_phase_corr
+    in  in1   ← VEH.5.256
+    in  in2   ← VEH.5.435
+    in  in3   ← VEH.5.442
+    out out1  → VEH.5.443
+    out out2  → VEH.5.264
 
 输出 / 输入代码:
     ctx[port] = {"value": …, "age_s": …, "fresh": bool}     ← 从总线取 (bus.latest)
     返回 {输出端口: 值}                                      → 发回总线 (bus.publish)
-话题 =  ss.node.ss_mani10.<port>
+话题 =  ss.node.VEH.5.444.<port>
 
-实现绑定: registry key=`ss_mani_eng` · src/lerobot/manifold/core/manifold10d.py:def step10
+实现绑定: registry key=`ss_mani_eng` · src/lerobot/manifold/core/manifold11d.py:def step11
 执行口径: EXEC_MODE=pure · PURE=False (数据面直通; 逐个验证口径后再置 True)
 
 ⚠️ 本文件只是**端口契约** (端口/话题/执行口径), 不含业务逻辑。一个节点在看三处:
    契约  src/lerobot/middleware/nodes/n_4d.py              ← 就是本文件
    实现  src/lerobot/middleware/nodes/impl/ss_mani_eng.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
-   算法  src/lerobot/manifold/core/manifold10d.py                                             ← 纯计算 (模型/几何/控制律)
-   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("ss_mani10")
+   算法  src/lerobot/manifold/core/manifold11d.py                                             ← 纯计算 (模型/几何/控制律)
+   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("VEH.5.444")
 """
 
-NODE_ID = 'ss_mani10'
-NAME = '🧮 十维流形引擎 (4D 宏观 ⊕ 6D 隐藏 · 块对角度规 · 隐藏量硬约束)'
+NODE_ID = 'VEH.5.444'
+NAME = '💰 十一维商业物理流形引擎 (4D 时空 ⊕ 6D 物理场 ⊕ 成本维 C · 成本权重卡)'
 LAYER = ''
 TYPE = 'model'
 EXEC_MODE = 'pure'
 
 # 输入端口 (从总线取) / 输出端口 (发到总线) —— 与工程 JSON 的连线一一对应
-PORTS_IN = ['in1', 'in2']
+PORTS_IN = ['in1', 'in2', 'in3']
 PORTS_OUT = ['out1', 'out2']
 PORT_LABELS = {}
 
 IMPL_KEY = 'ss_mani_eng'
-SOURCE = 'src/lerobot/manifold/core/manifold10d.py'
-SOURCE_SYMBOL = 'def step10'
-PARAMS = {'state_space': True, 'kind': 'real', 'src_engine': 'ss_mani10', 'role': '4D 宏观(x,y,z,θ) ⊕ 6D 隐藏(力/公差/置信度) 的块对角度规; 动作走带隐藏硬约束的 active-set QP', 'api': 'build_metric() · utilization() · violation_error() · constrained_step() · step10()', 'gate': '输出 gate.force_ok / gate.conf_ok —— L2 引擎闸(engine_gate)认这两个字段', 'source': 'src/lerobot/manifold/core/manifold10d.py', 'source_symbol': 'def step10', 'note': '只出动作增量与门控量, 不下发运动; 下发仍走 l2_daemon + 8793 授权'}
+SOURCE = 'src/lerobot/manifold/core/manifold11d.py'
+SOURCE_SYMBOL = 'def step11'
+PARAMS = {'state_space': True, 'kind': 'real', 'src_engine': 'ss_mani11', 'role': '10D 物理态 ⊕ 1D 成本 C(元/件); G11 带进度×力耦合; 成本势 V_cost=C̃²/2+预算壁垒; 按成本权重卡在「硬怼」与「温柔重试」间取期望成本最小, 报废概率超线则止损回撤', 'api': 'build_metric11() · cost_model() · v_cost() · arbitrate() · step11() · Ledger', 'gate': '输出 gate.force_ok / conf_ok / cost_ok —— engine_gate 三件套 (已放行 ss_mani11)', 'source': 'src/lerobot/manifold/core/manifold11d.py', 'source_symbol': 'def step11', 'card': 'data/database/zmax/manifold11d_weights.json', 'in4': '成本权重卡 (W_time/W_scrap/W_wear); 留空 ⇒ 读 card 文件, 业务 Agent 可热改', 'note': '只出 action6/门控/账单, 不下发运动; 下发仍走 8793 授权 + L2 执行器', 'orig_id': 'ss_mani11', 'code': 'VEH.5.423'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False

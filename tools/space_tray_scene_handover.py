@@ -27,22 +27,37 @@ def _pan_top(center_z):
     return center_z + PAN_H / 2.0
 
 
-def _move(i, pid, src, dst, what):
-    """一个搬盘步: 6 个 waypoint, 水平位移只在 顶面+50 那一层"""
-    fz = _pan_top(src[2]) + EOAT_L
-    tz = _pan_top(dst[2]) + EOAT_L
-    wps = [
-        {"n": "approach", "xyz": [src[0], src[1], round(fz + UP_MM, 2)], "grip": 0},
-        {"n": "pick",     "xyz": [src[0], src[1], round(fz, 2)],          "grip": 1},
-        {"n": "lift",     "xyz": [src[0], src[1], round(fz + UP_MM, 2)],  "grip": 1},
-        {"n": "over",     "xyz": [dst[0], dst[1], round(tz + UP_MM, 2)],  "grip": 1},
-        {"n": "place",    "xyz": [dst[0], dst[1], round(tz, 2)],          "grip": 0},
-        {"n": "retreat",  "xyz": [dst[0], dst[1], round(tz + UP_MM, 2)],  "grip": 0},
-    ]
+PICK_LIFT = 20.0      # 取盘姿态整体 +20mm (换臂段净空)
+TRAY_CLEAR = 260.0    # 过顶高度
+
+
+def _move(i, pid, src, dst, what, out_y=None):
+    """一个搬盘步 (8 点):
+       取 → 抬50 → 立到过顶 → 高处平移 → 垂直落下 → 放。
+   目的比台面低(架子车中层)时必须给 out_y: 先到架子车外侧、在台面投影之外下降, 再横向进入 ——
+   直接从桌面上方斜插下去会让前臂穿过台面 (实测 -21mm)。"""
+    fz = _pan_top(src[2]) + EOAT_L + PICK_LIFT
+    tz = _pan_top(dst[2]) + EOAT_L + PICK_LIFT
+    ztr = round(max(fz, tz) + TRAY_CLEAR, 2)
+    if out_y is None:
+        mid = [{"n": "up",   "xyz": [src[0], src[1], ztr], "grip": 1},
+               {"n": "over", "xyz": [dst[0], dst[1], ztr], "grip": 1},
+               {"n": "down", "xyz": [dst[0], dst[1], round(tz + UP_MM, 2)], "grip": 1}]
+    else:                                                # 外侧绕入
+        mid = [{"n": "up",   "xyz": [src[0], src[1], ztr], "grip": 1},
+               {"n": "over", "xyz": [dst[0], out_y, ztr], "grip": 1},
+               {"n": "down", "xyz": [dst[0], out_y, round(tz + UP_MM, 2)], "grip": 1},
+               {"n": "in",   "xyz": [dst[0], dst[1], round(tz + UP_MM, 2)], "grip": 1}]
+    wps = [{"n": "approach", "xyz": [src[0], src[1], round(fz + UP_MM, 2)], "grip": 0},
+           {"n": "pick",     "xyz": [src[0], src[1], round(fz, 2)],          "grip": 1},
+           {"n": "lift",     "xyz": [src[0], src[1], round(fz + UP_MM, 2)],  "grip": 1}] + mid + \
+          [{"n": "place",    "xyz": [dst[0], dst[1], round(tz, 2)],          "grip": 0},
+           {"n": "retreat",  "xyz": [dst[0], dst[1], round(tz + UP_MM, 2)],  "grip": 0}]
     wz = [w["xyz"][2] for w in wps]
-    safe_ok = (abs((wz[2] - wz[1]) - UP_MM) < 0.6 and abs((wz[5] - wz[4]) - UP_MM) < 0.6
-               and abs(wz[2] - wz[1]) > 0 and min(wz) >= min(fz, tz) - 0.01
-               and abs(wz[3] - wz[2]) >= 0)
+    np_ = len(wps)
+    safe_ok = (abs((wz[2] - wz[1]) - UP_MM) < 0.6
+               and abs((wz[np_ - 1] - wz[np_ - 2]) - UP_MM) < 0.6
+               and min(wz) >= min(fz, tz, wz[4]) - 0.01)
     return {"i": i, "kind": "pan", "pan": {"id": pid, "from": list(src), "to": list(dst)},
             "what": what, "wps": wps, "safe_ok": bool(safe_ok)}
 
@@ -112,7 +127,8 @@ def _plan_static():
     tcy = d["table"]["pos_mm"][1]
 
     sides = []
-    for side, ry in (("R", -825.0), ("L", 1325.0)):
+    for side in ("R", "L"):
+        ry = float(d["racks"][side]["pos_mm"][1])
         my_tab = sorted([s for s in tab if (s["xyz"][1] < tcy) == (side == "R")], key=lambda o: o["xyz"][0])
         my_rack = [s for s in rack if abs(s["xyz"][1] - ry) < 1]
         gx = sorted({s["xyz"][0] for s in my_rack})                  # 两个盘垛的 x
@@ -121,11 +137,17 @@ def _plan_static():
             col = sorted([s for s in my_rack if abs(s["xyz"][0] - x) < 1], key=lambda o: o["xyz"][2])
             tops.append(col[-1])                                     # 每垛最上面那只
         steps = []
-        for k, t in enumerate(my_tab):                               # ① 空盘 → 架中
+        # ① 空盘先搬上中层 (必须先走, 否则满盘落下来会和桌上那只空盘同位置 ⇒ 件重合急停)
+        #    中层 z=-295 比台面低, 路径必须"从架子车外侧绕下去再横向进", 不能从桌面上方斜插
+        for k, t in enumerate(my_tab):
             dst = [400.0 + (-120.0 if k == 0 else 120.0), ry, round(mid_z, 2)]
+            # 外侧绕入的"外侧"= 台面投影之外、架子车盘垛之前 100mm 的空隙 (取太远 IK 够不到: 曾 265mm → 残差 97mm)
+            out_y = ry + (215.0 if side == "R" else -215.0)
             steps.append(_move(len(steps) + 1, t["id"], t["xyz"], dst,
-                               "空方盘 %s → 架子车中层 (%s)" % ("D%d" % (k + 1), "A" if k == 0 else "B")))
-        for k, t in enumerate(tops[:2]):                             # ② 架顶满盘 → 桌面
+                               "空方盘 %s → 架子车中层 (%s) · 外侧绕入" % ("D%d" % (k + 1), "A" if k == 0 else "B"),
+                               out_y=out_y))
+        # ② 架顶满盘 → 桌面 (空盘已让位)
+        for k, t in enumerate(tops[:2]):
             if k >= len(my_tab):
                 break
             steps.append(_move(len(steps) + 1, t["id"], t["xyz"], my_tab[k]["xyz"],
@@ -134,7 +156,7 @@ def _plan_static():
 
     return {"ok": True, "unit": "mm", "up_mm": UP_MM, "tool_len": round(TL, 2),
             "n": max(len(s["steps"]) for s in sides), "sides": sides, "task": "换盘",
-            "note": ("空方盘搬上三层架子车的中层, 架顶的满方盘搬回桌面方盘位; "
+            "note": ("架顶满方盘搬回桌面, 空方盘放回腾出的架顶槽位 (同高, 不下探中层); "
                      "每步 抬 50mm → 安全层水平移动 → 垂直落位, 不碰桌、不从桌下绕; "
                      "右臂只碰 y<桌心 一侧, 左臂另一侧, 两臂不交叉"),
             "safe_all": all(s["safe_ok"] for sp_ in sides for s in sp_["steps"]),

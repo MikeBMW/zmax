@@ -86,6 +86,8 @@ STALE_CFG_S = float(os.environ.get("ZMAX_CFG_STALE_S", "600"))
 # 🧮 流形引擎常驻回路 (老倪 2026-10-14): tap 由 tools/ss_engine_loop.py 每周期写, 这里读它发 DDS。
 #    与扭矩同口径: 帧龄超 STALE_ENGINE_S 只发告警, **不把旧帧当现在**。
 STALE_ENGINE_S = float(os.environ.get("ZMAX_SS_ENGINE_STALE_S", "3.0"))
+# 🧭 10D 引擎 tick: harness 20Hz 写 → 3s 内算新鲜 (超时只告警, 不把旧 tick 当现在)
+STALE_STATE10D_S = float(os.environ.get("ZMAX_SS_STATE10D_STALE_S", "3.0"))
 ENGINE_TAP_DIR = os.environ.get("ZMAX_SS_ENGINE_TAP_DIR") or "/dev/shm/zmax_ss_engine"
 _EN_LOGGED = {"dir": "", "none": 0.0}
 # 🎛 八阶段状态机 (老倪 2026-10-15「八个状态, 是哪个 topic 发出来的?」): 阶段快照帧龄阈值 +
@@ -122,14 +124,15 @@ POSE_STALE_S = float(os.environ.get("ZMAX_SKILL_POSE_STALE_S", "5.0"))   # 位�
 MODE_TOPICS = {
     "prod": [],
     "diag": ["hw_state", "heartbeat", "ss_infer", "train_prog", "ss_diag", "ss_energy", "ss_torque",
-             "ss_cfg_names", "ss_engine", "ss_meta_task", "ss_meta_pred", "ss_stage", "ss_action_chunk"]
+             "ss_cfg_names", "ss_engine", "ss_state10d", "ss_meta_task", "ss_meta_pred", "ss_stage",
+             "ss_action_chunk"]
              + SKILL_TOPICS + FORCE_TOPICS,
     "calib": ["ss_state", "ss_action", "link_value", "hw_state", "heartbeat", "ss_calib", "ss_diag",
-              "ss_plan", "ss_energy", "ss_torque", "ss_cfg_names", "ss_engine", "ss_meta_task",
+              "ss_plan", "ss_energy", "ss_torque", "ss_cfg_names", "ss_engine", "ss_state10d", "ss_meta_task",
               "ss_meta_pred", "ss_stage", "ss_action_chunk"] + SKILL_TOPICS + FORCE_TOPICS,
     "test": ["hw_state", "heartbeat", "train_prog", "deploy_cmd", "link_value", "ss_state", "ss_action",
              "ss_infer", "ss_canvas", "ss_macro", "ss_nodes", "ss_calib", "ss_diag", "ss_test",
-             "ss_plan", "ss_energy", "ss_torque", "ss_cfg_names", "ss_engine", "ss_meta_task",
+             "ss_plan", "ss_energy", "ss_torque", "ss_cfg_names", "ss_engine", "ss_state10d", "ss_meta_task",
              "ss_meta_pred", "ss_stage", "ss_action_chunk"] + SKILL_TOPICS + FORCE_TOPICS,
 }
 MODE_TOPICS["dev"] = MODE_TOPICS["test"]
@@ -546,6 +549,21 @@ def services_health():
 
 
 # ───────────────────────── 发布守护 ─────────────────────────
+
+
+def read_state10d():
+    """10D 引擎 tick tap (agent harness 每拍写 state10d_<station>.json)"""
+    p = _newest(os.path.join(SS_REMOTE, "state10d_*.json"))
+    if not p:
+        return None, None
+    try:
+        with open(p, encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:
+        return None, None
+    return d, os.path.getmtime(p)
+
+
 class SSDaemon:
     def __init__(self):
         self.node = None
@@ -654,6 +672,36 @@ class SSDaemon:
             criterion=str(d.get("criterion") or ""), source=str(d.get("source") or ""),
             note="frame_age=%.1fs tap=%s" % (age, os.path.basename(_newest(
                 os.path.join(SS_REMOTE, "energy_*.jsonl")) or ""))))
+        return True
+
+
+    def pub_state10d(self):
+        """10D 引擎每 tick → zmax/ss_state10d (三档切换 / G 对角 / 裁决; 只读观测)"""
+        from ss_types import SSState10D                             # noqa: PLC0415
+        d, mt = read_state10d()
+        if not d:
+            return False
+        age = (time.time() - mt) if mt else -1.0
+        if age > STALE_STATE10D_S:
+            log("⏸ state10d tap 过期 %.1fs (>%.1fs) — 不把旧 tick 当现在" % (age, STALE_STATE10D_S))
+            return False
+        g = [float(x) for x in (d.get("G_diag") or [])][:10]
+        g += [-1.0] * (10 - len(g))
+        self.publish("ss_state10d", SSState10D(
+            ts=float(d.get("ts") or time.time()), station=str(d.get("station") or ""),
+            plan_id=str(d.get("plan_id") or ""), phase=str(d.get("phase") or ""),
+            mode=str(d.get("mode") or ""), stage=str(d.get("stage") or ""),
+            trust_tier=str(d.get("trust_tier") or ""),
+            stop=int(bool(d.get("stop"))), mode_changed=int(bool(d.get("mode_changed"))),
+            force_available=int(d.get("force_available", -1)),
+            speed_scale=float(d.get("speed_scale", -1.0)), damping=float(d.get("damping", -1.0)),
+            V=float(d.get("V", -1.0)), cond_G=float(d.get("cond_G", -1.0)),
+            g_xyz=g[0], g_t=g[3], g_fx=g[4], g_fy=g[5], g_fz=g[6],
+            g_sigma_t=g[7], g_sigma_n=g[8], g_c=g[9], g_n=len(g),
+            frame_age_s=round(age, 2), source=str(d.get("source") or "harness"),
+            note="mode=%s stage=%s trust=%s%s" % (
+                d.get("mode"), d.get("stage"), d.get("trust_tier"),
+                "" if d.get("force_available") in (1, True) else " · 无真力, 不判接触")))
         return True
 
     def pub_torque(self):
@@ -1397,6 +1445,8 @@ class SSDaemon:
             self.pub_plan()
         if allowed("ss_energy"):
             self.pub_energy()
+        if allowed("ss_state10d"):
+            self.pub_state10d()
         if allowed("ss_torque"):
             self.pub_torque()
         # 🧮 主参数节点已加载的配置名称 (老倪 2026-10-14 规格「字符串就可以, 周期5秒」)：

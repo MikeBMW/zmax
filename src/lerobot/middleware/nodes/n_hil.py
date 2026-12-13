@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""🙋 HIL 人机在环 · 状态↔指示  ·  节点 n_hil
+"""🙋 HIL 人机在环 · 状态↔指示  ·  节点 VEH.5.509
 
 工程连线 (唯一依据 flows/state_space_obs.json —— 端口就是从这些线推出来的):
-    in  in1   ← n_dsvl
-    out out1  → ssllm
+    in  in1   ← VEH.5.517
+    out out1  → VEH.5.520
 
 输出 / 输入代码:
     ctx[port] = {"value": …, "age_s": …, "fresh": bool}     ← 从总线取 (bus.latest)
     返回 {输出端口: 值}                                      → 发回总线 (bus.publish)
-话题 =  ss.node.n_hil.<port>
+话题 =  ss.node.VEH.5.509.<port>
 
 实现绑定: registry key=`n_hil` · src/lerobot/policies/left_right/state_space/hil_bridge.py:def main
 执行口径: EXEC_MODE=act · PURE=False (会动设备: 只走数据面, 需 8793 授权后由引擎执行)
@@ -17,10 +17,10 @@
    契约  src/lerobot/middleware/nodes/n_hil.py              ← 就是本文件
    实现  src/lerobot/middleware/nodes/impl/n_hil.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
    算法  src/lerobot/policies/left_right/state_space/hil_bridge.py                                             ← 纯计算 (模型/几何/控制律)
-   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("n_hil")
+   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("VEH.5.509")
 """
 
-NODE_ID = 'n_hil'
+NODE_ID = 'VEH.5.509'
 NAME = '🙋 HIL 人机在环 · 状态↔指示'
 LAYER = ''
 TYPE = 'model'
@@ -34,7 +34,7 @@ PORT_LABELS = {}
 IMPL_KEY = 'n_hil'
 SOURCE = 'src/lerobot/policies/left_right/state_space/hil_bridge.py'
 SOURCE_SYMBOL = 'def main'
-PARAMS = {'state_space': True, 'hil': True, 'web': True, 'transport': 'ECS 中转 /api/relay/{hil/state, agent/prompt, agent/reply}', 'push_s': 5, 'readonly': True, 'web_page': 'https://datadrive.world/hil.html', 'source': 'src/lerobot/policies/left_right/state_space/hil_bridge.py', 'source_symbol': 'def main', 'desc': '状态空间状态→ECS web(浏览器, hermes 形式)展示核心思想; 人的指示经浏览器回灌工程; 红线: 不下发真机动作', 'port_names': {'inputs': ['L5 判读/建议', '工程状态'], 'outputs': ['人工指示 → 规划']}, 'source_line': 416}
+PARAMS = {'state_space': True, 'hil': True, 'web': True, 'transport': 'ECS 中转 /api/relay/{hil/state, agent/prompt, agent/reply}', 'push_s': 5, 'readonly': True, 'web_page': 'https://datadrive.world/hil.html', 'source': 'src/lerobot/policies/left_right/state_space/hil_bridge.py', 'source_symbol': 'def main', 'desc': '状态空间状态→ECS web(浏览器, hermes 形式)展示核心思想; 人的指示经浏览器回灌工程; 红线: 不下发真机动作', 'port_names': {'inputs': ['L5 判读/建议', '工程状态'], 'outputs': ['人工指示 → 规划']}, 'source_line': 416, 'orig_id': 'n_hil', 'code': 'VEH.5.509'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False

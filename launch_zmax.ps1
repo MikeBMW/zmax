@@ -66,9 +66,12 @@ $env:ZMAX_PORTAL_URL = 'http://10.163.149.123:8888/'
 $env:ZMAX_HUB_URL    = 'http://10.163.149.123:8888/,http://192.168.23.70:8888/'
 # 2026-11-25: 手臂相机(D405)取帧源 —— 本机 rokae/orin 转发口(18792)没起, 直接连 Orin 的 JPEG 通道。
 #   cam_live_stream.py 的 arm_http_worker 用 ZMAX_ARM_HTTP_FALLBACK 作为候选源(逗号分隔, 失败自动切下一条)。
-$env:ZMAX_ARM_HTTP_FALLBACK = 'http://192.168.23.66:8792/frame.jpg,http://192.168.23.66:8794/frame.jpg'
+$env:ZMAX_ARM_HTTP_FALLBACK = 'http://10.163.149.123:8819/frame.jpg,http://192.168.23.66:8792/frame.jpg,http://192.168.23.66:8794/frame.jpg'
 # 位姿真值: 本机 tcp_out/latest.json 常年不存在 ⇒ 用 Orin 珞石桥 39061 (endInRef, 5Hz)。
-$env:ZMAX_ORIN_SDK_URL = 'http://192.168.23.66:39061/status'
+$env:ZMAX_ORIN_SDK_URL = 'http://10.163.149.123:8821/status'
+$env:ZMAX_AOI_HOST = '10.163.149.123'            # 550C 已转 10082/10083 → 工控机 192.168.23.23
+$env:ZMAX_GS_RENDER = 'http://10.163.149.123:8816'  # 550C XPU 渲染推流(192.168.23.70:8816 的本机可达地址)
+$env:ZMAX_DEPTH_JPEG = 'http://10.163.149.123:8819/depth.jpg'  # Orin D405 深度图 JPEG 中继
 # 2026-11-25: nvidia-smi 静默包装 (首页硬件卡每 ~2s 调一次 → 每次闪一个控制台黑窗)
 #   D:\ZMAX\_stubs\nvidia-smi.exe = winexe 包装, 真实转发系统 nvidia-smi, 不创建控制台窗口
 $env:PATH = Join-Path $root '_stubs' | ForEach-Object { if (Test-Path $_) { "$_;$env:PATH" } else { $env:PATH } }

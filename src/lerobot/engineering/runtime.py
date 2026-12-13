@@ -31,6 +31,8 @@ def _trace_exec(fn, ctx, log):
     except Exception:
         pass
     import sys as _sys
+    import os as _os
+    import time as _time
     src_lines = None
     try:
         src_lines = inspect.getsource(fn).splitlines()
@@ -72,6 +74,45 @@ def _trace_exec(fn, ctx, log):
         if log:
             tail = " → " + "  ".join(show) if show else ""
             log(f"  ▶ L{lineno - base + 1}: {line[:58]}{tail}")
+            # 🐛 2026-12-05 老倪: 逐行要"一秒一行"且界面不冻 —— 每行后按 ZMAX_TRACE_SLEEP 停一下,
+            #   再把 Qt 事件泵一次 (否则主线程被 trace 占死, 画布/日志不重绘, 窗口也点不动)。
+            try:
+                _slp = float(_os.environ.get("ZMAX_TRACE_SLEEP") or 0)
+            except Exception:                                              # noqa: BLE001
+                _slp = 0.0
+            if _slp > 0:
+                _time.sleep(_slp)
+            # 📺 2026-12-05 老倪「vscode 代码呢？」—— 不抢焦点也要在 VSCode 里看到代码:
+            #   把"当前执行行 + 上下文"写成一个滚动快照文件, VSCode 打开它会自动重载,
+            #   不需要切焦点、不需要黄行断点。路径由 ZMAX_CODE_VIEW 给。
+            _cv = _os.environ.get("ZMAX_CODE_VIEW")
+            if _cv:
+                try:
+                    _lo = max(0, lineno - base - 8)
+                    _hi = min(len(src_lines), lineno - base + 9)
+                    _buf = ["# 当前节点实现 · 实时跟随 (不抢焦点)",
+                            "# %s  %s:%d  %s()  行 %d" % (_os.environ.get("ZMAX_NODE_LABEL", ""),
+                                                       _os.path.basename(fn.__code__.co_filename),
+                                                       fn.__code__.co_firstlineno, fn.__name__,
+                                                       lineno - base + 1),
+                            ""]
+                    for _i in range(_lo, _hi):
+                        _mark = "▶" if (_lo + _i - _lo) == (lineno - base - 1) else " "
+                        _buf.append("%s %4d| %s" % (_mark, base + _i, src_lines[_i]))
+                    _buf.append("")
+                    _buf.append("# 变量: " + ("  ".join(show) if show else "—"))
+                    _tmp = _cv + ".tmp"
+                    with open(_tmp, "w", encoding="utf-8") as _f:
+                        _f.write("\n".join(_buf) + "\n")
+                    _os.replace(_tmp, _cv)
+                except Exception:                                          # noqa: BLE001
+                    pass
+            if _os.environ.get("ZMAX_TRACE_PUMP") == "1":
+                try:
+                    from PyQt5.QtWidgets import QApplication as _QApp
+                    _QApp.processEvents()
+                except Exception:                                          # noqa: BLE001
+                    pass
         last_locals.update(loc)
         return tracer
 
@@ -163,6 +204,20 @@ def execute_node_logic(module, node, label=None, trace=None, demo=False):
     demo=True → ▶运行 播放演示模式: 不重跑节点真实函数 (传感器融合/YOLO 采样等会
     冷加载 1.6s+ 卡死播放), 改读 DataWorld 当前帧该节点的引擎真实 out 展示
     (数值与引擎同源不伪造)。调试 (单步/右键运行/双击) 仍走真实执行 fn。"""
+
+    # ♾ 11D 流形总线 → 本节点 (老倪 2026-12-05): 每个节点都能读到上游流形状态
+    try:
+        from lerobot.manifold.core import mani11_bus as _mb
+        _m11 = _mb.latest()
+        setattr(module, "_mani11", _m11)
+        if _m11 and not getattr(module, "_mani11_logged", False):
+            setattr(module, "_mani11_logged", True)
+            try:
+                module._log("♾ 节点 %s 读到 %s" % (str(node.get("name", ""))[:18], _mb.describe(_m11)))
+            except Exception:
+                pass
+    except Exception:
+        pass
     name = node.get("name", "")
     key = match_node(name)
     if key is None:
@@ -173,6 +228,9 @@ def execute_node_logic(module, node, label=None, trace=None, demo=False):
     # 🐛 2026-09-01: 支持子串过滤 — ZMAX_DEBUG_BREAK=metaworld 只停数据源节点,
     #   免逐节点 F5 (根因: open_in_vscode 每次右键重写 launch.json 覆盖掉 env → 断点永不触发)
     _brk = os.environ.get("ZMAX_DEBUG_BREAK")
+    # 🛡 只在真调试器里停: 命令行跑时 debugpy.breakpoint() 会尝试连 5678 而卡住
+    if _brk and "pydevd" not in __import__("sys").modules:
+        _brk = None
     if _brk:
         try:
             import debugpy

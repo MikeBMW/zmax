@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import tempfile
 import threading
 
@@ -46,7 +45,7 @@ class IntactRuntime:
                              or ("root" if os.environ.get("INTACT_POLICY") else None))
         self.policy_name = policy_name or os.environ.get(
             "INTACT_POLICY", f"recovery_delta_full_{task}_s{os.environ.get('INTACT_SEED', '3072')}")
-        self.proc: subprocess.Popen | None = None
+        self.proc = None          # 子进程 worker 已删除; 保留字段兼容旧读取
         self.trained = False
         self.reason: str | None = None
         self.dims: dict = {}
@@ -73,57 +72,31 @@ class IntactRuntime:
 
     # ── 启动 + 握手 ──
     def start(self) -> bool:
+        """加载 INTACT 模型 —— **只在本进程内**, 不 spawn 任何子进程。
+
+        550B = 单线程: 引擎线程 → 节点实现 → service.ensure_ready → 本方法 → 模型 forward,
+        全在同一条线程里, 断点才停得住。subprocess worker 已按老倪要求删除。
+        """
         ok, why = self.available()
         if not ok:
             self.reason = why
             return False
-        # 找本工程根 (含 reports/ 或 tools/intact_worker.py)
-        d = self._project_root()
-        script = os.path.join(d, "tools", "intact_worker.py")
-        if not os.path.isfile(script):
-            script = "/home/ubuntu/zmax/tools/intact_worker.py"
-        cmd = [self.venv_python, script, "--repo", self.repo, "--task", self.task,
-               "--hf-repo", self.hf_repo, "--hf-rev", self.hf_rev,
-               "--policy", self.policy,
-               "--policy-name", self.policy_name]
-        if self.device:               # 不传 → worker 用 $INTACT_DEVICE (默认 cuda)
-            cmd += ["--device", self.device]
-        if self.runtime_kind:         # root / paper (论文权重必须 paper)
-            cmd += ["--runtime", self.runtime_kind]
-        if self.ckpt:
-            cmd += ["--ckpt", self.ckpt]
-        # 🐛 2026-09-13 迁移实测踩到: 未设 STABLEWM_HOME 时旧代码退回 <repo>/.cache → 本工程权重
-        #   (stable-wm-cache/checkpoints/*) 全部找不到 (FileNotFoundError: Checkpoint not found)。
-        #   修正: 优先用**共享权重缓存** (与引擎/桥同一处), 只有它不存在才退回 repo/.cache。
-        _shared = os.environ.get("INTACT_STABLEWM_HOME") or "/home/ubuntu/zmax/zmax_data/stable-wm-cache"
-        _home = (os.environ.get("STABLEWM_HOME")
-                 or (_shared if os.path.isdir(_shared) else os.path.join(self.repo, ".cache")))
-        env = {**os.environ, "PYTHONUNBUFFERED": "1",
-               "STABLEWM_HOME": _home,
-               "LOCAL_DATASET_DIR": os.environ.get("LOCAL_DATASET_DIR", _home),
-               "MUJOCO_GL": os.environ.get("MUJOCO_GL", "egl")}
         try:
-            self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.DEVNULL, text=True, bufsize=1, env=env)
-            # ♻️ 2026-09-13 防僵尸: worker 崩退后没人 wait() → GUI 进程表里留 <defunct>
-            #   (实测: studio.py 里挂了 18 分钟的 [python] <defunct>)。守护线程 wait 一次即回收,
-            #   poll()/returncode 语义不变, 不影响行式 JSON 协议。
-            try:
-                import threading as _th
-                _th.Thread(target=self.proc.wait, daemon=True).start()
-            except Exception:
-                pass
-        except Exception as e:
-            self.reason = f"worker 启动失败: {type(e).__name__}: {e}"
+            import sys as _sys
+            _root = self._project_root()
+            if _root not in _sys.path:
+                _sys.path.insert(0, _root)
+            from tools.intact_inproc import get_runtime            # noqa: PLC0415
+            rt = get_runtime(ckpt=self.ckpt, task=self.task, device=self.device or "cuda")
+            self._rt = rt
+            self.trained = bool(rt.trained)
+            self.dims = dict(getattr(rt, "dims", {}) or {})
+            self.reason = getattr(rt, "reason", None)
+            return True
+        except Exception as e:                                     # noqa: BLE001
+            self.reason = f"进程内加载失败: {type(e).__name__}: {e}" 
+            self._rt = None
             return False
-        resp = self._rpc({"cmd": "hello"}, timeout=1800)     # 首次含 HF 下载 + 权重加载
-        if not resp.get("ok"):
-            self.reason = resp.get("reason") or "worker hello 失败"
-            return False
-        self.trained = bool(resp.get("trained"))
-        self.reason = resp.get("reason")
-        self.dims = resp.get("dims") or {}
-        return True
 
     # ── 协议收发 ──
     def _rpc(self, req: dict, timeout: float = 600.0) -> dict:
@@ -172,6 +145,31 @@ class IntactRuntime:
                     self.keep_input_path = _keep
                 except Exception:
                     pass
+            if getattr(self, "_rt", None) is None:
+                self.start()
+            if getattr(self, "_rt", None) is not None:
+                # 进程内前向: 同一线程、同一进程, 没有子进程
+                try:
+                    diag_in = self._rt.act(fin, fout, int(horizon)) or {}
+                    actions = np.load(fout)["actions"]
+                    lat = {}
+                    try:
+                        with np.load(fout) as _z:
+                            lat = {k: _z[k] for k in ("z_t", "z_goal", "delta",
+                                                      "z_pred", "z_pred_last", "z_pred_seq")
+                                   if k in _z.files}
+                    except Exception:
+                        lat = {}
+                    self.last_latent = lat
+                    diag = {**dict(diag_in or {}), "trained": 1.0, "inproc": 1.0}
+                    if lat:
+                        diag["latent_exported"] = 1.0
+                    return actions, diag
+                except Exception as e:                             # noqa: BLE001
+                    self.reason = f"进程内 act 失败: {type(e).__name__}: {e}"
+                    d = self.dims.get("action_dim") or 4
+                    return (np.zeros((int(horizon), int(d)), dtype=np.float32),
+                            {"trained": 0.0, "act_failed": 1.0, "inproc": 1.0})
             resp = self._rpc({"cmd": "act", "in": fin, "out": fout, "horizon": int(horizon)})
             if not resp.get("ok"):
                 self.reason = resp.get("reason") or "act 失败"
@@ -197,7 +195,9 @@ class IntactRuntime:
             return actions, diag
 
     def close(self) -> None:
-        if self.proc is not None and self.proc.poll() is None:
+        if False:  # 旧 worker 分支保留位置 (已无子进程)
+            pass
+        if self.proc is not None and getattr(self.proc, "poll", None) and self.proc.poll() is None:
             try:
                 self._rpc({"cmd": "bye"}, timeout=5)
             except Exception:
@@ -212,4 +212,5 @@ class IntactRuntime:
         return {"repo": self.repo, "trained": self.trained, "reason": self.reason,
                 "dims": self.dims, "policy": self.policy, "ckpt": self.ckpt,
                 "runtime": self.runtime_kind, "device": self.device,
-                "worker_alive": bool(self.proc is not None and self.proc.poll() is None)}
+                "worker_alive": bool(self.proc is not None and self.proc.poll() is None),
+                "inproc": bool(getattr(self, "_rt", None) is not None)}

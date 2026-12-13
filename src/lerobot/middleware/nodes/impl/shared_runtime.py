@@ -1009,6 +1009,10 @@ def _sw_start(root: str, log, episodes: int = 3):
     if task == "optical_insert":
         script = os.path.join(root, "tools", "intact_sw_optical_bridge.py")
         if not os.path.exists(script):
+            # 🐛 2026-12-05: root 常常是 cwd (tools/gui) ⇒ 拼成 tools/gui/tools/... 永远找不到。
+            #   回落到仓库根 (本模块自身位置推出来的 _REPO_ROOT), 与 4054 行同一口径。
+            script = os.path.join(_REPO_ROOT, "tools", "intact_sw_optical_bridge.py")
+        if not os.path.exists(script):
             log(f"❌ 找不到光模块插拔桥脚本 {script}")
             return False, st, fr, vd
         dep = _sw_deploy(root)

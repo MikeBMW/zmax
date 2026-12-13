@@ -2319,6 +2319,7 @@ class ParamCenterSideView(QWidget):
 
 class ModelTreeDock(QWidget):
     export_done = pyqtSignal(str)  # 🐛 2026-08-19: 导出上传走后台线程, 完成信号回主线程
+    collapse_requested = pyqtSignal()  # 🖥 2026-12-05: 头部「▶ 收起」→ 整栏 0px 隐藏 (老倪: 跟左侧栏一样)
     """📚 数据字典 (Model Tree) — 画布节点参数树 + 标定 + 数学分析
     🐛 2026-08-14: QDockWidget → QWidget (SimulinkModule 是 QWidget 非 QMainWindow,
     addDockWidget 不存在 → 面板一直没显示; 改嵌入右侧 split 列)"""
@@ -2333,7 +2334,12 @@ class ModelTreeDock(QWidget):
         #   加上画布最小宽 ⇒ 两者之和超过可用宽, QSplitter 两端都被顶死 ⇒ 拖不动 (看着"阻塞")。
         #   现在: 最小可缩到 520 (够摆 2 个数/行, 再窄就横向滚动), 1080 只作为**默认**宽度
         #   (由 splitter 的 setSizes / 落盘值给), 想拖宽随时能拖。
-        self.setMinimumWidth(580)            # 表的最小内容宽 560 + 边距 ⇒ 再窄就横向滚动
+        # 🖱 2026-12-05 老倪: 「控制台的主参数边框, 又无法缩小了」—— 真因就是这里的硬下限 580:
+        #   它被当成"表的最小内容宽 560+边距", 但 M 页整页已在 QScrollArea 里 (widgetResizable),
+        #   实测压到 220 也只是出横向滚动条、内容不裁 (probe: inner=783 固定, 视口随拖变)。
+        #   所以下限只留给头部行 (下拉 + 导出/导入两个按钮 ≈ 240), 再窄才不许拖。
+        #   ⚠️ 别再往回调大: 一旦 >260, 画布最小宽 320 + 右栏下限就会把 QSplitter 两端顶死 = "拖不动"。
+        self.setMinimumWidth(240)
         self._pref_w = 1080            # 首选宽度 (恢复布局/双击宽屏用)
         self.module = module
 
@@ -2383,6 +2389,19 @@ class ModelTreeDock(QWidget):
         self.btn_import.clicked.connect(self._import_model)
         self.btn_import.setFixedHeight(22)
         hdr.addWidget(self.btn_import)
+        # 🖥 2026-12-05 老倪「跟左侧栏一样, 增加一个右侧栏的按钮, 点击后全部隐藏」:
+        #   头部收一个「▶」, 点它整栏 0px 隐藏 (按钮跟着消失), 与左侧栏「◀ 收起」对称;
+        #   再展开走 视图菜单「👁 显示/隐藏 右侧栏」· Ctrl+Shift+B / 命令通道 `rsidebar`。
+        self.btn_collapse = QPushButton("▶")
+        self.btn_collapse.setToolTip("收起右侧栏 (完全隐藏) · 展开: 视图菜单 / Ctrl+Shift+B")
+        self.btn_collapse.setFixedHeight(22)
+        self.btn_collapse.setFixedWidth(26)
+        self.btn_collapse.setStyleSheet(
+            "QPushButton{background:#21262d;color:#58a6ff;border:1px solid #30363d;"
+            "border-radius:4px;font-size:14px;font-weight:700;padding:0;}"
+            "QPushButton:hover{background:#30363d;color:#79c0ff;}")
+        self.btn_collapse.clicked.connect(self.collapse_requested.emit)
+        hdr.addWidget(self.btn_collapse)
         lay.addLayout(hdr)
 
         # 🔗 连线数据横幅 (2026-08-21 老倪: 左键选连线 → 右侧高亮显示数据类型+数值,

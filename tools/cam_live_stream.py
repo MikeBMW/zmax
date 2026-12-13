@@ -7028,7 +7028,7 @@ class Handler(BaseHTTPRequestHandler):
                 _nm = "aoi_gold"
             _nm = re.sub(r"[^A-Za-z0-9_]", "", str(_nm)) or "aoi_gold"
             self._send(200, "text/html; charset=utf-8", _aoi_big_html(_nm))
-        elif p in ("/station", "/station.html", "/board"):
+        elif p in ("/station", "/station/", "/station.html", "/board"):   # 带尾斜杠也认 (老倪手输时常见)
             # 🛰 工位总览: 6 窗同屏(3 相机 + 深度 + 金手指 + 表面) + 手动控制区
             # 老倪的浏览器里曾有两个窗口都开着本机页面, 把「同一主机 6 条连接」占满 ⇒
             # 本页的图/状态/按钮全排队(看起来就是"没图像 + 按钮点不动")。

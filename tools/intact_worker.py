@@ -216,6 +216,7 @@ class Runtime:
         return None
 
     def act(self, info_path: str, out_path: str, horizon: int) -> dict:
+        import sys as _zs; (_zs.gettrace() is not None or "pydevd" in _zs.modules) and breakpoint()  # ZMAX-BRK
         """一次真实前向: obs 滑窗 + goal + 动作历史 → action chunk (零搜索)。
 
         ★ Step 0 (2026-09-12): 同时**导出潜空间** —— 不是重新推导, 而是**截获模型自己

@@ -14,9 +14,9 @@
 """
 
 SPEC = {"name": "三层小架子车", "L": 600.0, "W": 450.0, "H": 750.0,
-        "plate": 20.0, "levels": [120.0, 435.0, 750.0], "post": 30.0,
+        "plate": 20.0, "levels": [120.0, 650.0, 750.0], "post": 30.0,
         "postInset": 25.0, "casterD": 75.0, "casterInset": 60.0, "lip": 15.0,
-        "note": "总高 750 = 实验桌台面高; 三层 120/435/750"}
+        "note": "总高 750 = 实验桌台面高; 三层 120/650/750 (中层抬到 -100, 让换盘夹爪够得到)"}
 
 RACK_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">

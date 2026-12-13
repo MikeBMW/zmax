@@ -89,6 +89,11 @@ PORT = int(os.environ.get("AR_PORT", "8797"))
 #      · 0 = 全闭; 开爪目标按行程给 OPEN_MM(默认 70)
 #   所以这里改成: ssh 到 Orin 调服务 → 再读 /gripper_pos 回证, 回证不到就当失败(不假报 OK)。
 _GRIP_FIFO = os.path.join(REPO, "zmax_data", "rokae_sdk", "cmd_arm.fifo")   # 保留常量, 兼容旧引用
+
+# 🦾 2026-12-05 老倪「左臂在 AR 里 ±10cm 往复, 但别碰我的窗口」:
+#   左臂是纯前端仿真 (LARM.d), 页面自己轮询这个状态, 服务端只存"当前 Z 增量(mm) + 序号"。
+#   这样我能在终端里推、页面自己动, 不点按钮、不抢焦点。
+_LARM = {"seq": 0, "z": None, "tipz": None, "gets": 0, "ack": None, "ver": 10, "reset": False, "play": None}
 _GRIP_HOST = os.environ.get("ZMAX_GRIP_HOST", "tashan@192.168.23.66")
 _GRIP_OPEN_MM = float(os.environ.get("ZMAX_GRIP_OPEN_MM", "70"))
 # 🔧 2026-11-14 现场: 重启后驱动把服务名改成了 /gripper_srv(原来 /gripper_driver)
@@ -1702,6 +1707,14 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):                                                             # noqa: N802
         p = self.path.split("?")[0]
+        if p == "/api/larm/cmd":                    # 🦾 左臂(仿真) Z 增量 —— 页面轮询, 服务端推
+            _LARM["gets"] += 1                      # 轮询计数: 用来判断页面到底有没有在拉
+            self._json({"ok": True, "seq": _LARM["seq"], "z": _LARM["z"],
+                        "tipz": _LARM["tipz"], "gets": _LARM["gets"],
+                        "ack": _LARM["ack"], "ver": _LARM.get("ver", 5),
+                        "reset": bool(_LARM.get("reset")),
+                        "play": _LARM.get("play")})
+            return
         if p == "/api/arm/step_traj/status":        # ⏭ 真机逐点进度(页面 GET 轮询)
             self._json(self._step_traj_status())
             return
@@ -1965,6 +1978,19 @@ class H(BaseHTTPRequestHandler):
                 # 只认 <点名>.x/.y/.z 三件齐全的组 —— AOI/相机/机器人这种非坐标组不列。
                 self._json(_ar_points())
             elif p == "/api/sim_transport":    # 🚚 左臂仿真搬运路径 (老倪 2026-10-27)
+                # 🦾 2026-12-05: hover 预设 —— 槽1 上方 上升100mm → 下降100mm 往复 (只动左臂仿真)
+                if _LARM.get("play") == "hover":
+                    self._json({"ok": True, "at": __import__("time").strftime("%Y-%m-%d %H:%M:%S"),
+                                "source": "hover preset · 槽1 上下 100mm",
+                                "cycles": 1, "n_segs": 2, "z_safe": 0.20, "z_grasp": 0.14, "z_clear": 0.30,
+                                "segs": [
+                                    {"i": 1, "k": 1, "kind": "up",
+                                     "p_from": [0.4898, 0.9221, 0.20], "p_to": [0.4898, 0.9221, 0.30],
+                                     "label": "槽1 上升 100mm"},
+                                    {"i": 2, "k": 1, "kind": "down",
+                                     "p_from": [0.4898, 0.9221, 0.30], "p_to": [0.4898, 0.9221, 0.20],
+                                     "label": "槽1 下降 100mm"}]})
+                    return
                 # 只读 zmax_data/runtime/traj/sim_transport.json, 不动真机一个字节
                 try:
                     _f = os.path.join(REPO, "zmax_data", "runtime", "traj", "sim_transport.json")
@@ -3122,6 +3148,32 @@ class H(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n).decode("utf-8", "ignore") or "{}")
         except Exception:                                                         # noqa: BLE001
             body = {}
+        if p == "/api/larm/ack":                # 🦾 页面回执: 它到底解没解出来 / 末端到哪
+            _LARM["ack"] = body
+            self._json({"ok": True})
+            return
+        if p == "/api/larm/cmd":                # 🦾 左臂(仿真) Z 增量: {"z": 100} / {"reset": true}
+            if body.get("reset"):
+                _LARM["z"] = None
+                _LARM["tipz"] = None
+            elif body.get("play"):
+                _LARM["play"] = str(body["play"])
+            elif "tipz" in body:
+                _LARM["reset"] = False
+                try:
+                    _LARM["tipz"] = int(round(float(body["tipz"])))
+                except Exception:                                              # noqa: BLE001
+                    self._json({"ok": False, "err": "bad tipz"})
+                    return
+            elif "z" in body:
+                try:
+                    _LARM["z"] = int(round(float(body["z"])))
+                except Exception:                                              # noqa: BLE001
+                    self._json({"ok": False, "err": "bad z"})
+                    return
+            _LARM["seq"] += 1
+            self._json({"ok": True, "seq": _LARM["seq"], "z": _LARM["z"]})
+            return
         if p == "/api/autolight/docx":          # 📄 工艺卡 → Word(.docx) 一键导出
             # 唯一依据是页面 CARDS（tools/web/autoLight.html）：前端把卡片文字 + canvas 截图传上来,
             # 这里只排版（python-docx）。不要在服务端复制一份工艺文字, 否则改页面会与导出不一致。

@@ -37,6 +37,19 @@ NODE_MAP = os.path.join(ROOT, "src", "lerobot", "engineering", "node_map.json")
 SERVICES = os.path.join(ROOT, "server", "services.json")
 OUT = os.path.join(ROOT, "server", "arch_map.json")
 
+
+def _current_version() -> str:
+    """版本号真源 = tools/gui/update_checker.py 的 CURRENT_VERSION (不写死, 版本号只听老倪)。"""
+    try:
+        p = os.path.join(ROOT, "tools", "gui", "update_checker.py")
+        with open(p, encoding="utf-8", errors="ignore") as fh:
+            for line in fh:
+                if "CURRENT_VERSION" in line and "=" in line:
+                    return line.split("=", 1)[1].strip().strip('"\' ').lstrip("vV")
+    except OSError:
+        pass
+    return ""
+
 # 层 → 系统 (老倪定的：S0 反射 / S1 快反应 / S2 慢思考)
 LAYER_TO_SYSTEM = {
     "L1": "S0",
@@ -226,7 +239,7 @@ def build():
 
     return {
         "schema": "zmax.archmap.v1",
-        "version": "5.50.786",
+        "version": _current_version(),
         "source": {
             "canvas": "flows/state_space_obs.json",
             "node_map": "src/lerobot/engineering/node_map.json",

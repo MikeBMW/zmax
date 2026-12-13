@@ -220,11 +220,19 @@ class Handler(BaseHTTPRequestHandler):
             }, ensure_ascii=False))
         if p.startswith("/go/"):
             return self._proxy(p[4:])
+        # 🐛 2026-12-05 老倪「8788/go/ar3d/ 是实时位姿么」: 该页面里所有取数都写死根路径 /api/...
+        #   (fetch('/api/tcp') 等), 经网关打开时根路径落在 8788 上 ⇒ 全部 404 ⇒ 页面不刷新。
+        #   这里按 Referer 兜一层: 从 /go/ar3d/ 发起的 /api/* 直接转给 ar3d 服务 (同源, 页面零改动)。
+        if p.startswith("/api/") and "/go/ar3d" in (self.headers.get("Referer") or ""):
+            return self._proxy("ar3d" + p)
         return self._send(404, json.dumps({"ok": False, "err": "not found"}, ensure_ascii=False))
 
     def do_POST(self):
-        if urlparse(self.path).path.startswith("/go/"):
-            return self._proxy(urlparse(self.path).path[4:])
+        _p = urlparse(self.path).path
+        if _p.startswith("/go/"):
+            return self._proxy(_p[4:])
+        if _p.startswith("/api/") and "/go/ar3d" in (self.headers.get("Referer") or ""):
+            return self._proxy("ar3d" + _p)
         return self._send(404, json.dumps({"ok": False, "err": "not found"}))
 
     def _proxy(self, tail):

@@ -154,6 +154,41 @@
         "justMyCode": false,
         "console": "integratedTerminal",
         "stopOnEntry": false
+      },
+      {
+        "name": "🧠 SmolVLA(L3) 推理 · 可断点",
+        "type": "python",
+        "request": "launch",
+        "justMyCode": false,
+        "program": "/home/ubuntu/zmax/tools/smolvla_debug_run.py",
+        "python": "/home/ubuntu/zmax/gui-venv311/bin/python",
+        "cwd": "/home/ubuntu/zmax",
+        "args": [
+          "--ckpt",
+          "/home/ubuntu/zmax/outputs/train/smolvla_lew_v10_1h/checkpoints/004000/pretrained_model",
+          "--dataset",
+          "/home/ubuntu/zmax/external/lerobot-smolvla-lew/data/smolvla_peg_v8_d1",
+          "--episode",
+          "0",
+          "--frame",
+          "0",
+          "--device",
+          "cuda",
+          "--steps",
+          "6"
+        ],
+        "env": {
+          "PYTHONPATH": "/home/ubuntu/zmax/src:/home/ubuntu/zmax/tools",
+          "HF_HOME": "/home/ubuntu/zmax/zmax_data/hf",
+          "PYTHONUNBUFFERED": "1",
+          "PYDEVD_DISABLE_FILE_VALIDATION": "1"
+        },
+        "pythonArgs": [
+          "-X",
+          "frozen_modules=off"
+        ],
+        "console": "integratedTerminal",
+        "subProcess": false
       }
     ]
   }

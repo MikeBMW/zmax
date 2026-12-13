@@ -1538,14 +1538,58 @@ def _depth_worker(npy_path: str, meta_path: str, fps_cap: float) -> None:
     tools/depth_colorize.py(两边共用), 宿主这里负责真正画。
     帧龄取「拍照时刻」= meta.t − src_stamp_age_s (容器写盘时贴的新鲜度), 不是读盘时刻。
     """
+    def _diag(msg: str) -> None:
+        try:
+            _lp = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs", "depth_diag.log")
+            os.makedirs(os.path.dirname(_lp), exist_ok=True)
+            if os.path.exists(_lp) and os.path.getsize(_lp) > 512_000:
+                os.replace(_lp, _lp + ".1")
+            with open(_lp, "a", encoding="utf-8") as _f:
+                _f.write("%s %s" % (time.strftime("%m-%d %H:%M:%S"), msg) + os.linesep)
+        except Exception:
+            pass
+
     try:
         from depth_colorize import colorize as _colorize
     except Exception as e:                                                    # noqa: BLE001
         print("   ⚠ 深度源: depth_colorize 导入失败(%s) ⇒ 深度窗口不可用" % e, flush=True)
+        _diag("depth_colorize 导入失败: %s" % e)
         return
     last_mtime = -1.0
+    # 🌈 2026-12-04 老倪「深度图怎么没有」: 容器/Orin 没往本机落 depth_raw.npy 时,
+    #   直接走 JPEG 中继(550C:8819 已把 Orin 8794 /depth.jpg 转出来), 别让整格空着。
+    #   设 ZMAX_DEPTH_JPEG 才启用; 不设 = 原行为(npy 不存在就空着), 可一键回退。
+    _jpeg_url = str(os.environ.get("ZMAX_DEPTH_JPEG") or "").strip()
+    _use_jpeg = bool(_jpeg_url) and not os.path.exists(npy_path)
+    _diag_done = [False]
+    _tick = [0]
+    if _use_jpeg:
+        print("   🌈 深度源: %s 不存在 ⇒ 改走 JPEG 中继 %s" % (npy_path, _jpeg_url), flush=True)
+        _diag("启用 JPEG 中继: %s (npy 缺失)" % _jpeg_url)
     while not _STOP.is_set():
         t0 = time.time()
+        if _use_jpeg:
+            _tick[0] += 1
+            if _tick[0] <= 3:
+                _diag("tick %d (循环已进)" % _tick[0])
+            try:
+                with urllib.request.urlopen(_jpeg_url, timeout=4) as _r:
+                    _b = _r.read()
+                if _b[:2] == b"\xff\xd8" or _b[:4] == b"\x89PNG":   # JPEG/PNG 魔数(8819 实际回 PNG)
+                    _put("depth", _b, time.time(), len(_b) / 1024.0)
+                    with _LOCK:
+                        _DEPTH_INFO.update({"src": _jpeg_url, "kind": "jpeg-relay",
+                                            "file_age_s": 0.0})
+                        _DEPTH_INFO.pop("err", None)
+                    if not _diag_done[0]:
+                        _diag("JPEG 中继首帧 OK %d bytes" % len(_b))
+                        _diag_done[0] = True
+            except Exception as e:                                     # noqa: BLE001
+                with _LOCK:
+                    _DEPTH_INFO["err"] = str(e)[:140]
+                _diag("JPEG 取帧失败(%s): %r" % (type(e).__name__, e))
+            time.sleep(max(0.05, 1.0 / max(0.5, fps_cap)) - (time.time() - t0))
+            continue
         try:
             mt = os.path.getmtime(meta_path)
             if mt != last_mtime:
@@ -3612,6 +3656,19 @@ def _aoi_worker(port: int, name: str, fps: float, kind: str = "origin",
         # 🔴 2026-11-10: 走**整体超时**取图 —— urlopen(timeout=) 只管单次 recv,
         #   相机卡住时对端一字节不回 ⇒ 本线程会永久挂在 getresponse(实测挂过 2396s)。
         code, raw, err, _hdrs = _http_get_bounded(_req_url)
+        # 🆕 2026-12-04 老倪「表面检测怎么没有图像」: 10083 在"这一轮没产出判据图"时
+        #   kind=judge 直接 404(实测 judge 404 / origin 200+210KB) ⇒ 整格掉成黑格。
+        #   这里依次回退 crop → origin, 有图就先显示, 别让窗口空着。
+        if code != 200 and int(port) == 10083:
+            for _k in ("crop", "origin"):
+                if _k == kind:
+                    continue
+                _u2 = "http://" + _AOI_HOST + ":%d/picture?kind=%s" % (int(port), _k)
+                _c2, _r2, _e2, _h2 = _http_get_bounded(_u2)
+                if _c2 == 200 and _r2:
+                    code, raw, err, _hdrs = _c2, _r2, "", _h2
+                    print("[aoi] 10083 kind=%s 无图 ⇒ 回退 %s (%dKB)" % (kind, _k, len(_r2) // 1024), flush=True)
+                    break
         # 🕒 源端自报帧龄: 工控机 10082 会给 X-Frame-Age-S(memory 里那帧多旧) ——
         #    不拿它, 页面就会把一张 400s 前的图显示成"刚取到, 0.9s"。
         _src_age = _hdr_age(_hdrs)

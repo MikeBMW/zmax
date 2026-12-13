@@ -1,45 +1,44 @@
 # -*- coding: utf-8 -*-
-"""🧠 长程序列规划器 (场景理解驱动)  ·  节点 ssllm
+"""🧭 测地线规划引导  ·  节点 VEH.5.261
 
 工程连线 (唯一依据 flows/state_space_obs.json —— 端口就是从这些线推出来的):
-    in  in1   ← ss_mem_share, n_hil
-    in  in2   ← ssllm_in
-    in  in5   ← n_vlm_llm
-    out out1  → sssched, n_intent_bundle
+    in  in1   ← VEH.5.257
+    out out1  → VEH.5.264, VEH.5.268
+    out out2  → VEH.5.263
 
 输出 / 输入代码:
     ctx[port] = {"value": …, "age_s": …, "fresh": bool}     ← 从总线取 (bus.latest)
     返回 {输出端口: 值}                                      → 发回总线 (bus.publish)
-话题 =  ss.node.ssllm.<port>
+话题 =  ss.node.VEH.5.261.<port>
 
-实现绑定: registry key=`ss_llm` · src/lerobot/policies/left_right/state_space/planner.py:def plan
-执行口径: EXEC_MODE=act · PURE=True (会动设备: 只走数据面, 需 8793 授权后由引擎执行)
+实现绑定: registry key=`n_geoplan` · src/lerobot/policies/left_right/state_space/plan_guide.py:def run
+执行口径: EXEC_MODE=act · PURE=False (会动设备: 只走数据面, 需 8793 授权后由引擎执行)
 
 ⚠️ 本文件只是**端口契约** (端口/话题/执行口径), 不含业务逻辑。一个节点在看三处:
    契约  src/lerobot/middleware/nodes/n_planner.py              ← 就是本文件
-   实现  src/lerobot/middleware/nodes/impl/ss_llm.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
-   算法  src/lerobot/policies/left_right/state_space/planner.py                                             ← 纯计算 (模型/几何/控制律)
-   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("ssllm")
+   实现  src/lerobot/middleware/nodes/impl/n_geoplan.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
+   算法  src/lerobot/policies/left_right/state_space/plan_guide.py                                             ← 纯计算 (模型/几何/控制律)
+   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("VEH.5.261")
 """
 
-NODE_ID = 'ssllm'
-NAME = '🧠 长程序列规划器 (场景理解驱动)'
+NODE_ID = 'VEH.5.261'
+NAME = '🧭 测地线规划引导'
 LAYER = ''
 TYPE = 'model'
 EXEC_MODE = 'act'
 
 # 输入端口 (从总线取) / 输出端口 (发到总线) —— 与工程 JSON 的连线一一对应
-PORTS_IN = ['in1', 'in2', 'in5']
-PORTS_OUT = ['out1']
-PORT_LABELS = {}
+PORTS_IN = ['in1']
+PORTS_OUT = ['out1', 'out2']
+PORT_LABELS = {'in1': 'obs 43D', 'in2': '目标点(可选)', 'out1': '3D 引导位姿', 'out2': '块 chunk[H,4]'}
 
-IMPL_KEY = 'ss_llm'
-SOURCE = 'src/lerobot/policies/left_right/state_space/planner.py'
-SOURCE_SYMBOL = 'def plan'
-PARAMS = {'state_space': True, 'task_planner': True, 'llm': 'Qwen3-7B (可插拔, 未配置走规则)', 'desc': '任务规划器 TaskPlanner: 指令/场景 → 技能Token序列 (242条原子技能库, 规则校验后) → 下发状态机', 'source': 'src/lerobot/policies/left_right/state_space/planner.py', 'source_symbol': 'def plan', 'pure_verified': True, 'source_line': 109}
+IMPL_KEY = 'n_geoplan'
+SOURCE = 'src/lerobot/policies/left_right/state_space/plan_guide.py'
+SOURCE_SYMBOL = 'def run'
+PARAMS = {'state_space': True, 'geo_chunk': {'H': 8, 'latent': 16, 'state_dim': 43, 'manifold': 'SU(2)', 'M': 3.643, 'decode': 'ridge (readout + readout_b, 硬限幅)'}, 'role': '运动规划支 (与前馈 MLP 并列, 进加权)', 'desc': 'obs43 → ManifoldEngine.project(潜空间) → 目标点(本段目标槽 obs[36:39]) → navigator.compute_geodesic(H 步, 指数映射+slerp) → readout ridge 解码(限幅) → 块 chunk[H,4]。与块流水线 tools/ss_chunk_pipeline.py::_chunk 逐行同源; 只出块, 不下发、不碰授权。注意: 与 n_moveit (MoveIt 关节空间规划, 在原子技能之后) 不是同一个节点。源码 src/lerobot/engineering/nodes/geo_plan_impl.py', 'source': 'src/lerobot/policies/left_right/state_space/plan_guide.py', 'source_symbol': 'def run', '_port_labels': {'in1': 'obs 43D', 'in2': '目标点(可选)', 'out1': '3D 引导位姿', 'out2': '块 chunk[H,4]'}, 'guide': {'target': '视觉3D 孔口(obs[36:39]) / 模块(obs[4:7])', 'hover_mm': 40, 'v_cap': 0.35, 'dt': 0.1, 'pose': 'pos_mm + quat(obs[24:33] 旋转矩阵) + 进给轴', 'check': '测地线方向与几何方向 cos, <0.3 时几何主导并标注'}, 'source_line': 442, 'orig_id': 'n_geoplan', 'code': 'VEH.5.213'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
-PURE = True
+PURE = False
 LAST_STATUS = ""
 
 

@@ -1,17 +1,17 @@
 # -*- coding: utf-8 -*-
-"""⚙️ 动作执行器 (L2 收口 · 授权/闸/到位)  ·  节点 n_exec · L2
+"""⚙️ 动作执行器 (L2 收口 · 授权/闸/到位)  ·  节点 VEH.5.271 · L2
 
 工程连线 (唯一依据 flows/state_space_obs.json —— 端口就是从这些线推出来的):
-    in  in1   ← n_moveit
-    in  in2   ← sslimit
-    in  in3   ← ss_grav_h
-    out out1  → ssact
-    out out2  → ssinnov
+    in  in1   ← VEH.5.267
+    in  in2   ← VEH.5.264
+    in  in3   ← VEH.5.424
+    out out1  → VEH.5.277
+    out out2  → VEH.5.262
 
 输出 / 输入代码:
     ctx[port] = {"value": …, "age_s": …, "fresh": bool}     ← 从总线取 (bus.latest)
     返回 {输出端口: 值}                                      → 发回总线 (bus.publish)
-话题 =  ss.node.n_exec.<port>
+话题 =  ss.node.VEH.5.271.<port>
 
 实现绑定: registry key=`n_exec` · src/lerobot/policies/left_right/state_space/exec_dispatch.py:def run
 执行口径: EXEC_MODE=act · PURE=False (会动设备: 只走数据面, 需 8793 授权后由引擎执行)
@@ -20,10 +20,10 @@
    契约  src/lerobot/middleware/nodes/n_l2.py              ← 就是本文件
    实现  src/lerobot/middleware/nodes/impl/n_exec.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
    算法  src/lerobot/policies/left_right/state_space/exec_dispatch.py                                             ← 纯计算 (模型/几何/控制律)
-   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("n_exec")
+   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("VEH.5.271")
 """
 
-NODE_ID = 'n_exec'
+NODE_ID = 'VEH.5.271'
 NAME = '⚙️ 动作执行器 (L2 收口 · 授权/闸/到位)'
 LAYER = 'L2'
 TYPE = 'model'
@@ -37,7 +37,7 @@ PORT_LABELS = {}
 IMPL_KEY = 'n_exec'
 SOURCE = 'src/lerobot/policies/left_right/state_space/exec_dispatch.py'
 SOURCE_SYMBOL = 'def run'
-PARAMS = {'layer': 'L2', 'role': 'execution sink (唯一能碰执行器的一层)', 'impl': 'src/lerobot/engineering/nodes/exec_dispatch_impl.py', 'fifo': 'zmax_data/l2_cmd.fifo', 'leg': 'sdk (本机直连, ZMAX_L2_FORCE_J=1 ⇒ MoveJ)', 'safety': '授权 epoch · guard_box 包络 · z_floor · 天花板 · 抬升闸 · VL 快层', 'source': 'src/lerobot/policies/left_right/state_space/exec_dispatch.py', 'source_symbol': 'def run', 'state_file': 'zmax_data/ss_live/exec_state.json', 'events_file': 'zmax_data/ss_live/exec_events.jsonl', 'notes': '节点实现只读真值(exec_state.json/exec_events.jsonl), 不下发; 段表下发在常驻进程 tools/l2_daemon.py (FIFO zmax_data/l2_cmd.fifo + 8793 授权 + 闸)', 'dispatcher': 'tools/l2_daemon.py', 'source_line': 15}
+PARAMS = {'layer': 'L2', 'role': 'execution sink (唯一能碰执行器的一层)', 'impl': 'src/lerobot/engineering/nodes/exec_dispatch_impl.py', 'fifo': 'zmax_data/l2_cmd.fifo', 'leg': 'sdk (本机直连, ZMAX_L2_FORCE_J=1 ⇒ MoveJ)', 'safety': '授权 epoch · guard_box 包络 · z_floor · 天花板 · 抬升闸 · VL 快层', 'source': 'src/lerobot/policies/left_right/state_space/exec_dispatch.py', 'source_symbol': 'def run', 'state_file': 'zmax_data/ss_live/exec_state.json', 'events_file': 'zmax_data/ss_live/exec_events.jsonl', 'notes': '节点实现只读真值(exec_state.json/exec_events.jsonl), 不下发; 段表下发在常驻进程 tools/l2_daemon.py (FIFO zmax_data/l2_cmd.fifo + 8793 授权 + 闸)', 'dispatcher': 'tools/l2_daemon.py', 'source_line': 15, 'orig_id': 'n_exec', 'code': 'VEH.5.223'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False

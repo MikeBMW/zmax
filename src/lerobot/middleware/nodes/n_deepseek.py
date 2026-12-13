@@ -1,17 +1,17 @@
 # -*- coding: utf-8 -*-
-"""🧿 DeepSeek-V4-Flash · 场景理解 (L5 大模型主路)  ·  节点 n_dsvl · L5
+"""🧿 DeepSeek-V4-Flash · 场景理解 (L5 大模型主路)  ·  节点 VEH.5.517 · L5
 
 工程连线 (唯一依据 flows/state_space_obs.json —— 端口就是从这些线推出来的):
-    in  in1   ← ssdata
-    in  in2   ← ssllm_in
-    in  in3   ← n_web_agent
-    in  in4   ← ss_seg
-    out out1  → n_vlm_llm, n_hil
+    in  in1   ← VEH.5.501
+    in  in2   ← VEH.5.508
+    in  in3   ← VEH.5.515
+    in  in4   ← VEH.5.253
+    out out1  → VEH.5.518, VEH.5.509
 
 输出 / 输入代码:
     ctx[port] = {"value": …, "age_s": …, "fresh": bool}     ← 从总线取 (bus.latest)
     返回 {输出端口: 值}                                      → 发回总线 (bus.publish)
-话题 =  ss.node.n_dsvl.<port>
+话题 =  ss.node.VEH.5.517.<port>
 
 实现绑定: registry key=`n_dsvl` · src/lerobot/policies/left_right/state_space/scene_vlm.py:def main
 执行口径: EXEC_MODE=pure · PURE=False (数据面直通; 逐个验证口径后再置 True)
@@ -20,10 +20,10 @@
    契约  src/lerobot/middleware/nodes/n_deepseek.py              ← 就是本文件
    实现  src/lerobot/middleware/nodes/impl/n_dsvl.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
    算法  src/lerobot/policies/left_right/state_space/scene_vlm.py                                             ← 纯计算 (模型/几何/控制律)
-   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("n_dsvl")
+   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("VEH.5.517")
 """
 
-NODE_ID = 'n_dsvl'
+NODE_ID = 'VEH.5.517'
 NAME = '🧿 DeepSeek-V4-Flash · 场景理解 (L5 大模型主路)'
 LAYER = 'L5'
 TYPE = 'model'
@@ -37,7 +37,7 @@ PORT_LABELS = {}
 IMPL_KEY = 'n_dsvl'
 SOURCE = 'src/lerobot/policies/left_right/state_space/scene_vlm.py'
 SOURCE_SYMBOL = 'def main'
-PARAMS = {'state_space': True, 'vlm_llm': True, 'model': 'deepseek-flash (DeepSeek-V4.1-Flash, Vision ✓, 本机 key 已配)', 'desc': '[L5 大模型主路] DeepSeek-V4-Flash (API · 支持 Vision): 场景判读/工序纠错 → 结构化落 data/scene/scene_state.json, 喂 L3 规划/技能编排与 L4 意图解码; 本地保障 = smolvlm2-500m (HuggingFaceTB/SmolVLM2-500M, 权重在 ~/.cache/huggingface, GPU 单帧编码); 双路优先级 SS_VLM_PROVIDER > DeepSeek(flash) > 本地 worker', 'source': 'src/lerobot/policies/left_right/state_space/scene_vlm.py', 'source_symbol': 'def main', 'provider': 'deepseek-v4-flash', 'fallback': 'smolvlm2-500m (本地)', 'source_line': 371}
+PARAMS = {'state_space': True, 'vlm_llm': True, 'model': 'deepseek-flash (DeepSeek-V4.1-Flash, Vision ✓, 本机 key 已配)', 'desc': '[L5 大模型主路] DeepSeek-V4-Flash (API · 支持 Vision): 场景判读/工序纠错 → 结构化落 data/scene/scene_state.json, 喂 L3 规划/技能编排与 L4 意图解码; 本地保障 = smolvlm2-500m (HuggingFaceTB/SmolVLM2-500M, 权重在 ~/.cache/huggingface, GPU 单帧编码); 双路优先级 SS_VLM_PROVIDER > DeepSeek(flash) > 本地 worker', 'source': 'src/lerobot/policies/left_right/state_space/scene_vlm.py', 'source_symbol': 'def main', 'provider': 'deepseek-v4-flash', 'fallback': 'smolvlm2-500m (本地)', 'source_line': 371, 'orig_id': 'n_dsvl', 'code': 'VEH.5.517'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False

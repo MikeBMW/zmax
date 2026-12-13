@@ -24,6 +24,13 @@ def node_ss_vlm(ctx):
     帧 → SmolVLM2 真实前向 → 潜空间 z ∈ R⁹⁶⁰ (首次触发后台加载 ~15s)。
     本壳职责: 取当前阶段真实帧 → 转发 encode_stage → 呈现结果。播放 demo 不跑 (铁律)。"""
     log = ctx.get("log")
+    # 🐞 调试会话 + SmolVLM2 前向 = abort; 调试下跳过 (真编码走命令行)
+    if ("pydevd" in __import__("sys").modules or
+            str(__import__("os").environ.get("ZMAX_DEBUG_SESSION", "0")) in ("1", "true", "yes")) and \
+            str(__import__("os").environ.get("ZMAX_VLM_UNDER_DBG", "run")) != "run":
+        if log:
+            log("   🐞 调试器下跳过 VLM 编码 (pydevd+torch abort)")
+        return {"kind": "scene_vlm", "layer": "L3", "ok": False, "skipped": "debugger"}
     try:
         import numpy as np
         mod = ctx.get("module")
@@ -33,9 +40,54 @@ def node_ss_vlm(ctx):
             #   以前这里直接 return False → 整层 L3 在看戏, 技能编排器只能报「场景理解未就绪」。
             img, _src, _meta = _vlm_frame()
             if img is None:
+                # 🖼 无 AR 帧 → 退到最近一张真渲染快照, 仍跑真实 SmolVLM2 前向 (不假装看过现场)
+                try:
+                    import os as _os
+                    from PIL import Image
+                    _sd = _os.path.join(_os.path.dirname(_os.path.dirname(
+                        _os.path.dirname(_os.path.dirname(_os.path.dirname(__file__))))),
+                        "zmax_data", "runtime", "snaps")
+                    _fs = sorted(f for f in _os.listdir(_sd)
+                                 if f.lower().endswith((".jpg", ".png"))) if _os.path.isdir(_sd) else []
+                    if _fs:
+                        img = np.array(Image.open(_os.path.join(_sd, _fs[-1])).convert("RGB"))
+                        _src = "snap:" + _fs[-1]
+                        _meta = {"frame": _fs[-1], "tick": None, "frame_age_s": None}
+                except Exception:                              # noqa: BLE001
+                    pass
+            if img is None:
                 if log:
                     log("🧠 VLM: 无引擎轨迹且取不到 AR 帧 — 不假装看过现场")
                 return False
+            # ① 真实编码器 (SmolVLM2 真实前向 → z∈R960), 算法在 src
+            _cache_v = globals().setdefault("_VLM_CACHE", {})
+            try:
+                from PIL import Image as _PILImage
+                _ns2 = _vlm_encoder_ns()
+                _im = img
+                if isinstance(_im, (str, bytes)):
+                    _im = _PILImage.open(_im)
+                elif not isinstance(_im, _PILImage.Image):
+                    _im = _PILImage.fromarray(np.asarray(_im).astype("uint8"))
+                _r2 = _ns2["encode_stage"](_im.convert("RGB"), "scene", _cache_v, "live")
+                _w, _h = _im.size
+                if _r2.get("status") == "ok":
+                    if log:
+                        log("   ✅ VLM 真实编码 [scene · %s]: %s · 帧 %dx%d → %s token → z∈R%d · "
+                            "|z|=%.1f mean=%.3f std=%.3f · %sms" % (
+                                _src, _r2["model"], _w, _h, _r2["tokens"],
+                                _r2["dim"], _r2["z_norm"], _r2["z_mean"], _r2["z_std"], _r2["ms"]))
+                    _vb0 = {"kind": "scene_vlm", "layer": "L3", "ok": True, "frame_src": _src,
+                            "frame": _meta.get("frame"), "z_dim": _r2["dim"], "tokens": _r2["tokens"],
+                            "z_norm": _r2["z_norm"], "z_mean": _r2["z_mean"], "z_std": _r2["z_std"],
+                            "latency_ms": _r2["ms"],
+                            "src": "src/lerobot/policies/smolvla_lew/vlm_encoder.py::encode_stage"}
+                    return {"out%d" % _i: dict(_vb0) for _i in range(1, 8)} | dict(_vb0)
+                if log:
+                    log("   ⏳ VLM 编码: %s" % (_r2.get("msg") or _r2.get("status")))
+            except Exception as _e1:                           # noqa: BLE001
+                if log:
+                    log("   ⚠️ VLM 真实编码异常: %s — 回退场景理解通道" % str(_e1)[:80])
             st = _vlm_ask_async("describe", img, _vlm_ctx(ctx), log)
             r = (st or {}).get("result") or {}
             ok = bool(r.get("ok"))

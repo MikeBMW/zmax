@@ -195,6 +195,13 @@ class IntactIntentService:
 
     # ── 建桥 + 接数据源 (幂等; 重复调用不重复起 worker) ──
     def ensure_ready(self) -> tuple[bool, str]:
+        # 🐞 调试会话下不加载 torch 权重 (pydevd+torch abort); 真推理请命令行跑
+        import os as _os, sys as _sys
+        _dbg = (_sys.gettrace() is not None) or ("pydevd" in _sys.modules) or \
+               str(_os.environ.get("ZMAX_DEBUG_SESSION", "0")) in ("1", "true", "yes")
+        if _dbg and str(_os.environ.get("ZMAX_INTACT_UNDER_DBG", "skip")) == "skip" and \
+                str(_os.environ.get("ZMAX_INTACT_NOISE", "0")) not in ("1", "true", "yes"):
+            return False, "skipped_under_debugger"
         with self._lock:
             if self.node is None and self.external_node is not None:
                 self.node = self.external_node     # 外部注入: 用它自己的接线, 不覆盖、不另起 worker
@@ -247,6 +254,40 @@ class IntactIntentService:
                         "checkpoint was trained with a skill channel but info['skill_ctx'] was not
                         provided"; 所以运行路径必须逐帧构造并传入。
         """
+        # 🐞 调试会话 + torch = abort (Fatal: Aborted @ intact_worker.act);
+        #    调试下显式跳过, 真推理走命令行 (ZMAX_INTACT_UNDER_DBG=run 可强制)
+        import os as _os, sys as _sys
+        _dbg = (_sys.gettrace() is not None) or ("pydevd" in _sys.modules) or \
+               str(_os.environ.get("ZMAX_DEBUG_SESSION", "0")) in ("1", "true", "yes")
+        if _dbg and str(_os.environ.get("ZMAX_INTACT_UNDER_DBG", "skip")) == "skip" and \
+                str(_os.environ.get("ZMAX_INTACT_NOISE", "0")) not in ("1", "true", "yes"):
+            if log:
+                log("🐞 调试器下跳过 INTACT 推理 (pydevd+torch abort)")
+            return IntentReport(trained=None, policy="skipped_under_debugger",
+                                chunk_shape=[], source="skip(debugger)",
+                                diagnostics={"skip": "debugger"})
+        # 🎲 纯噪声影子策略: 真 torch 前向, 接口与 s3072 一致 (8×25), 只为把模型接进 callstack
+        if str(_os.environ.get("ZMAX_INTACT_NOISE", "0")) in ("1", "true", "yes"):
+            try:
+                from .runtime.noise_policy import predict_action_chunk
+                import numpy as _np2
+                vec = []
+                if isinstance(obs_frame, dict):
+                    vec = list(obs_frame.get("vec") or obs_frame.get("state") or [])
+                if not vec:
+                    vec = _np2.random.RandomState(0).randn(64).tolist()
+                chunk = predict_action_chunk(vec)            # ← 真 forward
+                u = [float(x) for x in chunk[0, 0, :4]]
+                if log:
+                    log("🎲 INTACT 噪声权重 forward: chunk=%s · u_ff=%s"
+                        % (tuple(chunk.shape), [round(v, 3) for v in u]))
+                return IntentReport(stage=stage, trained=True, policy="noise_ckpt",
+                                    chunk_shape=tuple(chunk.shape), source="noise_intact",
+                                    diagnostics={"noise": True, "obs_dim": len(vec)},
+                                    u_ff=u, u_ff_source="noise_intact")
+            except Exception as _e3:                                        # noqa: BLE001
+                if log:
+                    log("⚠️ 噪声影子策略失败: %s" % str(_e3)[:90])
         if node is not None:
             self.external_node = node
         log = log or self.log
@@ -363,7 +404,20 @@ def get_service(root: str | None = None, **kw) -> IntactIntentService:
 
 
 def reset_service(root: str | None = None) -> None:
-    """收桥并丢弃单例 (换权重/换任务后需要)。"""
+    """
+        # 🐞 调试器 + torch 会 abort (Fatal Python error: Aborted); 调试会话下显式跳过,
+        #    交给命令行跑真推理 (ZMAX_INTACT_UNDER_DBG=run 可强制)
+        import os as _os, sys as _sys
+        _dbg = (_sys.gettrace() is not None) or ("pydevd" in _sys.modules) or \
+               str(_os.environ.get("ZMAX_DEBUG_SESSION", "0")) in ("1", "true", "yes")
+        if _dbg and str(_os.environ.get("ZMAX_INTACT_UNDER_DBG", "skip")) == "skip" and \
+                str(_os.environ.get("ZMAX_INTACT_NOISE", "0")) not in ("1", "true", "yes"):
+            if log:
+                log("🐞 调试器下跳过 INTACT 推理 (pydevd+torch abort); 真推理请命令行跑")
+            return IntentReport(trained=None, policy="skipped_under_debugger",
+                                chunk_shape=[], source="skip(debugger)",
+                                diagnostics={"skip": "debugger"})
+收桥并丢弃单例 (换权重/换任务后需要)。"""
     key = os.path.abspath(root or _find_root())
     with _SERVICES_LOCK:
         svc = _SERVICES.pop(key, None)

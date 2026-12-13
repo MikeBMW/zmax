@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
-"""🧩 Feature 功能清单  ·  节点 ssfeat
+"""🧩 Feature 功能清单  ·  节点 VEH.5.179
 
 工程连线 (唯一依据 flows/state_space_obs.json —— 端口就是从这些线推出来的):
-    in  in1   ← ssworld
-    in  in2   ← ss_mem_share
+    in  in1   ← VEH.5.278
+    in  in2   ← VEH.5.519
     out out1  → (未被下游读取)
 
 输出 / 输入代码:
     ctx[port] = {"value": …, "age_s": …, "fresh": bool}     ← 从总线取 (bus.latest)
     返回 {输出端口: 值}                                      → 发回总线 (bus.publish)
-话题 =  ss.node.ssfeat.<port>
+话题 =  ss.node.VEH.5.179.<port>
 
 实现绑定: registry key=`ss_feature` · src/lerobot/verification/verification_layer.py:def run
 执行口径: EXEC_MODE=view · PURE=False (数据面直通; 逐个验证口径后再置 True)
@@ -18,10 +18,10 @@
    契约  src/lerobot/middleware/nodes/n_feature.py              ← 就是本文件
    实现  src/lerobot/middleware/nodes/impl/ss_feature.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
    算法  src/lerobot/verification/verification_layer.py                                             ← 纯计算 (模型/几何/控制律)
-   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("ssfeat")
+   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("VEH.5.179")
 """
 
-NODE_ID = 'ssfeat'
+NODE_ID = 'VEH.5.179'
 NAME = '🧩 Feature 功能清单'
 LAYER = ''
 TYPE = 'model'
@@ -35,7 +35,7 @@ PORT_LABELS = {}
 IMPL_KEY = 'ss_feature'
 SOURCE = 'src/lerobot/verification/verification_layer.py'
 SOURCE_SYMBOL = 'def run'
-PARAMS = {'state_space': True, 'verif_layer': True, 'desc': 'Feature 功能清单: 状态空间系统全部 feature 汇总 (A12/B13/C4/D3/E5/F4/G10/H6; 分级 L2 38/L4 11); 共 57 条自动/半自动断言 · 功能树 113 功能×562 用例 (22 节点); 新增: F-B12 3D视觉引导 / F-B13 触觉反馈闭环 (2026-09-24); 源码 verification_layer.py FEATURES', 'source': 'src/lerobot/verification/verification_layer.py', 'source_symbol': 'def run', 'source_line': 218}
+PARAMS = {'state_space': True, 'verif_layer': True, 'desc': 'Feature 功能清单: 状态空间系统全部 feature 汇总 (A12/B13/C4/D3/E5/F4/G10/H6; 分级 L2 38/L4 11); 共 57 条自动/半自动断言 · 功能树 113 功能×562 用例 (22 节点); 新增: F-B12 3D视觉引导 / F-B13 触觉反馈闭环 (2026-09-24); 源码 verification_layer.py FEATURES', 'source': 'src/lerobot/verification/verification_layer.py', 'source_symbol': 'def run', 'source_line': 218, 'orig_id': 'ssfeat', 'code': 'VEH.5.101'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False

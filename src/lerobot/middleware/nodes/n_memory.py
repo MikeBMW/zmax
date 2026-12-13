@@ -1,42 +1,40 @@
 # -*- coding: utf-8 -*-
-"""🧠 总装记忆中枢 (前额叶总装 · 三层协同)  ·  节点 ss_mem_share
+"""📚 工程记忆 · 技能与经验库  ·  节点 VEH.5.514
 
 工程连线 (唯一依据 flows/state_space_obs.json —— 端口就是从这些线推出来的):
-    in  in5   ← n_eng_mem
-    in  in6   ← n_vlm_llm
-    in  in7   ← n_mem_links
-    out out1  → ssllm, ssreason, ss_mem_l4, ss_mem_l3, ss_mem_l2, ssfeat
+    in  in1   ← (工程外注入/无上游)
+    out out1  → VEH.5.519, VEH.5.515
 
 输出 / 输入代码:
     ctx[port] = {"value": …, "age_s": …, "fresh": bool}     ← 从总线取 (bus.latest)
     返回 {输出端口: 值}                                      → 发回总线 (bus.publish)
-话题 =  ss.node.ss_mem_share.<port>
+话题 =  ss.node.VEH.5.514.<port>
 
-实现绑定: registry key=`ss_mem_share` · src/lerobot/memory/mem_nodes.py:def node_ss_mem_l2
+实现绑定: registry key=`n_eng_mem` · src/lerobot/memory/eng_memory.py:def main
 执行口径: EXEC_MODE=pure · PURE=False (数据面直通; 逐个验证口径后再置 True)
 
 ⚠️ 本文件只是**端口契约** (端口/话题/执行口径), 不含业务逻辑。一个节点在看三处:
    契约  src/lerobot/middleware/nodes/n_memory.py              ← 就是本文件
-   实现  src/lerobot/middleware/nodes/impl/ss_mem_share.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
-   算法  src/lerobot/memory/mem_nodes.py                                             ← 纯计算 (模型/几何/控制律)
-   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("ss_mem_share")
+   实现  src/lerobot/middleware/nodes/impl/n_eng_mem.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
+   算法  src/lerobot/memory/eng_memory.py                                             ← 纯计算 (模型/几何/控制律)
+   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("VEH.5.514")
 """
 
-NODE_ID = 'ss_mem_share'
-NAME = '🧠 总装记忆中枢 (前额叶总装 · 三层协同)'
+NODE_ID = 'VEH.5.514'
+NAME = '📚 工程记忆 · 技能与经验库'
 LAYER = ''
 TYPE = 'model'
 EXEC_MODE = 'pure'
 
 # 输入端口 (从总线取) / 输出端口 (发到总线) —— 与工程 JSON 的连线一一对应
-PORTS_IN = ['in5', 'in6', 'in7']
+PORTS_IN = ['in1']
 PORTS_OUT = ['out1']
 PORT_LABELS = {}
 
-IMPL_KEY = 'ss_mem_share'
-SOURCE = 'src/lerobot/memory/mem_nodes.py'
-SOURCE_SYMBOL = 'def node_ss_mem_l2'
-PARAMS = {'state_space': True, 'source': 'src/lerobot/memory/mem_nodes.py', 'source_symbol': 'def node_ss_mem_l2', 'source_line': 71}
+IMPL_KEY = 'n_eng_mem'
+SOURCE = 'src/lerobot/memory/eng_memory.py'
+SOURCE_SYMBOL = 'def main'
+PARAMS = {'state_space': True, 'eng_memory': True, 'desc': '工程记忆 = docs/memory/*.md (跨端同步记忆) + Hermes 记忆 (MEMORY/USER) + 技能库清单; 读真实文件 → 汇总条数/落盘时间 → 同步进 🧠总装记忆中枢 (顶层宏观记忆, macro_memory.uplink)', 'source': 'src/lerobot/memory/eng_memory.py', 'source_symbol': 'def main', 'source_line': 187, 'orig_id': 'n_eng_mem', 'code': 'VEH.5.514'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False

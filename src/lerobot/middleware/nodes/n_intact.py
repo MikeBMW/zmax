@@ -1,44 +1,44 @@
 # -*- coding: utf-8 -*-
-"""🎯 INTACT (L4) · 工作安全 + 物理世界导航  ·  节点 ssintact · L4
+"""🎛 L4 · INTACT LoRA 微调 (接在意图解码器后 · 冻结原权重 · 只调 ΔW=(α/r)BA)  ·  节点 VEH.5.437 · L4
 
 工程连线 (唯一依据 flows/state_space_obs.json —— 端口就是从这些线推出来的):
-    in  in1   ← ssdata, ss_phase_corr
-    in  in2   ← sssensor
-    in  in4   ← sscap
-    in  in5   ← ss_lora_l4
-    out out1  → swintact
-    out out2  → ss_grav_h
+    in  in1   ← VEH.5.505, VEH.5.516, VEH.5.436
+    in  in2   ← VEH.5.429
+    out out1  → VEH.5.432, VEH.5.438
+    out out2  → VEH.5.439
+    out out3  → VEH.5.430
+    out out4  → VEH.5.348
 
 输出 / 输入代码:
     ctx[port] = {"value": …, "age_s": …, "fresh": bool}     ← 从总线取 (bus.latest)
     返回 {输出端口: 值}                                      → 发回总线 (bus.publish)
-话题 =  ss.node.ssintact.<port>
+话题 =  ss.node.VEH.5.437.<port>
 
-实现绑定: registry key=`intact` · src/lerobot/policies/intact/service.py:class IntentReport:
-执行口径: EXEC_MODE=view · PURE=False (数据面直通; 逐个验证口径后再置 True)
+实现绑定: registry key=`ss_lora_l4` · tools/lora_inject.py:def main
+执行口径: EXEC_MODE=pure · PURE=False (数据面直通; 逐个验证口径后再置 True)
 
 ⚠️ 本文件只是**端口契约** (端口/话题/执行口径), 不含业务逻辑。一个节点在看三处:
    契约  src/lerobot/middleware/nodes/n_intact.py              ← 就是本文件
-   实现  src/lerobot/middleware/nodes/impl/intact.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
-   算法  src/lerobot/policies/intact/service.py                                             ← 纯计算 (模型/几何/控制律)
-   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("ssintact")
+   实现  src/lerobot/middleware/nodes/impl/ss_lora_l4.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
+   算法  tools/lora_inject.py                                             ← 纯计算 (模型/几何/控制律)
+   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("VEH.5.437")
 """
 
-NODE_ID = 'ssintact'
-NAME = '🎯 INTACT (L4) · 工作安全 + 物理世界导航'
+NODE_ID = 'VEH.5.437'
+NAME = '🎛 L4 · INTACT LoRA 微调 (接在意图解码器后 · 冻结原权重 · 只调 ΔW=(α/r)BA)'
 LAYER = 'L4'
 TYPE = 'model'
-EXEC_MODE = 'view'
+EXEC_MODE = 'pure'
 
 # 输入端口 (从总线取) / 输出端口 (发到总线) —— 与工程 JSON 的连线一一对应
-PORTS_IN = ['in1', 'in2', 'in4', 'in5']
-PORTS_OUT = ['out1', 'out2']
+PORTS_IN = ['in1', 'in2']
+PORTS_OUT = ['out1', 'out2', 'out3', 'out4']
 PORT_LABELS = {}
 
-IMPL_KEY = 'intact'
-SOURCE = 'src/lerobot/policies/intact/service.py'
-SOURCE_SYMBOL = 'class IntentReport:'
-PARAMS = {'desc': '[L4 策略] INTACT (zju3dv/INTACT-JEPA, MIT) 意图-动作: 共享 local/goal 动作律 + 四槽语法 [z, m_t, z⊙m_t, A(a_{t-1})] → 一次前向直接出 action chunk (**零候选搜索**, 无 CEM); **数据源直接接入 metaworld** (MT1 peg-insert-side-v3, 真渲染帧 224² + 39D 现场读); 🧩 **三路入线口径** (2026-09-16 老倪「L2 应与 L4 兼容」): in1 = 数据源真帧+39D; in2 = L2 感知融合状态 (YOLO→2D→3D→融合定位建图, L4 引擎路径 vision=True 时生效); in3 = L2 前馈蒸馏 MLP 的 u_ff (L4 档 SS_USE_MLP=1 时真身参与, 否则装配期被解析覆盖); 输出 → 意图解码器 ssintact_dec → L3; 实现 src/lerobot/policies/intact/modeling_intact.py (2026-09-13 从 manifold/intact_node 迁移) · 设计 docs/design/zmax_l4_intact_policy.md\n\n🗂 代码落位 (v5.5.43 编排已下沉 policy 层): 编排 service.py (run_once) · 策略壳 modeling_intact.py · 节点 runtime/node.py', 'expert': True, 'state_space': True, 'intact': True, 'data_source': 'metaworld', 'decoder': 'ssintact_dec', 'source': 'src/lerobot/policies/intact/service.py', 'source_symbol': 'class IntentReport:', 'source_note': '编排 service.py (run_once) · 策略壳 modeling_intact.py · 节点 runtime/node.py', 'source_line': 57}
+IMPL_KEY = 'ss_lora_l4'
+SOURCE = 'tools/lora_inject.py'
+SOURCE_SYMBOL = 'def main'
+PARAMS = {'desc': '[L4 微调] INTACT 本域 LoRA: 注入 112 层线性 (r=8/α=16), 从官方 pusht 权重初始化, 数据 optical_insert v6 真机示教; 产物必须 merge 后才可部署 (包装键→Missing key→trained=False 零动作); 现状: 200 步产物 A/B 未证明提升 → 不切在役指针; 2026-09-24 Δu 逐帧诊断定位根因 = 幅值比中位 5.2~5.8× (闸门红线 1.5×) 被 L2 收口闸逐帧否决', 'source': 'tools/lora_inject.py', 'source_symbol': 'def main', 'status': '保留·接入中 (2026-09-26 老倪: 保留并接入系统; 需 merge 后才生效)', 'todo': True, 'ckpt': 'zmax_data/stable-wm-cache/checkpoints/intact_goal_optical_insert_v6lora_200', 'source_line': 261, 'orig_id': 'ss_lora_l4', 'code': 'VEH.5.416'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False

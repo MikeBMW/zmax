@@ -1,18 +1,18 @@
 # -*- coding: utf-8 -*-
-"""🧠 流形专家预测器 (JEPA: 潜空间→流形→动作)  ·  节点 ssmani_exp
+"""🧠 流形专家预测器 (JEPA: 潜空间→流形→动作)  ·  节点 VEH.5.438
 
 工程连线 (唯一依据 flows/state_space_obs.json —— 端口就是从这些线推出来的):
-    in  in1   ← ssvlm, ss_lora_l4
-    in  in2   ← ss2d3d
-    in  in4   ← ss_moe
-    in  in5   ← ss_mani_eng
-    in  in6   ← n_calib_mani
-    out out1  → ssmani_c, ssmani_p
+    in  in1   ← VEH.5.347, VEH.5.437
+    in  in2   ← VEH.5.254
+    in  in4   ← VEH.5.428
+    in  in5   ← VEH.5.435
+    in  in6   ← VEH.5.434
+    out out1  → VEH.5.439, VEH.5.430
 
 输出 / 输入代码:
     ctx[port] = {"value": …, "age_s": …, "fresh": bool}     ← 从总线取 (bus.latest)
     返回 {输出端口: 值}                                      → 发回总线 (bus.publish)
-话题 =  ss.node.ssmani_exp.<port>
+话题 =  ss.node.VEH.5.438.<port>
 
 实现绑定: registry key=`ss_pred` · src/lerobot/manifold/predictor_layer.py:class LatentPredictor
 执行口径: EXEC_MODE=view · PURE=False (数据面直通; 逐个验证口径后再置 True)
@@ -21,10 +21,10 @@
    契约  src/lerobot/middleware/nodes/n_jepa.py              ← 就是本文件
    实现  src/lerobot/middleware/nodes/impl/ss_pred.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
    算法  src/lerobot/manifold/predictor_layer.py                                             ← 纯计算 (模型/几何/控制律)
-   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("ssmani_exp")
+   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("VEH.5.438")
 """
 
-NODE_ID = 'ssmani_exp'
+NODE_ID = 'VEH.5.438'
 NAME = '🧠 流形专家预测器 (JEPA: 潜空间→流形→动作)'
 LAYER = ''
 TYPE = 'model'
@@ -38,7 +38,7 @@ PORT_LABELS = {}
 IMPL_KEY = 'ss_pred'
 SOURCE = 'src/lerobot/manifold/predictor_layer.py'
 SOURCE_SYMBOL = 'class LatentPredictor'
-PARAMS = {'desc': "[专家·世界模型 L4] **入线两条意图通道**: ①活跃口径 z7 = 引擎几何潜空间 R7 + 引擎几何意图 (target−peg_head), 来自 📐 2D→3D 解算; ②z_t 口径 = INTACT 潜空间 192 + 意图增量 m_int=δ(z_goal−z_t), 来自 🎯 INTACT 意图解码器 (该口径 LOSO R² 全负未启用, 但解码器的 m_int 仍作为门控/存在性条件参与, w=m_int_weight×SS_L4_INTENT_LINE_W×ready) · JEPA predictor 链路: LatentPredictor (z_t+a_t→z') → ManifoldReadout (接触/性能流形坐标 6 维, 真值对齐) → StateSpaceActionHead (流形→4D 动作); 源码 src/lerobot/manifold/predictor_layer.py", 'expert': True, 'state_space': True, 'source': 'src/lerobot/manifold/predictor_layer.py', 'source_symbol': 'class LatentPredictor', 'source_line': 29}
+PARAMS = {'desc': "[专家·世界模型 L4] **入线两条意图通道**: ①活跃口径 z7 = 引擎几何潜空间 R7 + 引擎几何意图 (target−peg_head), 来自 📐 2D→3D 解算; ②z_t 口径 = INTACT 潜空间 192 + 意图增量 m_int=δ(z_goal−z_t), 来自 🎯 INTACT 意图解码器 (该口径 LOSO R² 全负未启用, 但解码器的 m_int 仍作为门控/存在性条件参与, w=m_int_weight×SS_L4_INTENT_LINE_W×ready) · JEPA predictor 链路: LatentPredictor (z_t+a_t→z') → ManifoldReadout (接触/性能流形坐标 6 维, 真值对齐) → StateSpaceActionHead (流形→4D 动作); 源码 src/lerobot/manifold/predictor_layer.py", 'expert': True, 'state_space': True, 'source': 'src/lerobot/manifold/predictor_layer.py', 'source_symbol': 'class LatentPredictor', 'source_line': 29, 'orig_id': 'ssmani_exp', 'code': 'VEH.5.417'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False

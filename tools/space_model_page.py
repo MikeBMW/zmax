@@ -73,6 +73,11 @@ pre{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;backgr
 <div class="h">服务返回（原文）</div>
 <pre id="out">点上面任意按钮 → 这里显示服务端返回的 JSON（含耗时/原因/槽位）。</pre>
 
+<div class="h">模块拆分调用 · ViT(Encoder) / Projector / Predictor / Inverse Actor</div>
+<div class="sub" style="margin:0 0 6px">无状态：每个端点只吃一个 npz "张量袋子"，中间量按模型内部键名传；大数组走文件，JSON 只回形状/统计。</div>
+<pre id="dag">…</pre>
+<pre id="stagecmds"></pre>
+
 <div class="h">命令行（可直接复制）</div>
 <pre id="cmds"></pre>
 
@@ -143,6 +148,39 @@ const cmds=[
  "curl -s -X POST http://10.163.146.76:8888/space/model/api/intact/infer -H 'Content-Type: application/json' -d '{\"input_npz\":\"/path/intact_input.npz\",\"horizon\":8}'"
 ].join('\n');
 $('cmds').textContent=cmds;
+
+async function dag(){
+  try{
+    const r=await fetch('/space/model/api/intact/stage/graph',{cache:'no-store'});
+    const j=await r.json();
+    $('dag').textContent=(j.graph||[]).map(g=>
+      g.stage.padEnd(9)+'| '+g.module+'\n         in  '+
+      Object.entries(g.in).map(([k,v])=>k+' '+v).join(', ')+
+      (g.opt_in?('\n         opt '+Object.entries(g.opt_in).map(([k,v])=>k+' '+v).join(', ')):'')+
+      '\n         out '+Object.entries(g.out).map(([k,v])=>k+' '+v).join(', ')+
+      '\n         src '+g.src).join('\n\n');
+  }catch(e){ $('dag').textContent='图读取失败: '+e; }
+}
+dag();
+
+const base='http://10.163.146.76:8888/space/model/api/intact';
+const stageCmds=[
+'# 0) 看模块图 + 每级输入输出形状',
+'curl -s '+base+'/stage/graph | python3 -m json.tool',
+'',
+'# 1) ViT + Projector：pixels[B,T,3,H,W] → emb[B,T,D]',
+"curl -s -X POST "+base+"/stage/encode -H 'Content-Type: application/json' -d '{\"bag\":\"/abs/path/bag.npz\"}'",
+'',
+'# 2) Predictor：emb + act_emb → delta / z_pred[B,T,D]',
+"curl -s -X POST "+base+"/stage/predict -H 'Content-Type: application/json' -d '{\"bag\":\"/abs/path/encode_out.npz\"}'",
+'',
+'# 3) Inverse Actor：z + z_next(或 z_goal) + prev_act_emb → action_mean[A]',
+"curl -s -X POST "+base+"/stage/inverse -H 'Content-Type: application/json' -d '{\"bag\":\"/abs/path/inv_bag.npz\",\"mode\":\"goal\",\"steps_remaining\":8}'",
+'',
+'# 4) 整链（官方 get_action）：pixels + goal → actions[B,horizon,A] + z_t/z_goal',
+"curl -s -X POST "+base+"/pipeline -H 'Content-Type: application/json' -d '{\"bag\":\"/abs/path/bag.npz\",\"horizon\":8}'"
+].join('\n');
+$('stagecmds').textContent=stageCmds;
 
 status(); setInterval(status,2000);
 </script></body></html>

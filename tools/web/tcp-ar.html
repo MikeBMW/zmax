@@ -2830,7 +2830,7 @@ function drawVR(){
   }
   // 🤖 左臂(仿真臂) —— 老倪 2026-10-26: 同一套 URDF/关节角, 原心在 base 系 Y=+500mm,
   //    再加上仿真增量(d/rpy, 左臂自身世界系)。绘成青绿色, 一眼分清哪条是真机、哪条是仿真。
-  if(LARM.show && URDF && LINKM){
+  if(LARM.show && URDF && (LINKM || LARMFK)){
     const X=larmXform();
     drawUrdf(g, pr, larmMap(), X);              // 有独立关节角时用自己的 FK (仿真搬运); freeze 时用冻结快照
     // (手里的光模块由下面的 🔩 模块头统一画, 不再画 10px 小方块)
@@ -2872,7 +2872,8 @@ function drawVR(){
     const W=larmXform(), t1=LF['tool1'];
     // 姿态用固定抓取姿态(模块长度∥世界X, 厚度朝下), 不跟 FK 的腕部朝向 ——
     // 老倪: 「光模块都是平行于x轴摆放…你的 tool1 模块头也是与世界坐标系的x轴平行的」
-    const R=_m3mul(W.R, attR());
+    const _tipAtt = (typeof window!=='undefined' && window._TIPMODE && t1.R) ? t1.R : attR();
+    const R=_m3mul(W.R, _tipAtt);
     const AX=_cols(R);
     const O=[0,1,2].map(i=> W.R[i][0]*t1.t[0]+W.R[i][1]*t1.t[1]+W.R[i][2]*t1.t[2]+W.t[i]);
     drawModuleAt(g, pr, O, AX, TRANS.carry?'#a3e635':'#ff8c1a', TRANS.carry?'#65a30d':'#ffc457');
@@ -3410,9 +3411,11 @@ async function transPlay(){
     }
     TRANS.cacheKey=cacheKey; TRANS.cacheFrames=frames;
   }
-  if(!frames.length){ if(tip) tip.textContent='IK 全部失败, 没法动'; if(btn){btn.classList.remove('on'); btn.textContent='🚚 仿真搬运';} return; }
+  if(!frames.length){ try{ ackLarm(0, 0, 'ik_fail'); }catch(e){} if(tip) tip.textContent='IK 全部失败, 没法动'; if(btn){btn.classList.remove('on'); btn.textContent='🚚 仿真搬运';} return; }
 
+  try{ larmFreezeOff(); }catch(e){}   // 🔴 左臂被右臂轨迹 freeze 住时, 画面画的是快照 → 臂不动
   TRANS.frames=frames; TRANS.fi=0; TRANS.playing=true;
+  try{ ackLarm(0, 0, 'play:'+frames.length); }catch(e){}   // 播放回执: 页面真的开始动了
   TRANS.durTotal=tt;                                  // 整条节拍总秒数(与右侧栏同一个口径)
   if(!TRANS.rate) TRANS.rate=1;                        // 默认 1 倍 = 真实节拍 42s
   TRANS.t0=performance.now();
@@ -3434,9 +3437,14 @@ async function transPlay(){
     while(i<frames.length-1 && frames[i+1].t<=el) i++;
     TRANS.fi=i;
     applyFrame(frames[i]);
+    if(LARM.freeze){ try{ larmFreezeOff(); }catch(e){} }   // 播放期间不许被 freeze 顶掉
     larmRecalc();
     if(el>=TRANS.durTotal){
       TRANS.playing=false; TRANS.raf=null; TRANS.curT=TRANS.durTotal;
+      try{ ackLarm(0, 0, 'end'); }catch(e){}
+      if(window._HOVER_LOOP){                    // 🦾 往复: 播完自动重播
+        setTimeout(function(){ if(window._HOVER_LOOP && !TRANS.playing){ TRANS.data=null; try{ transPlay(); }catch(e){} } }, 500);
+      }
       if(btn){ btn.classList.remove('on'); btn.textContent='🚚 仿真搬运'; }
       if(tip) tip.textContent='走完 '+d.cycles+' 个模块 · 节拍 '+TRANS.durTotal.toFixed(1)+'s · 真机没动';
       drawVR(); return;
@@ -4856,6 +4864,90 @@ function jogLarm(k,sgn){
   LARM.show=true; paintLarm();
   vrKeepCam(()=>{});          // 走 vrKeepCam: 点动绝不能重取景(否则每点一下画面蹦一下)
 }
+// 🦾 2026-12-05 老倪: 「左臂 槽1 上升10cm 再下降 往复」——
+//   🔴 只动末端: 之前用 LARM.d 动的是"整个臂的原点", 底座跟着上下, 错了。
+//   现在: LARM.d 归零(底座钉死), 用 IK 把 tool1 抬到 基准末端 + z, 只动关节。
+var _ltipBase = null;
+function larmTipZ(zmm){
+  if(!URDF || !URDF.joints) return;
+  if(_ltipBase === null){
+    LARM.d[0]=LARM.d[1]=LARM.d[2]=0;            // 底座钉死: 不再整体平移
+    LARM.rpy[0]=LARM.rpy[1]=LARM.rpy[2]=0;
+    // 🔴 2026-12-05: freeze 时臂画的是"冻结快照"(holdFK), 而模块用实时 FK → 会出现
+    //   「臂不动、光模块飞出去悬空」。这里解冻, 让臂和模块同源。
+    LARM.freeze=false; LARM.holdFK=null; LARM.holdQ=null;
+    var t = LARM.q ? _fkTip(LARM.q) : null;
+    if(!t){
+      var src = LINKM, tp = src && (src['tool1'] ? src['tool1'].t : (src.t || null));
+      if(!tp) return;
+      var q0 = solveReachT([tp[0]+LARM.off[0], tp[1]+LARM.off[1], tp[2]+LARM.off[2]], LARM.off);
+      if(!q0 || !q0.q) return;
+      LARM.q = q0.q.slice(); larmRecalc();
+      t = _fkTip(LARM.q);
+      if(!t) return;
+    }
+    _ltipBase = [t[0], t[1], t[2]];
+  }
+  LARM.freeze=false; LARM.holdFK=null; LARM.holdQ=null;   // 🔴 帧循环里会被重新 freeze → 每次解冻
+  var T = [_ltipBase[0], _ltipBase[1], _ltipBase[2] + zmm/1000];   // 只抬 Z
+  var r = solveReachT([T[0]+LARM.off[0], T[1]+LARM.off[1], T[2]+LARM.off[2]], LARM.off);
+  if(!r || !r.q){ ackLarm(zmm, -1, 'no_ik'); return; }
+  if(r.tip){
+    var _dz=Math.abs(r.tip[0]-_ltipBase[0]), _dy=Math.abs(r.tip[1]-_ltipBase[1]);
+    if(_dz>0.25 || _dy>0.25 || r.tip[2]>0.8){ ackLarm(zmm, -2, 'sanity'); return; }
+  }
+  if(r.err > 40){ ackLarm(zmm, r.err, 'err>40'); return; }   // 解不出来就别摆, 免得飞出去
+  LARM.q = r.q.slice();
+  LARM.show = true;
+  try{ window._TIPMODE = true; }catch(e){}   // 模块姿态跟腕走, 别用固定抓取姿态(否则看着悬空)
+  larmRecalc();
+  try{ drawVR(); }catch(e){}
+  ackLarm(zmm, r.err, 'ok');
+}
+function ackLarm(z, err, st){
+  try{
+    fetch('/api/larm/ack', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({z:z, err:Math.round(err), st:st,
+        tip:(LARM.q?_fkTip(LARM.q):null), base:LARM.d.slice(),
+        show:!!LARM.show, freeze:!!LARM.freeze, hasFK:!!LARMFK, hasLINKM:!!LINKM,
+        lmapTip:(function(){try{var m=larmMap();return (m&&m['tool1'])?m['tool1'].t:null;}catch(e){return 'err';}})()})});
+  }catch(e){}
+}
+(function(){
+  var lastSeq = -1, _pageVer = 2, _verInit = false;
+  setInterval(function(){
+    fetch('/api/larm/cmd', {cache:'no-store'}).then(function(r){return r.json();}).then(function(j){
+      if(!j || !j.ok) return;
+      if(j.ver && j.ver !== _pageVer){ _pageVer = j.ver; if(_verInit) location.reload(); }
+      _verInit = true;
+      if(j.seq === lastSeq) return;
+      lastSeq = j.seq;
+      if(j.play === 'hover' && !window._HOVER_LOOP){
+        window._HOVER_LOOP = true;
+        TRANS.data = null;                 // 强制重新取 /api/sim_transport (服务端会返回 hover 预设)
+        try{ TRANS.playing && transPlay(); }catch(e){}      // 先停掉旧播放
+        setTimeout(function(){ try{ transPlay(); }catch(e){} }, 300);
+        return;
+      }
+      if(j.play !== 'hover' && window._HOVER_LOOP){
+        window._HOVER_LOOP = false;
+        try{ if(TRANS.playing) transPlay(); }catch(e){}
+        return;
+      }
+      if(j.reset){
+        // 🔄 复位: 撤掉仿真增量, 左臂回到"跟右臂一样", 场景恢复原状
+        LARM.q=null; LARMFK=null; LARM.d[0]=LARM.d[1]=LARM.d[2]=0;
+        LARM.rpy[0]=LARM.rpy[1]=LARM.rpy[2]=0;
+        LARM.freeze=false; LARM.holdFK=null; LARM.holdQ=null;
+        _ltipBase=null; try{ window._TIPMODE=false; }catch(e){}; paintLarm();
+        try{ drawVR(); }catch(e){}
+        return;
+      }
+      if(j.tipz === null || j.tipz === undefined) return;
+      larmTipZ(Math.round(Number(j.tipz)));
+    }).catch(function(){});
+  }, 350);
+})();
 // ══════════════════════════════════════════════════════════════════════════
 //  📷 顶视相机 (具身智能第三视角) —— 2026-10-26 老倪: 「在左右臂之间增加一个圆柱体, 顶部有个相机,
 //  按照 realsense 为模板, 作为具身智能的顶视相机; 圆柱的高度与 1 轴的高度相同; 你来设计一个相机;

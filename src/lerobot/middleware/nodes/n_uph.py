@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""🏭 UPH 节拍循环器  ·  节点 ssuph
+"""🏭 UPH 节拍循环器  ·  节点 VEH.5.504
 
 工程连线 (唯一依据 flows/state_space_obs.json —— 端口就是从这些线推出来的):
-    in  in1   ← ssdata
-    out out1  → (未被下游读取)
+    in  in1   ← VEH.5.501
+    out out1  → VEH.5.263
 
 输出 / 输入代码:
     ctx[port] = {"value": …, "age_s": …, "fresh": bool}     ← 从总线取 (bus.latest)
     返回 {输出端口: 值}                                      → 发回总线 (bus.publish)
-话题 =  ss.node.ssuph.<port>
+话题 =  ss.node.VEH.5.504.<port>
 
 实现绑定: registry key=`ss_uph` · src/lerobot/engineering/nodes/uph_tact_impl.py:def run
 执行口径: EXEC_MODE=pure · PURE=True (口径已逐一验证 ⇒ 允许计算面真跑)
@@ -17,10 +17,10 @@
    契约  src/lerobot/middleware/nodes/n_uph.py              ← 就是本文件
    实现  src/lerobot/middleware/nodes/impl/ss_uph.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
    算法  src/lerobot/engineering/nodes/uph_tact_impl.py                                             ← 纯计算 (模型/几何/控制律)
-   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("ssuph")
+   三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("VEH.5.504")
 """
 
-NODE_ID = 'ssuph'
+NODE_ID = 'VEH.5.504'
 NAME = '🏭 UPH 节拍循环器'
 LAYER = ''
 TYPE = 'model'
@@ -34,7 +34,7 @@ PORT_LABELS = {}
 IMPL_KEY = 'ss_uph'
 SOURCE = 'src/lerobot/engineering/nodes/uph_tact_impl.py'
 SOURCE_SYMBOL = 'def run'
-PARAMS = {'state_space': True, 'uph_target': 300, 'tact_s': 12.0, 'desc': '[节拍执行源·预存段表驱动] 读 sim_insert 段表(392段/14件) 按 11.42s 节拍推进 → out1 当前动作(a/b/kind) out2 进度/产出 out3 节拍/UPH; 场景已录 ⇒ 不依赖大模型/语言层, 离线可跑; 输出驱动 AR 场景虚拟臂(真机零指令)', 'source': 'src/lerobot/engineering/nodes/uph_tact_impl.py', 'source_symbol': 'def run', 'pure_verified': True, 'impl_key': 'ss_uph', 'source_line': 101}
+PARAMS = {'state_space': True, 'uph_target': 300, 'tact_s': 12.0, 'desc': '[节拍执行源·预存段表驱动] 读 sim_insert 段表(392段/14件) 按 11.42s 节拍推进 → out1 当前动作(a/b/kind) out2 进度/产出 out3 节拍/UPH; 场景已录 ⇒ 不依赖大模型/语言层, 离线可跑; 输出驱动 AR 场景虚拟臂(真机零指令)', 'source': 'src/lerobot/engineering/nodes/uph_tact_impl.py', 'source_symbol': 'def run', 'pure_verified': True, 'impl_key': 'ss_uph', 'source_line': 101, 'orig_id': 'ssuph', 'code': 'VEH.5.504'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = True
