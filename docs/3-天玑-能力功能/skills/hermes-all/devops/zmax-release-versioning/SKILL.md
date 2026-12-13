@@ -159,6 +159,30 @@ git ls-remote --tags origin 'refs/tags/vX.Y.Z*'   # 回读: 新 tag 在不在这
   只有冻结核验（真跑 `--engine-selftest`）会真 import，报的是导入链深处的 `ModuleNotFoundError`。
   CI 红了的完整诊断顺序与四类根因见 `references/ci-packaging-gate.md`。
 
+### 🔴 main 分叉 + 工作区脏: 走 merge, 不走 rebase
+
+`git push` 被拒且 `git status -sb` 显示 `[ahead N, behind M]` 时, 先分清 M 是什么:
+
+```bash
+git fetch origin
+git log --oneline HEAD..origin/main        # 远端多出的提交是谁
+git diff --name-only HEAD..origin/main | grep -E '<你要提交的文件>'   # 空 = 远端没碰你的代码
+git branch -f local-backup-$(date +%m%d) HEAD   # 保险
+```
+
+- 若多出的提交全是 `sync: Hermes … 记忆同步 (daily)` 且**不碰你要提交的文件** ⇒ 直接 `git merge origin/main --no-edit`。
+  不要 rebase: 工作区常有几十个不是自己改的 `M`(并行 session/画布回写), rebase 会因脏树拒绝或 autostash 冲突。
+- 冲突几乎只会落在 `docs/*/memory/hermes-*-memory-<date>.md`(add/add, 两边各自生成过同一日期快照)。
+  这类文档取**本地较新的一份**: `git checkout --ours -- "docs/7-*/memory/" && git add "docs/7-*/memory/"`,
+  再 `git commit --no-edit -m "merge: origin/main … 冲突文件取本地较新一份 (memory 快照, 不影响代码)"`。
+- 然后 `git push origin HEAD:main`。**脏工作区下绝不 `reset --hard` / `rebase`** —— 会把并行 session 未提交的改动一起清掉。
+- 验收两件, 缺一件不算推上去:
+  ① `git ls-remote origin refs/heads/main` == 本地 `git rev-parse HEAD`;
+  ② 逐文件字节相等: `git hash-object <f>` == `git rev-parse origin/main:<f>`(输出 SAME/DIFF)。
+  只报“push 成功”不够 —— 还要证明远端那份就是你验过的那份代码。
+- 汇报口径: 点名 merge 冲突只发生在 memory 快照、取的是本地较新一份; 并声明工作区里**还有一批不是本轮改的 `M`**
+  (技能同步/画布回写), 既没提交也没动 —— 不揽功, 也不静默。
+
 ### ④ 收工 / 关机前 (没给版本号也照样要"保存数据")
 
 「保存数据, 准备关机」不是一句安慰话 —— 按顺序跑完这五步再回话:
@@ -168,6 +192,11 @@ git ls-remote --tags origin 'refs/tags/vX.Y.Z*'   # 回读: 新 tag 在不在这
    🔴 **先确认这段时间有没有别人在同一个仓提交**: `git log --graph --oneline -12` + `git status -sb`。
    收工时 `HEAD` 顶上常挂着**不是自己写的**提交(并行 session / cron agent 在同一仓干活, 实测几小时里插进来十来条),
    而 `git status` 干净只说明"没有未提交改动", **不代表只有我在动这个仓**。两件事必做:
+   🔴 **本机 crontab 里就有作业会动这个仓**: `*/10 * * * * ~/bin/zmax_sync.sh all`(内含 `git reset --hard` +
+   一条 `sync:` 提交), 另有 `*/1~*/15 rsync ... user@host:` 从对端拉日志。看到"HEAD 顶上一条不是我提的 sync 提交"
+   "成批 M 一会儿又回干净", 先 `crontab -l` + `tail ~/.zmax_sync_cron.log` 定性, 不要往自己或并行 session 上
+   归因; **自己的未提交改动不要留在树里跨过 10 分钟** —— 它可能被 reset 掉(已 commit + push 的才安全)。
+   这条也是"机器莫名变慢/界面卡"的常见元凶之一(每分钟的 ssh rsync), 降为 `*/15` 即明显缓解。
    ① 本地领先远端(`## main...origin/main [ahead N]`)的提交要 push, 别让工作留在本机等关机;
    ② 报告里点名"这几条不是我提的 + 它们做了什么", 不揽功, 也不要把别人没做完的改动当已完成汇报。
    🔴 **`git status` 看不见被 .gitignore 的配置**: 本轮改的 `.vscode/launch.json` 这类调试/启动配置压根不入库

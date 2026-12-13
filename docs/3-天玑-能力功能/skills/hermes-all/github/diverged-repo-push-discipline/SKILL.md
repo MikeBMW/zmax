@@ -44,6 +44,11 @@ trigger: "Use when `git push` is rejected non-fast-forward, when the same repo i
    而冲突文件根本不是你的。
 3. **只提交本任务的文件**: `git add <域目录>/ <该节点文件>` 而不是 `git add -A`; 工作树里别的任务的改动留原处。
    提交信息用 `git commit -F <msgfile>` (中文 + 引号走 shell 内联必踩 `No such file or directory`)。
+   🔴 **`git add <file> && git commit` 会把索引里别人**已暂存**的东西一起带走** (add 是追加进索引, 不是重置索引)。
+   提交前必须 `git diff --cached --name-only | wc -l` —— 不是 0 就先看清楚是谁的、要不要 `git restore --staged <别人的>`;
+   提交后必须 `git show --name-only --format="" HEAD | wc -l` 和 `git show --name-only --format="" HEAD` 核对文件清单,
+   **不是自己就报"已推送"** —— 实测一次带上了并行会话 76 个暂存文件, 只能事后逐文件核验 + 告知用户决定是否回滚
+   (已进远端 + 工作树是别人的 → 不许 force-push 回滚)。
 4. **提交后回读**: `git show --stat HEAD` + `git status --short` —— 确认文件数/清单正好是本任务那几个,
    未提交的那批仍在。
 4.5 **常驻服务在写受版本控制的文件时, rebase 会被 "unstaged changes" 挡住**: 画布/运行态 JSON 这类文件每拍被
@@ -69,6 +74,21 @@ trigger: "Use when `git push` is rejected non-fast-forward, when the same repo i
    🔴 **远端在你改之前与本地内容逐字节相同时, 连 cherry-pick 都不用**: 先 `git diff origin/main -- <你的文件>`
    确认差异只有本轮新增, 然后直接把改好的文件 `cp` 进 worktree、在那边 commit + push —— 没有重放的冲突面。
    这比 `cherry-pick <提交>` 更稳, 尤其本地那条提交里还拌着别的文件时。
+   🔴 **本地那条提交与远端是同一内容、只是 sha 不同 (另一台机/另一个会话已从 host API 或 rsync 后重推)**: 别 cherry-pick
+   (会被当成已应用/空提交或冲突), 用**补丁搬运**:
+   ```bash
+   git format-patch -1 <你的提交> --stdout > /tmp/t.patch
+   git worktree add -q --detach /tmp/push-t origin/main
+   cd /tmp/push-t && git apply --3way /tmp/t.patch      # 打不上再逐文件 cp
+   git add <只你自己那几个文件> && git -c core.autocrlf=false commit -F /tmp/msg.txt
+   git push origin HEAD:main
+   ```
+   收尾回主树 `git fetch -q origin && git reset -q --mixed origin/main` (mixed/soft, **不是 --hard**),
+   再 `git diff --stat HEAD -- <你的文件>` 必须为空 —— 内容已在上游, 工作树里别人的未提交改动一点没动。
+   🔴 **rebase 报 “cannot rebase: You have unstaged changes” 而 `git stash -q -u` 之后仍报同一句 ⇒ 是 CRLF 归一化在
+temp 里反复把文件重新改脏** (`core.autocrlf` / 行尾 warning 一大片), stash 永远不会给你一棵干净的树。
+   这种仓**不要绕 rebase/stash**, 直接上 worktree; worktree 刚检出时本身也会显示几处 “M” (行尾差异),
+   所以只能 `git add` 你自己那几个文件, 绝不当成自己的改动提交进去。
    🔴 推完要**回读远端确认**，不能只看 `git push` 的退出码：弱网下 `fetch` 会超时，本地 ref 停在旧位置，
    `git log origin/main` 看不到刚推的提交，容易误判"没推上去"。直接问托管端：
    ```bash
@@ -147,6 +167,19 @@ git status --short          # 未提交文件一个不少
 ```
 然后**重跑一次能真跑的判据** (import / 单节点调用 / py_compile), 别只看 `git status` 干净就当没事 ——
 rebase 期间文件被 checkout 过, 复原的是索引与工作区内容, 不是"你验过的那个状态"。
+
+**误触 `git rebase --autostash` 之后的救法**: 未提交改动被做成一个 autostash commit (能从 `reflog`/stash 列表看到 sha),
+即便后续 `--quit` 留下冲突/未跟踪混乱, 那个 commit 里的树仍然完好:
+```bash
+git diff --name-only HEAD <autostash-sha>        # 相对现场的差集
+python3 - <<'PY'   # 逐文件从快照 commit 还原, 冲突/新增文件跳过
+import subprocess
+for f in subprocess.run(["git","diff","--name-only","HEAD","<sha>"],capture_output=True,text=True).stdout.split():
+    if subprocess.run(["git","checkout","<sha>","--",f]).returncode: print("skip",f)
+PY
+```
+还原后**验证**: 对几份被 `git checkout --` 冲过的文件跑 `git diff <sha> -- <f>` 必须是 0 差异;
+保留 stash 作为备份, 别急着 `stash drop`。
 
 ## 常见误判
 

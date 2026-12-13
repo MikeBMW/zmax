@@ -137,6 +137,30 @@ readlink /home/<目标用户>/<代码里写死的目录名>                     
 sed -i -e 's/^User=.*/User=<目标用户>/' -e 's/^Group=.*/Group=<目标组>/' *.service
 ```
 
+## 🔴 律 6: 「这个模型/训练能不能在本机跑」— 先查历史日志, 再报缺口
+
+别一上来就装环境, 也别因为找不到包就说“跑不了”。这个仓里本机已经跑过的东西有日志可查。四步:
+
+1. **硬件一次量全**(报 VRAM, 不报“有显卡”):
+   `nvidia-smi --query-gpu=name,memory.total,memory.used,utilization.gpu --format=csv,noheader` · `nproc` · `free -g` · `df -h /home`。
+   顺手看 `memory.used`: 已被别的任务占着就说清楚“现在跑会抢 GPU”。
+2. **找本机跑过的证据**: `grep -m1 -E "root=|device" zmax_data/reports/*train*.log`。
+   日志里的 `root=/home/<本机用户>/...` 证明数据集在本机、`device='cuda'` 证明真跑过;
+   同一条里的 `mem_gb` / `updt_s` / `data_s` / `num_total_params` 就是现成的显存占用、步速与参数量
+   ⇒ 直接换算步数/ETA, 不用猜。“这台机器上真的跑过”比任何理论估算都硬。
+3. **逐 venv 验栈** (torch 能用 ≠ 框架包在):
+   ```bash
+   for v in venvs/*/bin/python; do echo "-- $v"; $v -c "import torch;print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_device_name(0))" 2>/dev/null; done
+   ```
+   再用 `importlib.util.find_spec('<包>')` 逐个报 ok/缺失 (torch 在、`lerobot`/`transformers` 不在是常态)。
+4. **报“缺三样”而不是“不能跑”**: ① 框架包 ② 权重 (base + 训练 ckpt) ③ 入口脚本, 每样给一条确认命令与路径;
+   权重/数据集按 `zmax_data/{hf,models,datasets}` 找 — `find ~/.cache/huggingface` 会得 0 条, 因为 HF_HOME 常指向 zmax_data。
+
+结论一律带数字: 显存占用、步速、ETA、还缺什么、补上要多久。实测例: 628M 的 VLA 训练只用 1.79GB/8GB、2.3s/步
+⇒ “能跑, 且已经跑过; 现在缺的是环境不是算力”。
+
+---
+
 ## 流程
 
 1. **先盘清源机有哪几个常驻服务**：按端口/pid 找（`ss -ltnp`），顺手拿 CPU/内存占用。
@@ -192,6 +216,7 @@ sed -i -e 's/^User=.*/User=<目标用户>/' -e 's/^Group=.*/Group=<目标组>/' 
 | 依赖清单含 `-e` 行 | 整条下载失败、只零星下到几个包，之后靠猜补依赖 | 先 `grep -v '^-e '`（律 3） |
 | 轮子 ABI/Python 版本不对（cp311 装到 py3.12） | 每轮报**另一个**包 no matching distribution，像依赖永远补不完 | 先 `python -V`，下载时给 `--python-version/--abi`，一次算全闭包 |
 | 并发跑两个 `pip download` | `FileNotFoundError: /tmp/pip-unpack-*/xxx.whl` | 串行（律 3） |
+| 被问“某模型/训练能不能在本机跑”就直接答“能装”或“跑不了” | 要么白装一遍, 要么否掉一个其实在本机训过的模型 | 先查 `zmax_data/reports/*train*.log` 的 `root=`/`device=`/`mem_gb` 再报缺口（律 6） |
 | 只按 `is-active` 验收 | 「起来了」但接口 500 / 读不到真值 | 逐端口 `curl` 拿 200；补依赖后重数 active（流程 10） |
 
 ---

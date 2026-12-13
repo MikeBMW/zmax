@@ -49,6 +49,10 @@ metadata:
 3. **杀实例禁止 `pkill -f "<cmdline 子串>"`** —— pkill 匹配**整条命令行**, 会连你自己这条 bash 一起匹配上
    ⇒ 自杀(exit -15)且同一行后半段命令静默不执行。用 `PIDS=$(pgrep -x code | tr '\n' ' '); kill $PIDS`,
    或 `systemctl --user stop zmax-vscode-<ts>.scope`。
+   🔴 **`pgrep -f` 同样中招**(不只是 pkill): `pgrep -f "pylance.*server.bundle"` 会把执行这条命令的 shell 自己
+   也匹配进去, 随后 `kill` 掉它 ⇒ 整条命令 exit -15、后面的测量/输出全没了, 人还以为命令写错了。
+   通用解法: **括号技巧** `pgrep -f "[p]ylance.*server[.]bundle"`(正则里的字符类不会匹配到自己的字面量),
+   或 `for x in $(pgrep -f ...); do [ "$x" != "$$" ] && kill $x; done`。
 4. **起独立实例**用 `systemd-run --user --scope --no-block --collect --unit=zmax-vscode-$(date +%s) /usr/bin/code <工作区>`。
    裸 `Popen` 会让它落在控制台服务的 **cgroup** 里, 控制台一停/一崩 systemd 按 cgroup 连它一起收走
    (用户看到的现象是"VSCode 卡住")。
@@ -89,6 +93,39 @@ metadata:
    ⇒ 一并改成现路径, 否则 F5 找不到解释器; 同时补 `search.exclude` / `files.watcherExclude` /
    `python.analysis.exclude` 排除它的大 venv/数据集(不能靠 `files.exclude`, 那只管侧栏显示)。
    子工程自己的调试配置就放**它**的 `.vscode/launch.json` —— 工作区文件没有 `launch` 段时不会出现重复项。
+
+### 「VSCode 打不开 / 看不到」= 先量窗口在不在、在哪块屏, 再谈重装
+
+用户说"vscode窗口怎么没有打开"时, **窗口往往已经起来了**, 只是开在另一块显示器或被语言服务器拖到无响应。三步取证:
+```bash
+DISPLAY=:0 wmctrl -lG | grep -i "visual studio"      # 桌面号 + x/y/w/h + 标题
+DISPLAY=:0 xdotool getwindowgeometry <win_id>          # 权威坐标
+DISPLAY=:0 scrot -o /tmp/vs.png                        # 再截半屏自证
+```
+- 🔴 **wmctrl 与 xdotool 的坐标可能差 2 倍**(高 DPI/缩放): 实测同一窗口 wmctrl 报 `x=4228`、xdotool 报 `2114`。
+  照着 wmctrl 的数字用 `wmctrl -e 0,<x>,...` 挪窗, 会把它推到屏外 ⇒ `xdotool` 为准。
+- **桌面可能是拼接宽屏**(两块屏拼成一个 3968×1152 的桌面): 窗口开在 `0,0` 就是"最左边那块", 用户只看右边那块
+  ⇒ 他看到的现象就是"没打开"。挪窗并激活: `xdotool windowmove <id> <x> <y>; xdotool windowsize <id> 1920 1136;
+  xdotool windowactivate --sync <id>`; 若被 WM 的 maximize 状态钉住, 先 `wmctrl -i -r <id> -b remove,maximized_vert,maximized_horz`。
+- 交付前**截图 + 看图**确认窗口真在可见区域(截图里能看到侧边栏/编辑器/终端), 再用窗口标题和几何给自己作证; 只说"已打开"不算。
+
+### 「系统这么慢 / 界面卡住了」先量再动手
+
+顺序: `uptime` → `free -g` → `ps -eo pid,pcpu,rss,args --sort=-pcpu | head -6` → `nvidia-smi --query-compute-apps=pid,used_memory`,
+最后才看 `crontab -l`。常见元凶按收益排:
+1. **crontab 里每分钟一次的 `rsync`/ssh**(`*/1 * * * * rsync ... user@host:...`): 每次一个 ssh 握手 + 全量比对, 改成 `*/15` 立竿见影(先 `crontab -l > /tmp/ct.bak_*` 留回滚)。
+2. **大仓的语言服务器**: 多根工作区 + 1.4G `outputs` + 数据集时 Pylance 会吃满一个核和 2G 内存, 界面就像卡死。
+   降载写进 `.vscode/settings.json`: `"python.languageServer": "None"` · `"python.analysis.diagnosticMode": "openFilesOnly"` ·
+   `"python.analysis.indexing": false`。**F5 调试/断点照常可用**(走 debugpy, 不依赖 Pylance), 只是没有补全;
+   要补全改回 `"Pylance"` 再 Reload Window。
+3. **自己起的第二个 LSP**(如 Hermes 的 pyright-langserver, 1GB+): 停它, 不影响用户的 VSCode。
+- 🔴 关掉 Pylance 后界面会弹 `Pylance has crashed N times in the last 3 minutes ... [Reload]` —— 那是**你 kill 的结果**,
+  不是扩展坏了, 别照着它去"修扩展"; 汇报里主动解释一句。
+- 🔴 **`python.languageServer` 写进 settings.json 不会立即生效**: 扩展只在**窗口重载时**重读该项,
+  所以 kill 后 Pylance 会原地重起、继续索引 ⇒ 不要连杀(实测连杀到 5 次时它就自行停了并在状态栏留
+  `has crashed N times`) —— 正确节奏是 **杀一次 → 让用户 Reload Window → 再量** CPU/RAM,
+  并明确告诉他"F5/断点照样能用, 只是没补全"。
+- 产线常驻的渲染/引擎循环(实测 150%/86%/73% CPU 各占一个核)不要为了"让界面快"去停, 先降自己的负载并向用户报出它们的名字。
 
 ## 用户接着会问的两件事 (先备好)
 - **怎么打开这个工作区**: 桌面 `Z-MAX工程.desktop`(`Exec=/usr/bin/code <工作区文件>`) / `code <工作区文件>` /

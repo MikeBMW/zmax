@@ -125,6 +125,38 @@ _, obs = world.envs.reset(seed=42)      # ★ reset 返回 (None, info) — 观�
 - 自检: `PYTHONPATH=src python -m lerobot.manifold.intact_node.selftest`
 - 实测: chunk (8,10) · `candidate_sequences=0`(零搜索) · intent_norm≈0.48 · latency ~0.8s 首步
 
+### 「我的状态空间工程是怎么加载的 intact?」—— 照这条链答, 每段给 路径:行号
+
+```
+画布 VEH.5.432「🎯 INTACT (L4)」   → node_intact()      src/lerobot/engineering/nodes/library.py:930
+画布 VEH.5.436「意图解码器(L4→L3)」→ node_intact_dec()  同文件:952
+  └─ _intact_service()  同文件:873        # importlib 取单例, 只有第一次真建
+       └─ IntactIntentService.run_once(stage, decode, skill_ctx, write_evidence)
+            └─ IntactRuntime.start()      src/lerobot/policies/intact/runtime/model_adapter.py:74
+                 └─ tools/intact_inproc.get_runtime(root, ckpt, task, device)
+                      └─ Runtime.load()   (tools/intact_worker.py 的类, importlib 执行, 见 §8)
+                           └─ external/INTACT-JEPA (paper_runtime + 权重)
+L4 直驱(真执行): tools/gui/simulink_module.py:17004
+  IntactRuntime(task="pusht", device="cpu") + IntactNode(horizon=8) + set_goal(...)
+  + install_direct_act(sim, nd, a_mean, a_std, infer_every=1) + sim.attach_intact(nd, None)
+```
+
+七条必须答全 (漏一条他会继续追问):
+1. **节点实现在 `engineering/nodes/library.py`**, 不在 `tools/gui/node_logic.py` 里 —— 后者只有注册表;
+   答"在 node_logic 里注册的"就完事 = 没给出能打断点的位置。
+2. **单例**: `_INTACT_SVC` 跨多次双击复用同一 runtime ⇒ 首拍 ~10s、热态 32ms/次, 这个差异要用它解释。
+3. **桥现在只有 inproc 一条**(子进程 worker 已删, §8) —— 别再把 hello/act/reset/bye 协议讲成现役。
+4. **依赖怎么进来**: `tools/intact_inproc_libs`(≈264M, PYTHONPATH 注入, 不动 gui-venv311) + lancedb 打桩 +
+   先清 `jepa`/`module` 影子模块(按 config.json 的 `intent_actor`/`inverse_actor` 判该用 root 还是 paper_runtime)。
+5. **权重**: `INTACT_POLICY`(本地 ckpt) 优先, 否则 HF `INTACT-JEPA/INTACT` rev `paper-e5-goal-v1`;
+   本机已缓存 `zmax_data/hf_cache/hub/models--INTACT-JEPA--INTACT`。
+6. **输出只有两条**: `u_ff`(4D, act×K_ACT) 与 L3 条件(需 `models/intact_l3_map.json`, 未标定就拒绝并计数, 不写死映射)。
+7. **为什么不在本仓重写**: 依赖 ABI 不兼容(官方 3.10 vs 引擎 3.11) + 论文权重必须过 `paper_runtime` 校验 + 双实现必漂移 ⇒
+   `external/INTACT-JEPA` 一字不改, 只经桥调。
+
+自查一条(把结论落到代码上): `grep -n "run_once\|_intact_service(" src/lerobot/engineering/nodes/library.py`
+(实测命中 873/934/936) 与 `grep -n "IntactRuntime(\|attach_intact" tools/gui/simulink_module.py`(实测 17004/17021)。
+
 ## 6. 与 L2/L3 对齐 (接哪、别接哪)
 - L4 chunk (8~10 步) ↔ L3/引擎单步动作: 语义同族(连续动作), 但 **chunk 幅度 0.118 > 引擎单步限幅 0.02** ⇒ 需**重采样/缩放**(action_block=5 → chunk 展开到 ~40 控制帧)
 - 坐标系: env 动作系 ⇄ 端口任务坐标系 用 `src/lerobot/manifold/flight.py` (`Flight.to_port/to_world`, 往返误差 0)

@@ -205,7 +205,9 @@ canvas 不能右键复制，必须叠一层真 `<img>`:
 - `_snake()` 里 `for r in sorted(rows)` 会把 r 小的先填; 旧 `r1` 对应 x 最小(离臂最近、画面上最远)那排, 而老倪看画面最靠近他的是 x 最大那排 ⇒ 计划写 r1c7, 他看见“r3 在涨”。
 - 修法: 蛇形改成 `sorted(rows, reverse=True)`(r 大=x 大 先填), 标签用 `nX - rc[0]`; 两处 plan(`task_plan`/`task_plan2`)都要改, 否则 `ts` 不在作用域 (NameError) 或标签不一致。
 - 改完必须 **删 `space_tray_scene_task_ik*.json`** 重算: 缓存 key 只有 (occ,n,src), 不含代码版本, 旧 IK 会把臂送到镜像槽位。
-- 桌面料盘旁加 `r1/r2/r3` Sprite 标签 (CanvasTexture, 120×60, depthTest:false), 标签块必须放**循环外**(放 TRAYS 构建循环里会重复 12 次)。
+- 🔴 **不要在三维场景里贴 `r1/r2/r3` 行号 Sprite (曾按这条加过, 后来被要求删掉)**: 行列编号只出现在清单/计划文本里 (`r1c1` 这种), 场景上贴标签既挡盘面又会被判"乱"。现行口径是**不显示**; 真要恢复必须 payload/构建/复位/文档四处同改, 别只加构建那一段。
+  删除时只删构建块里那个 `for` 循环 (`mkLabel` 帮助函数留着, 别处可能用), 验收用
+  `scene.traverse` 数 `userData.role==='rowLabel'` 必须为 0 且场景对象总数不变 —— 光看截图分不清「删了」和「被盘面挡住」。
 
 ### 件“消失”的真因: 未轮到的件不要每帧按源盘 id 重算坐标
 `placeMods` 旧写法: 对 `o.i > si` (未轮到) 的件用 `panSlotWorld(o.srcPanId,o.k)` 重算并写回。盘被 ③换盘 搬走后, 那个 id 对应的盘已不在原位 ⇒ 12 个件被整组画到别处, 桌面方盘看着“件没了”。**未轮到的件一律不动**(只 `visible=true` 后 return)。
@@ -489,7 +491,8 @@ canvas 不能右键复制，必须叠一层真 `<img>`:
 
 细解(waypoint 字段、CCD 阻尼/轴序 `parent.R·rpy·axis`、帧间插值、夹持跟随、堆叠派生字段、把 space/rack 当第二类载具的容量算式、几何回退收尾清单、落位可达性与整件换盘编排)见
 `references/scene-composition-page.md` §9/§10/§11/§12/§13。
-逐帧验证脚本(世界坐标游离件采样器、mesh 身份/重覆引用检查、跳到第 k 步、倍速按钮、收尾断言清单)见 `references/scene-animation-verify.md`。
+逐帧验证脚本(世界坐标游离件采样器、mesh 身份/重覆引用检查、跳到第 k 步、倍速按钮、收尾断言清单)见 `references/scene-animation-verify.md`;
+同一文件的 §7/§8 = **浏览器驱动纪律** (一条 eval 只做一件事, 超时会把页面打回 `about:blank`) 与 **容器件数/悬空/末态守恒三条现场断言** (含“±165 不能用来数方盘”)。
 
 
 ## 中间层特征图页(主干/neck, hook 取真实激活)
@@ -962,3 +965,107 @@ canvas 不能右键复制，必须叠一层真 `<img>`:
 ## URL 参数
 
 所有 SPEC 数值都能被 query 覆盖(float 解析失败用默认)，现场改尺寸不用改代码; JSON 在 `/space/<name>.json`。
+
+## 安全通道 (共享势场 + 多吸引子) 在三维场景页上的接法
+
+用户间“每个工件都长一个流形吗” → 不是。**一个场 + N 个吸引子 + N 个斥力盒**, 维度不变。
+`corridor_payload(side,i,env)` 的做法 (可直接搬): 航点重采样 → 全工件点-盒距离场 →
+距离<env 沿最近点法向斥力推 + 邻点平滑, **每轮位移≤rate_cap**, 端点锁死 → 回读最小间隙/拍数。
+
+验证与展示的硬要求 (踩过):
+1. **只叠加不改相机**: 所有叠加物放一个 `userData.noFit=true` 的 Group; 不得在按钮回调里调 cam/fit
+   (用户红线: 点任何按钮都不许改视角)。
+2. **三维管道在全局视角下看不见** (半径 3mm 在 0.6px/mm 下就几像素) ⇒ 半径按相机距离自适应
+   (`R=clamp(3, d*0.0045, 26)mm`, 屏上稳定 ~6px) + 一条 1px `Line` 保轮廓 + `depthTest:false`。
+   🔴 **不要再加 SVG 双小图**: 用户明确要求把那个悬浮小窗口删掉 (他要在原场景里看), 这条早期做法已废。
+3. 包络靠斥力推到 `d≈env` 时会饱和成“刚好 20.00” —— 想留余量就用 `env_eff = env + 0.5`。
+4. **headless 浏览器里 Three.js 画布常是黑的/白的** (rAF 没人跑 / preserveDrawingBuffer 已清);
+   自测必须 `window.__TSC={renderer,scene,cam}` 句柄 + 手动 `renderer.render()` 再 `toDataURL()`,
+   然后 POST 到页内已有的 `/space/tray/scene/shot` 落盘看像素。**不能拿 browser 截图当 WebGL 证据**。
+5. 小图悬浮位置要先量左侧按钮栏宽度 (180px), `left:196px; bottom:104px` 才不压按钮。
+6. **按步序出通道 (`?step=k`) 比只轮模块更有用**: 障碍集合必须随搬运对象切换 ——
+   mod=其余模块; pan=其余方盘+料盘 (盘里模块是货, 不算障碍); tray=其余料盘+方盘。
+   排除“正在搬的那一个”要 **id + 位置(from/to 1mm)** 双判, 合成 id 常常对不上。
+7. 空场步 (附近没有障碍) 不能判 FAIL: `pass = len(C)==0 or dmin>=env`, `min_clearance` 给 None,
+   前端显示 '—'。否则用户一点就以为出事。
+8. numpy 广播陷阱: 2D 数组 `HH` 要写成 `HH[None,:,:]`; 写 `HH[None,None,:]` 会变 4D,
+   后果是 `np.unravel_index` 报 "too many values to unpack"。
+9. **用户说“看不到轨迹”先查三件事**: ①只画了臂/TCP 通道没画货物自己的段 ②用 1px `THREE.Line`
+   (缩小视角=看不见, 必须用 TubeGeometry) ③页面 JS 根本没执行。判别: `window.__TSC` 为 undefined
+   就是脚本没跑 (HTML 按钮依旧显示, 表现为“点了没反应”)。
+10. 改完必须 `curl 页面 | 抽出 <script type=module> | node --check` —— 重复 `let` 声明这类语法错
+   会让整个模块不执行, 但浏览器控制台只报空消息, 极难定位。
+11. 动画用 `setInterval + Date.now()`, 不要用 rAF 时间戳: 时间戳不对时 `lerpVectors` 拿到
+   undefined, 报 `Cannot read properties of undefined (reading 'x')`, 且控制台消息为空。
+12. **改按钮 ID 必须同步删旧绑定**: 遗留的 `getElementById('旧id').onclick=…` 是 `null.onclick`,
+   抛 TypeError 后 **module 脚本从该行中断** —— 前面的场景对象已建好(内存里 1000+ mesh 都在),
+   但后面的 `resize()/相机摆位/首帧绘制` 永不执行 → **画布白屏, 但所有按钮和文字照常显示**。
+   用户描述就是“场景物体都没有了”。修法: 绑定统一走 `on(id,fn)` 帮助函数, 不存在只 warn。
+13. 白屏三步自检: `window.__TSC` 是否存在 → `renderer.domElement.width` 是否等于容器宽
+   (600x300 = 默认值, 说明 resize 没跑) → 中心像素是否非白 (`gl.readPixels`)。
+14. 首次 fit 会按默认 600x300 算距离, 真布局后场景缩成一小团; 在 ResizeObserver 首次拿到
+   `clientWidth>400` 时补一次取景, 但用户一旦 `pointerdown/wheel` 就永久停手 (视角归用户)。
+15. **“看不到轨迹”多半是尺子问题, 不是没画**: 固定 mm 半径的管道在默认视距下可能
+   <1px。半径要按相机距离算 `R=clamp(3, d*0.0045, 26)mm` (屏幕上稳定 ~6px),
+   并配一条 1px `Line` 做任何缩放下都存在的轮廓; 通道/轨迹/端点全部 `depthTest:false`
+   + `renderOrder 995..998`, 否则被料盘/工件挡住看不见。
+16. 不要给这类三维页加悬浮小窗口 (俯视/侧视小图): 用户明确要求删掉 —— 他要在原场景里看,
+   多一个窗口就是脏东西。要看得清就调**默认视距**, 不要另开窗。
+17. **多面板 HMI (把 11D 拆成 5 子空间 + 总能量 V)**: 一页网格 + `?only=<key>` 单窗,
+   同一个 HTML 两种模式, 不为“独立窗口”另写页。五条实测坑:
+   - `grid-template-areas` 必须配 `#id{grid-area:name}`, 只写 areas 会退回自动排列 (看起来少一行);
+   - 状态条要当 grid 项, 必须放在 wrapper **内部**, 放 body 下 grid-area 无效 (被挤到页底);
+   - 单窗模式 `grid-area:one` 要 `!important`, 否则被 `#force{grid-area:force}` 的 id 优先级压掉,
+     canvas 停在 300×150 默认尺寸;
+   - 仪表盘指针容易误读 (u=1 时 cos(2π) 又回到左边), 用法: 底弧三色 + **值弧填到当前** + 大字数值 + 正常/警告/危险;
+   - `requestAnimationFrame` 时间戳可能早于 `performance.now()`, 首帧 dt 为负 → t 显示 -0.2s, 必须 `Math.max(0,dt)`。
+   数据口径: 服务端系统 python3 预采样成序列 (t/xyz/d_min/F 三轴/5 个能量项), 客户端只播放;
+   力用势场斥力 18*(1-d/gate) 且 gate 取 5mm 而不是设计包络 20mm (盘内件距 2mm, 20mm 会全程饱和);
+   被搬的东西 (mod 步那一件 / 盘步整盘) 必须从障碍里排除, 连 `inside` 掩码也一起清, 否则 d_min 掉到 0。
+   面板上必须写清数据来源 (几何计算 / 计划真值 / 非力传感器), 3D iframe 有自己时钟要标注。
+
+18. **用户要的是“点清单哪一行就出哪一行的轨迹”**, 不是再给他加按钮。  清单行挂 `data-side/data-step/data-from/data-to`, 事件委托绑一次 (`seqList` 会被反复重建);
+  点行 → 服务端 `corridor.json?side&from=x,y,z&to=x,y,z`: 先按 pick 点 5mm 内匹配计划里的 mod 步
+  (包络解算口径与计划一致), 匹不上再用 6 航点 (抬 up_mm) 兑底。再点同一行收起。
+19. **不要一次加一排功能按钮** (安全通道/下一步/走这一步/清通道 这种): 同一功能最多一个入口。
+   被否两次就**停下来给 A/B/C 选项**(去掉 / 换成高亮+细箭头 / 只播流程里体现), 不要连续自我迭代 ——
+   这套四按钮 + 小图的方案最后是被整排删掉的, 三轮返工全白花。
+
+20. **双臂初始姿态退到桌后 (让出上料区) 时, 不要手调关节角, 用 URDF FK 反查**: 按页面 `urdfFK` 同式
+   (`rpy2R · axisRot · parent.R·xyz`) 写离线搜索 (`scripts/urdf_home_pose.py`), 随机采样 6 关节 + **约束拒绝**。
+   口径是**正常人站姿: 手在身前**, 不是「越靠后越好」。约束一次给全:
+   「TCP x ∈ [+250,+430] (手在身前、到桌沿内侧)」+「**肘 z − TCP z ≥ 120mm (小臂朝前下)**」+
+   「全链 x ≥ −120 (不许绕到基座后方)」+「最高点 ≤ 850mm (不举高)」+「最低点 ≥ 150mm (不钻车体)」。
+   打分 `|q1|·0.8 + |q5|·0.6 + |q6|·0.4 + bend·0.25 + |tcp_x−340|·0.4 + |tcp_z−470|·0.4 + |tcp_y|·0.5`(主弯只留肘那一个)。
+   实测可用解 `[-31.0,-21.3,-108.6,-130.1,79.1,-6.4]°`: 上臂近竖直、肘≈109°、小臂朝前下, TCP≈(+406,−42,440), 最高 788mm。
+   - 🔴 **三轮被否的口径记死**: 「直立举高 TCP z=1495」→「别伸那么高, 限制高度」; 「压到 645 但肘折 166° 成一团」→
+     「别折叠那么多弯, 舒展一些」; 「平着向后伸 TCP x=−526」→「正常人哪有双臂向后伸出那么远」。
+     待机位自然度 = **手在身前 + 上臂近竖直 + 只有一个主弯**, 后撤距离不是目标函数; 把「越靠后越好」写进打分就会得出向后甩的姿势。
+   - 🔴 **选型用「候选图并排」, 不要一版一重启**: 页面挂 `window.__TSC.setArmHome(qdeg)`(改 `a.q/a.q0` 后 `updateArm(a)+draw()`),
+     console 里逐候选 `setArmHome → renderer.render → toDataURL → POST /shot`, 再 PIL 横向拼成一张, 一次 `vision_analyze` 对比两三版。
+     抓图接口按**秒**命名, 同一秒内连拍会互相覆盖 → 候选之间 `await sleep(1200)`。
+   - 🔴 **`minZ` 卡太松会把候选全滤掉**: 连杆 1 天生在 z≈328 (基座高), 用 `minZ ≥ 350` 采 60 万次一个不剩,
+     `best=None` 后直接 `TypeError`。排除 link1 或放宽到 ≥300。
+   - 🔴 **真值不能丢**: payload 里 `q_deg` 给待机位, 另存 `q_real_deg` (ar_mj_q.json 原值) + `pose:'home_retreat'`,
+     场景对象表同时列「待机位 q」与「真值 q」—— 只改**本页显示**的初始姿态, 不碰遥测文件。
+   - 页面用 `a.q0` 做初始位/复位/播放前后回位 ⇒ 只改 payload 的 `q`/`q_deg` 就够, 动画代码一行不用动;
+     播放时臂仍按计划 IK 走。
+   - 验收: `curl …/scene.json` 两臂 q = 待机位且 `q_real_deg` 保留; 再 `renderer.render()+toDataURL` 抓图确认
+     臂在桌后、不穿桌/不穿车 (headless 直接截图看着像没变, 别信)。
+
+## t-SNE 潜变量页 (192 维 → 2D/3D)
+
+真数据抽特征 → t-SNE → 页面只当“类间是否分开/类内是否致密”看, **绝对坐标无意义**。
+
+- `rank` = 中心化后协方差特征值归一化的**谱熵指数** `exp(-Σp·log p)`; 192 维却 rank≈3 说明
+  潜变量只用几个自由度(可用来解释“单帧 z 给不了方向”)。
+- 产物 `zmax_data/reports/intact_tsne/`, 页面只读 `latest.json`; `png_url?v=ts` 防缓存;
+  进度用 `RUNNING` 锁文件(pid) + `/proc/<pid>` 判活, **不要 `pgrep -f`**(会匹配自己的命令行)。
+
+坑 (全踩过):
+1. **systemd 子进程无 DISPLAY** ⇒ mujoco 离屏渲染必须 `MUJOCO_GL=egl`(+`PYOPENGL_PLATFORM=egl`, 删 `DISPLAY`),
+   否则 `FatalError: an OpenGL platform library has not been loaded`。手动能跑 ≠ 服务能拉起来。
+2. **3D 面板 pane 默认不透明灰板**会把点全遮住 ⇒ `pane.set_facecolor((0,0,0,0))`。
+3. 中文方块 ⇒ `rcParams["font.sans-serif"]=["Noto Sans CJK SC",…]` + `axes.unicode_minus=False`。
+4. sklearn ≥1.5 的 `TSNE` 没有 `n_iter`(只认 `max_iter`), 写 try/except 兼容。
+5. 轮询不要每拍重写状态行, 会把“重算中/已重算”冲掉; 用 `_regen` 标志守护。

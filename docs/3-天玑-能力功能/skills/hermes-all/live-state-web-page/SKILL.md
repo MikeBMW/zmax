@@ -143,6 +143,11 @@ ss -ltnp | grep :PORT                                                       # �
 
 补三条判据（这次踩出来的）：
 
+- **SVG 架构图/流程图同样要几何验收, 不看截图**: 整页缩放下截图会把图压得看不清, 目测不可信。
+  在页面里跑 `scripts/svg_geometry_check.js`（每条 path 按 3px 采样, 落在节点框内 = 穿框; 文本两两比包围盒 +
+  越界）。期望 `innerHits / textOverlaps / textOutOfBounds` 全空。修法是换**走廊坐标**(模块间隙/右边距留空竖道),
+  不是缩字号或调 viewBox 糊过去。
+
 - **颜色判据要互斥**：`B>170 && B>R+70` 会把青色容差带也算成「蓝色轨迹」，导致「轨迹很多」的假证据。
   按 RGB 三元组近精确比对，或一轮只断一类颜色。
 - **把画布降采样成亮度字符图**确认「画的是图不是色块」：20 行 × 76 列，`. : - + * #` 按亮度分档打印。
@@ -241,6 +246,10 @@ ss -ltnp | grep :PORT                                                       # �
   完整改法与“先 `ast.parse` 再 restart”的顺序见 `references/se3-dashboard-v2-set.md`。
 
 ## 参考
+
+- `references/architecture-diagram-and-model-ledger.md` —— 「总模型/总服务路径」类页面的**两层结构**（总览台账 → 详情页）、
+  台账行逐文件探测（0 字节 = 缺失, 不假装就绪）、详情页四数字卡/幂等按钮/copy 接口表, 以及 **SVG 架构图的手写布局
+  规矩 + 走廊布线 + 几何自检**。配合 `scripts/svg_geometry_check.js` 当验收闸。
 
 - `references/trajectory-stops-and-state-tags.md` §4f —— 用户说「你自动标记」时：按**工序顺序 + 到位容差**给每帧贴名
   （顺序只前不后、近重合点收紧容差、一名一圈只标一次），以及为什么帧比例映射与纯最近点都不行。

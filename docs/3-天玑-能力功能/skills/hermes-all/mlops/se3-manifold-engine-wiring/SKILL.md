@@ -297,6 +297,64 @@ B S²(`sphere`) / C S³(`su2`) / D S¹(`torus`) / E S¹(`torus`), C⇄(B,D) 用 
 耗时: `step11` 单拍 **465µs** (numpy 单核), 7 拍块 3.5ms ⇒ 2kHz 理论 / 1kHz 实测有量;
 投影**幂等** (二次投影再改 0.0000mm) 且**确定** (逐位相同), 可安全重放。
 
+## HTTP 服务化 (低频规划 + 高频微调) —— 四条实测铁律
+
+1. `BaseHTTPRequestHandler` 默认 HTTP/1.0 ⇒ 每拍重建 TCP。要 `protocol_version="HTTP/1.1"`
+   **且** `disable_nagle_algorithm=True`。只开 keep-alive 不开 NODELAY: 小包撞延迟 ACK,
+   correct 实测 p50 **41ms**; 两个都开: p50 **0.47ms** / p99 0.74ms (500 次单连接实测)。
+   先量 p50 再谈“实时”, 40ms 这种整齐整数延迟就是 Nagle 的指纹。
+2. 参考点必须用**单调弧长游标** (窗口 ±几个采样点), 不能全场取最近点:
+   管道在“下插→抬起”处自相靠近, 全局最近点会在两分支间两拍翻烧饼 (实测 |e| 12mm 不降反升)。
+3. σ 是**容差**不是步长: `Δ = clip_by_rate(α·e + 力柔顺)`; 把 |Δ| 夹到 σ 会让 5mm 偏差要 17 拍才收。
+   实测 5.7mm → 0.1mm 只需 7 拍 (rate_cap 2mm/拍)。
+4. 修正量语义 = “压回管道”, 不是“拉着它往前走”: lookahead 默认 **0**,
+   否则稳态误差恒等于 lookahead (12mm 预瞄时 |e| 钉在 12~14mm, 看起来永不收敛)。
+
 ## 改动画布时
 六断言 + `_archive` 备份 + 剔除新增后逐条比对，见 `state-space-canvas-engineering`。
 本链做到“零画布改动”是因为 `n_vlm_llm → ss_mani_eng in1` 这条线本来就有，只是代码不读它。
+
+## 先证“大脑能给方向”，再建解码头 (2026-12-13 实测)
+
+流形引擎自闭环（保命）≠ 知道去哪。把“大脑潜空间 → 目标”当待验证命题，先跑探针再建头：
+`tools/head11_feasibility.py`（INTACT）/ `tools/head11_l3_probe.py`（LeWM）/ `tools/head11_l3_goal_probe.py`（当前帧+目标帧）。
+
+铁律：
+1. **必带 `zero`（预测不动）基线**。预测位移时“不动”最难打，`mean` 常比 `zero` 还差。
+2. **折按 episode 留出**，时间序列不可随机打散（同轨迹泄漏）。
+3. **用 pooled R² + MAE(mm) 报数**，不用逐折 R² 均值 —— 连续轨迹块内方差很小，逐折 R² 会全负而 pooled 为正。
+4. **吃真值动作的列不算“能选方向”**：给 LeWM rollout 喂真实未来动作，只证明潜在含运动信息；
+   要证“大脑能给方向”必须只喂视觉（当前帧 + 目标帧）。
+
+实测（peg 数据集 3~4 episode，leave-one-out）：
+| 特征 | 目标 | R² | MAE | vs 不动 |
+|---|---|---|---|---|
+| INTACT z(192) | 下一步 Δp | 负 | 差于不动 | 不可用（metaworld 25 维，非本域） |
+| SmolVLA z_t | Δp(0.12s) | -0.22 | 46.6mm | -16.5% |
+| LeWM rollout(真动作) | Δp(0.12s) | +0.11 | 40.6mm | -27.2% |
+| z_t ⊕ z_goal | Δp 到目标 | **+0.555** | 38.8mm | -59.4% |
+
+口径：目标帧把 R² 从 0.29 拉到 0.56 ⇒ “往哪走”可解；但 39mm / 目标幅度 113mm 只是**粗意图**，
+不能直接当 11D 毫米级目标 —— mm 级仍由视觉几何 + QP 盒约束收口；力/公差/置信度无真值就不建头，不补零。
+拼接 VLM+LeWM 一致更差（40.6→48.4mm）：信息重叠，别堆维度。
+
+### 粗意图头接进节点（可交付形态，2026-12-13）
+
+三件套：`intent_head.py`（ridge 推理）· `train_l3_intent_head.py`（训练+留一 episode 报数）·
+`l3_intent_publish.py`（原子写 + TTL）。节点只做一层兜底：
+
+```
+_intent_src = "port" if ctx.get("in3") is not None else "none"
+if 为空: 读 zmax_data/ss_live/l3_intent.json; 新鲜(≤TTL) → ctx["in3"]={"delta": delta_step_m}
+输出带 intent_source / intent_note，四态都要实测：无文件/新鲜/过期/端口优先。
+```
+
+坑（都踩了）：
+1. **仓库根不能用 "有 zmax_data" 判定**：`src/` 下也有一个 `zmax_data`，walk-up 会停在 `src/`，
+   文件永远读不到而且被 `except` 吞成静默零注入。正确判据：`zmax_data` **且** `src/lerobot` 同时存在
+   （或读 `ZMAX_ROOT`），并且把失败原因写进 `intent_note`，不要 `pass` 了事。
+2. **delta_step_m 要按方向缩放**：`d_used/norm*min(norm,cap)` 用未裁剪的 norm 去除裁剪后的向量，
+   会把 5mm 步长算成 0.2mm（实测），写成 `d_used*(min(norm,cap)/norm)`。
+3. **QP 会压掉意图里的公差敏感轴**：意图 x=−3.0mm ⇒ 输出 x=−0.02mm，y/z 照走（σn 只挂 x）。
+   这不是 bug，是“大脑说往那，物理说不行”，报告里必须给 `delta` 与告警同框。
+4. 权重放 `models/`（gitignore），只入代码 + 训练脚本；指标/溯源写 `models/l3_intent_head.json`。

@@ -285,6 +285,120 @@ but info['skill_ctx'] was not provided — refusing to silently degrade` → **�
 - 底部必须有一行**人机在环红线**: 模型只出"判读+建议", 机械臂动作一律等操作员确认 (与真机作业闸门一致)
 - 右键入口: `params.vlm_llm=True` → `_show_node_menu` 里加 action → `from vlm_panel import open_vlm_panel`
 
+## 8.9 模型服务化: 不占端口 (unix socket) + 只留一个对外地址 (2026-12-13 实测)
+
+老倪: 「给成 8888 服务可以么？不要那么多号」—— 端口号本身是负担。正解不是把模型塞进 Web 进程,
+而是**独立进程 + unix domain socket**, 对外只有既有端口 (8888) 一个入口:
+
+```
+浏览器 → :8888/space/model            (tools/space_model_page.py 页面)
+       → :8888/space/model/api/*      (space_server._model_api 反代, 不 import torch)
+       → unix socket zmax_data/run/intact_model.sock
+       → tools/intact_model_service.py (systemd 常驻, --warm 启动即加载 6~7s)
+```
+
+- 服务端: `class _UnixHTTPServer(ThreadingHTTPServer)` 设 `address_family = AF_UNIX`,
+  `server_bind` 里先 `os.unlink` 再 `socketserver.UnixStreamServer.server_bind(self)` + `chmod 0660`;
+  `--port 0` 默认不监听 TCP (调试才开)。
+- 客户端: `http.client.HTTPConnection` 子类覆写 `connect()` 用 `socket.AF_UNIX` 连; `FileNotFoundError` → 503。
+- 隔离仍然成立: hydra/stable_worldmodel/paper_runtime 的 sys.path、lancedb 打桩、影子模块清除只在模型进程;
+  `space_server` 跑系统 python3 (无 torch)。
+- 诚实闸: socket 不存在 → 503 `{reason, start:"sudo systemctl start …"}`, 页面显示离线, 绝不假装有模型。
+- 无真实输入时 `/infer` 返回 `ok:false` 要 `input_npz` (用 `INTACT_KEEP_INPUT=1` 留档), 不造合成数据。
+- 换权重 = 换 ckpt 目录里的单一 `.pt` (官方文件夹格式) + `POST /reset` + `POST /warmup`; GUI 不用重启。
+
+## 8.10 把模型拆成模块级端点 (ViT/Projector/Predictor/Inverse Actor 分开调, 2026-12-13 实测)
+
+老倪: 「这几个模块可以分开么？分开后如何传递中间变量？我怎么调用？api 怎么搞？」
+
+**能分, 而且官方代码就是分好的** (jepa.py:46 encode / :65 predict_delta / :76 predict / module.py:326 inverse_actor)。
+服务里开四个无状态端点, 中间量用**一个 npz 张量袋子**传:
+
+```
+GET  /stage/graph                    模块图: 每级 in/out 形状 + 源码行号 (页面直接渲染)
+POST /stage/encode   {bag}           pixels[B,T,3,H,W] (+action) → emb[B,T,D], act_emb[B,T,A2]
+POST /stage/predict  {bag}           emb+act_emb → delta / z_pred[B,T,D] (+residual 标志)
+POST /stage/inverse  {bag,mode,...}  z + z_next|z_goal + prev_act_emb → action_mean/log_std
+POST /pipeline       {bag,horizon}   官方 get_action 整链 → actions[B,H,A] + z_t/z_goal/delta
+```
+
+- bag 约定: 键名 = 模型内部键名 (`pixels/action/emb/act_emb/delta/z_pred/z/z_next/z_goal/prev_act_emb`);
+  上一步返回的 `out_npz` 路径直接当下一步的 `bag` ⇒ 手工串联。也收 `tensors:{...}` inline (小数组)。
+- 大数组别进 JSON: 224²×3×T 的 float32 JSON 会胀 3× 且慢; npz 落 `reports/<model>_stage/`。
+- **无状态是刻意的**: 服务不替你记滑窗/动作历史; 要闭环就用带 `skill_ctx`/历史的 `/infer` 或 `/pipeline`。
+- 验证口径 (唯一可信的): 拆分链第 1 步动作 vs 官方整链第 1 步动作 **逐位差 ≈ float32 eps**
+  (实测 1.34e-07) ⇒ 拆分没改计算; 只看形状对不算。
+
+**必踩的坑 (本权重实测)**: actor `feature_layout=delta_condition_product` ⇒ `goal_distribution(...)` 的 relation
+(horizon) 槽必须是空, 否则 `ValueError: delta_condition_product requires an empty relation slot`。
+官方 get_action 实际走的是「predictor 给 z_next + 纯 transition 反解」。做法: goal 模式先试 goal_distribution,
+捕获 ValueError 后**退回** `inverse_actor(z, z_goal, prev_act_emb)`, 并在返回里用 `path: transition_fallback`
+如实标注 (静默换算法 = 假接入)。
+
+另一个坑: 拆分端点里的相对 npz 路径要按**仓库根**解析 (服务 CWD 不可靠), 否则报「缺少输入」。
+
+## 8.11 同构复制到第二个模型: SmolVLA+LeWM 服务 (2026-12-13 实测)
+
+INTACT 服务建好后, 老倪: 「仿照这个服务，再建立 smolvla lewm 的服务」——**同构复制**比重新设计快:
+service 骨架 (unix socket / warmup 幂等 / status / stage 拆分 / bag 落 /dev/shm / prune) 整块照抄,
+只换 warmup 与四个 stage 函数体。
+
+真源与拆法 (src/lerobot/policies/smolvla_lew):
+- encode: `modeling_smolvla_lew.py:150 _get_multimodal_embeds(images, instructions)` → [B,N,960]
+- lew:    `world_model_le.py rollout(init_frame[B,V,C,H,W], acts[B,T,A])` → [B,T+1,192] (潜在, 非像素)
+- policy: `action_head.py:408 predict_action(conditioning_tokens, state, l4_cond)` → [B,7,4]
+- pipeline: `:520 predict_action_chunk` 同口径; infer 走 `:539 select_action` (带动作队列)
+
+坑 (都踩过):
+1. **LeWM 内部混合精度**: SigLIP 权重 bf16 + projector fp32 → 直接喂 float32 报
+   `Input type (FloatTensor) and weight type (CUDABFloat16Type)`; 全转 bf16 又报 `mat1/mat2 dtype`。
+   正解 = 在 autocast 里跑: `with torch.autocast(dev.type, dtype=torch.bfloat16): lm.rollout(...)`。
+2. **输出是归一化口径**: config 无 `unnorm_out` ⇒ False ⇒ actions 在数据集 [-1,1] (实测 x∈[-0.34,0.38], grip 0..1),
+   页面/接口必须写明「真机量纲要反归一化」, 别让人直接下发。
+3. **VLM 是瓶颈**: encode 826~1368ms (480→64px 也要一千毫秒), head 只要 3.7~39.5ms, lew 22~77ms;
+   整链 ~877ms; select_action 整块 761~1193ms、队列命中 4.2~7.7ms。**报耗时必须分开说**, 否则被当成模型慢。
+4. **真数据取样端点**让页面按钮有真结果: `/sample {episode,frame}` 从 parquet 取 39D 状态 + mp4 取帧
+   + 同 episode 的 n_action_steps 步动作 (`actions_hist`) 存 bag; 没有它就只能造假数据。
+5. 反代用 **`sub[len("/name"):]`** —— 少写冒号会取到单个字符, 表现是「405 只接受 GET /」(报错里 sub 只剩 "/")。
+   GET 分支对 POST 分支要分开改, 只改一边会出现 GET 通 POST 不通。
+
+实测: 预热 21.6~28s · 625.2M · 显存 1262MB/峰值 1682MB · 8GB 卡上可和 INTACT (90MB) 共存。
+
+## 8.12 第三个服务: 本地 YOLO (2026-12-13 实测)
+
+同构整抄法很要紧: service 骨架不改, 只换 warmup + stage 函数体。YOLO 的拆分点是
+**letterbox / forward / NMS**, 对应 ultralytics 真实三段:
+- preprocess: `utils/augment.py LetterBox` → tensor [1,3,640,640] + **meta(ratio/pad_w/pad_h/orig_hw)**
+- forward: `model.model(x)` → preds [1, 4+nc, N] (未 NMS)
+- postprocess: NMS + 框还原到原图像素
+
+坑:
+1. **NMS 位置随版本变**: 8.4.126 在 `ultralytics.utils.nms`，`utils.ops` 里没有；旧版在 ops。
+   写成 try/except 双导入，别只写一个。
+2. **meta 必须跟 preds 一起走**: 把 meta 存进 forward 的 out_npz，否则 postprocess 无法还原框
+   (缺 meta → 框坐标错 1.33 倍 + 偏移)。
+3. **口径坑 rect**: ultralytics `predict` 默认 `rect=True` → 非方图只 pad 到 stride 倍数, 输入尺寸
+   与方形 640 letterbox 不同。实测 640x480 图同阈值 rect=False 5 框 / rect=True 3 框。
+   服务统一方形 640 (等价 rect=False), 与 predict 对照时必须显式 `rect=False` + 图传 **BGR**
+   (ultralytics 对 ndarray 会自己 BGR→RGB, 传 RGB 会颜色反)。
+4. **设备选择**: 3.01M 的小模型走 **CPU** (157~290ms/帧) 就够, 不跟 INTACT/SmolVLA 抢 8GB 显存;
+   要上 GPU 用 `YOLO_DEVICE=cuda` 环境变量, 不必改代码。
+5. **域外图别当失败**: 在役 peg 权重对 AOI 截图/工位图 max conf 只有 0.07~0.12 (检测数 0),
+   对训练同域帧 0.52~0.64。测服务用同域帧, 否则会误以为服务坏了。
+
+验收: 与 `YOLO.predict(..., rect=False)` 逐框 max 差 **0.029~0.048 px** (三帧), 框数一致。
+
+**架构图必须从模型对象里长出来, 不能画抽象块**（老倪打回过两次: “看不出来 backbone, 金字塔, neck, head”）:
+1. `net.model.model` 是 23 层 `nn.Sequential`, 每层有 `f`(输入层号) / `type` / `args`。
+2. 真形状用 hook 取: `for i,l in enumerate(net.model): l.register_forward_hook(...)` 跑一次
+   640×640 zeros → 得到每层 (C,H,W)。注意 **Detect 输出是 dict**(8.4), hook 里要兼容 dict/list。
+3. 图按**列**分区: backbone 竖列 (含 P2~P5 抽头) / FPN 自顶向下 (向上箭头) / PAN 自底向上
+   (向下箭头) / Detect 三尺度 / NMS。每个框里写 `层号 + 模块 + 通道变化` 和 `网格² × 通道`,
+   再标 `P3/P4/P5` 塔层号与 Concat 的 `[当前, 跳跃]` 引用 → 图和代码逐层对得上。
+4. 参数分块报数 (`model[:10]` / `[10:22]` / `[22]`) 比总数更有用: 1.273M/0.987M/0.752M。
+5. 画完用 `getBBox` + `getPointAtLength` 逐点验: 穿框 0 / 文字重叠 0 / 越界 0, 再交。
+   容器宽 < viewBox 宽 会把整图缩小到 9px 以下, 字就糊 — 页面 max-width 至少等于 viewBox 宽。
+
 ## 9. 验收顺序
 
 1. `selftest` (stub): 形状/有限性 / RobotIO 逐步下发步数 / 诊断键 / `trained=False` 有 reason
