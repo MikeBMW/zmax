@@ -128,14 +128,55 @@ def series_payload(fps: float = 5.0, side: str = "R", env_mm: float = 20.0,
             DMIN.append(dmin); FMAG.append(f_mag)
             FX.append(float(fn[0])); FY.append(float(fn[1])); FZ.append(float(fn[2]))
             VR3.append(vr3); VF.append(vf); VS3.append(vs3); VT.append(vt); VC.append(vc); VTOT.append(vtot)
+        _wp = [w.get("xyz") for w in wps]
+        _goal = _wp[4] if (st.get("kind") == "mod" and len(_wp) > 4) else _wp[-1]
         gantt.append({"k": k, "kind": st.get("kind"), "phase": st.get("phase"), "what": st.get("what"),
                       "t0": round(t0, 3), "t1": round(t0 + t_s, 3), "t_s": round(t_s, 3),
-                      "rot_deg": st.get("rot_deg")})
+                      "rot_deg": st.get("rot_deg"),
+                      "start": [round(float(v), 1) for v in _wp[0]],
+                      "goal": [round(float(v), 1) for v in _goal]})
         t0 += t_s
 
     n_mod = int(sd.get("n_mod") or 0)
+    # ---- 俯视势场图所需: 障碍(模块盒) + 场地矩形(桌/车/架/盘) + 视窗
+    obs, rects = [], []
+    for m in mods:
+        obs.append([round(float(m["xyz"][0]), 1), round(float(m["xyz"][1]), 1),
+                    round(md["L"] / 2.0, 1), round(md["W"] / 2.0, 1)])
+    def _rect(o, sp, kind):
+        if not o or not sp:
+            return
+        sz = o.get("size_mm") or []
+        L = W = None
+        if sz and sz[0] and len(sz) > 1 and sz[1]:
+            L, W = float(sz[0]), float(sz[1])
+        elif sp.get("L") and sp.get("W"):
+            L, W = float(sp["L"]), float(sp["W"])
+        elif kind == "tray":
+            L, W = 545.0, 380.0          # space/tray SPEC (MOD30): 545×380
+        if L is None:
+            return
+        pos = o.get("pos_mm") or []
+        many = pos and isinstance(pos[0], (list, tuple))
+        for pq in (pos if many else [pos]):
+            if not pq or len(pq) < 2:
+                continue
+            rects.append({"x": round(float(pq[0]), 1), "y": round(float(pq[1]), 1),
+                          "w": round(L, 1), "d": round(W, 1), "kind": kind})
+    _rect(d.get("table"), (d.get("table") or {}).get("spec"), "table")
+    _rect(d.get("cart"), (d.get("cart") or {}).get("spec"), "cart")
+    _rect(d.get("tray"), (d.get("tray") or {}).get("spec"), "tray")
+    for rk in (d.get("racks") or {}).values():
+        _rect(rk, (rk or {}).get("spec"), "rack")
+    _rect(d.get("pan"), (d.get("pan") or {}).get("spec"), "pan")
+    _xs = [o[0] for o in obs] + [g["goal"][0] for g in gantt] + [g["start"][0] for g in gantt]
+    _ys = [o[1] for o in obs] + [g["goal"][1] for g in gantt] + [g["start"][1] for g in gantt]
+    world = {"x0": round(min(_xs) - 80, 1), "x1": round(max(_xs) + 80, 1),
+             "y0": round(min(_ys) - 80, 1), "y1": round(max(_ys) + 80, 1)}
+
     out = {
         "ok": True, "unit": "mm", "side": side, "fps": fps, "env_mm": env_mm, "gate_mm": gate_mm,
+        "obstacles": obs, "geo": rects, "world": world,
         "t_total_s": round(t0, 3), "n_steps": len(gantt), "n_mod": n_mod,
         "uph": round(3600.0 / (t0 / max(1, n_mod)), 1) if n_mod and t0 > 0 else None,
         "src": {
@@ -188,7 +229,6 @@ HTML = r"""<!doctype html><html lang="zh-CN"><head>
 .pn h3 .go:hover{color:var(--cy);border-color:#1d6b7f}
 .pn .bd{flex:1;position:relative;min-height:0}
 canvas{display:block;width:100%;height:100%}
-#sand iframe{width:100%;height:100%;border:0;background:#fff}
 #hdr{grid-area:hdr;display:flex;gap:10px;align-items:center;
  background:var(--pn);border:1px solid var(--ln);border-radius:8px;padding:0 10px;font-size:11px}
 #hdr b{color:var(--cy)} #hdr .k{color:#8fa2b5}
@@ -205,8 +245,8 @@ body.single .pn.on{display:flex;grid-area:one!important}
   <span class="k">|F|</span><span id="fv">–</span><span class="k">V</span><span id="vv">–</span>
   <button id="play">暂停</button><select id="spd"><option value="1">×1</option><option value="4" selected>×4</option><option value="12">×12</option><option value="40">×40</option></select>
 </div>
-  <div class="pn" id="sand" data-p="3d"><h3>R³ 物理沙盘 <span class="sub">独立时钟 · 自己在 3D 里播（曲线走的是计划时间轴）</span>
-    <a class="go" href="/space/tray/scene" target="_blank">独立 ↗</a></h3><div class="bd"><iframe id="fr" src="/space/tray/scene?hmi=1"></iframe></div></div>
+  <div class="pn" id="sand" data-p="3d"><h3>R³ 俯视势场图 <span class="sub">红圈=引力坑(目标) · 蓝块=排斥山(432 模块) · 线色=受力 · 轨迹为计划采样点</span>
+    <a class="go" href="/space/tray/scene" target="_blank">3D 场景 ↗</a></h3><div class="bd"><canvas id="cField"></canvas></div></div>
 
   <div class="pn" id="att" data-p="att"><h3>S³ 姿态流形球 <span class="sub">四元数虚部 → 球面点</span><button id="bFlip" title="本轮计划没有翻转工序(rot 全 0°), 用演示看 180° 翻转在球面上怎么走" style="background:#1a2230;border:1px solid #2a3849;color:#93a4b8;border-radius:5px;padding:1px 6px;font-size:10px;cursor:pointer">演示 180°</button>
     <a class="go" href="?only=att" target="_blank">独立 ↗</a></h3><div class="bd"><canvas id="cAtt"></canvas></div></div>
@@ -239,6 +279,85 @@ function fit(cv){ const r=cv.parentElement.getBoundingClientRect();
   const x=cv.getContext('2d'); x.setTransform(DPR,0,0,DPR,0,0); return {w:r.width,h:r.height,g:x}; }
 
 let S=null, T=0, playing=true, speed=4, DEMO=false;
+
+/* ---------- R³ 俯视势场图: 引力坑(目标) + 排斥山(模块) + 计划轨迹(按受力着色) ---------- */
+function drawField(){ const cv=$('cField'); if(!cv) return; const {w,h,g}=fit(cv);
+  g.fillStyle='#0a1016'; g.fillRect(0,0,w,h);
+  if(!S||!S.world) return;
+  const Wd=S.world, n=S.t.length, i=idx();
+  const cur=S.xyz[Math.min(i,n-1)], st=S.gantt[S.step[i]]||{}, st0=st.start||cur, gl=st.goal||cur;
+  // 视窗聚焦本步: 起点/终点/当前点 取包络 + 余量, 再夹到 world (整场太宽会把轨迹挤成一条缝)
+  let cy0=Math.min(st0[1],gl[1],cur[1]), cy1=Math.max(st0[1],gl[1],cur[1]);
+  let cx0=Math.min(st0[0],gl[0],cur[0]), cx1=Math.max(st0[0],gl[0],cur[0]);
+  const padY=Math.max(230,(cy1-cy0)*0.80), padX=Math.max(175,(cx1-cx0)*0.95);
+  cy0=Math.max(Wd.y0,cy0-padY); cy1=Math.min(Wd.y1,cy1+padY);
+  cx0=Math.max(Wd.x0,cx0-padX); cx1=Math.min(Wd.x1,cx1+padX);
+  const spanY=Math.max(200,cy1-cy0), spanX=Math.max(160,cx1-cx0), pad=10, legendH=14;
+  const k=Math.min((w-pad*2)/spanY, (h-pad*2-legendH)/spanX);
+  const ox=(w-spanY*k)/2, oy=(h-legendH-spanX*k)/2+2;
+  const P=(x,y)=>[ox+(y-cy0)*k, oy+(x-cx0)*k];   // 横=Y(桌长), 竖=X(桌深, 下=朝观察者)
+
+  // 场地轮廓
+  const kindCol={table:'#33475e',cart:'#283a4d',rack:'#283a4d',tray:'#3a5068',pan:'#33475e'};
+  g.save(); g.beginPath(); g.rect(0,0,w,h-legendH); g.clip();
+  (S.geo||[]).forEach(r=>{
+    const a=P(r.x-r.w/2, r.y-r.d/2), b=P(r.x+r.w/2, r.y+r.d/2);
+    g.strokeStyle=kindCol[r.kind]||'#2b3b4c'; g.lineWidth=r.kind==='table'?1.6:1;
+    g.strokeRect(Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.abs(b[0]-a[0]),Math.abs(b[1]-a[1]));
+  });
+  // 排斥山 (432 模块): 离手越近越深
+  (S.obstacles||[]).forEach(o=>{
+    const a0=P(o[0]-o[2],o[1]-o[3]), b0=P(o[0]+o[2],o[1]+o[3]);
+    const x0=Math.min(a0[0],b0[0]), y0=Math.min(a0[1],b0[1]);
+    if(x0>w||y0>h||x0+Math.abs(b0[0]-a0[0])<0||y0+Math.abs(b0[1]-a0[1])<0) return;
+    const d=Math.hypot(o[0]-cur[0],o[1]-cur[1]);
+    const a=Math.max(0.08,Math.min(0.38,0.38-d/900));
+    const ww=Math.max(1.4,Math.abs(b0[0]-a0[0])), hh=Math.max(1.4,Math.abs(b0[1]-a0[1]));
+    g.fillStyle='rgba(56,132,255,'+a.toFixed(3)+')'; g.fillRect(x0,y0,ww,hh);
+    if(a>0.24){ g.strokeStyle='rgba(125,190,255,'+(a*0.8).toFixed(2)+')'; g.lineWidth=0.6; g.strokeRect(x0,y0,ww,hh); }
+  });
+  // 本步轨迹 (按 |F| 着色) + 已走过的一小段 (淡)
+  let stEnd=i; while(stEnd<n-1 && S.step[stEnd]===S.step[i]) stEnd++;
+  g.strokeStyle='rgba(148,163,184,.22)'; g.lineWidth=1; g.beginPath();
+  for(let j=Math.max(0,i-40);j<i;j++){ const q=P(S.xyz[j][0],S.xyz[j][1]); j>Math.max(0,i-40)?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]); }
+  g.stroke();
+  for(let j=i;j<stEnd;j++){
+    const a=P(S.xyz[j][0],S.xyz[j][1]), b2=P(S.xyz[j+1][0],S.xyz[j+1][1]);
+    const f=Math.min(1,(S.f_n[j]||0)/18);
+    g.strokeStyle='rgb('+Math.round(34+221*f)+','+Math.round(211-150*f)+','+Math.round(238-180*f)+')';
+    g.lineWidth=1.4+2.6*f; g.beginPath(); g.moveTo(a[0],a[1]); g.lineTo(b2[0],b2[1]); g.stroke();
+  }
+  // 引力坑
+  const c=P(gl[0],gl[1]), br=1+0.10*Math.sin(performance.now()/380);
+  const r0=Math.max(6, 7.5*br);
+  const grd=g.createRadialGradient(c[0],c[1],1,c[0],c[1],r0*4.2);
+  grd.addColorStop(0,'rgba(248,113,113,.60)'); grd.addColorStop(.40,'rgba(251,191,36,.24)'); grd.addColorStop(1,'rgba(251,191,36,0)');
+  g.fillStyle=grd; g.beginPath(); g.arc(c[0],c[1],r0*4.2,0,7); g.fill();
+  for(let q=3;q>=0;q--){ g.strokeStyle='rgba(248,113,113,'+(0.9-q*0.19).toFixed(2)+')'; g.lineWidth=q?1:2;
+    g.beginPath(); g.arc(c[0],c[1],r0*(1+q*0.92),0,7); g.stroke(); }
+  g.setLineDash([2,2]); g.strokeStyle='rgba(226,232,240,.50)'; g.lineWidth=1;
+  g.beginPath(); g.arc(c[0],c[1],r0*4.2+4,0,7); g.stroke(); g.setLineDash([]);
+  g.fillStyle='#fca5a5'; g.font='10px ui-monospace,monospace'; g.fillText('引力坑', c[0]+12, c[1]-8);
+  g.fillStyle='#7c8c9e'; g.font='9px ui-monospace,monospace'; g.fillText('σ 0.3mm', c[0]+12, c[1]+4);
+  // 当前 TCP (大小随 z)
+  const pc=P(cur[0],cur[1]);
+  const rr=3.4+Math.max(0,Math.min(3.6,(cur[2]+50)/420*3.6));
+  g.fillStyle='#eef2f7'; g.beginPath(); g.arc(pc[0],pc[1],rr,0,7); g.fill();
+  g.strokeStyle='#22d3ee'; g.lineWidth=1.6; g.beginPath(); g.arc(pc[0],pc[1],rr+2.4,0,7); g.stroke();
+  g.strokeStyle='rgba(238,242,247,.55)'; g.lineWidth=1;
+  g.beginPath(); g.moveTo(pc[0]-9,pc[1]); g.lineTo(pc[0]+9,pc[1]); g.moveTo(pc[0],pc[1]-9); g.lineTo(pc[0],pc[1]+9); g.stroke();
+  // 比例尺 100mm
+  g.strokeStyle='#54677a'; g.lineWidth=2; g.beginPath();
+  g.moveTo(10,h-legendH-8); g.lineTo(10+100*k,h-legendH-8); g.stroke();
+  g.fillStyle='#54677a'; g.font='9px ui-monospace,monospace'; g.fillText('100mm',12,h-legendH-12);
+  g.restore();
+  // 图例
+  g.fillStyle='#54677a'; g.font='9px ui-monospace,monospace';
+  g.fillText('横=Y(桌长) 竖=X(桌深) · 白点=TCP z='+cur[2].toFixed(0)+'mm · 线色=|F|/18N · 第 '+(S.step[i]+1)+'/'+S.n_steps+' 步', 8, h-3);
+  g.fillStyle='#3884ff'; g.fillText('■ 排斥山', w-152, h-3);
+  g.fillStyle='#f87171'; g.fillText('◎ 引力坑', w-98, h-3);
+  g.fillStyle='#22d3ee'; g.fillText('● 当前', w-46, h-3);
+}
 
 function drawAtt(){ const cv=$('cAtt'); if(!cv) return; const {w,h,g}=fit(cv);
   g.clearRect(0,0,w,h); const cx=w/2, cy=h/2+4, R=Math.min(w,h)*0.34;
@@ -373,7 +492,7 @@ let last=performance.now();
 function loop(now){
   const dt=Math.max(0,(now-last)/1000); last=now;   // rAF 时间戳可能早于 performance.now()
   if(S && playing){ T+=dt*speed; if(T>(S.t_total_s||0)) T=0; }
-  if(S){ drawAtt(); drawForce(); drawTime(); drawCost(); drawV(); hud(); }
+  if(S){ drawField(); drawAtt(); drawForce(); drawTime(); drawCost(); drawV(); hud(); }
   requestAnimationFrame(loop);
 }
 fetch('/space/tray/hmi/manifold/series.json').then(r=>r.json()).then(j=>{
