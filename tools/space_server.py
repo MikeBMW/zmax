@@ -31,6 +31,59 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _model_api(sub, method="GET", body=None, timeout=None):
+    """反代 → INTACT 模型服务（**unix socket**，不占端口；对外只有 8888 一个入口）。
+
+    真源 tools/intact_model_service.py。这里**不 import torch** —— 模型依赖(hydra/
+    stable_worldmodel/paper_runtime)只在那个进程里, space_server 保持干净。
+    服务没起就诚实 503 + 启动命令, 绝不假装有模型。
+    """
+    import http.client
+    import socket
+    sock = os.environ.get("ZMAX_MODEL_SVC_SOCK",
+                          os.path.join(REPO, "zmax_data", "run", "intact_model.sock"))
+
+    class _UnixConn(http.client.HTTPConnection):
+        def __init__(self, path, to):
+            super().__init__("localhost", timeout=to)
+            self.path_unix = path
+
+        def connect(self):
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(self.timeout)
+            s.connect(self.path_unix)
+            self.sock = s
+
+    to = timeout or (1800 if sub == "/warmup" else 120)
+    conn = _UnixConn(sock, to)
+    try:
+        data = json.dumps(body or {}, ensure_ascii=False).encode("utf-8") if method == "POST" else None
+        conn.request(method, sub, body=data, headers={"Content-Type": "application/json"})
+        r = conn.getresponse()
+        return r.status, r.read().decode("utf-8", "ignore")
+    except FileNotFoundError:
+        return 503, json.dumps({
+            "ok": False, "reason": "模型服务未运行 (socket %s 不存在)" % sock,
+            "start": "sudo systemctl start zmax-intact-model",
+        }, ensure_ascii=False)
+    except Exception as e:                                   # noqa: BLE001
+        return 503, json.dumps({
+            "ok": False,
+            "reason": "模型服务不可用 (socket %s): %s: %s" % (sock, type(e).__name__, e),
+            "start": "sudo systemctl start zmax-intact-model",
+        }, ensure_ascii=False)
+    finally:
+        try:
+            conn.close()
+        except Exception:                                    # noqa: BLE001
+            pass
+
+
+MODEL_API_GET = ("/status", "/health")
+MODEL_API_POST = ("/warmup", "/selftest", "/infer", "/reset")
+
 CTYPES = {
     ".html": "text/html; charset=utf-8", ".json": "application/json; charset=utf-8",
     ".zip": "application/zip", ".md": "text/plain; charset=utf-8",
@@ -404,6 +457,21 @@ class H(BaseHTTPRequestHandler):
         """页面「上报画面」: 接收当前 canvas PNG + 看板/状态, 落盘到 zmax_data/screenshots/
         用途: 老倪看到画面异常时一键把**他看到的那一帧**送到服务端, 便于逐像素定位。"""
         u = urlparse(self.path).path
+        # 🧠 模型服务 POST (/space/model/api/intact/{warmup,selftest,infer,reset}) — 透传给模型进程
+        if u.startswith("/space/model/api"):
+            sub = u[len("/space/model/api"):] or "/status"
+            if sub.startswith("/intact/"):
+                sub = sub[len("/intact"):]
+            if sub not in MODEL_API_POST:
+                return self._send(405, json.dumps({"ok": False, "reason": "该接口只接受 GET %s" % sub},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(min(n, 4 * 1024 * 1024)).decode("utf-8")) if n > 0 else {}
+            except Exception:                                  # noqa: BLE001
+                body = {}
+            code, out = _model_api(sub, "POST", body)
+            return self._send(code, out, "application/json; charset=utf-8")
         if u != "/space/tray/scene/shot":
             return self._send(404, "404", "text/plain")
         try:
@@ -737,6 +805,63 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _TS.plan_bytes(), "application/json; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "tray scene plan: %s" % e, "text/plain; charset=utf-8")
+        # 🧠 模型总路径 (/space/model) — 总览真源 tools/space_model_index_page.py
+        #    单个模型详情: /space/model/intact (真源 tools/space_model_page.py)
+        #    api: /space/model/api/index.json (总览) + /space/model/api/intact/* (INTACT 服务)
+        if p.startswith("/space/model/api"):
+            rest = p[len("/space/model/api"):] or "/status"
+            if rest in ("/index.json", "/index"):
+                try:
+                    import space_model_index_page as _MI
+                    rs = _MI.rows()
+                    # 服务实况: INTACT (unix socket) + 8790 本地推理服务 + 10082/10083 AOI
+                    try:
+                        _c, _b = _model_api("/status", "GET", timeout=5)
+                        _j = json.loads(_b)
+                        _st = ("已加载 %ss" % _j["load_s"]) if _j.get("trained") else (
+                            "未加载" if _j.get("ok") else "服务未启")
+                    except Exception:                        # noqa: BLE001
+                        _st = "服务未启"
+                    for r in rs:
+                        if r["key"] == "intact":
+                            r["svc_state"] = _st
+                    try:
+                        import socket as _sk
+                        s2 = _sk.create_connection(("127.0.0.1", 8790), timeout=1.5)
+                        s2.close()
+                        for r in rs:
+                            if r["key"] == "mani_heads":
+                                r["svc_state"] = "在线"
+                    except Exception:                        # noqa: BLE001
+                        for r in rs:
+                            if r["key"] == "mani_heads":
+                                r["svc_state"] = "未在听"
+                    return self._send(200, json.dumps({"ok": True, "summary": _MI.summary(rs),
+                                                       "rows": rs}, ensure_ascii=False),
+                                      "application/json; charset=utf-8")
+                except Exception as e:                       # noqa: BLE001
+                    return self._send(500, json.dumps({"ok": False, "reason": "index: %s" % e},
+                                                      ensure_ascii=False),
+                                      "application/json; charset=utf-8")
+            if rest.startswith("/intact/"):                  # 别名: api/intact/status == api/status
+                rest = rest[len("/intact"):]
+            if rest not in MODEL_API_GET:
+                return self._send(405, json.dumps({"ok": False, "reason": "用 POST %s" % rest},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
+            code, body = _model_api(rest, "GET")
+            return self._send(code, body, "application/json; charset=utf-8")
+        if p in ("/space/model", "/space/model.html", "/space/model/"):
+            try:
+                import space_model_index_page as _MI
+                return self._send(200, _MI.page_bytes(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "model index page: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/model/intact", "/space/model/intact.html"):
+            try:
+                import space_model_page as _MP
+                return self._send(200, _MP.page_bytes(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "model page: %s" % e, "text/plain; charset=utf-8")
         if p.startswith("/space/reports/"):
             try:                                   # 交付件下载 (只在 reports/ 下, 只放行白名单后缀)
                 import os, urllib.parse

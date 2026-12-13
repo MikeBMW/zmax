@@ -18,6 +18,13 @@ def _cut(t, n=120):
 
 # (key, 名称, 关键尺寸, 几何结构(形状/构成 + 数据来源), 建立时间)
 ITEMS = [
+    ("model", "★ 模型总览 · 全系统 8 个模型台账 (INTACT 已服务化)",
+     "625M 论文权重 · ckpt recovery_delta_full_cube_s3072 · 内部 unix socket · 不占端口 · 对外只有 8888",
+     "把 external/INTACT-JEPA 包成常驻服务: 依赖(hydra/stable_worldmodel/paper_runtime)、显存、崩溃全隔离在那个进程; "
+     "/space/model/api/{status,warmup,selftest,infer,reset} 经 unix socket 转给模型进程, space_server 不 import torch。"
+     "页面 4 个按钮点了必出结果 (原文 JSON), 权重路径/时间/大小/显存/调用计数/最近错误全可查 · "
+     "源 tools/space_model_page.py + tools/intact_model_service.py",
+     "2026-12-13 10:20"),
     ("tray/hmi", "★ Z100FD 摆盘工位 HMI · 按 Visio 规格的可点界面",
      "登录 → 总览(三画面: 场景3D / 顶视相机 / 俯视, 点谁放大谁) · 控制面板(吸盘1-4·夹爪1-4·变距1-2·双臂各6轴) · 作业流程(上料/下料各5步 + UPH 节拍实时) · 配置选择(三配置 880·660·450 + 11 机种表)",
      "按 Downloads/Z100FD操作交互界面.vsdx 5 页规格做成可点 HTML: 真件=机械臂 12 轴点动(直接改 3D FK 关节角)+播放/倍速+工序跟随+事件报警; 预留=吸盘/夹爪/变距(本工位无执行机构, 标徽标不假装动作); 门禁为演示(不鉴权)。内嵌 /space/tray/scene?hmi=1, 数据同一份 plan.json · 源 tools/space_tray_hmi_page.py",
