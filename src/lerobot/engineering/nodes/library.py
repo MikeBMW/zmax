@@ -6643,8 +6643,47 @@ def node_ss_mani11(ctx):
     except Exception as e:                                              # noqa: BLE001
         return {"ok": False, "err": "import manifold11d: %s" % e}
     try:
+        # 🎯 2026-12-13 老倪: 粗意图头 (z_t⊕z_goal → Δp) 接到 in3。
+        # 只在 **in3 端口为空** 时读文件兜底 (原子写 + TTL), 有端口值时行为与以前逐位相同。
+        # 文件过期 ⇒ 当作没有, 不注入陈旧意图; 头没训出来 ⇒ 不注入 (ready=False)。
+        _intent_src = "port" if (ctx.get("in3") is not None) else "none"
+        _intent_note = ""
+        if _intent_src == "none":
+            import json as _json
+            import os as _os
+            import time as _time
+            _root = _os.environ.get("ZMAX_ROOT") or _os.path.abspath(__file__)
+            for _ in range(8):
+                _root = _os.path.dirname(_root)
+                # 必须同时有 zmax_data 与 src/lerobot —— src/ 下也有个 zmax_data, 单看它会认错根
+                if (_os.path.isdir(_os.path.join(_root, "zmax_data"))
+                        and _os.path.isdir(_os.path.join(_root, "src/lerobot"))):
+                    break
+            _p = _os.path.join(_root, "zmax_data/ss_live/l3_intent.json")
+            with open(_p, encoding="utf-8") as _f:
+                _d = _json.load(_f)
+            _age = _time.time() - float(_d.get("ts") or 0)
+            if _age <= float(_d.get("ttl_s") or 5.0):
+                _dl = (_d.get("intent") or {}).get("delta_step_m")
+                if isinstance(_dl, list) and len(_dl) >= 3:
+                    ctx = dict(ctx or {})
+                    ctx["in3"] = {"delta": [float(x) for x in _dl[:4]],
+                                  "src": "l3_intent_head"}
+                    _intent_src = "l3_intent_head"
+            else:
+                _intent_note = "意图文件过期 %.1fs > TTL %.1fs, 不注入" % (
+                    _age, float(_d.get("ttl_s") or 5.0))
+    except Exception as _e:                                            # noqa: BLE001
+        _intent_note = "意图未注入: %s: %s" % (type(_e).__name__, _e)   # 文件不存在/坏 → 零回退
+    try:
         out = _M11.step11(ctx)
-    except Exception as e:                                              # noqa: BLE001
+        try:
+            out["intent_source"] = _intent_src
+            if _intent_note:
+                out["intent_note"] = _intent_note
+        except Exception:                                             # noqa: BLE001
+            pass
+    except Exception as e:                                            # noqa: BLE001
         return {"ok": False, "err": "%s: %s" % (type(e).__name__, e)}
     try:
         _live(out, "mani11_live.json", {
