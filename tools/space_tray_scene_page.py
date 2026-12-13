@@ -47,8 +47,14 @@ def place_cells():
     return d
 
 
+# 待机(退避)位 —— 由 URDF 正运动学反查: 全部连杆 x ≤ 0mm (桌面前沿在 x=350),
+# TCP ≈ (-235, -6, 1495)mm。目的: 两侧臂退到桌子后面, 不再压在方盘/料盘上方, 让出上料区。
+# (真机实际姿态仍在 ar_mj_q.json 里, 这里只改本页显示的初始姿态)
+HOME_Q_DEG = [4.6, -18.3, -22.1, 66.5, 11.3, -99.0]
+
+
 def arm_joints():
-    """8797 场景推的关节角 (ar_mj_q.json, 度) → rad + 新鲜度"""
+    """8797 场景推的关节角 (ar_mj_q.json, 度) → rad + 新鲜度; 显示用待机位 HOME_Q_DEG"""
     try:
         with open(MJQ, encoding="utf-8") as fh:
             d = json.load(fh)
@@ -65,9 +71,12 @@ def arm_joints():
         deg = d.get(k)
         if not deg:
             continue
+        deg_show = list(HOME_Q_DEG)                             # 页面初始姿态 = 退避待机位
         out["arms"][k] = {"base_mm": [0.0, base_y, 0.0],
-                          "q_deg": [round(float(v), 3) for v in deg],
-                          "q_rad": [round(float(v) * 3.141592653589793 / 180.0, 6) for v in deg]}
+                          "q_deg": [round(float(v), 3) for v in deg_show],
+                          "q_rad": [round(float(v) * 3.141592653589793 / 180.0, 6) for v in deg_show],
+                          "q_real_deg": [round(float(v), 3) for v in deg],
+                          "pose": "home_retreat"}
     return out
 
 
@@ -3556,7 +3565,8 @@ function renderCard(){
     if(k==='R') rows.push(['末端执行器 Festo OVEH + VAS-15 (双臂)',
       '法兰 <b>⌀63×12</b> (ISO 9409-1-50-4-M6) → <b>OVEH 107.3×50×49.6</b> (415 g · 92% · 18 L/min) → <b>VAS-15 ⌀15 · L20 · 8.5 N</b> (吸嘴端面离 TCP 81.6)',
       '真值同 /space/ee (Festo 297464 样本 + VAS 样本) · 已去掉末端黄色光模块占位(比例失真) · 末端只表示执行器本身']);
-    rows.push(['单臂 '+k, '<b>q</b>=['+a.q_deg.map(v=>v.toFixed(1)).join(', ')+']° · 基座 ['+a.base_mm.join(', ')+']',
+    rows.push(['单臂 '+k, '<b>待机位 q</b>=['+a.q_deg.map(v=>v.toFixed(1)).join(', ')+']° · 基座 ['+a.base_mm.join(', ')
+      + ']' + (a.q_real_deg?' · 真值 q=['+a.q_real_deg.map(v=>v.toFixed(1)).join(', ')+']°':'') + '',
                'FK 关节链 (urdf), q 来自 '+(D.arms.src||'ar_mj_q.json')+' · 段半径 58→14mm 视觉口径']);
   });
   if(D.rack && D.rack.spec){ const rs=D.rack.spec;
