@@ -594,7 +594,8 @@ def corridor_payload(side="R", i=0, env_mm=20.0, step_mm=2.0):
                       "formula": "U(p)=k_g·|p−goal|² + Σ k_r·((env−d)⁺/env)² ; 每拍 |Δp| ≤ %.1fmm" % step_mm,
                       "note": "全场只有一套维度; 换目标=换吸引子, 模块数只增加斥力盒, 不增加维数"},
             "path": r["path"], "path_n": r["path_n"], "metrics": r["metrics"],
-            "near_obstacles": r["near"], "view_obstacles": r["view"], "wps": st["wps"]}
+            "near_obstacles": r["near"], "view_obstacles": r["view"], "wps": st["wps"],
+            "cargo": cargo}
 
 
 def corridor_step_payload(side="R", k=0, env_mm=20.0, step_mm=2.0):
@@ -694,6 +695,18 @@ def corridor_step_payload(side="R", k=0, env_mm=20.0, step_mm=2.0):
     C = np.asarray(C, float) if C else np.zeros((0, 3))
     Hh = np.asarray(Hh, float) if len(Hh) else np.zeros((0, 3))
     r = _corridor_solve(st["wps"], C, Hh, ids, env_mm, step_mm)
+
+    # 🟠 货物轨迹: 模块**自己**走的那一段 (取件→抬起→过顶→放入), 不含空爪 approach/retreat。
+    cargo = None
+    if kind == "mod":
+        cargo_wps = st["wps"][1:5]
+        # 货物是有体积的: 障碍盒按"模块半尺寸"做 Minkowski 膨胀, 算出来的距离才是
+        # 模块外皮 ↔ 邻件外皮 的真实间隙 (否则中心点到盒面会少算半个件宽)
+        rc = _corridor_solve(cargo_wps, C, Hh + hmod[None, :], ids, env_mm, step_mm)
+        cargo = {"path": rc["path"], "metrics": rc["metrics"],
+                 "pick": st["wps"][1]["xyz"], "place": st["wps"][4]["xyz"],
+                 "module": st.get("mod_id"), "slot": (st.get("slot") or {}).get("id"),
+                 "size": [md["L"], md["W"], md["H"]]}
     return {"ok": True, "unit": "mm", "mode": kind, "side": side,
             "idx": k, "step_index": k + 1, "n_steps": len(steps),
             "step": {"kind": kind, "phase": st.get("phase"), "what": st.get("what"),
@@ -703,7 +716,8 @@ def corridor_step_payload(side="R", k=0, env_mm=20.0, step_mm=2.0):
                       "formula": "U(p)=k_g·|p−goal|² + Σ k_r·((env−d)⁺/env)² ; 每拍 |Δp| ≤ %.1fmm" % step_mm,
                       "note": "同一个场: 换目标=换吸引子; 障碍集合按这一步搬的对象换 (模块/方盘/料盘)"},
             "path": r["path"], "path_n": r["path_n"], "metrics": r["metrics"],
-            "near_obstacles": r["near"], "view_obstacles": r["view"], "wps": st["wps"]}
+            "near_obstacles": r["near"], "view_obstacles": r["view"], "wps": st["wps"],
+            "cargo": cargo}
 
 
 SCENE_HTML = r"""<!DOCTYPE html>
@@ -804,7 +818,7 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" id="bSpd" title="播放倍速">速度 ×6</button>
     <button class="b" id="bCorr" title="按规划的第 1 条搬运算安全通道: 全部模块=斥力盒, 目标=吸引子, 包络 20mm, 每拍 ≤2mm" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
     <button class="b" id="bNext" title="紧接着的下一步: 按规划步序 (上料/换盘/补盘…) 算这一步的轨迹通道" style="border-color:#0b7f8b;color:#0b7f8b;font-weight:600">下一步 ▸</button>
-    <button class="b" id="bCorrNext" title="下一条模块搬运 (只换吸引子, 场地不变)">▸ 下一件</button>
+    <button class="b" id="bWalk" title="让模块沿这一步的轨迹走一遍 (只动一个半透明占位件, 不动真模块/不改视角)" style="border-color:#f59e0b;color:#b45309">▶ 走这一步</button>
     <button class="b" id="bCorrOff">✕ 清通道</button>
   </div>
   <div id="stat">—</div>
@@ -3216,6 +3230,28 @@ function drawCorridor(d){
       new THREE.LineBasicMaterial({color:0xef4444, transparent:true, opacity:0.8}));
     e.position.set(o.xyz[0], o.xyz[1], o.xyz[2]); e.userData={noFit:true}; CORR.add(e);
   });
+  // 🟠 货物轨迹: 光模块自己走的那一段 (取件→抬起→过顶→放入), 不含空爪 approach/retreat
+  let ghost=null, walkPts=null;
+  if(d.cargo && d.cargo.path && d.cargo.path.length>2){
+    const cp=d.cargo.path.map(q=>new THREE.Vector3(q[0],q[1],q[2]));
+    // 用管道而不是 Line: 1px 的线在缩小的视角里几乎看不见 (老倪看不到轨迹的主因之一)
+    const cl=new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(cp),
+      Math.min(600, cp.length*3), 1.6, 6, false),
+      new THREE.MeshBasicMaterial({color:0xf59e0b, transparent:true, opacity:0.98}));
+    cl.userData={noFit:true}; cl.name='cargoLine'; CORR.add(cl);
+    const sz=d.cargo.size||[149.7,22.58,10.0];
+    const mkBox=(v,col)=>{
+      const bx=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(sz[0],sz[1],sz[2])),
+        new THREE.LineBasicMaterial({color:col,transparent:true,opacity:0.95}));
+      bx.position.copy(v); bx.userData={noFit:true}; CORR.add(bx);
+    };
+    mkBox(cp[0], 0x0891b2); mkBox(cp[cp.length-1], 0xf59e0b);
+    ghost=new THREE.Mesh(new THREE.BoxGeometry(sz[0],sz[1],sz[2]),
+      new THREE.MeshBasicMaterial({color:0xf59e0b, transparent:true, opacity:0.32, depthWrite:false}));
+    ghost.position.copy(cp[0]); ghost.userData={noFit:true, walk:cp}; ghost.name='cargoGhost'; CORR.add(ghost);
+    walkPts=cp;
+  }
+  CORR_WALK={ghost:ghost, path:walkPts||pts};
   const m=d.metrics;
   const head = d.n_steps
     ? ('<b>第 '+(d.step_index)+'/'+d.n_steps+' 步</b> · '+(d.step.kind||'')+' · '+(d.step.what||'')+
@@ -3228,11 +3264,31 @@ function drawCorridor(d){
     (m.min_clearance_mm==null?'—':m.min_clearance_mm)+' mm</b> '+
     (m.pass?'✓ 满足':'✗ 未达')+' 包络 '+m.env_mm+' mm'+
     (m.min_clearance_mm==null?' （这一步没有邻近障碍）':'')+'<br>'+
+    (d.cargo?('<span style="color:#b45309">🟠 模块轨迹 '+d.cargo.metrics.length_mm+' mm · '+d.cargo.metrics.ticks_2mm+
+      ' 拍 · 件-邻间隙 '+d.cargo.metrics.min_clearance_mm+' mm（盘内设计缝就是 '+
+      d.cargo.metrics.min_clearance_mm+' mm ⇒ 只许垂直升/降, 不许横移）</span><br>'):'')+
     '<span style="color:#5b6673">全场 '+(d.field.attractors)+' 个吸引子 / 本次用到 '+d.field.obstacles_used+
     ' 个斥力盒 · 最近 '+(m.nearest||'—')+' @ '+(((m.min_at||[]).join(',')||'—'))+' · 松弛 '+m.iters+' 轮, 最大挪动 '+m.moved_mm+' mm</span>',
     m.pass);
 }
-let CORR_STEP = -1;
+let CORR_STEP = -1, CORR_WALK = {ghost:null, path:null};
+function walkStep(){
+  const ghost = scene.getObjectByName('cargoGhost');
+  const path = ghost && ghost.userData.walk;
+  if(!ghost || !path || path.length<2){ corrInfo('这一步没有模块轨迹（搬的是盘）', false); return; }
+  if(ghost.userData._iv){ clearInterval(ghost.userData._iv); ghost.userData._iv=null; }
+  const n=path.length, DUR=2600, t0=Date.now();
+  ghost.userData.anim = true;
+  ghost.userData._iv = setInterval(()=>{
+    const k=Math.min(1,(Date.now()-t0)/DUR);
+    const f=k*(n-1);
+    let a=Math.floor(f); if(!isFinite(a)) a=0;
+    a=Math.max(0, Math.min(n-2, a));
+    const fr=Math.min(1, Math.max(0, f-a));
+    ghost.position.lerpVectors(path[a], path[a+1], fr);
+    if(k>=1){ clearInterval(ghost.userData._iv); ghost.userData._iv=null; ghost.userData.anim=false; }
+  }, 33);
+}
 async function corridor(i){
   CORR_I = (i==null?0:i);
   corrInfo('计算中… '+(CORR_I+1));
@@ -3251,6 +3307,7 @@ async function corridorStep(k){
 }
 document.getElementById('bCorr').onclick=()=>corridorStep(0);
 document.getElementById('bNext').onclick=()=>corridorStep(CORR_STEP+1);
+document.getElementById('bWalk').onclick=()=>walkStep();
 document.getElementById('bCorrNext').onclick=()=>corridor((CORR_LAST?CORR_LAST.idx:0)+1);
 document.getElementById('bCorrOff').onclick=()=>{ corrClear(); corrInfo(''); document.getElementById('corrbox').style.display='none'; CORR_STEP=-1; };
 document.getElementById('bStop').onclick=()=>{ dropCarried(); PLAY.on=false;
