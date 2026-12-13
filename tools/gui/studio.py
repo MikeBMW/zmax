@@ -1352,7 +1352,7 @@ class SystemSidebar(QFrame):
         """)
         btn_collapse.clicked.connect(self.collapse_requested.emit)
         logo_row.addWidget(btn_collapse)
-        ver = QLabel("Z-MAX v5.50.787")  # 品牌版本小字 (菜单栏右侧有同款, 此处紧凑显示)
+        ver = QLabel("Z-MAX v5.50.788")  # 品牌版本小字 (菜单栏右侧有同款, 此处紧凑显示)
         ver.ensurePolished()                     # 先套上样式再量字, 否则 sizeHint 按默认字体算
         ver.setToolTip("版本号在此 (侧栏品牌位)\n"
                        "顶栏标题 = 产品标识「XSpace ZMAX <产品号>」, 与配置中心产品配置同源 (config/platform/zmax_product.json)\n"
@@ -13046,6 +13046,7 @@ class StudioMainWindow(QMainWindow):
         self._set_console_title()
         # 🐛 2026-09-01 老倪: 调试自检 — 直接 python studio.py 启动时 VSCode 断点永不生效
         from PyQt5.QtCore import QTimer as _QTimer
+        # v5.50.788: 11D 流形引擎 HTTP 服务化收尾: 统一场景契约(409KB/gzip 54KB/1ms 缓存命中) + 11D 调试口(真度规 g=diag(1/σ²) 与 δ=−g⁻¹∇Φ) + /correct 双律(natural_gradient/proportional); 修 zlib-vs-gzip 头错、_box_dist 未扣模块半高(z 方向距离虚大)、自然梯度符号与量级未归一
         # v5.50.787: v5.50.787: 版本同步服务搬到 550C(局域网 git 中转 + 打开标签页即自动同步); 修功能卡切页下标漂移(全局数据空间串成 Simulink 画布); AOI 走 550C 反代 + 深度图改 Orin JPEG/PNG 中继; 表面检测保存图移后台队列不拖节拍
         # v5.50.786: Windows 工位机在役版(冻结 exe)。补记版本锚点 —— 本轮之前改号只改了三处显示串(studio 三处/update_checker/version_sync), changelog 与 VERSION.md 漏行, 导致 bump 工具找不到 v5.50.786 锚点
         # v5.50.785: v5.50.785 Windows/macOS 跨平台发布版（业务容器 + AI模型分离）：控制台内嵌产品服务总索引(18服务/缩略图/健康灯)；模型引擎 319 条权重全量显示+设为在役+一键训练；硬件工具箱 12 行设备改跟真机真值(8793 同源, 塔灯无反馈如实标)；系统架构/全局数据空间/实时监控/评估分析四页对齐当前版本(评估"当前"由写死 5.50.735 改读 VERSION.md 真源, 基线仍锁 5.50.735; 监控摘除 2026-11-12 已删的 8 个 ECS 云端端点 18→10)；修 Simulink 卡片打开错页(懒建下标漂移, 改按 widget 切页)；界面 lerobot 文案统一改「状态空间」
@@ -14053,7 +14054,7 @@ class StudioMainWindow(QMainWindow):
         #   ⇒ 状态栏右下角那组控件 (_latency_label「延迟: xx ms」+ _engine_status「● 本地就绪」+
         #      _engine_combo「ACT (Local · 1ms)」) 整组删除, 不再建、不再挂到状态栏。
         #      保留 sb.showMessage(...) 的一行总览, 界面上不再有这组无用读数 (引擎实际由画布/工程配置决定)。
-        sb.showMessage("Z-MAX v5.50.787  |  Sys-1 + Sys-2 + Sys-11 + Sys-12")
+        sb.showMessage("Z-MAX v5.50.788  |  Sys-1 + Sys-2 + Sys-11 + Sys-12")
 
         # 🔴 2026-10-12 老倪(定规矩): 「点开启动图标后, 3D场景不要自动启动, 我要先检查任务配置, 然后启动工程」
         #   本段以下所有自动开窗/自动运行**一律只在显式 env 下触发**(ZMAX_AUTO_*), 正常双击图标时:
@@ -16863,7 +16864,7 @@ del "%~f0"
         mb.setWindowTitle("关于 Z-MAX")
         mb.setTextFormat(_Qt.RichText)
         mb.setText(f"""
-<b>Z-MAX v5.50.787</b> · 多模态动作专家<br>
+<b>Z-MAX v5.50.788</b> · 多模态动作专家<br>
 <b>Z700 轮式双臂精细操作机器人</b><br>
 <br>
 <b>核心能力</b><br>
