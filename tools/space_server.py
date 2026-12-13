@@ -445,6 +445,9 @@ _BEATS = []
 _BEAT = {}
 
 class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"      # 长连接: 流形引擎 correct 高频调用不能每拍重建 TCP
+    disable_nagle_algorithm = True     # 关 Nagle: 否则和小包延迟 ACK 撞出 40ms (实测 p50 41ms → 1ms)
+    timeout = 30
     server_version = "space-tray/1.0"
 
     def log_message(self, fmt, *a):                       # 安静
@@ -511,6 +514,20 @@ class H(BaseHTTPRequestHandler):
                 body = {}
             code, out = _model_api(sub, "POST", body, svc=_svc)
             return self._send(code, out, "application/json; charset=utf-8")
+        # 🧿 11D 流形引擎 (HTTP 微服务): constraints / plan / correct
+        if u.startswith("/space/manifold/api/") or u.startswith("/api/v1/manifold/"):
+            sub = u.split("/manifold", 1)[1] if "/manifold" in u else u
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(min(n, 1024 * 1024)).decode("utf-8")) if n > 0 else {}
+            except Exception:                                  # noqa: BLE001
+                body = {}
+            try:
+                import space_manifold_service as _MF
+                code, out = _MF.dispatch("POST", sub, body)
+            except Exception as e:                             # noqa: BLE001
+                code, out = 500, {"status": "error", "detail": "manifold: %s" % e}
+            return self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
         if u != "/space/tray/scene/shot":
             return self._send(404, "404", "text/plain")
         try:
@@ -832,6 +849,21 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _HM.page_html(), "text/html; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "tray hmi page: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/manifold", "/space/manifold/", "/space/manifold/index.html"):
+            # 🧿 11D 流形引擎 HTTP 服务: 文档页 + 一键真实调用
+            try:
+                import space_manifold_service as _MF
+                return self._send(200, _MF.page_html(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "manifold page: %s" % e, "text/plain; charset=utf-8")
+        if p.startswith("/space/manifold/api/") or p.startswith("/api/v1/manifold/"):
+            sub = p.split("/manifold", 1)[1] if "/manifold" in p else p
+            try:
+                import space_manifold_service as _MF
+                code, out = _MF.dispatch("GET", sub)
+            except Exception as e:                              # noqa: BLE001
+                code, out = 500, {"status": "error", "detail": "manifold: %s" % e}
+            return self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
         if p in ("/space/tray/hmi/manifold", "/space/tray/hmi/manifold/", "/space/tray/hmi/m6"):
             # 流形 6 窗 (R³ 沙盘 + S³ 姿态球 + F³ 力觉 + T¹ 节拍 + C¹ 代价 + V 总能量)
             try:

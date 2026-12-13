@@ -25,6 +25,11 @@ ITEMS = [
      "页面 4 个按钮点了必出结果 (原文 JSON), 权重路径/时间/大小/显存/调用计数/最近错误全可查 · "
      "源 tools/space_model_page.py + tools/intact_model_service.py",
      "2026-12-13 10:20"),
+    ("manifold", "★ 11D 流形引擎 · HTTP 微服务 (constraints / plan / correct / status)",
+     "安全管道 203.8mm / 66 点 / 最小间隙 20.0mm / 解算 15~70ms · 修正 5.7mm 偏差 7 拍收敛到 0.1mm",
+     "低频规划+高频微调: plan 把 6 航点(approach/pick/lift/over/place/retreat)沿 4mm 采样对 432 个模块盒做斥力松弛, "
+     "每点带真实 radius; correct 用 e=target-current + 力柔顺 0.05mm/N, 只回 3 个数, rate_cap 2mm/拍, 力栅栏 ±18N; "
+     "状态给 V 能量/是否注入/每管道调用数 · 源 tools/space_manifold_service.py (系统 python3 + numpy, 不占端口)", "2026-12-13 22:40"),
     ("tray/hmi", "★ Z100FD 摆盘工位 HMI · 按 Visio 规格的可点界面",
      "登录 → 总览(三画面: 场景3D / 顶视相机 / 俯视, 点谁放大谁) · 控制面板(吸盘1-4·夹爪1-4·变距1-2·双臂各6轴) · 作业流程(上料/下料各5步 + UPH 节拍实时) · 配置选择(三配置 880·660·450 + 11 机种表)",
      "按 Downloads/Z100FD操作交互界面.vsdx 5 页规格做成可点 HTML: 真件=机械臂 12 轴点动(直接改 3D FK 关节角)+播放/倍速+工序跟随+事件报警; 预留=吸盘/夹爪/变距(本工位无执行机构, 标徽标不假装动作); 门禁为演示(不鉴权)。内嵌 /space/tray/scene?hmi=1, 数据同一份 plan.json · 源 tools/space_tray_hmi_page.py",
