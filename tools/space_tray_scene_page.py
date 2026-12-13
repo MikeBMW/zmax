@@ -47,11 +47,10 @@ def place_cells():
     return d
 
 
-# 待机(退避)位 —— 由 URDF 正运动学反查: 连杆 x ≤ 242mm (桌面前沿在 x=350)、
-# 最高点 759mm (不举高)、TCP ≈ (-526, +90, 755)mm, 手臂舒展平放(不折叠),
-# 向后伸到桌子后面的边上, 不压在方盘/料盘上方, 让出上料区。
+# 待机位 —— 由 URDF 正运动学反查: 上臂近竖直、肘弯约 90°、小臂朝前下方 (自然站姿),
+# TCP ≈ (+406, -42, 440)mm (手伸到桌沿附近, 不压方盘/料盘), 最高点 788mm。
 # (真机实际姿态仍在 ar_mj_q.json 里, 这里只改本页显示的初始姿态)
-HOME_Q_DEG = [2.3, 29.9, 97.0, 16.9, 14.7, 16.0]
+HOME_Q_DEG = [-31.0, -21.3, -108.6, -130.1, 79.1, -6.4]
 
 
 def arm_joints():
@@ -1386,6 +1385,13 @@ function buildArm(name, q, base){
   return arm;
 }
 const ARMS = {};
+window.__TSC=window.__TSC||{};
+window.__TSC.setArmHome=(qdeg)=>{                       // 自测: 现场改待机位看效果
+  const q=qdeg.map(v=>v*Math.PI/180);
+  ['R','L'].forEach(k=>{ const a=ARMS[k]; if(a){ a.q=q.slice(); a.q0=q.slice(); updateArm(a); } });
+  if(typeof draw==='function') draw();
+  return 'ok';
+};
 if(D.arms && D.arms.ok && D.arms.arms){
   for(const k of ['R','L']){
     const a=D.arms.arms[k]; if(!a) continue;
