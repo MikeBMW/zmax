@@ -10,6 +10,7 @@
 服务化现状 (不要混):
   · INTACT        → 独立进程 + unix socket, 详情 /space/model/intact
   · SmolVLA+LeWM  → 独立进程 + unix socket, 详情 /space/model/smolvla
+  · YOLO          → 独立进程 + unix socket, 详情 /space/model/yolo
   · 其他          → 仍在引擎/GUI 进程内加载 (点"运行"或 F5 调试时才装载), 这里是**权重台账**
 """
 
@@ -40,8 +41,8 @@ MODELS = [
      "6 维动作 + yaw · 实测 96.7ms/次"),
     ("yolo_peg", "L2", "YOLO 检测器（peg/光模块）", "file",
      ["models/yolo_peg_live.pt"],
-     "引擎进程内 + AOI 10082/10083（Orin）", "",
-     "在役软链 yolo_peg_live.pt · 5.9MB"),
+     "独立进程 + unix socket（已服务化）", "/space/model/yolo",
+     "3.01M 参数 · 类别 peg/OPT_Gold · CPU 175~290ms/帧 · 本机在役软链"),
     ("manifold", "L4", "流形引擎 · SE(3)/S²", "file",
      ["models/manifold_engine.npz"],
      "引擎进程内", "", "势场/几何分支参数的落盘份"),
@@ -169,7 +170,7 @@ tr.click:hover td{background:#151a1e}
 
 <div class="sub" style="margin-top:14px">
   状态口径：<b>就绪</b>=权重文件在位且体积正常 · <b>缺失/未下全</b>=文件不在或只有占位目录 ·
-  <b>云端</b>=无本地权重。已服务化的两行（INTACT / SmolVLA+LeWM）可点进详情页。
+  <b>云端</b>=无本地权重。已服务化的三行（INTACT / SmolVLA+LeWM / YOLO）可点进详情页。
 </div>
 
 </div>

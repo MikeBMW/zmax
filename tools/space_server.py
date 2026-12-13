@@ -36,6 +36,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SVC = {
     "intact": ("intact_model.sock", "sudo systemctl start zmax-intact-model", "zmax-intact-model"),
     "smolvla": ("smolvla_model.sock", "sudo systemctl start zmax-smolvla-model", "zmax-smolvla-model"),
+    "yolo": ("yolo_model.sock", "sudo systemctl start zmax-yolo-model", "zmax-yolo-model"),
 }
 
 
@@ -90,7 +91,8 @@ def _model_api(sub, method="GET", body=None, timeout=None, svc="intact"):
 MODEL_API_GET = ("/status", "/health", "/stage/graph", "/graph")
 MODEL_API_POST = ("/warmup", "/selftest", "/infer", "/reset",
                   "/stage/encode", "/stage/predict", "/stage/inverse", "/pipeline",
-                  "/stage/lew", "/stage/policy", "/sample")
+                  "/stage/lew", "/stage/policy", "/sample",
+                  "/stage/preprocess", "/stage/forward", "/stage/postprocess")
 
 CTYPES = {
     ".html": "text/html; charset=utf-8", ".json": "application/json; charset=utf-8",
@@ -471,6 +473,8 @@ class H(BaseHTTPRequestHandler):
             _svc = "intact"
             if sub.startswith("/smolvla/"):
                 sub, _svc = sub[len("/smolvla"):], "smolvla"
+            elif sub.startswith("/yolo/"):
+                sub, _svc = sub[len("/yolo"):], "yolo"
             elif sub.startswith("/intact/"):
                 sub = sub[len("/intact"):]
             if sub not in MODEL_API_POST:
@@ -826,7 +830,7 @@ class H(BaseHTTPRequestHandler):
                     import space_model_index_page as _MI
                     rs = _MI.rows()
                     # 服务实况: INTACT (unix socket) + 8790 本地推理服务 + 10082/10083 AOI
-                    for _key in ("intact", "smolvla"):
+                    for _key in ("intact", "smolvla", "yolo"):
                         try:
                             _c, _b = _model_api("/status", "GET", timeout=5, svc=_key)
                             _j = json.loads(_b)
@@ -835,7 +839,8 @@ class H(BaseHTTPRequestHandler):
                                 if _j.get("ok") else "服务未启"
                         except Exception:                    # noqa: BLE001
                             _st = "服务未启"
-                        _rowkey = {"intact": "intact", "smolvla": "smolvla_lew"}.get(_key, _key)
+                        _rowkey = {"intact": "intact", "smolvla": "smolvla_lew",
+                                   "yolo": "yolo_peg"}.get(_key, _key)
                         for r in rs:
                             if r["key"] == _rowkey:
                                 r["svc_state"] = _st
@@ -860,6 +865,8 @@ class H(BaseHTTPRequestHandler):
             _svc = "intact"
             if rest.startswith("/smolvla/"):                 # api/smolvla/status → smolvla 服务
                 rest, _svc = rest[len("/smolvla"):], "smolvla"
+            elif rest.startswith("/yolo/"):                   # api/yolo/status → yolo 服务
+                rest, _svc = rest[len("/yolo"):], "yolo"
             elif rest.startswith("/intact/"):                # 别名: api/intact/status == api/status
                 rest = rest[len("/intact"):]
             if rest not in MODEL_API_GET:
@@ -873,6 +880,12 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _MI.page_bytes(), "text/html; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "model index page: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/model/yolo", "/space/model/yolo.html"):
+            try:
+                import space_yolo_page as _MY
+                return self._send(200, _MY.page_bytes(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "yolo page: %s" % e, "text/plain; charset=utf-8")
         if p in ("/space/model/smolvla", "/space/model/smolvla.html"):
             try:
                 import space_smolvla_page as _MS

@@ -1,0 +1,17 @@
+[Unit]
+Description=Z-MAX YOLO model service (unix socket, local weights)
+After=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/zmax
+Environment=YOLO_DEVICE=cpu
+Environment=PYTHONPATH=/home/ubuntu/zmax/src:/home/ubuntu/zmax/tools
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/ubuntu/zmax/gui-venv311/bin/python -u /home/ubuntu/zmax/tools/yolo_model_service.py --unix /home/ubuntu/zmax/zmax_data/run/yolo_model.sock --warm
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
