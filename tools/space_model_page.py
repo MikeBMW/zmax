@@ -71,6 +71,125 @@ pre{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;backgr
   <button id="bReset">重置</button>
 </div>
 
+<div class="h">架构图 · 4 个模块 / 4 个接口</div>
+<svg viewBox="0 0 980 620" style="width:100%;height:auto;border:1px solid var(--line);border-radius:12px;background:#0b0d0f">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#5d6b75"/></marker>
+    <style>
+      .b{fill:#151b20;stroke:#2b333a;stroke-width:1}
+      .t{fill:#e8ecef;font:13.5px -apple-system,"Segoe UI",Roboto,"Noto Sans SC",sans-serif}
+      .ts{fill:#8b959d;font:11px ui-monospace,Menlo,monospace}
+      .tl{fill:#aab4bb;font:11px -apple-system,"Segoe UI",Roboto,sans-serif}
+      .ln{stroke:#5d6b75;stroke-width:1.4;fill:none;marker-end:url(#ah)}
+      .lnd{stroke:#4a5560;stroke-width:1.2;fill:none;stroke-dasharray:5 4;marker-end:url(#ah)}
+      .band{fill:none;stroke:#3a444d;stroke-width:1.1;stroke-dasharray:7 5}
+      .bnd{fill:#0e1216;stroke:#43505b;stroke-width:1;stroke-dasharray:7 5}
+    </style>
+  </defs>
+
+  <!-- ④ 整链外框 -->
+  <rect class="bnd" x="8" y="10" width="964" height="600" rx="14"/>
+  <text class="ts" x="22" y="32" fill="#9aa5ad">④ POST /pipeline　整链 = 官方 get_action　实测 51.4ms　pixels + goal → actions[1,8,25] + z_t / z_goal</text>
+
+  <!-- ① encode 带 -->
+  <rect class="band" x="20" y="44" width="940" height="150" rx="10"/>
+  <text class="ts" x="30" y="62" fill="#4a9eff">① POST /stage/encode · 12.8ms</text>
+
+  <!-- 行 A: pixels → ViT → Projector → emb -->
+  <rect class="b" x="34" y="76" width="196" height="50" rx="8"/>
+  <text class="t" x="46" y="98">pixels</text><text class="ts" x="46" y="115">1×3×3×224×224</text>
+
+  <rect class="b" x="278" y="76" width="188" height="50" rx="8" stroke="#4a9eff" stroke-width="1.6"/>
+  <text class="t" x="290" y="98">ViT encoder</text><text class="ts" x="290" y="115">12 层 · patch16 · cls</text>
+
+  <rect class="b" x="512" y="76" width="176" height="50" rx="8" stroke="#8b7cf6" stroke-width="1.6"/>
+  <text class="t" x="524" y="98">Projector</text><text class="ts" x="524" y="115">MLP 768→192</text>
+
+  <rect class="b" x="734" y="76" width="196" height="50" rx="8"/>
+  <text class="t" x="746" y="98">emb</text><text class="ts" x="746" y="115">1×3×192</text>
+
+  <path class="ln" d="M230,101 L274,101"/>
+  <path class="ln" d="M466,101 L508,101"/>
+  <path class="ln" d="M688,101 L730,101"/>
+
+  <!-- 行 B: goal → (复用) → z_goal -->
+  <rect class="b" x="34" y="152" width="196" height="46" rx="8"/>
+  <text class="t" x="46" y="172">goal</text><text class="ts" x="46" y="189">1×1×3×224×224</text>
+  <path class="lnd" d="M230,175 L274,140"/>
+  <text class="tl" x="232" y="196" fill="#8b959d">同一份 ViT/Projector（权重共用）</text>
+
+  <rect class="b" x="734" y="152" width="196" height="46" rx="8"/>
+  <text class="t" x="746" y="172">z_goal</text><text class="ts" x="746" y="189">1×192（末帧编码）</text>
+  <path class="lnd" d="M688,126 L700,126 L700,168 L730,168"/>
+  <text class="tl" x="596" y="146" fill="#8b959d">复用</text>
+
+  <!-- 行 C: action → ActionEncoder → act_emb -->
+  <rect class="b" x="34" y="240" width="196" height="46" rx="8"/>
+  <text class="t" x="46" y="260">action 历史</text><text class="ts" x="46" y="277">1×3×25</text>
+
+  <rect class="b" x="278" y="240" width="188" height="46" rx="8" stroke="#6b7a86" stroke-width="1.6"/>
+  <text class="t" x="290" y="260">ActionEncoder</text><text class="ts" x="290" y="277">25 → 192</text>
+
+  <rect class="b" x="512" y="240" width="176" height="46" rx="8"/>
+  <text class="t" x="524" y="260">act_emb</text><text class="ts" x="524" y="277">1×3×192</text>
+  <path class="ln" d="M230,263 L274,263"/>
+  <path class="ln" d="M466,263 L508,263"/>
+
+  <!-- ② predict 带 -->
+  <rect class="band" x="262" y="318" width="450" height="76" rx="10"/>
+  <text class="ts" x="272" y="336" fill="#37c07a">② POST /stage/predict · 5.3ms</text>
+
+  <rect class="b" x="278" y="348" width="188" height="50" rx="8" stroke="#37c07a" stroke-width="1.6"/>
+  <text class="t" x="290" y="370">Predictor</text><text class="ts" x="290" y="387">transformer（时序）</text>
+
+  <rect class="b" x="512" y="348" width="176" height="50" rx="8"/>
+  <text class="t" x="524" y="370">delta → z_pred</text><text class="ts" x="524" y="387">1×3×192（+emb 残差）</text>
+
+  <!-- emb → Predictor (右走廊 x=835 下来, 再左转) -->
+  <path class="ln" d="M711,101 L711,300 L470,300 L470,344"/>
+  <text class="tl" x="716" y="296" fill="#8b959d">emb</text>
+  <!-- act_emb → Predictor -->
+  <path class="ln" d="M600,286 L600,314 L398,314 L398,344"/>
+  <text class="tl" x="606" y="310" fill="#8b959d">act_emb</text>
+  <path class="ln" d="M466,373 L508,373"/>
+
+  <!-- ③ inverse 带 -->
+  <rect class="band" x="498" y="428" width="392" height="78" rx="10"/>
+  <text class="ts" x="508" y="446" fill="#d7a13a">③ POST /stage/inverse · 6.3ms</text>
+
+  <rect class="b" x="512" y="458" width="188" height="50" rx="8" stroke="#d7a13a" stroke-width="1.6"/>
+  <text class="t" x="524" y="480">Inverse Actor</text><text class="ts" x="524" y="497">MLP 1024×3 → 高斯</text>
+
+  <rect class="b" x="744" y="458" width="186" height="50" rx="8"/>
+  <text class="t" x="756" y="480">actions</text><text class="ts" x="756" y="497">1×8×25 + log_std</text>
+
+  <!-- z_pred → Inverse -->
+  <path class="ln" d="M600,398 L600,454"/>
+  <text class="tl" x="606" y="432" fill="#8b959d">z_pred</text>
+  <!-- z_goal → Inverse (右走廊 x=900) -->
+  <path class="ln" d="M930,175 L955,175 L955,530 L600,530 L600,514"/>
+  <text class="tl" x="930" y="360" fill="#8b959d">z_goal</text>
+  <!-- act_emb → Inverse (prev_act_emb, 虚线) -->
+  <path class="lnd" d="M688,263 L716,263 L716,470 L700,470"/>
+  <text class="tl" x="690" y="424" fill="#8b959d">prev_act_emb</text>
+  <!-- Inverse → actions -->
+  <path class="ln" d="M700,483 L740,483"/>
+
+  <!-- 图例 -->
+  <text class="ts" x="22" y="540">模块 → 接口: VitT+Projector = ① encode　|　Predictor = ② predict　|　Inverse Actor = ③ inverse　|　全链 = ④ pipeline</text>
+  <text class="ts" x="22" y="560">中间量: 全部走 npz 袋子 /dev/shm/intact_bag_*.npz（内存盘 tmpfs，不落盘）；上一步 out_npz 直接当下一步 bag</text>
+  <text class="ts" x="22" y="580">无状态: 每级只吃自己的键（pixels/action/emb/act_emb/z/z_pred/z_goal/prev_act_emb）；形状与耗时是本机实测（真实渲染帧输入）</text>
+  <rect x="22" y="590" width="9" height="9" rx="2" fill="#4a9eff"/><text class="ts" x="36" y="598">ViT</text>
+  <rect x="74" y="590" width="9" height="9" rx="2" fill="#8b7cf6"/><text class="ts" x="88" y="598">Projector</text>
+  <rect x="156" y="590" width="9" height="9" rx="2" fill="#37c07a"/><text class="ts" x="170" y="598">Predictor</text>
+  <rect x="238" y="590" width="9" height="9" rx="2" fill="#d7a13a"/><text class="ts" x="252" y="598">Inverse Actor</text>
+  <rect x="344" y="590" width="9" height="9" rx="2" fill="#6b7a86"/><text class="ts" x="358" y="598">ActionEncoder</text>
+</svg>
+
+<div class="h">接口一览（点复制拿到 curl）</div>
+<table id="apiTbl"><tbody></tbody></table>
+
 <div class="h">服务返回（原文）</div>
 <pre id="out">点上面任意按钮 → 这里显示服务端返回的 JSON（含耗时/原因/槽位）。</pre>
 
@@ -167,6 +286,30 @@ async function dag(){
 dag();
 
 const base='http://10.163.146.76:8888/space/model/api/intact';
+const APIROWS=[
+ ['GET','/stage/graph','—','模块图: 每级 in/out 形状 + 源码行号','curl -s '+base+'/stage/graph'],
+ ['POST','/stage/encode','pixels (+action)','emb [1,3,192] · act_emb [1,3,192]','curl -s -X POST '+base+'/stage/encode -H \'Content-Type: application/json\' -d \'{"bag":"/dev/shm/intact_bag_input.npz"}\''],
+ ['POST','/stage/predict','emb, act_emb','delta · z_pred [1,3,192]','curl -s -X POST '+base+'/stage/predict -H \'Content-Type: application/json\' -d \'{"bag":"/dev/shm/intact_bag_encode_xxx.npz"}\''],
+ ['POST','/stage/inverse','z, z_goal, prev_act_emb','action_mean [1,25] · log_std','curl -s -X POST '+base+'/stage/inverse -H \'Content-Type: application/json\' -d \'{"bag":"/dev/shm/intact_bag_inverse_input.npz","mode":"goal","steps_remaining":8}\''],
+ ['POST','/pipeline','pixels, goal','actions [1,8,25] + z_t/z_goal','curl -s -X POST '+base+'/pipeline -H \'Content-Type: application/json\' -d \'{"bag":"/dev/shm/intact_bag_input.npz","horizon":8}\''],
+ ['GET','/status','—','加载态/ckpt/显存/调用计数/内存盘','curl -s '+base+'/status'],
+ ['POST','/warmup','—','加载权重（幂等）','curl -s -X POST '+base+'/warmup'],
+];
+(function(){
+  const tb=document.querySelector('#apiTbl tbody');
+  tb.innerHTML=APIROWS.map((r,i)=>`<tr>
+    <td class="mono" style="width:70px">${r[0]}</td>
+    <td class="mono" style="width:150px">${r[1]}</td>
+    <td class="mono">${r[2]}</td>
+    <td class="mono">${r[3]}</td>
+    <td style="width:70px"><button class="cp" data-i="${i}" style="border:1px solid var(--line);border-radius:6px;padding:3px 8px">复制</button></td>
+  </tr>`).join('');
+  tb.querySelectorAll('button.cp').forEach(b=>b.onclick=()=>{
+    const c=APIROWS[+b.dataset.i][4];
+    navigator.clipboard.writeText(c).then(()=>{b.textContent='已复制';setTimeout(()=>b.textContent='复制',1200);},
+      ()=>{prompt('复制这段:',c);});
+  });
+})();
 const stageCmds=[
 '# 0) 看模块图 + 每级输入输出形状',
 'curl -s '+base+'/stage/graph | python3 -m json.tool',
