@@ -378,6 +378,8 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
       <button class="it" data-p="ctl">🎛 控制面板</button>
       <button class="it" data-p="flw">🧭 作业流程</button>
       <button class="it" data-p="cfg">⚙ 配置选择</button>
+      <a class="it" href="/space/tray/hmi/manifold" target="_blank"
+         style="text-decoration:none;display:flex;align-items:center;justify-content:flex-start">🧿 流形 6 窗 ↗</a>
       <div class="grow"></div>
       <div class="dev">自动化设备<span class="tag off">预留</span><br>本场景无执行机构</div>
     </nav>

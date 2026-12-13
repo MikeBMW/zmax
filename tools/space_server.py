@@ -832,6 +832,24 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _HM.page_html(), "text/html; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "tray hmi page: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/hmi/manifold", "/space/tray/hmi/manifold/", "/space/tray/hmi/m6"):
+            # 流形 6 窗 (R³ 沙盘 + S³ 姿态球 + F³ 力觉 + T¹ 节拍 + C¹ 代价 + V 总能量)
+            try:
+                import space_manifold_hmi_page as _M6
+                return self._send(200, _M6.page_html(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "manifold hmi: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/hmi/manifold/series.json", "/space/tray/hmi/m6/series.json"):
+            import space_manifold_hmi_page as _M6
+            try:
+                _fps = float((qs.get("fps") or ["5"])[0] or 5)
+            except ValueError:
+                _fps = 5.0
+            _sd = (qs.get("side") or ["R"])[0]
+            try:
+                return self._send(200, _M6.series_bytes(_fps, _sd), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "manifold series: %s" % e, "text/plain; charset=utf-8")
         if p in ("/space/tray/scene/scene.json", "/space/tray/scene/json"):
             try:
                 import space_tray_scene_page as _TS
