@@ -169,14 +169,36 @@ def series_payload(fps: float = 5.0, side: str = "R", env_mm: float = 20.0,
     for rk in (d.get("racks") or {}).values():
         _rect(rk, (rk or {}).get("spec"), "rack")
     _rect(d.get("pan"), (d.get("pan") or {}).get("spec"), "pan")
+    # tray 槽位: spec nX×nY, 槽心按 Lx/nX, Ly/nY 排, 槽尺寸 = 模块外形 mX×mY
+    _ts = (d.get("tray") or {}).get("spec") or {}
+    if _ts.get("nX") and _ts.get("nY"):
+        _Lx, _Ly = float(_ts["Lx"]), float(_ts["Ly"])
+        _nx, _ny = int(_ts["nX"]), int(_ts["nY"])
+        _mx, _my = float(_ts.get("mX") or 149.7), float(_ts.get("mY") or 22.58)
+        for _st in ((d.get("tray") or {}).get("stacks") or []):
+            _px, _py = float(_st["pos"][0]), float(_st["pos"][1])
+            for _i in range(_nx):
+                for _j in range(_ny):
+                    rects.append({"x": round(_px + (_i - (_nx - 1) / 2.0) * (_Lx / _nx), 1),
+                                  "y": round(_py + (_j - (_ny - 1) / 2.0) * (_Ly / _ny), 1),
+                                  "w": round(_mx, 1), "d": round(_my, 1),
+                                  "kind": "slot", "tray": _st.get("ids", ["?"])[0]})
     _xs = [o[0] for o in obs] + [g["goal"][0] for g in gantt] + [g["start"][0] for g in gantt]
     _ys = [o[1] for o in obs] + [g["goal"][1] for g in gantt] + [g["start"][1] for g in gantt]
     world = {"x0": round(min(_xs) - 80, 1), "x1": round(max(_xs) + 80, 1),
              "y0": round(min(_ys) - 80, 1), "y1": round(max(_ys) + 80, 1)}
+    # 固定视窗: 只取 桌/方盘/tray 三类轮廓 + 150mm 余量。播放时恒定, 视角不跳
+    _fx, _fy = [], []
+    for r in rects:
+        if r["kind"] in ("table", "pan", "tray", "slot"):
+            _fx += [r["x"] - r["w"] / 2.0, r["x"] + r["w"] / 2.0]
+            _fy += [r["y"] - r["d"] / 2.0, r["y"] + r["d"] / 2.0]
+    view = {"x0": round(max(world["x0"], min(_fx) - 150), 1), "x1": round(min(world["x1"], max(_fx) + 150), 1),
+            "y0": round(max(world["y0"], min(_fy) - 150), 1), "y1": round(min(world["y1"], max(_fy) + 150), 1)}
 
     out = {
         "ok": True, "unit": "mm", "side": side, "fps": fps, "env_mm": env_mm, "gate_mm": gate_mm,
-        "obstacles": obs, "geo": rects, "world": world,
+        "obstacles": obs, "geo": rects, "world": world, "view": view,
         "t_total_s": round(t0, 3), "n_steps": len(gantt), "n_mod": n_mod,
         "uph": round(3600.0 / (t0 / max(1, n_mod)), 1) if n_mod and t0 > 0 else None,
         "src": {
@@ -285,13 +307,10 @@ function drawField(){ const cv=$('cField'); if(!cv) return; const {w,h,g}=fit(cv
   g.fillStyle='#0a1016'; g.fillRect(0,0,w,h);
   if(!S||!S.world) return;
   const Wd=S.world, n=S.t.length, i=idx();
-  const cur=S.xyz[Math.min(i,n-1)], st=S.gantt[S.step[i]]||{}, st0=st.start||cur, gl=st.goal||cur;
-  // 视窗聚焦本步: 起点/终点/当前点 取包络 + 余量, 再夹到 world (整场太宽会把轨迹挤成一条缝)
-  let cy0=Math.min(st0[1],gl[1],cur[1]), cy1=Math.max(st0[1],gl[1],cur[1]);
-  let cx0=Math.min(st0[0],gl[0],cur[0]), cx1=Math.max(st0[0],gl[0],cur[0]);
-  const padY=Math.max(230,(cy1-cy0)*0.80), padX=Math.max(175,(cx1-cx0)*0.95);
-  cy0=Math.max(Wd.y0,cy0-padY); cy1=Math.min(Wd.y1,cy1+padY);
-  cx0=Math.max(Wd.x0,cx0-padX); cx1=Math.min(Wd.x1,cx1+padX);
+  const cur=S.xyz[Math.min(i,n-1)], st=S.gantt[S.step[i]]||{}, gl=st.goal||cur;
+  // 固定视窗 (桌+方盘+tray 轮廓), 播放全过程恒定 —— 只有本步轨迹在换, 视角不跟着跳
+  const Vw=(/[?&]view=all\b/.test(location.search)?Wd:(S.view||Wd));   // 默认固定视窗; ?view=all 看全场
+  const cy0=Vw.y0, cy1=Vw.y1, cx0=Vw.x0, cx1=Vw.x1;
   const spanY=Math.max(200,cy1-cy0), spanX=Math.max(160,cx1-cx0), pad=10, legendH=14;
   const k=Math.min((w-pad*2)/spanY, (h-pad*2-legendH)/spanX);
   const ox=(w-spanY*k)/2, oy=(h-legendH-spanX*k)/2+2;
@@ -304,6 +323,20 @@ function drawField(){ const cv=$('cField'); if(!cv) return; const {w,h,g}=fit(cv
     const a=P(r.x-r.w/2, r.y-r.d/2), b=P(r.x+r.w/2, r.y+r.d/2);
     g.strokeStyle=kindCol[r.kind]||'#2b3b4c'; g.lineWidth=r.kind==='table'?1.6:1;
     g.strokeRect(Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.abs(b[0]-a[0]),Math.abs(b[1]-a[1]));
+  });
+  // tray 槽位 (3×10/盘, 空槽也能看见) + 盘号
+  const trayBox={};
+  (S.geo||[]).forEach(r=>{
+    if(r.kind!=='slot') return;
+    const a=P(r.x-r.w/2,r.y-r.d/2), b=P(r.x+r.w/2,r.y+r.d/2);
+    const x0=Math.min(a[0],b[0]), y0=Math.min(a[1],b[1]), ww=Math.abs(b[0]-a[0]), hh=Math.abs(b[1]-a[1]);
+    g.strokeStyle='rgba(148,163,184,.40)'; g.lineWidth=0.8; g.strokeRect(x0,y0,ww,hh);
+    const t=r.tray||'?'; const tx=trayBox[t]||(trayBox[t]=[1e9,1e9,-1e9,-1e9]);
+    tx[0]=Math.min(tx[0],x0); tx[1]=Math.min(tx[1],y0); tx[2]=Math.max(tx[2],x0+ww); tx[3]=Math.max(tx[3],y0+hh);
+  });
+  g.font='9px ui-monospace,monospace';
+  Object.entries(trayBox).forEach(([t,bx])=>{
+    g.fillStyle='rgba(148,163,184,.75)'; g.fillText(t, bx[0], bx[1]-4);
   });
   // 排斥山 (432 模块): 离手越近越深
   (S.obstacles||[]).forEach(o=>{
@@ -354,9 +387,11 @@ function drawField(){ const cv=$('cField'); if(!cv) return; const {w,h,g}=fit(cv
   // 图例
   g.fillStyle='#54677a'; g.font='9px ui-monospace,monospace';
   g.fillText('横=Y(桌长) 竖=X(桌深) · 白点=TCP z='+cur[2].toFixed(0)+'mm · 线色=|F|/18N · 第 '+(S.step[i]+1)+'/'+S.n_steps+' 步', 8, h-3);
+  g.fillStyle='#94a3b8'; g.fillText('▭ 槽位', w-206, h-3);
   g.fillStyle='#3884ff'; g.fillText('■ 排斥山', w-152, h-3);
   g.fillStyle='#f87171'; g.fillText('◎ 引力坑', w-98, h-3);
   g.fillStyle='#22d3ee'; g.fillText('● 当前', w-46, h-3);
+
 }
 
 function drawAtt(){ const cv=$('cAtt'); if(!cv) return; const {w,h,g}=fit(cv);
