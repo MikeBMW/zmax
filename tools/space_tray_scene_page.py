@@ -816,18 +816,11 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" id="bResetScene" title="复位场景: 所有件回到方盘、料盘回桌面、车回原位 (等于重新打开页面)" style="border-color:#b45309;color:#b45309">↺ 复位场景</button>
     <button class="b" id="bFull" title="切回全流程规划 (上料 180 + 倒盘 180)">↺ 全流程</button>
     <button class="b" id="bSpd" title="播放倍速">速度 ×6</button>
-    <button class="b" id="bCorr" title="按规划的第 1 条搬运算安全通道: 全部模块=斥力盒, 目标=吸引子, 包络 20mm, 每拍 ≤2mm" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
-    <button class="b" id="bNext" title="紧接着的下一步: 按规划步序 (上料/换盘/补盘…) 算这一步的轨迹通道" style="border-color:#0b7f8b;color:#0b7f8b;font-weight:600">下一步 ▸</button>
-    <button class="b" id="bWalk" title="让模块沿这一步的轨迹走一遍 (只动一个半透明占位件, 不动真模块/不改视角)" style="border-color:#f59e0b;color:#b45309">▶ 走这一步</button>
-    <button class="b" id="bCorrOff">✕ 清通道</button>
   </div>
   <div id="stat">—</div>
   <div id="cnt" style="font:12px ui-monospace,monospace;color:#8fb3c9;padding:2px 10px 6px">件数看板 …</div>
   <div id="alarm" style="display:none;font:bold 12px ui-monospace,monospace;color:#fecaca;background:#7f1d1d;border:1px solid #ef4444;border-radius:4px;margin:0 10px 6px;padding:3px 8px"></div>
   <div id="seq"><h4>动作序列 <span id="seqSub" style="color:#5b6673;font-weight:400"></span></h4><ol id="seqList"></ol></div>
-  <div id="corrinfo" style="display:none;position:absolute;left:12px;bottom:38px;z-index:7;
-       font:12px ui-monospace,monospace;background:rgba(255,255,255,.95);border:1px solid #c4b5fd;
-       border-radius:8px;padding:6px 10px;box-shadow:0 2px 10px rgba(16,24,40,.10);max-width:min(520px,60vw)"></div>
   <div id="hint">拖动=旋转 · 滚轮=缩放 · 单击空白处无操作(场景只读)</div>
   <div id="card"><h3>场景对象 (尺寸取真源)</h3><div id="list">—</div></div>
   <div id="err"></div>
@@ -3263,10 +3256,6 @@ async function corridorStep(k){
   }catch(e){ corrInfo('取通道失败: '+e, false); }
 }
 function on(id, fn){ const el=document.getElementById(id); if(el) el.onclick=fn; else console.warn('[scene] 按钮不存在:', id); }
-on('bCorr', ()=>corridorStep(0));
-on('bNext', ()=>corridorStep(CORR_STEP+1));
-on('bWalk', ()=>walkStep());
-on('bCorrOff', ()=>{ corrClear(); corrInfo(''); CORR_STEP=-1; });
 document.getElementById('bStop').onclick=()=>{ dropCarried(); PLAY.on=false;
   ['R','L'].forEach(k=>{ const a=ARMS[k]; if(a){ a.q=a.q0.slice(); updateArm(a); } }); draw();
   statEl.textContent='已停止 (复位到当前真机姿态)'; };
