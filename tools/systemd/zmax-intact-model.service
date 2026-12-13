@@ -1,0 +1,22 @@
+[Unit]
+Description=Z-MAX INTACT model service (L4, independent process, 127.0.0.1:8795)
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/zmax
+Environment=STABLEWM_HOME=/home/ubuntu/zmax/zmax_data/stable-wm-cache
+Environment=HF_HOME=/home/ubuntu/zmax/zmax_data/hf_cache
+Environment=INTACT_TASK=cube
+Environment=INTACT_DEVICE=cuda
+Environment=PYTHONPATH=/home/ubuntu/zmax/src:/home/ubuntu/zmax/tools
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/ubuntu/zmax/gui-venv311/bin/python -u /home/ubuntu/zmax/tools/intact_model_service.py --unix /home/ubuntu/zmax/zmax_data/run/intact_model.sock --warm
+Restart=always
+RestartSec=3
+StandardOutput=append:/home/ubuntu/zmax/zmax_data/reports/intact_model_service.log
+StandardError=append:/home/ubuntu/zmax/zmax_data/reports/intact_model_service.log
+
+[Install]
+WantedBy=multi-user.target

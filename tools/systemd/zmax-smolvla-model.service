@@ -1,0 +1,19 @@
+[Unit]
+Description=Z-MAX SmolVLA + LeWorldModel model service (unix socket)
+After=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/zmax
+Environment=HF_HOME=/home/ubuntu/zmax/zmax_data/hf
+Environment=SMOLVLA_DEVICE=cuda
+Environment=PYTHONPATH=/home/ubuntu/zmax/src:/home/ubuntu/zmax/tools
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/ubuntu/zmax/gui-venv311/bin/python -u /home/ubuntu/zmax/tools/smolvla_model_service.py --unix /home/ubuntu/zmax/zmax_data/run/smolvla_model.sock --warm
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

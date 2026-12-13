@@ -33,7 +33,13 @@ from urllib.parse import urlparse, parse_qs
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def _model_api(sub, method="GET", body=None, timeout=None):
+SVC = {
+    "intact": ("intact_model.sock", "sudo systemctl start zmax-intact-model", "zmax-intact-model"),
+    "smolvla": ("smolvla_model.sock", "sudo systemctl start zmax-smolvla-model", "zmax-smolvla-model"),
+}
+
+
+def _model_api(sub, method="GET", body=None, timeout=None, svc="intact"):
     """反代 → INTACT 模型服务（**unix socket**，不占端口；对外只有 8888 一个入口）。
 
     真源 tools/intact_model_service.py。这里**不 import torch** —— 模型依赖(hydra/
@@ -42,8 +48,8 @@ def _model_api(sub, method="GET", body=None, timeout=None):
     """
     import http.client
     import socket
-    sock = os.environ.get("ZMAX_MODEL_SVC_SOCK",
-                          os.path.join(REPO, "zmax_data", "run", "intact_model.sock"))
+    _f, _start, _unit = SVC.get(svc, SVC["intact"])
+    sock = os.environ.get("ZMAX_MODEL_SVC_SOCK") or os.path.join(REPO, "zmax_data", "run", _f)
 
     class _UnixConn(http.client.HTTPConnection):
         def __init__(self, path, to):
@@ -65,14 +71,14 @@ def _model_api(sub, method="GET", body=None, timeout=None):
         return r.status, r.read().decode("utf-8", "ignore")
     except FileNotFoundError:
         return 503, json.dumps({
-            "ok": False, "reason": "模型服务未运行 (socket %s 不存在)" % sock,
-            "start": "sudo systemctl start zmax-intact-model",
+            "ok": False, "reason": "模型服务未运行 (%s: socket %s 不存在)" % (_unit, sock),
+            "start": _start,
         }, ensure_ascii=False)
     except Exception as e:                                   # noqa: BLE001
         return 503, json.dumps({
             "ok": False,
-            "reason": "模型服务不可用 (socket %s): %s: %s" % (sock, type(e).__name__, e),
-            "start": "sudo systemctl start zmax-intact-model",
+            "reason": "模型服务不可用 (%s: socket %s): %s: %s" % (_unit, sock, type(e).__name__, e),
+            "start": _start,
         }, ensure_ascii=False)
     finally:
         try:
@@ -83,7 +89,8 @@ def _model_api(sub, method="GET", body=None, timeout=None):
 
 MODEL_API_GET = ("/status", "/health", "/stage/graph", "/graph")
 MODEL_API_POST = ("/warmup", "/selftest", "/infer", "/reset",
-                  "/stage/encode", "/stage/predict", "/stage/inverse", "/pipeline")
+                  "/stage/encode", "/stage/predict", "/stage/inverse", "/pipeline",
+                  "/stage/lew", "/stage/policy", "/sample")
 
 CTYPES = {
     ".html": "text/html; charset=utf-8", ".json": "application/json; charset=utf-8",
@@ -461,7 +468,10 @@ class H(BaseHTTPRequestHandler):
         # 🧠 模型服务 POST (/space/model/api/intact/{warmup,selftest,infer,reset}) — 透传给模型进程
         if u.startswith("/space/model/api"):
             sub = u[len("/space/model/api"):] or "/status"
-            if sub.startswith("/intact/"):
+            _svc = "intact"
+            if sub.startswith("/smolvla/"):
+                sub, _svc = sub[len("/smolvla"):], "smolvla"
+            elif sub.startswith("/intact/"):
                 sub = sub[len("/intact"):]
             if sub not in MODEL_API_POST:
                 return self._send(405, json.dumps({"ok": False, "reason": "该接口只接受 GET %s" % sub},
@@ -471,7 +481,7 @@ class H(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(min(n, 4 * 1024 * 1024)).decode("utf-8")) if n > 0 else {}
             except Exception:                                  # noqa: BLE001
                 body = {}
-            code, out = _model_api(sub, "POST", body)
+            code, out = _model_api(sub, "POST", body, svc=_svc)
             return self._send(code, out, "application/json; charset=utf-8")
         if u != "/space/tray/scene/shot":
             return self._send(404, "404", "text/plain")
@@ -816,16 +826,19 @@ class H(BaseHTTPRequestHandler):
                     import space_model_index_page as _MI
                     rs = _MI.rows()
                     # 服务实况: INTACT (unix socket) + 8790 本地推理服务 + 10082/10083 AOI
-                    try:
-                        _c, _b = _model_api("/status", "GET", timeout=5)
-                        _j = json.loads(_b)
-                        _st = ("已加载 %ss" % _j["load_s"]) if _j.get("trained") else (
-                            "未加载" if _j.get("ok") else "服务未启")
-                    except Exception:                        # noqa: BLE001
-                        _st = "服务未启"
-                    for r in rs:
-                        if r["key"] == "intact":
-                            r["svc_state"] = _st
+                    for _key in ("intact", "smolvla"):
+                        try:
+                            _c, _b = _model_api("/status", "GET", timeout=5, svc=_key)
+                            _j = json.loads(_b)
+                            _loaded = _j.get("loaded", _j.get("trained"))
+                            _st = (("已加载 %ss" % _j["load_s"]) if _loaded else "未加载") \
+                                if _j.get("ok") else "服务未启"
+                        except Exception:                    # noqa: BLE001
+                            _st = "服务未启"
+                        _rowkey = {"intact": "intact", "smolvla": "smolvla_lew"}.get(_key, _key)
+                        for r in rs:
+                            if r["key"] == _rowkey:
+                                r["svc_state"] = _st
                     try:
                         import socket as _sk
                         s2 = _sk.create_connection(("127.0.0.1", 8790), timeout=1.5)
@@ -844,12 +857,15 @@ class H(BaseHTTPRequestHandler):
                     return self._send(500, json.dumps({"ok": False, "reason": "index: %s" % e},
                                                       ensure_ascii=False),
                                       "application/json; charset=utf-8")
-            if rest.startswith("/intact/"):                  # 别名: api/intact/status == api/status
+            _svc = "intact"
+            if rest.startswith("/smolvla/"):                 # api/smolvla/status → smolvla 服务
+                rest, _svc = rest[len("/smolvla"):], "smolvla"
+            elif rest.startswith("/intact/"):                # 别名: api/intact/status == api/status
                 rest = rest[len("/intact"):]
             if rest not in MODEL_API_GET:
                 return self._send(405, json.dumps({"ok": False, "reason": "用 POST %s" % rest},
                                                   ensure_ascii=False), "application/json; charset=utf-8")
-            code, body = _model_api(rest, "GET")
+            code, body = _model_api(rest, "GET", svc=_svc)
             return self._send(code, body, "application/json; charset=utf-8")
         if p in ("/space/model", "/space/model.html", "/space/model/"):
             try:
@@ -857,6 +873,12 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _MI.page_bytes(), "text/html; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "model index page: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/model/smolvla", "/space/model/smolvla.html"):
+            try:
+                import space_smolvla_page as _MS
+                return self._send(200, _MS.page_bytes(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "smolvla page: %s" % e, "text/plain; charset=utf-8")
         if p in ("/space/model/intact", "/space/model/intact.html"):
             try:
                 import space_model_page as _MP

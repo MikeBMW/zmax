@@ -8,8 +8,9 @@
     不写"应该没问题"。
 
 服务化现状 (不要混):
-  · INTACT  → 独立进程 + unix socket, 已服务化, 详情 /space/model/intact
-  · 其他    → 仍在引擎/GUI 进程内加载 (点"运行"或 F5 调试时才装载), 这里是**权重台账**
+  · INTACT        → 独立进程 + unix socket, 详情 /space/model/intact
+  · SmolVLA+LeWM  → 独立进程 + unix socket, 详情 /space/model/smolvla
+  · 其他          → 仍在引擎/GUI 进程内加载 (点"运行"或 F5 调试时才装载), 这里是**权重台账**
 """
 
 from __future__ import annotations
@@ -28,8 +29,8 @@ MODELS = [
      "JEPA + recovery_delta · action_dim=25 · 6~7s 预热 · 4 份任务权重"),
     ("smolvla_lew", "L3", "SmolVLA + LeWorldModel", "dir",
      ["outputs/train/smolvla_lew_v10_1h/checkpoints/004000/pretrained_model"],
-     "引擎进程内加载（F5 可断点）", "",
-     "625.2M 参数 · 显存 1315MB/峰值 1764MB · LoRA 可训 0.44%"),
+     "独立进程 + unix socket（已服务化）", "/space/model/smolvla",
+     "625.2M 参数 · 24~28s 预热 · 显存 1262MB/峰值 1682MB · VLM 826ms + head 9ms"),
     ("left_right", "L3", "左右脑策略", "files",
      ["models/ss_left_brain.npz", "models/ss_right_brain.npz"],
      "引擎进程内", "", "左脑 MLP + 右脑世界模型 + 8 阶段状态机"),
@@ -168,7 +169,7 @@ tr.click:hover td{background:#151a1e}
 
 <div class="sub" style="margin-top:14px">
   状态口径：<b>就绪</b>=权重文件在位且体积正常 · <b>缺失/未下全</b>=文件不在或只有占位目录 ·
-  <b>云端</b>=无本地权重。INTACT 行可点进详情页（唯一已服务化的模型）。
+  <b>云端</b>=无本地权重。已服务化的两行（INTACT / SmolVLA+LeWM）可点进详情页。
 </div>
 
 </div>
