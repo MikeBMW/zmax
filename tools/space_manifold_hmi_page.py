@@ -205,7 +205,12 @@ def series_payload(fps: float = 5.0, side: str = "R", env_mm: float = 20.0,
              "y0": round(min(_ys) - 80, 1), "y1": round(max(_ys) + 80, 1)}
     # 固定视窗: 只取 桌/方盘/tray 三类轮廓 + 150mm 余量。播放时恒定, 视角不跳
     _fx, _fy = [], []
+    _tb = next((r for r in rects if r["kind"] == "table"), None)
     for r in rects:
+        if r["kind"] == "pan":
+            # 架车上的方盘 (y 在桌面之外) 不进固定视窗, 否则视窗又被撑回全场
+            if _tb and abs(r["y"] - _tb["y"]) > _tb["d"] / 2.0:
+                continue
         if r["kind"] in ("table", "pan", "tray", "slot"):
             _fx += [r["x"] - r["w"] / 2.0, r["x"] + r["w"] / 2.0]
             _fy += [r["y"] - r["d"] / 2.0, r["y"] + r["d"] / 2.0]
