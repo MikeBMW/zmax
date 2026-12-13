@@ -838,6 +838,20 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _TS.scene_bytes(), "application/json; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "tray scene json: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/scene/corridor.json", "/space/tray/scene/corridor"):
+            # 🛡 安全通道: 共享场 + 多吸引子 (全部模块=斥力盒), 按规划的一条搬运算包络可行路径
+            import space_tray_scene_page as _TS
+            _side = (qs.get("side") or ["R"])[0]
+            try:
+                _i = int((qs.get("i") or ["0"])[0] or 0)
+            except ValueError:
+                _i = 0
+            try:
+                _env = float((qs.get("env") or ["20"])[0] or 20)
+            except ValueError:
+                _env = 20.0
+            return self._send(200, json.dumps(_TS.corridor_payload(_side, _i, _env),
+                                              ensure_ascii=False), "application/json; charset=utf-8")
         if p in ("/space/tray/scene/plan.json", "/space/tray/scene/plan"):
             try:
                 import space_tray_scene_page as _TS

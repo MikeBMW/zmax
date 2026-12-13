@@ -497,6 +497,121 @@ def plan_payload():
             "arm": "R+L"}
 
 
+def corridor_payload(side="R", i=0, env_mm=20.0, step_mm=2.0):
+    """🛡 安全通道 (一个共享场 + 多个吸引子)。
+
+    不是在每个模块上建一个流形: 全场只有一套几何维度 (这里是 x,y,z + 包络/速率约束),
+    每个模块只是距离场里的一个**斥力盒**, 当前目标是一个**吸引子**。换目标只换吸引子索引。
+
+    做法 (与 manifold11d 的成本势同源, 只是降到几何层):
+      1) 取规划里一条真实搬运 (模块 → tray 槽), 把 6 个航点 (approach/pick/lift/over/place/retreat)
+         按 4mm 重采样成初始折线;
+      2) 对每个采样点算到**全部模块盒** (149.7×22.58×10) 的点-盒距离场;
+      3) 距离 < 包络 env 的点沿最近点法向被推开 (斥力 ∝ (env−d)/env), 加邻点平滑项,
+         每轮位移 ≤ step_mm (这就是 rate_cap 2mm/拍); 端点锁死 (夹爪在件上);
+      4) 迭代到全段满足包络 或 到上限, 回读最小间隙/最近障碍/路径长/拍数。
+    """
+    import numpy as np
+    d = scene_payload()
+    if not d.get("ok"):
+        return {"ok": False, "err": d.get("err")}
+    plan = _side_plan(d, side if side in ("R", "L") else "R")
+    if not plan.get("ok"):
+        return {"ok": False, "err": "plan 失败"}
+    tr = [x for x in plan["steps"] if x.get("kind") == "mod"]
+    if not tr:
+        return {"ok": False, "err": "该侧没有模块转运步骤"}
+    st = tr[int(i) % len(tr)]
+    wps = st["wps"]
+
+    # 1) 初始折线 (4mm 重采样)
+    seg, P = [], []
+    for a, b in zip(wps, wps[1:]):
+        A, B = np.asarray(a["xyz"], float), np.asarray(b["xyz"], float)
+        L = float(np.linalg.norm(B - A))
+        n = max(1, int(L / 4.0))
+        for k in range(n):
+            P.append(A + (B - A) * (k / n))
+            seg.append(a["n"])
+        seg.append(a["n"])
+    P.append(np.asarray(wps[-1]["xyz"], float))
+    P0 = np.asarray(P, float)
+
+    # 2) 障碍: 全部模块盒, 排除正在搬的这一件; 只留路径 bbox±200 内的
+    md = d["module"]
+    h = np.array([md["L"] / 2.0, md["W"] / 2.0, md["H"] / 2.0], float)
+    allm = d["pan"]["mods"]
+    obs = [m for m in allm if m.get("id") != st.get("mod_id")]
+    C = np.asarray([m["xyz"] for m in obs], float)
+    lo, hi = P0.min(0) - 200.0, P0.max(0) + 200.0
+    keep = np.all((C > lo) & (C < hi), axis=1)
+    C = C[keep]
+    ids = [m["id"] for m, k in zip(obs, keep) if k]
+
+    def _d(PP, CC):
+        dd = np.abs(PP[:, None, :] - CC[None, :, :]) - h[None, None, :]
+        return np.linalg.norm(np.clip(dd, 0.0, None), axis=2)
+
+    # 3) 斥力松弛 (每轮 ≤ step_mm)
+    P = P0.copy()
+    iters = 0
+    for iters in range(1, 161):
+        D = _d(P, C) if len(C) else np.zeros((len(P), 1))
+        if not (D < env_mm).any():
+            break
+        Q = np.clip(P[:, None, :], C[None, :, :] - h, C[None, :, :] + h)   # 盒上最近点
+        V = P[:, None, :] - Q
+        nv = np.linalg.norm(V, axis=2, keepdims=True)
+        V = np.where(nv > 1e-6, V / np.maximum(nv, 1e-9), np.array([0.0, 0.0, 1.0]))
+        w = np.where(D < env_mm, (env_mm - D) / env_mm, 0.0)
+        F = (V * w[:, :, None]).sum(1)
+        S = np.zeros_like(P)
+        S[1:-1] = 0.5 * (P[:-2] + P[2:]) - P[1:-1]
+        P = P + np.clip(F * 2.2 + S * 0.12, -step_mm, step_mm)
+        P[0], P[-1] = P0[0], P0[-1]
+
+    # 4) 回读指标
+    D = _d(P, C) if len(C) else np.zeros((len(P), 1))
+    k = int(np.argmin(D))
+    pi, oi = np.unravel_index(k, D.shape)
+    dmin = float(D[pi, oi])
+    length = float(np.linalg.norm(np.diff(P, axis=0), axis=1).sum())
+    near = []
+    if len(C):
+        Dn = D.min(0)
+        order = np.argsort(Dn)[:8]
+        near = [{"id": ids[j], "xyz": [round(float(v), 1) for v in C[j]],
+                 "gap_mm": round(float(Dn[j]), 2)} for j in order if Dn[j] < env_mm * 2.5]
+    path = [[round(float(v), 1) for v in q] for q in P[::2]] + [[round(float(v), 1) for v in P[-1]]]
+    return {
+        "ok": True, "unit": "mm",
+        "side": side, "idx": int(i), "n_transfers": len(tr),
+        "transfer": {"mod_id": st.get("mod_id"), "slot": st.get("slot"), "t_s": st.get("t_s"),
+                     "from": wps[1]["xyz"], "to": wps[4]["xyz"]},
+        "field": {"attractors": len(allm), "obstacles_used": len(C),
+                  "env_mm": env_mm, "rate_cap_mm_per_tick": step_mm,
+                  "formula": "U(p)=k_g·|p−goal|² + Σ k_r·((env−d)⁺/env)² ; 每拍 |Δp| ≤ %.1fmm" % step_mm,
+                  "note": "全场只有一套维度; 换目标=换吸引子, 模块数只增加斥力盒, 不增加维数"},
+        "path": path, "path_n": len(P),
+        "metrics": {
+            "length_mm": round(length, 1),
+            "ticks_2mm": int(np.ceil(length / step_mm)),
+            "min_clearance_mm": round(dmin, 2),
+            "min_at": [round(float(v), 1) for v in P[pi]],
+            "nearest": ids[oi] if len(ids) else None,
+            "env_mm": env_mm,
+            "pass": bool(dmin >= env_mm),
+            "iters": iters,
+            "moved_mm": round(float(np.linalg.norm(P - P0, axis=1).max()), 2),
+        },
+        "near_obstacles": near,
+        "view_obstacles": [{"id": ids[j], "xyz": [round(float(v), 1) for v in C[j]],
+                            "d_mm": round(float(D[:, j].min()), 2)}
+                           for j in range(len(C))][:400],
+        "wps": wps,
+    }
+
+
 SCENE_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -593,11 +708,23 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" id="bResetScene" title="复位场景: 所有件回到方盘、料盘回桌面、车回原位 (等于重新打开页面)" style="border-color:#b45309;color:#b45309">↺ 复位场景</button>
     <button class="b" id="bFull" title="切回全流程规划 (上料 180 + 倒盘 180)">↺ 全流程</button>
     <button class="b" id="bSpd" title="播放倍速">速度 ×6</button>
+    <button class="b" id="bCorr" title="按规划的第 1 条搬运算安全通道: 全部模块=斥力盒, 目标=吸引子, 包络 20mm, 每拍 ≤2mm" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
+    <button class="b" id="bCorrNext" title="下一条搬运 (只换吸引子, 场地不变)">▸ 下一件</button>
+    <button class="b" id="bCorrOff">✕ 清通道</button>
   </div>
   <div id="stat">—</div>
   <div id="cnt" style="font:12px ui-monospace,monospace;color:#8fb3c9;padding:2px 10px 6px">件数看板 …</div>
   <div id="alarm" style="display:none;font:bold 12px ui-monospace,monospace;color:#fecaca;background:#7f1d1d;border:1px solid #ef4444;border-radius:4px;margin:0 10px 6px;padding:3px 8px"></div>
   <div id="seq"><h4>动作序列 <span id="seqSub" style="color:#5b6673;font-weight:400"></span></h4><ol id="seqList"></ol></div>
+  <div id="corrbox" style="display:none;position:absolute;left:196px;bottom:104px;z-index:7;
+       width:302px;background:rgba(255,255,255,.97);border:1px solid #c4b5fd;border-radius:8px;
+       padding:6px 8px;box-shadow:0 2px 10px rgba(16,24,40,.12)">
+    <div style="font:11px ui-monospace,monospace;color:#5b6673;margin-bottom:3px">上: 俯视 XY　下: 侧视 YZ　(灰=模块 红=包络内 紫=通道)</div>
+    <svg id="corrsvg" width="286" height="192" style="display:block"></svg>
+  </div>
+  <div id="corrinfo" style="display:none;position:absolute;left:12px;bottom:38px;z-index:7;
+       font:12px ui-monospace,monospace;background:rgba(255,255,255,.95);border:1px solid #c4b5fd;
+       border-radius:8px;padding:6px 10px;box-shadow:0 2px 10px rgba(16,24,40,.10);max-width:min(520px,60vw)"></div>
   <div id="hint">拖动=旋转 · 滚轮=缩放 · 单击空白处无操作(场景只读)</div>
   <div id="card"><h3>场景对象 (尺寸取真源)</h3><div id="list">—</div></div>
   <div id="err"></div>
@@ -623,6 +750,7 @@ try{
 
 /* ---------- 渲染器 ---------- */
 const renderer = new THREE.WebGLRenderer({antialias:true, alpha:false, preserveDrawingBuffer:true});
+window.__TSC=window.__TSC||{}; window.__TSC.renderer=renderer;
 renderer.setPixelRatio(2);
 const EMBED = document.body.classList.contains('embed');
 renderer.setClearColor(EMBED?0x0b0f14:0xffffff, 1);
@@ -630,7 +758,9 @@ renderer.domElement.style.position='absolute';
 renderer.domElement.style.inset='0';
 host.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
+window.__TSC=window.__TSC||{}; window.__TSC.THREE=THREE; window.__TSC.scene=scene;   // 只读调试句柄 (自测用, 不影响渲染)
 const cam = new THREE.PerspectiveCamera(38, 1, 20, 30000);
+window.__TSC=window.__TSC||{}; window.__TSC.cam=cam;
 scene.add(new THREE.HemisphereLight(0xffffff, 0xcfd6dd, 1.05));
 const dl = new THREE.DirectionalLight(0xffffff, 1.15); dl.position.set(1200, 900, 1800); scene.add(dl);
 const dl2 = new THREE.DirectionalLight(0xffffff, .45); dl2.position.set(-1400, -900, 700); scene.add(dl2);
@@ -2899,6 +3029,119 @@ document.getElementById('bSpd').onclick=()=>{
   const seq=[1,2,4,6,8,16,32,64]; const i=seq.indexOf(PLAY.speed);
   PLAY.speed=seq[(i+1)%seq.length]; document.getElementById('bSpd').textContent='速度 ×'+PLAY.speed;
 };
+// ───────── 🛡 安全通道 (共享场 + 多吸引子): 只叠加显示, 不改相机/不刷新场景 ─────────
+const CORR = new THREE.Group(); CORR.name='corridor'; CORR.userData={noFit:true}; scene.add(CORR);
+let CORR_I = 0, CORR_LAST = null;
+function corrClear(){
+  while(CORR.children.length){ const c=CORR.children.pop();
+    if(c.geometry) c.geometry.dispose(); if(c.material) c.material.dispose(); }
+}
+function corrInfo(txt, ok){
+  const e=document.getElementById('corrinfo');
+  if(!txt){ e.style.display='none'; return; }
+  e.style.display='block'; e.innerHTML=txt;
+  e.style.borderColor = ok===false ? '#fca5a5' : '#c4b5fd';
+  e.style.color = ok===false ? '#b42318' : '#12181f';
+}
+function drawMini(d){
+  const svg=document.getElementById('corrsvg'), box=document.getElementById('corrbox');
+  if(!d||!d.ok){ box.style.display='none'; return; }
+  box.style.display='block';
+  const W=286, HT=88, HB=94, PAD=6, GAP=4;
+  const md=(D&&D.module)||{L:149.7,W:22.58,H:10.0};
+  const pts=d.path, env=d.metrics.env_mm;
+  const obs=d.view_obstacles||[];
+  let s='';
+  // ── 上: 俯视 XY (x→右, y→上)
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+  pts.forEach(q=>{x0=Math.min(x0,q[0]);x1=Math.max(x1,q[0]);y0=Math.min(y0,q[1]);y1=Math.max(y1,q[1])});
+  const px=Math.max(40,(y1-y0)*0.10);
+  x0-=px*2;x1+=px*2;y0-=px;y1+=px;
+  let sc=Math.min((W-2*PAD)/Math.max(1,x1-x0),(HT-2*PAD)/Math.max(1,y1-y0));
+  let ox=PAD+((W-2*PAD)-(x1-x0)*sc)/2, oy=(HT-2*PAD-(y1-y0)*sc)/2;
+  const X=v=>ox+(v-x0)*sc, Y=v=>HT-PAD-oy-(v-y0)*sc;
+  obs.forEach(o=>{ const w=md.L*sc, hh=md.W*sc, ins=(o.d_mm<env);
+    s+='<rect x="'+(X(o.xyz[0])-w/2).toFixed(1)+'" y="'+(Y(o.xyz[1])-hh/2).toFixed(1)+
+       '" width="'+w.toFixed(1)+'" height="'+hh.toFixed(1)+'" fill="'+(ins?'#fecaca':'#dbe3ea')+
+       '" stroke="'+(ins?'#ef4444':'#94a3b8')+'" stroke-width="0.7"/>'; });
+  s+='<polyline fill="none" stroke="#7c3aed" stroke-width="2" stroke-linejoin="round" points="'+
+     pts.map(q=>X(q[0]).toFixed(1)+','+Y(q[1]).toFixed(1)).join(' ')+'"/>';
+  s+='<circle cx="'+X(pts[0][0]).toFixed(1)+'" cy="'+Y(pts[0][1]).toFixed(1)+'" r="3.2" fill="#0891b2"/>';
+  const g=pts[pts.length-1];
+  s+='<circle cx="'+X(g[0]).toFixed(1)+'" cy="'+Y(g[1]).toFixed(1)+'" r="3.2" fill="#ffb020"/>';
+  s+='<line x1="2" y1="'+(HT+2)+'" x2="'+(W-2)+'" y2="'+(HT+2)+'" stroke="#e2e8f0" stroke-width="1"/>';
+  // ── 下: 侧视 YZ (y→右, z→上) —— 看"抬 50 过顶、再垂直下插"
+  let za=1e9,zb=-1e9;
+  pts.forEach(q=>{za=Math.min(za,q[2]);zb=Math.max(zb,q[2])});
+  obs.forEach(o=>{za=Math.min(za,o.xyz[2]-md.H/2);zb=Math.max(zb,o.xyz[2]+md.H/2)});
+  const zpad=Math.max(12,(zb-za)*0.18); za-=zpad; zb+=zpad;
+  const scz=Math.min((W-2*PAD)/Math.max(1,y1-y0),(HB-2*PAD)/Math.max(1,zb-za));
+  const oxz=PAD+((W-2*PAD)-(y1-y0)*scz)/2, oz=(HB-2*PAD-(zb-za)*scz)/2;
+  const Yy=v=>oxz+(v-y0)*scz, Zz=v=>HB+HANG+HB-oz-(v-za)*scz;
+  const HANG=GAP;
+  obs.forEach(o=>{ const w=md.W*scz, hh=md.H*scz, ins=(o.d_mm<env);
+    s+='<rect x="'+(Yy(o.xyz[1])-w/2).toFixed(1)+'" y="'+(Zz(o.xyz[2])-hh/2).toFixed(1)+
+       '" width="'+w.toFixed(1)+'" height="'+hh.toFixed(1)+'" fill="'+(ins?'#fecaca':'#dbe3ea')+
+       '" stroke="'+(ins?'#ef4444':'#94a3b8')+'" stroke-width="0.7"/>'; });
+  s+='<polyline fill="none" stroke="#7c3aed" stroke-width="2" stroke-linejoin="round" points="'+
+     pts.map(q=>Yy(q[1]).toFixed(1)+','+Zz(q[2]).toFixed(1)).join(' ')+'"/>';
+  s+='<circle cx="'+Yy(pts[0][1]).toFixed(1)+'" cy="'+Zz(pts[0][2]).toFixed(1)+'" r="3.2" fill="#0891b2"/>';
+  s+='<circle cx="'+Yy(g[1]).toFixed(1)+'" cy="'+Zz(g[2]).toFixed(1)+'" r="3.2" fill="#ffb020"/>';
+  s+='<text x="4" y="'+(HT+HANG+10)+'" font-size="9" fill="#94a3b8">z</text>';
+  svg.innerHTML=s;
+}
+function drawCorridor(d){
+  corrClear();
+  drawMini(d);
+  if(!d||!d.ok){ corrInfo('通道计算失败: '+((d&&d.err)||'?'), false); return; }
+  CORR_LAST=d;
+  const pts=d.path.map(q=>new THREE.Vector3(q[0],q[1],q[2]));
+  if(pts.length>2){
+    const curve=new THREE.CatmullRomCurve3(pts);
+    const tube=new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(900, pts.length*3), 3.0, 8, false),
+      new THREE.MeshBasicMaterial({color:0x7c3aed, transparent:true, opacity:0.95}));
+    tube.userData={noFit:true}; CORR.add(tube);
+  }
+  // 吸引子 = 目标槽位 (place 点, 不是后面的拔出点)
+  const place=d.wps&&d.wps[4]?new THREE.Vector3(...d.wps[4].xyz):pts[pts.length-1];
+  const goal=place, start=pts[0];
+  const mk=(p,c,r)=>{ const m=new THREE.Mesh(new THREE.SphereGeometry(r,16,12),
+      new THREE.MeshBasicMaterial({color:c})); m.position.copy(p); m.userData={noFit:true}; CORR.add(m); return m; };
+  mk(goal, 0xffb020, 9); mk(start, 0x0891b2, 7);
+  if(d.wps&&d.wps[5]){ const md=d.wps[5].xyz;
+    const g2=new THREE.BufferGeometry().setFromPoints([place, new THREE.Vector3(md[0],md[1],md[2])]);
+    const l2=new THREE.Line(g2, new THREE.LineDashedMaterial({color:0xb45309, dashSize:6, gapSize:4, transparent:true, opacity:.85}));
+    l2.computeLineDistances(); l2.userData={noFit:true}; CORR.add(l2);
+  }
+  // 斥力盒 (近邻障碍, 按包络膨胀后画线框: 这块区域进来就违约)
+  const env=d.metrics.env_mm, mod=(D&&D.module)||{L:149.7,W:22.58,H:10.0};
+  (d.near_obstacles||[]).forEach(o=>{
+    const g=new THREE.BoxGeometry(mod.L+2*env, mod.W+2*env, mod.H+2*env);
+    const e=new THREE.LineSegments(new THREE.EdgesGeometry(g),
+      new THREE.LineBasicMaterial({color:0xef4444, transparent:true, opacity:0.8}));
+    e.position.set(o.xyz[0], o.xyz[1], o.xyz[2]); e.userData={noFit:true}; CORR.add(e);
+  });
+  const m=d.metrics;
+  corrInfo(
+    '<b>安全通道</b> · '+(d.transfer.mod_id||'')+' → '+(d.transfer.slot&&d.transfer.slot.id||'')+
+    ' &nbsp; idx '+(d.idx+1)+'/'+d.n_transfers+'<br>'+
+    '路径 '+m.length_mm+' mm · '+m.ticks_2mm+' 拍 (@2mm) · 最小间隙 <b>'+m.min_clearance_mm+
+    ' mm</b> '+(m.pass?'✓ 满足':'✗ 未达')+' 包络 '+m.env_mm+' mm<br>'+
+    '<span style="color:#5b6673">全场 '+(d.field.attractors)+' 个吸引子 / 本次用到 '+d.field.obstacles_used+
+    ' 个斥力盒 · 最近 '+(m.nearest||'—')+' @ '+m.min_at.join(',')+' · 松弛 '+m.iters+' 轮, 最大挪动 '+m.moved_mm+' mm</span>',
+    m.pass);
+}
+async function corridor(i){
+  CORR_I = (i==null?0:i);
+  corrInfo('计算中… '+(CORR_I+1));
+  try{
+    const r=await fetch('/space/tray/scene/corridor.json?side=R&i='+CORR_I,{cache:'no-store'});
+    drawCorridor(await r.json());
+  }catch(e){ corrInfo('取通道失败: '+e, false); }
+}
+document.getElementById('bCorr').onclick=()=>corridor(0);
+document.getElementById('bCorrNext').onclick=()=>corridor((CORR_LAST?CORR_LAST.idx:0)+1);
+document.getElementById('bCorrOff').onclick=()=>{ corrClear(); corrInfo(''); document.getElementById('corrbox').style.display='none'; };
 document.getElementById('bStop').onclick=()=>{ dropCarried(); PLAY.on=false;
   ['R','L'].forEach(k=>{ const a=ARMS[k]; if(a){ a.q=a.q0.slice(); updateArm(a); } }); draw();
   statEl.textContent='已停止 (复位到当前真机姿态)'; };
