@@ -370,6 +370,12 @@ def dispatch(method: str, path: str, body: dict | None = None) -> tuple[int, dic
         return post_correct(body)
     if p.endswith("/status") and method == "GET":
         return get_status()
+    if "/debug/state" in p and method == "GET":
+        q = {}
+        if "?" in p:
+            from urllib.parse import parse_qs
+            q = parse_qs(p.split("?", 1)[1])
+        return debug_state(int((q.get("i", ["1184"])[0]) or 1184), (q.get("side", ["R"])[0] or "R").upper())
     if p.endswith("/corridors") and method == "GET":
         with _LOCK:
             return 200, {"status": "success", "n": len(_COR), "corridors": [
@@ -437,6 +443,13 @@ a{color:#22d3ee;text-decoration:none}
 
 <div class="card"><h2>4 状态 <span class="m">GET /space/manifold/api/v1/manifold/status</span>
  <button id="b4">拉一次</button></h2><pre id="o4">—</pre></div>
+
+<div class="card"><h2>5 11D 调试口 <span class="m">GET /space/manifold/api/v1/manifold/debug/state?i=</span>
+ <button id="b5">拉一次</button></h2>
+ <div class="row"><span class="lbl">点序号 i</span><input id="i5" value="1184" style="width:88px">
+ <span class="m" id="m5">—</span></div>
+ <div id="t5" style="margin-top:8px"></div>
+ <pre id="o5">—</pre></div>
 
 <div class="card"><h2>命令行直接调</h2>
 <pre>curl -s -X POST http://10.163.146.76:8888/space/manifold/api/v1/manifold/constraints \
@@ -537,6 +550,30 @@ function drawContract(){
   g.fillStyle='#3884ff'; g.fillText('■ 排斥山 '+CC.static_terrain.obstacles.length, w-210, h-3);
   g.fillStyle='#f87171'; g.fillText('◎ 引力坑 '+CC.dynamic_schedule.tasks.length, w-130, h-3);
 }
+document.getElementById('b5').onclick=async()=>{
+  const i=+document.getElementById('i5').value||0;
+  const r=await fetch('/space/manifold/api/v1/manifold/debug/state?i='+i,{cache:'no-store'});
+  const d=await r.json();
+  if(d.status==='error'){ document.getElementById('o5').textContent=JSON.stringify(d); return; }
+  const p=d.potential, m=d.metric, tb=d.tolerance_band;
+  document.getElementById('m5').textContent='HTTP '+r.status+' · 第'+(d.step_id+1)+'步 '+(d.kind||'')+
+    ' · t='+d.t_s+'s · Φ='+p.phi+' · d_min='+p.nearest_box.d_mm+'mm · PD='+m.positive_definite+' · cond='+m.cond;
+  const rows=d.state_11d.labels.map((lab,k)=>{
+    const v=d.state_11d.values[k], pv=d.state_11d.provenance[k];
+    const col=pv.indexOf('absent')===0?'#ef4444':(pv.indexOf('configured')===0?'#fbbf24':'#7dd3fc');
+    return '<tr><td>'+k+'</td><td>'+lab+'</td><td>'+(v===null?'<span style="color:#ef4444">null</span>':v)+
+      '</td><td style="color:'+col+'">'+pv+'</td><td>'+m.raw_weights[k]+'</td><td>'+m.ginv_diag[k]+'</td></tr>';}).join('');
+  document.getElementById('t5').innerHTML=
+    '<table><tr><th>#</th><th>维</th><th>值</th><th>provenance</th><th>权重 w=1/σ²</th><th>g⁻¹ diag</th></tr>'+rows+'</table>'+
+    '<div style="margin-top:8px;font:11.5px/1.7 ui-monospace,monospace;color:#8fa2b5">'+
+    'Φ = '+p.phi+'  (吸引 '+p.phi_attract+' + 斥力 '+p.phi_repel+') · 最近 '+p.nearest_box.id+
+    ' d='+p.nearest_box.d_mm+'mm F='+p.nearest_box.force_n+'N<br>'+
+    '∇Φ = ['+p.gradient_xyz.join(', ')+'] → δ = −g⁻¹∇Φ = ['+p.descent_xyz.join(', ')+
+    '] 方向 ('+p.descent_dir.join(',')+') · '+p.step_raw_mm+'mm → 截断 '+p.step_clipped_mm+'mm/拍<br>'+
+    '容差带 V_tube='+tb.V_tube+' (未截断 '+tb.V_tube_unclamped+') · in_tolerance='+tb.in_tolerance+
+    ' · 误差 ['+tb.err_mm.join(', ')+']mm</div>';
+  document.getElementById('o5').textContent=JSON.stringify(d,null,1).slice(0,1800);
+};
 document.getElementById('b0').onclick=()=>loadContract(false);
 document.getElementById('b0r').onclick=()=>loadContract(true);
 document.getElementById('b0s').onclick=async()=>{
@@ -709,6 +746,139 @@ def contract_summary(side="R"):
     m["built_ms"] = st["built_ms"]
     m["cache_age_s"] = round(_time.time() - st["t"], 1)
     return m
+
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 11D 调试口: 把"藏在黑盒里的 11 维矩阵"摊开 —— 每一维都标 provenance
+#   GET /space/manifold/api/v1/manifold/debug/state?i=1184&side=R
+# 口径: Φ = 0.5[(Δx/σr)²+(Δy/σr)²+(Δz/σa)²] + Σ_k 0.5·(18·max(0,1-d_k/gate))²
+#       ∇Φ 用中心差分 h=0.5mm;  自然梯度 δ = g⁻¹∇Φ (src/lerobot/manifold/core/metric_field.py 同式)
+# ════════════════════════════════════════════════════════════════════════
+def _metric_field(dim, weights):
+    import os as _os, sys as _sys
+    _root = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+    _src = _os.path.join(_root, "src")
+    if _src not in _sys.path:
+        _sys.path.insert(0, _src)
+    from lerobot.manifold.core.metric_field import MetricField, MODE_DIAG
+    return MetricField(dim=dim, scale=1.0, mode=MODE_DIAG, diag=weights)
+
+
+def _box_dist(xyz, obs):
+    """到 432 个模块盒面的距离 (盒半尺寸 Minkowski), 返回 (n,) 距离"""
+    import numpy as _np
+    c = _np.array([[o["center"][0], o["center"][1]] for o in obs], float)
+    hs = _np.array([[o["half_size"][0], o["half_size"][1]] for o in obs], float)
+    dxy = _np.abs(_np.array([xyz[0], xyz[1]], float)[None, :] - c) - hs
+    dxy = _np.maximum(dxy, 0.0)
+    dz = _np.maximum(abs(float(xyz[2]) - 31.0) - 5.0, 0.0)   # 模块 10mm 高 (z 26..36), 要扣半高
+    return _np.sqrt((dxy ** 2).sum(1) + dz ** 2)
+
+
+def debug_state(i=1184, side="R"):
+    import numpy as _np
+    import space_manifold_hmi_page as HMI
+    flat = HMI.series_payload(side=side)
+    n = len(flat["t"])
+    i = max(0, min(int(i), n - 1))
+    obs = [{"center": [o[0], o[1]], "half_size": [o[2], o[3]]} for o in flat["obstacles"]]
+    gate = float(flat["gate_mm"])
+    xyz = [float(v) for v in flat["xyz"][i]]
+    tk = flat["gantt"][flat["step"][i]]
+    att = [float(v) for v in tk["goal"]]
+    conf = _CFG[list(_CFG.keys())[-1]] if _CFG else {}
+    sr = float(conf.get("sigma_radial") or 0.3)
+    sa = float(conf.get("sigma_axial") or 6.0)
+
+    L = 50.0                                 # 路径吸引尺度 (mm): Δ 用 L 归一, 不与容差 σ 混
+
+    def phi_at(p):
+        dx, dy, dz2 = p[0] - att[0], p[1] - att[1], p[2] - att[2]
+        att_term = 0.5 * (dx * dx + dy * dy + dz2 * dz2) / (L * L)
+        d = _box_dist(p, obs)
+        rep = 0.5 * (_np.maximum(0.0, 18.0 * (1.0 - d / gate)) ** 2)
+        return float(att_term + rep.sum()), float(att_term), rep, d
+
+    phi, att_term, rep, dall = phi_at(xyz)
+    h = 0.5
+    dphi = []
+    for k in range(3):
+        pp, pm = list(xyz), list(xyz)
+        pp[k] += h
+        pm[k] -= h
+        dphi.append((phi_at(pp)[0] - phi_at(pm)[0]) / (2 * h))
+    near = int(_np.argmin(dall))
+    e = [xyz[0] - att[0], xyz[1] - att[1], xyz[2] - att[2]]
+    v_tube_raw = 0.5 * ((e[0] / sr) ** 2 + (e[1] / sr) ** 2 + (e[2] / sa) ** 2)
+    e_cap = [max(-10 * sr, min(10 * sr, e[0])), max(-10 * sr, min(10 * sr, e[1])),
+             max(-10 * sa, min(10 * sa, e[2]))]
+    v_tube = 0.5 * ((e_cap[0] / sr) ** 2 + (e_cap[1] / sr) ** 2 + (e_cap[2] / sa) ** 2)
+
+    # 11 维状态: 前面 7 维是物理量, 后面 4 维是约束/判据
+    labels = ["x", "y", "z", "t", "fx", "fy", "fz", "sigma_radial", "sigma_axial", "confidence", "cost"]
+    values = [xyz[0], xyz[1], xyz[2], float(flat["t"][i]),
+              float(flat["f_xyz"][i][0]), float(flat["f_xyz"][i][1]), float(flat["f_xyz"][i][2]),
+              sr, sa, None, float(flat["v"]["total"][i])]
+    prov = ["measured:plan", "measured:plan", "measured:plan", "measured:plan",
+            "derived:geometry", "derived:geometry", "derived:geometry",
+            "configured:constraints", "configured:constraints",
+            "absent:无真值(采集只有 pose/joint)", "derived:cost"]
+    # 权重只对"有物理容差"的维给真值, 其余取中性 1.0 (不参与判据)
+    w = [1.0 / sr ** 2, 1.0 / sr ** 2, 1.0 / sa ** 2, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+    mf = _metric_field(11, w)
+    st = [0.0 if v is None else float(v) for v in values]
+    g = mf.g(st)
+    gin = _np.linalg.inv(g)
+    ev = _np.linalg.eigvalsh(g)
+    dphi11 = [0.0] * 11
+    dphi11[0], dphi11[1], dphi11[2] = dphi
+    nat = mf.grad(st, dphi11)
+    # 位置 3 维子块 (量纲一致的那一块) 也单独给
+    g3 = g[:3, :3]
+    nat3 = list(_np.linalg.solve(g3, _np.array(dphi, float)))     # g⁻¹∇Φ (梯度)
+    des3 = [-v for v in nat3]                                     # δ = −g⁻¹∇Φ (下降/躲避方向)
+    return 200, {
+        "point_index": i, "side": side, "t_s": round(float(flat["t"][i]), 3),
+        "step_id": int(flat["step"][i]), "kind": tk.get("kind"), "phase": tk.get("phase"),
+        "attractor": {"x": att[0], "y": att[1], "z": att[2]},
+        "state_11d": {"labels": labels,
+                      "values": [None if v is None else round(float(v), 4) for v in values],
+                      "provenance": prov,
+                      "note": "confidence 无真值 → null, 度规里当中性维(权重 1.0), 不参与判据"},
+        "metric": {"dim": 11, "mode": "diag",
+                   "raw_weights": [round(x, 4) for x in w],
+                   "g_diag": [round(float(v), 4) for v in _np.diag(g)],
+                   "ginv_diag": [round(float(v), 4) for v in _np.diag(gin)],
+                   "det_g": float(round(float(_np.linalg.det(g)), 6)),
+                   "cond": float(round(float(ev.max() / max(ev.min(), 1e-12)), 2)),
+                   "positive_definite": bool(ev.min() > 1e-12),
+                   "src": "src/lerobot/manifold/core/metric_field.py (g = M·G, det G = 1)",
+                   "note": "只有 x/y/z 三维有物理容差 (σr=%.2fmm, σa=%.2fmm); 其余维取中性 1.0, 不是测量值" % (sr, sa)},
+        "tolerance_band": {"V_tube": round(float(v_tube), 3), "V_tube_unclamped": round(float(v_tube_raw), 1),
+                           "in_tolerance": bool(abs(e[0]) <= sr and abs(e[1]) <= sr and abs(e[2]) <= sa),
+                           "err_mm": [round(v, 2) for v in e],
+                           "note": "σ 只用于容差判据; 位置误差超 10σ 时 V_tube 截断显示 (否则 1e6 级, 没信息量)"},
+        "potential": {"phi": round(phi, 3),
+                      "phi_attract": round(att_term, 3),
+                      "phi_repel": round(float(rep.sum()), 3),
+                      "nearest_box": {"id": "obs_%d" % (near + 1), "d_mm": round(float(dall[near]), 3),
+                                      "force_n": round(float(min(18.0, 18.0 * max(0.0, 1.0 - dall[near] / gate))), 3)},
+                      "gradient_xyz": [round(v, 4) for v in dphi],
+                      "natural_grad_xyz": [round(float(v), 4) for v in nat3],
+                      "natural_grad_full11": [round(float(v), 5) for v in nat],
+                      "note": "自然梯度是**方向**; ginv_z 大是因为轴向容差松(σa=6mm), 不代表真要走 1.6m; 下发前被 rate_cap 2mm/拍 截断",
+                      "descent_xyz": [round(float(v), 4) for v in des3],
+                      "step_raw_mm": round(float(_np.linalg.norm(des3)), 4),
+                      "step_clipped_mm": round(float(min(_np.linalg.norm(des3), RATE_CAP_MM)), 4),
+                      "descent_dir": [round(float(v), 4) for v in
+                                      (_np.asarray(des3, float) / max(1e-9, float(_np.linalg.norm(des3))))],
+                      "h_mm": h},
+        "how": {"phi": "0.5·Δ²/L² (L=50mm 吸引尺度) + Σ_k 0.5(18·max(0,1−d_k/gate))²",
+                "grad": "∇Φ 中心差分 h=0.5mm (只对 x/y/z 位置维)",
+                "natural": "∇Φ → δ = −g⁻¹∇Φ (下降方向), g 来自 MetricField(dim=11, mode=diag)",
+                "gate_mm": gate, "sigma": {"radial": sr, "axial": sa}},
+    }
 
 
 def page_html() -> bytes:
