@@ -168,7 +168,23 @@ def series_payload(fps: float = 5.0, side: str = "R", env_mm: float = 20.0,
     _rect(d.get("tray"), (d.get("tray") or {}).get("spec"), "tray")
     for rk in (d.get("racks") or {}).values():
         _rect(rk, (rk or {}).get("spec"), "rack")
-    _rect(d.get("pan"), (d.get("pan") or {}).get("spec"), "pan")
+    # 方盘轮廓: 按盘内 12 个模块的实际包络定朝向。orient='V' 时模块沿 Y 排,
+    # 盘的长边(315)在 Y —— 直接拿 spec L 当 X 会把框画成 315×230, 沿 Y 比 12 个模块还小。
+    _pp = (d.get("pan") or {})
+    _ps = _pp.get("spec") or {}
+    _pl, _pw = float(_ps.get("L") or 315.0), float(_ps.get("W") or 230.0)
+    _pg = {}
+    for _m in (mods or []):
+        _pg.setdefault(tuple(_m.get("pan") or []), []).append(_m["xyz"])
+    for _key, _pts in _pg.items():
+        _xs2 = [q[0] for q in _pts]
+        _ys2 = [q[1] for q in _pts]
+        _sx, _sy = max(_xs2) - min(_xs2), max(_ys2) - min(_ys2)
+        _w, _d = (_pw, _pl) if _sy >= _sx else (_pl, _pw)
+        rects.append({"x": round((max(_xs2) + min(_xs2)) / 2.0, 1),
+                      "y": round((max(_ys2) + min(_ys2)) / 2.0, 1),
+                      "w": round(max(_w, _sx + 10.0), 1), "d": round(max(_d, _sy + 10.0), 1),
+                      "kind": "pan"})
     # tray 槽位: spec nX×nY, 槽心按 Lx/nX, Ly/nY 排, 槽尺寸 = 模块外形 mX×mY
     _ts = (d.get("tray") or {}).get("spec") or {}
     if _ts.get("nX") and _ts.get("nY"):
