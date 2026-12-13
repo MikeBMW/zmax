@@ -52,6 +52,13 @@ pre{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;backgr
   <div class="card"><div class="k">显存</div><div class="v" id="mVram">—</div><div class="k" id="mUp">—</div></div>
 </div>
 
+<div class="card" style="margin-bottom:14px">
+  <div class="k">L3 粗意图 → ss_mani11 in3　<span id="iState" class="warn">—</span>
+    <span class="k" id="iAge" style="float:right"></span></div>
+  <div class="v" id="iNorm" style="font-size:19px">—</div>
+  <div class="k mono" id="iDetail" style="margin-top:4px">—</div>
+</div>
+
 <table>
   <tr><td>权重目录</td><td class="mono" id="rCkpt">—</td></tr>
   <tr><td>权重时间 / 大小</td><td class="mono" id="rCkptMeta">—</td></tr>
@@ -218,6 +225,29 @@ function paint(s){
 async function status(){
   try{ const r=await fetch(API+'/status',{cache:'no-store'}); paint(await r.json()); }
   catch(e){ paint(null); }
+  try{ const r2=await fetch('/space/model/api/l3intent',{cache:'no-store'}); paintIntent(await r2.json()); }
+  catch(e){ paintIntent(null); }
+}
+
+function paintIntent(d){
+  const st=$('iState'), vr=$('iNorm'), dt=$('iDetail'), ag=$('iAge');
+  if(!d||d.ok===false||!d.intent){
+    st.textContent='无意图'; st.className='warn';
+    vr.textContent='—'; vr.className='v';
+    dt.textContent=(d&&d.reason)?String(d.reason).slice(0,110):'意图文件不存在或不可读';
+    ag.textContent=''; return;
+  }
+  const fresh=!!d._fresh;
+  st.textContent = fresh?('在位 · '+d.source||'') : 'STALE';
+  st.className = fresh?'ok':'bad';
+  const i=d.intent||{};
+  vr.textContent = (i.delta_to_goal_mm?('到目标 '+Math.round(i.norm_mm)+' mm'):'—');
+  vr.className='v '+(fresh?'':'bad');
+  const ax=(i.delta_to_goal_mm||[]).map((v,k)=>['x','y','z'][k]+' '+v.toFixed(1)).join(' · ');
+  const step=(i.delta_step_m||[]).slice(0,3).map(v=>(v*1000).toFixed(2)).join(' / ');
+  const tgt=(i.target_xyz_mm||[]).map(v=>v.toFixed(1)).join(', ');
+  dt.textContent = ax+'  |  每拍步长 '+step+' mm  |  期望误差 ±'+i.err_expected_mm+' mm  |  目标 '+(tgt||'—');
+  ag.textContent = (d._age_s!=null?('帧龄 '+d._age_s+'s / TTL '+d._ttl_s+'s · '+d.ts_str):'');
 }
 
 async function call(path,body){

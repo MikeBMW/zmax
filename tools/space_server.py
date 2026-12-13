@@ -825,6 +825,33 @@ class H(BaseHTTPRequestHandler):
         #    api: /space/model/api/index.json (总览) + /space/model/api/intact/* (INTACT 服务)
         if p.startswith("/space/model/api"):
             rest = p[len("/space/model/api"):] or "/status"
+            if rest in ("/l3intent", "/l3intent.json"):
+                # 🎯 L3 粗意图头 → ss_mani11 in3 的兜底文件 (只读; 不带 torch)
+                # 注意: do_GET 里别处有 `import os` ⇒ os/json/time 在本函数是**局部名**,
+                # 直接引用会 UnboundLocalError (实测 000 空响应)。这里一律用别名导入。
+                import json as _json
+                import os as _os
+                import time as _time
+                _fp = _os.path.join(REPO, "zmax_data/ss_live/l3_intent.json")
+                try:
+                    with open(_fp, encoding="utf-8") as _f:
+                        _d = _json.load(_f)
+                    _age = _time.time() - float(_d.get("ts") or 0)
+                    _ttl = float(_d.get("ttl_s") or 5.0)
+                    _d["_age_s"] = round(_age, 2)
+                    _d["_ttl_s"] = _ttl
+                    _d["_fresh"] = bool(_age <= _ttl)
+                    _d["_file"] = _fp
+                    return self._send(200, _json.dumps(_d, ensure_ascii=False),
+                                      "application/json; charset=utf-8")
+                except FileNotFoundError:
+                    return self._send(200, _json.dumps(
+                        {"ok": False, "reason": "还没有意图文件 (先跑 tools/l3_intent_publish.py)",
+                         "path": _fp}, ensure_ascii=False), "application/json; charset=utf-8")
+                except Exception as _e:                        # noqa: BLE001
+                    return self._send(200, _json.dumps(
+                        {"ok": False, "reason": "%s: %s" % (type(_e).__name__, _e)},
+                        ensure_ascii=False), "application/json; charset=utf-8")
             if rest in ("/index.json", "/index"):
                 try:
                     import space_model_index_page as _MI
