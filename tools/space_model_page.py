@@ -60,6 +60,7 @@ pre{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;backgr
   <tr><td>任务 / 设备</td><td class="mono" id="rTask">—</td></tr>
   <tr><td>维度</td><td class="mono" id="rDims">—</td></tr>
   <tr><td>缓存根</td><td class="mono" id="rHome">—</td></tr>
+  <tr><td>中间量（内存盘）</td><td class="mono" id="rBags">—</td></tr>
   <tr><td>最近错误</td><td class="mono" id="rErr">—</td></tr>
 </table>
 
@@ -74,7 +75,7 @@ pre{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;backgr
 <pre id="out">点上面任意按钮 → 这里显示服务端返回的 JSON（含耗时/原因/槽位）。</pre>
 
 <div class="h">模块拆分调用 · ViT(Encoder) / Projector / Predictor / Inverse Actor</div>
-<div class="sub" style="margin:0 0 6px">无状态：每个端点只吃一个 npz "张量袋子"，中间量按模型内部键名传；大数组走文件，JSON 只回形状/统计。</div>
+<div class="sub" style="margin:0 0 6px">无状态：每个端点只吃一个 npz "张量袋子"，中间量按模型内部键名传；袋子落 <b>内存盘 /dev/shm</b>（tmpfs，不碰物理硬盘），JSON 只回形状/统计。</div>
 <pre id="dag">…</pre>
 <pre id="stagecmds"></pre>
 
@@ -110,6 +111,8 @@ function paint(s){
   $('rTask').textContent=(s.task||'—')+'  ·  '+(s.device||'—')+'  ·  pid '+(s.pid||'—')+'  ·  策略 '+(s.policy_name||'—');
   $('rDims').textContent=s.dims&&Object.keys(s.dims).length?JSON.stringify(s.dims):'—';
   $('rHome').textContent=s.ckpt_home||'—';
+  const bg=s.bags||{};
+  $('rBags').textContent=(bg.dir||'—')+' · '+bg.files+' 份 / '+bg.mb+' MB · 剩余 '+bg.free_mb+' / '+bg.total_mb+' MB（tmpfs，不落盘）';
   $('rErr').textContent=s.last_err||'—';
   $('rErr').className='mono '+(s.last_err?'bad':'');
 }
@@ -169,16 +172,16 @@ const stageCmds=[
 'curl -s '+base+'/stage/graph | python3 -m json.tool',
 '',
 '# 1) ViT + Projector：pixels[B,T,3,H,W] → emb[B,T,D]',
-"curl -s -X POST "+base+"/stage/encode -H 'Content-Type: application/json' -d '{\"bag\":\"/abs/path/bag.npz\"}'",
+"curl -s -X POST "+base+"/stage/encode -H 'Content-Type: application/json' -d '{\"bag\":\"/dev/shm/intact_bag_input.npz\"}'",
 '',
 '# 2) Predictor：emb + act_emb → delta / z_pred[B,T,D]',
-"curl -s -X POST "+base+"/stage/predict -H 'Content-Type: application/json' -d '{\"bag\":\"/abs/path/encode_out.npz\"}'",
+"curl -s -X POST "+base+"/stage/predict -H 'Content-Type: application/json' -d '{\"bag\":\"/dev/shm/intact_bag_encode_<时间戳>.npz\"}'",
 '',
 '# 3) Inverse Actor：z + z_next(或 z_goal) + prev_act_emb → action_mean[A]',
-"curl -s -X POST "+base+"/stage/inverse -H 'Content-Type: application/json' -d '{\"bag\":\"/abs/path/inv_bag.npz\",\"mode\":\"goal\",\"steps_remaining\":8}'",
+"curl -s -X POST "+base+"/stage/inverse -H 'Content-Type: application/json' -d '{\"bag\":\"/dev/shm/intact_bag_inverse_input.npz\",\"mode\":\"goal\",\"steps_remaining\":8}'",
 '',
 '# 4) 整链（官方 get_action）：pixels + goal → actions[B,horizon,A] + z_t/z_goal',
-"curl -s -X POST "+base+"/pipeline -H 'Content-Type: application/json' -d '{\"bag\":\"/abs/path/bag.npz\",\"horizon\":8}'"
+"curl -s -X POST "+base+"/pipeline -H 'Content-Type: application/json' -d '{\"bag\":\"/dev/shm/intact_bag_input.npz\",\"horizon\":8}'"
 ].join('\n');
 $('stagecmds').textContent=stageCmds;
 

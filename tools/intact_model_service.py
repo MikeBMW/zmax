@@ -39,6 +39,13 @@ for _p in (ROOT, HERE):
         sys.path.insert(0, _p)
 
 DEFAULT_CKPT_HOME = os.path.join(ROOT, "zmax_data", "stable-wm-cache")
+
+# 🧠 中间张量袋子 (bag) 落**内存盘**: tmpfs 不碰物理硬盘, 大数组来回传没有落盘寻道
+#    /dev/shm 掉电即失 = 正合适 (中间量本来就该是易失的); 最终证据仍写 reports/
+BAG_DIR = os.environ.get("ZMAX_BAG_DIR") or "/dev/shm"
+BAG_PREFIX = "intact_bag_"
+BAG_KEEP = int(os.environ.get("ZMAX_BAG_KEEP", "80"))        # 最多留多少份, 多则删最旧
+BAG_TTL_S = int(os.environ.get("ZMAX_BAG_TTL", "1800"))      # 30 分钟前的自动清掉
 # STABLEWM_HOME 必须在 import 官方加载器之前就位 (否则退回 <repo>/.cache, 权重全 FileNotFoundError)
 os.environ.setdefault("STABLEWM_HOME", DEFAULT_CKPT_HOME)
 
@@ -195,6 +202,30 @@ def _infer(req: dict) -> dict:
                 "trace": traceback.format_exc()[-1200:]}
 
 
+def _bags() -> dict:
+    """内存盘现状 (bag 目录/份数/占用)。"""
+    n = 0
+    b = 0
+    try:
+        for fn in os.listdir(BAG_DIR):
+            if fn.startswith(BAG_PREFIX) and fn.endswith(".npz"):
+                n += 1
+                try:
+                    b += os.path.getsize(os.path.join(BAG_DIR, fn))
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    try:
+        du = os.statvfs(BAG_DIR)
+        free_mb = round(du.f_bavail * du.f_frsize / 1048576, 1)
+        total_mb = round(du.f_blocks * du.f_frsize / 1048576, 1)
+    except OSError:
+        free_mb = total_mb = None
+    return {"dir": BAG_DIR, "files": n, "mb": round(b / 1048576, 2),
+            "free_mb": free_mb, "total_mb": total_mb}
+
+
 def _status() -> dict:
     return {
         "ok": True,
@@ -215,6 +246,7 @@ def _status() -> dict:
         "last_ms": _ST["last_ms"], "last_ts": _ST["last_ts"], "last_shape": _ST["last_shape"],
         "last_err": _ST["last_err"],
         "vram": _vram_mb(),
+        "bags": _bags(),
     }
 
 
@@ -296,7 +328,10 @@ def _bag(req: dict) -> tuple[dict, str]:
     import numpy as np                                       # noqa: PLC0415
     src = req.get("bag") or req.get("input_npz")
     if src and not os.path.isabs(str(src)):
-        src = os.path.join(ROOT, str(src))                   # 相对路径按仓库根解析
+        _cand = os.path.join(ROOT, str(src))                 # 相对路径先按仓库根
+        if not os.path.isfile(_cand) and os.path.isfile(os.path.join(BAG_DIR, str(src))):
+            _cand = os.path.join(BAG_DIR, str(src))          # 再按内存盘 (bag 默认落这里)
+        src = _cand
     bag = {}
     if src and os.path.isfile(str(src)):
         z = np.load(str(src), allow_pickle=True)
@@ -326,12 +361,45 @@ def _stats(a) -> dict:
             "mean": round(float(x.mean()), 5), "std": round(float(x.std()), 5)}
 
 
+def _bag_prune() -> None:
+    """内存盘要自己管: 超过 BAG_KEEP 份或超过 BAG_TTL_S 的袋子删掉 (tmpfs 吃的是 RAM)。"""
+    try:
+        items = []
+        for fn in os.listdir(BAG_DIR):
+            if not (fn.startswith(BAG_PREFIX) and fn.endswith(".npz")):
+                continue
+            fp = os.path.join(BAG_DIR, fn)
+            try:
+                items.append((os.path.getmtime(fp), fp))
+            except OSError:
+                continue
+        now = time.time()
+        for mt, fp in items:
+            if now - mt > BAG_TTL_S:
+                try:
+                    os.unlink(fp)
+                except OSError:
+                    pass
+        items = [(mt, fp) for mt, fp in items if os.path.exists(fp)]
+        if len(items) > BAG_KEEP:
+            for _mt, fp in sorted(items)[:len(items) - BAG_KEEP]:
+                try:
+                    os.unlink(fp)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
 def _save_out(name: str, arrays: dict) -> str:
+    """bag 写内存盘: <BAG_DIR>/intact_bag_<stage>_<毫秒时间戳>.npz。"""
     import numpy as np                                       # noqa: PLC0415
-    d = os.path.join(ROOT, "reports", "intact_stage")
-    os.makedirs(d, exist_ok=True)
-    p = os.path.join(d, "%s_%s.npz" % (name, time.strftime("%Y%m%d_%H%M%S")))
-    np.savez(p, **arrays)
+    os.makedirs(BAG_DIR, exist_ok=True)
+    stamp = time.strftime("%Y%m%d_%H%M%S") + "_%03d" % (int(time.time() * 1000) % 1000)
+    p = os.path.join(BAG_DIR, "%s%s_%s.npz" % (BAG_PREFIX, name, stamp))
+    with open(p, "wb") as f:                                  # 直接写句柄, 少一次 close/open
+        np.savez(f, **arrays)
+    _bag_prune()
     return p
 
 
