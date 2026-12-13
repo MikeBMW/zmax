@@ -107,7 +107,7 @@ def _ckpt_info() -> dict:
 def _basis() -> str:
     try:
         real = os.path.realpath(_ST["ckpt"])
-        return "软链 %s → %s" % (_ST["ckpt"], real) if real != _ST["ckpt"] else "文件 %s" % real
+        return "软链 %s → %s" % (_ST["ckpt"], real) if real != _ST["ckpt"] else "本机权重文件（非软链）"
     except OSError:
         return "—"
 
