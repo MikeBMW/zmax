@@ -277,8 +277,20 @@ def post_correct(body: dict) -> tuple[int, dict]:
     sr, sa = float(cfg["sigma_radial"]), float(cfg["sigma_axial"])
     W = np.array([1.0 / (sr * sr), 1.0 / (sr * sr), 1.0 / (sa * sa)], float)
 
-    # 3) 自然梯度: V=0.5·eᵀWe ⇒ ∇_p V = -e ⇒ Δ = -α·∇V = +α·e  (往参考点走)
-    d = ALPHA * e
+    # 3) 修正律 (两条, body.law 选)
+    #    law="natural_gradient" (默认): 欧氏误差 V=½‖e‖², 度规 g=diag(1/σ²)
+    #       ⇒ δ = −g⁻¹∇V ∝ g⁻¹e; 再按最大增益归一 (最敏感轴满步, 其余按 (σ_min/σ_i)² 衰减)
+    #       σr=0.3 / σa=6 ⇒ 轴向只走 0.25% —— 就是"径向极度敏感、轴向宽容"的代码形态
+    #    law="proportional": δ = α·e (各向同性, Z 也照修; 插装类动作该用这条)
+    law = str(body.get("law") or "natural_gradient").lower()
+    if law in ("natural_gradient", "natural", "metric"):
+        law = "natural_gradient"
+        d = e * (W / float(W.max()))
+    elif law in ("proportional", "prop", "iso"):
+        law = "proportional"
+        d = ALPHA * e
+    else:
+        return 400, {"status": "error", "detail": "law 只支持 natural_gradient | proportional"}
     # 力柔顺: 接触力反推 (XY 退让, Z 不推以免往上跑)
     d_force = np.array([-ADMITTANCE * F[0], -ADMITTANCE * F[1], 0.0], float)
     d = d + d_force
@@ -322,6 +334,10 @@ def post_correct(body: dict) -> tuple[int, dict]:
         "error_mm": [round(float(v), 3) for v in e],
         "error_norm_mm": round(float(np.linalg.norm(e)), 3),
         "V": round(V, 5), "V_pos": round(V_pos, 5), "force_n": round(fmag, 2),
+        "law": law,
+        "gains_1_over_sigma2": [round(float(v), 3) for v in W],
+        "gain_norm": [round(float(v), 5) for v in (W / float(W.max()))],
+        "V_euclid": round(0.5 * float(np.dot(e, e)), 4),
         "clearance_mm": round(clearance, 2),
     }
 
@@ -436,6 +452,8 @@ a{color:#22d3ee;text-decoration:none}
 <pre id="o2">—</pre></div>
 
 <div class="card"><h2>3 实时修正 <span class="m">POST /space/manifold/api/v1/manifold/correct</span>
+ <select id="law3" style="background:#0b1118;border:1px solid #24344a;color:#a5f3fc;border-radius:5px;padding:2px 6px;font:11.5px ui-monospace,monospace">
+  <option value="natural_gradient">law=natural_gradient</option><option value="proportional">law=proportional</option></select>
  <button id="b3">发一次</button></h2>
 <div class="row"><span class="lbl">current xyz</span><input id="cx" value="770"><input id="cy" value="-160"><input id="cz" value="68">
 <span class="lbl">F(N)</span><input id="fx" value="0.1"><input id="fy" value="-0.2"><input id="fz" value="1.8">
@@ -600,11 +618,12 @@ $('b2').onclick=async()=>{const body={config_id:CFG||'cfg_001',
   const n=(o.j.trajectory||[]).length; show('o2',{code:o.code,j:Object.assign({},o.j,{trajectory:'['+n+' 点, 略] 点开命令行可看全量'})});};
 $('b3').onclick=async()=>{const o=await J('/correct',{corridor_id:COR||$('o3').dataset.cor||'cor_xxx',
   current_pose:{x:+$('cx').value,y:+$('cy').value,z:+$('cz').value,qw:1,qx:0,qy:0,qz:0},
-  force_torque:[+$('fx').value,+$('fy').value,+$('fz').value,0,0,0]}); show('o3',o);};
+  force_torque:[+$('fx').value,+$('fy').value,+$('fz').value,0,0,0],
+  law:($('law3')||{}).value||'natural_gradient'}); show('o3',o);};
 $('b3r').onclick=async()=>{if(!COR&&!$('o3').dataset.cor){show('o3',{code:0,j:'先做一次 plan'});return;}
   const id=COR||$('o3').dataset.cor, log=[]; let x=+$('cx').value,y=+$('cy').value,z=+$('cz').value;
   for(let i=0;i<20;i++){const o=await J('/correct',{corridor_id:id,current_pose:{x:x,y:y,z:z,qw:1,qx:0,qy:0,qz:0},
-    force_torque:[0.1,-0.2,1.8,0,0,0]}); const j=o.j;
+    force_torque:[0.1,-0.2,1.8,0,0,0],law:($('law3')||{}).value||'natural_gradient'}); const j=o.j;
     if(!j||j.delta_x===undefined){log.push([i,'ERR',JSON.stringify(j)]);break;}
     x+=j.delta_x; y+=j.delta_y; z+=j.delta_z;
     log.push([i,'Δ=('+j.delta_x.toFixed(2)+','+j.delta_y.toFixed(2)+','+j.delta_z.toFixed(2)+')',
