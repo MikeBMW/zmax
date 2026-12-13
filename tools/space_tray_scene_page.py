@@ -3305,11 +3305,11 @@ async function corridorStep(k){
     drawCorridor(await r.json());
   }catch(e){ corrInfo('取通道失败: '+e, false); }
 }
-document.getElementById('bCorr').onclick=()=>corridorStep(0);
-document.getElementById('bNext').onclick=()=>corridorStep(CORR_STEP+1);
-document.getElementById('bWalk').onclick=()=>walkStep();
-document.getElementById('bCorrNext').onclick=()=>corridor((CORR_LAST?CORR_LAST.idx:0)+1);
-document.getElementById('bCorrOff').onclick=()=>{ corrClear(); corrInfo(''); document.getElementById('corrbox').style.display='none'; CORR_STEP=-1; };
+function on(id, fn){ const el=document.getElementById(id); if(el) el.onclick=fn; else console.warn('[scene] 按钮不存在:', id); }
+on('bCorr', ()=>corridorStep(0));
+on('bNext', ()=>corridorStep(CORR_STEP+1));
+on('bWalk', ()=>walkStep());
+on('bCorrOff', ()=>{ corrClear(); corrInfo(''); document.getElementById('corrbox').style.display='none'; CORR_STEP=-1; });
 document.getElementById('bStop').onclick=()=>{ dropCarried(); PLAY.on=false;
   ['R','L'].forEach(k=>{ const a=ARMS[k]; if(a){ a.q=a.q0.slice(); updateArm(a); } }); draw();
   statEl.textContent='已停止 (复位到当前真机姿态)'; };
@@ -3603,7 +3603,15 @@ try{ const h=document.getElementById('hint'); if(h && !h.dataset.b) { h.dataset.
 if(QS.get('hmi')==='1' && !QS.get('cam')){
   setTimeout(()=>{ V.dist*=0.72; place(); draw(); }, 500);
 }
-new ResizeObserver(resize).observe(host);
+/* 首次真正布局完成后取一次景 (否则 fit 是按 600x300 默认画布算的, 场景会缩成一小团);
+   用户一旦动过鼠标就不再做任何自动取景 —— 视角归用户。 */
+let _fitOnce=false, _userTouched=false;
+host.addEventListener('pointerdown',()=>{_userTouched=true;}, {passive:true});
+host.addEventListener('wheel',()=>{_userTouched=true;}, {passive:true});
+new ResizeObserver(()=>{ resize();
+  if(!_fitOnce && !_userTouched && host.clientWidth>400){ _fitOnce=true;
+    setTimeout(()=>{ if(!_userTouched) setViewRaw('iso'); }, 120); }
+}).observe(host);
 setTimeout(resize,150); setTimeout(resize,600);
 </script>
 </body></html>
