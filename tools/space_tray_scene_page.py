@@ -561,8 +561,17 @@ def _corridor_solve(wps, C, Hh, ids, env_mm=20.0, step_mm=2.0):
         dmin, minsz, near, view = 1e9, -1, [], []
 
     length = float(np.linalg.norm(np.diff(P, axis=0), axis=1).sum())
-    path = [[round(float(v), 1) for v in q] for q in P[::2]] + [[round(float(v), 1) for v in P[-1]]]
-    return {"path": path, "path_n": len(P), "near": near, "view": view,
+    idx_pts = list(range(0, len(P), 2)) + ([len(P) - 1] if (len(P) - 1) % 2 else [])
+    path = [[round(float(v), 1) for v in P[i]] for i in idx_pts]
+    seg_l = np.linalg.norm(np.diff(P, axis=0), axis=1)
+    arc = np.concatenate([[0.0], np.cumsum(seg_l)])
+    # 每个点都带数值: xyz + 累积弧长 + 到最近盒面距离 + 该点拍号
+    pd_all = _d(P, C, Hh).min(1) if len(C) else np.full(len(P), None, dtype=object)
+    path_d = [None if len(C) == 0 else round(float(pd_all[i]), 2) for i in idx_pts]
+    path_s = [round(float(arc[i]), 1) for i in idx_pts]
+    path_k = [int(round(arc[i] / step_mm)) for i in idx_pts]
+    return {"path": path, "path_d": path_d, "path_s": path_s, "path_k": path_k,
+            "path_n": len(P), "near": near, "view": view,
             "metrics": {"length_mm": round(length, 1),
                         "ticks_2mm": int(np.ceil(length / step_mm)),
                         "min_clearance_mm": round(dmin, 2) if dmin < 1e8 else None,
@@ -602,7 +611,8 @@ def corridor_payload(side="R", i=0, env_mm=20.0, step_mm=2.0):
                       "rate_cap_mm_per_tick": step_mm,
                       "formula": "U(p)=k_g·|p−goal|² + Σ k_r·((env−d)⁺/env)² ; 每拍 |Δp| ≤ %.1fmm" % step_mm,
                       "note": "全场只有一套维度; 换目标=换吸引子, 模块数只增加斥力盒, 不增加维数"},
-            "path": r["path"], "path_n": r["path_n"], "metrics": r["metrics"],
+            "path": r["path"], "path_d": r.get("path_d"), "path_s": r.get("path_s"),
+            "path_k": r.get("path_k"), "path_n": r["path_n"], "metrics": r["metrics"],
             "near_obstacles": r["near"], "view_obstacles": r["view"], "wps": st["wps"],
             "cargo": cargo}
 
@@ -624,8 +634,13 @@ def corridor_points_payload(side="R", frm=None, to=None, env_mm=20.0, step_mm=2.
         for k, st in enumerate(pl["steps"]):
             if st.get("kind") != "mod":
                 continue
-            p1 = (st.get("wps") or [{}, {}])[1].get("xyz") or []
-            if len(p1) == 3 and sum((p1[j] - f[j]) ** 2 for j in range(3)) ** 0.5 <= 5.0:
+            wl = st.get("wps") or [{}, {}]
+            p1 = (wl[1] if len(wl) > 1 else {}).get("xyz") or []
+            p4 = (wl[4] if len(wl) > 4 else {}).get("xyz") or []
+            d_pick = (sum((p1[j] - f[j]) ** 2 for j in range(3)) ** 0.5) if len(p1) == 3 else 1e9
+            d_place = (sum((p4[j] - t[j]) ** 2 for j in range(3)) ** 0.5) if len(p4) == 3 else 1e9
+            # 起终点都要对上才算同一步: 只对上 pick 会把轨迹画到另一条槽位去
+            if d_pick <= 5.0 and d_place <= 8.0:
                 out = corridor_step_payload(side, k, env_mm, step_mm)
                 out["matched"] = {"by": "plan_pick_xyz", "step": k}
                 return out
@@ -653,12 +668,14 @@ def corridor_points_payload(side="R", frm=None, to=None, env_mm=20.0, step_mm=2.
     r = _corridor_solve(wps, C, Hh, ids, env_mm, step_mm)
     rc = _corridor_solve(wps[1:5], C, Hh + hmod[None, :], ids, env_mm, step_mm)
     return {"ok": True, "unit": "mm", "side": side, "matched": {"by": "fallback_points"},
-            "step": {"kind": "mod", "what": "点选: %.0f,%.0f,%.0f → %.0f,%.0f,%.0f" % (f + t),
+            "step": {"kind": "mod", "what": "点选: %.0f,%.0f,%.0f → %.0f,%.0f,%.0f" % tuple(f + t),
                      "moving": ""},
             "field": {"attractors": len(mods), "obstacles_used": int(len(C))},
-            "path": r["path"], "path_n": len(r["path"]), "metrics": r["metrics"],
+            "path": r["path"], "path_d": r.get("path_d"), "path_s": r.get("path_s"),
+            "path_k": r.get("path_k"), "path_n": len(r["path"]), "metrics": r["metrics"],
             "near_obstacles": r["near"], "view_obstacles": r["view"], "wps": wps,
-            "cargo": {"path": rc["path"], "metrics": rc["metrics"], "pick": f, "place": t,
+            "cargo": {"path": rc["path"], "path_d": rc.get("path_d"), "path_s": rc.get("path_s"),
+                      "path_k": rc.get("path_k"), "metrics": rc["metrics"], "pick": f, "place": t,
                       "size": [md["L"], md["W"], md["H"]]}}
 
 
@@ -779,7 +796,8 @@ def corridor_step_payload(side="R", k=0, env_mm=20.0, step_mm=2.0):
                       "env_mm": env_mm, "rate_cap_mm_per_tick": step_mm,
                       "formula": "U(p)=k_g·|p−goal|² + Σ k_r·((env−d)⁺/env)² ; 每拍 |Δp| ≤ %.1fmm" % step_mm,
                       "note": "同一个场: 换目标=换吸引子; 障碍集合按这一步搬的对象换 (模块/方盘/料盘)"},
-            "path": r["path"], "path_n": r["path_n"], "metrics": r["metrics"],
+            "path": r["path"], "path_d": r.get("path_d"), "path_s": r.get("path_s"),
+            "path_k": r.get("path_k"), "path_n": r["path_n"], "metrics": r["metrics"],
             "near_obstacles": r["near"], "view_obstacles": r["view"], "wps": st["wps"],
             "cargo": cargo}
 
