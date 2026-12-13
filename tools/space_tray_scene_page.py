@@ -497,20 +497,77 @@ def plan_payload():
             "arm": "R+L"}
 
 
+def _corridor_solve(wps, C, Hh, ids, env_mm=20.0, step_mm=2.0):
+    """通用: 沿航点折线做斥力松弛, 回读包络指标。C=盒心 (M,3), Hh=盒半尺寸 (M,3)。"""
+    import numpy as np
+    seg, P = [], []
+    for a, b in zip(wps, wps[1:]):
+        A, B = np.asarray(a["xyz"], float), np.asarray(b["xyz"], float)
+        L = float(np.linalg.norm(B - A))
+        n = max(1, int(L / 4.0))
+        for k in range(n):
+            P.append(A + (B - A) * (k / n))
+    P.append(np.asarray(wps[-1]["xyz"], float))
+    P0 = np.asarray(P, float)
+
+    if len(C):
+        lo, hi = P0.min(0) - 200.0, P0.max(0) + 200.0
+        keep = np.all((C > lo) & (C < hi), axis=1)
+        C, Hh = C[keep], Hh[keep]
+        ids = [i for i, k in zip(ids, keep) if k]
+
+    def _d(PP, CC, HH):
+        dd = np.abs(PP[:, None, :] - CC[None, :, :]) - HH[None, :, :]   # HH 是 (M,3): 只能加一个 None
+        return np.linalg.norm(np.clip(dd, 0.0, None), axis=2)
+
+    P = P0.copy()
+    iters = 0
+    if len(C):
+        for iters in range(1, 161):
+            D = _d(P, C, Hh)
+            if not (D < env_mm).any():
+                break
+            Q = np.clip(P[:, None, :], C[None, :, :] - Hh, C[None, :, :] + Hh)
+            V = P[:, None, :] - Q
+            nv = np.linalg.norm(V, axis=2, keepdims=True)
+            V = np.where(nv > 1e-6, V / np.maximum(nv, 1e-9), np.array([0.0, 0.0, 1.0]))
+            w = np.where(D < env_mm, (env_mm - D) / env_mm, 0.0)
+            F = (V * w[:, :, None]).sum(1)
+            S = np.zeros_like(P)
+            S[1:-1] = 0.5 * (P[:-2] + P[2:]) - P[1:-1]
+            P = P + np.clip(F * 2.2 + S * 0.12, -step_mm, step_mm)
+            P[0], P[-1] = P0[0], P0[-1]
+
+    if len(C):
+        D = _d(P, C, Hh)
+        pi, oi = np.unravel_index(int(np.argmin(D)), D.shape)
+        dmin, minsz = float(D[pi, oi]), oi
+        Dn = D.min(0)
+        near = [{"id": ids[j], "xyz": [round(float(v), 1) for v in C[j]],
+                 "gap_mm": round(float(Dn[j]), 2)} for j in np.argsort(Dn)[:8] if Dn[j] < env_mm * 2.5]
+        view = [{"id": ids[j], "xyz": [round(float(v), 1) for v in C[j]],
+                 "size": [round(float(v), 1) for v in (Hh[j] * 2.0)],
+                 "d_mm": round(float(Dn[j]), 2)} for j in range(len(C))][:400]
+    else:
+        dmin, minsz, near, view = 1e9, -1, [], []
+
+    length = float(np.linalg.norm(np.diff(P, axis=0), axis=1).sum())
+    path = [[round(float(v), 1) for v in q] for q in P[::2]] + [[round(float(v), 1) for v in P[-1]]]
+    return {"path": path, "path_n": len(P), "near": near, "view": view,
+            "metrics": {"length_mm": round(length, 1),
+                        "ticks_2mm": int(np.ceil(length / step_mm)),
+                        "min_clearance_mm": round(dmin, 2) if dmin < 1e8 else None,
+                        "min_at": [round(float(v), 1) for v in P[int(np.argmin(_d(P, C, Hh).min(1)))] ] if len(C) else None,
+                        "nearest": ids[minsz] if minsz >= 0 else None,
+                        "env_mm": env_mm,
+                        # 没有邻近障碍时不算违规 (这一步是空场飞行), 不能因此判 FAIL
+                        "pass": bool((len(C) == 0) or (dmin >= env_mm)),
+                        "iters": iters,
+                        "moved_mm": round(float(np.linalg.norm(P - P0, axis=1).max()), 2)}}
+
+
 def corridor_payload(side="R", i=0, env_mm=20.0, step_mm=2.0):
-    """🛡 安全通道 (一个共享场 + 多个吸引子)。
-
-    不是在每个模块上建一个流形: 全场只有一套几何维度 (这里是 x,y,z + 包络/速率约束),
-    每个模块只是距离场里的一个**斥力盒**, 当前目标是一个**吸引子**。换目标只换吸引子索引。
-
-    做法 (与 manifold11d 的成本势同源, 只是降到几何层):
-      1) 取规划里一条真实搬运 (模块 → tray 槽), 把 6 个航点 (approach/pick/lift/over/place/retreat)
-         按 4mm 重采样成初始折线;
-      2) 对每个采样点算到**全部模块盒** (149.7×22.58×10) 的点-盒距离场;
-      3) 距离 < 包络 env 的点沿最近点法向被推开 (斥力 ∝ (env−d)/env), 加邻点平滑项,
-         每轮位移 ≤ step_mm (这就是 rate_cap 2mm/拍); 端点锁死 (夹爪在件上);
-      4) 迭代到全段满足包络 或 到上限, 回读最小间隙/最近障碍/路径长/拍数。
-    """
+    """安全通道 (只跑模块转运步): 全场一套维度, 432 模块=斥力盒, 目标=吸引子。"""
     import numpy as np
     d = scene_payload()
     if not d.get("ok"):
@@ -522,94 +579,131 @@ def corridor_payload(side="R", i=0, env_mm=20.0, step_mm=2.0):
     if not tr:
         return {"ok": False, "err": "该侧没有模块转运步骤"}
     st = tr[int(i) % len(tr)]
-    wps = st["wps"]
-
-    # 1) 初始折线 (4mm 重采样)
-    seg, P = [], []
-    for a, b in zip(wps, wps[1:]):
-        A, B = np.asarray(a["xyz"], float), np.asarray(b["xyz"], float)
-        L = float(np.linalg.norm(B - A))
-        n = max(1, int(L / 4.0))
-        for k in range(n):
-            P.append(A + (B - A) * (k / n))
-            seg.append(a["n"])
-        seg.append(a["n"])
-    P.append(np.asarray(wps[-1]["xyz"], float))
-    P0 = np.asarray(P, float)
-
-    # 2) 障碍: 全部模块盒, 排除正在搬的这一件; 只留路径 bbox±200 内的
-    md = d["module"]
+    md, allm = d["module"], d["pan"]["mods"]
     h = np.array([md["L"] / 2.0, md["W"] / 2.0, md["H"] / 2.0], float)
-    allm = d["pan"]["mods"]
     obs = [m for m in allm if m.get("id") != st.get("mod_id")]
     C = np.asarray([m["xyz"] for m in obs], float)
-    lo, hi = P0.min(0) - 200.0, P0.max(0) + 200.0
-    keep = np.all((C > lo) & (C < hi), axis=1)
-    C = C[keep]
-    ids = [m["id"] for m, k in zip(obs, keep) if k]
+    Hh = np.tile(h, (len(C), 1))
+    r = _corridor_solve(st["wps"], C, Hh, [m["id"] for m in obs], env_mm, step_mm)
+    return {"ok": True, "unit": "mm", "mode": "mod", "side": side,
+            "idx": int(i), "step_index": st.get("i"), "n_transfers": len(tr),
+            "step": {"kind": "mod", "what": "模块 %s → 槽 %s" % (st.get("mod_id"),
+                     (st.get("slot") or {}).get("id")), "t_s": st.get("t_s")},
+            "field": {"attractors": len(allm), "obstacles_used": len(r["view"]), "env_mm": env_mm,
+                      "rate_cap_mm_per_tick": step_mm,
+                      "formula": "U(p)=k_g·|p−goal|² + Σ k_r·((env−d)⁺/env)² ; 每拍 |Δp| ≤ %.1fmm" % step_mm,
+                      "note": "全场只有一套维度; 换目标=换吸引子, 模块数只增加斥力盒, 不增加维数"},
+            "path": r["path"], "path_n": r["path_n"], "metrics": r["metrics"],
+            "near_obstacles": r["near"], "view_obstacles": r["view"], "wps": st["wps"]}
 
-    def _d(PP, CC):
-        dd = np.abs(PP[:, None, :] - CC[None, :, :]) - h[None, None, :]
-        return np.linalg.norm(np.clip(dd, 0.0, None), axis=2)
 
-    # 3) 斥力松弛 (每轮 ≤ step_mm)
-    P = P0.copy()
-    iters = 0
-    for iters in range(1, 161):
-        D = _d(P, C) if len(C) else np.zeros((len(P), 1))
-        if not (D < env_mm).any():
-            break
-        Q = np.clip(P[:, None, :], C[None, :, :] - h, C[None, :, :] + h)   # 盒上最近点
-        V = P[:, None, :] - Q
-        nv = np.linalg.norm(V, axis=2, keepdims=True)
-        V = np.where(nv > 1e-6, V / np.maximum(nv, 1e-9), np.array([0.0, 0.0, 1.0]))
-        w = np.where(D < env_mm, (env_mm - D) / env_mm, 0.0)
-        F = (V * w[:, :, None]).sum(1)
-        S = np.zeros_like(P)
-        S[1:-1] = 0.5 * (P[:-2] + P[2:]) - P[1:-1]
-        P = P + np.clip(F * 2.2 + S * 0.12, -step_mm, step_mm)
-        P[0], P[-1] = P0[0], P0[-1]
+def corridor_step_payload(side="R", k=0, env_mm=20.0, step_mm=2.0):
+    """安全通道 (按规划步序, 步类型不限): mod / pan / tray 都算, 障碍物按搬运对象换。
 
-    # 4) 回读指标
-    D = _d(P, C) if len(C) else np.zeros((len(P), 1))
-    k = int(np.argmin(D))
-    pi, oi = np.unravel_index(k, D.shape)
-    dmin = float(D[pi, oi])
-    length = float(np.linalg.norm(np.diff(P, axis=0), axis=1).sum())
-    near = []
-    if len(C):
-        Dn = D.min(0)
-        order = np.argsort(Dn)[:8]
-        near = [{"id": ids[j], "xyz": [round(float(v), 1) for v in C[j]],
-                 "gap_mm": round(float(Dn[j]), 2)} for j in order if Dn[j] < env_mm * 2.5]
-    path = [[round(float(v), 1) for v in q] for q in P[::2]] + [[round(float(v), 1) for v in P[-1]]]
-    return {
-        "ok": True, "unit": "mm",
-        "side": side, "idx": int(i), "n_transfers": len(tr),
-        "transfer": {"mod_id": st.get("mod_id"), "slot": st.get("slot"), "t_s": st.get("t_s"),
-                     "from": wps[1]["xyz"], "to": wps[4]["xyz"]},
-        "field": {"attractors": len(allm), "obstacles_used": len(C),
-                  "env_mm": env_mm, "rate_cap_mm_per_tick": step_mm,
-                  "formula": "U(p)=k_g·|p−goal|² + Σ k_r·((env−d)⁺/env)² ; 每拍 |Δp| ≤ %.1fmm" % step_mm,
-                  "note": "全场只有一套维度; 换目标=换吸引子, 模块数只增加斥力盒, 不增加维数"},
-        "path": path, "path_n": len(P),
-        "metrics": {
-            "length_mm": round(length, 1),
-            "ticks_2mm": int(np.ceil(length / step_mm)),
-            "min_clearance_mm": round(dmin, 2),
-            "min_at": [round(float(v), 1) for v in P[pi]],
-            "nearest": ids[oi] if len(ids) else None,
-            "env_mm": env_mm,
-            "pass": bool(dmin >= env_mm),
-            "iters": iters,
-            "moved_mm": round(float(np.linalg.norm(P - P0, axis=1).max()), 2),
-        },
-        "near_obstacles": near,
-        "view_obstacles": [{"id": ids[j], "xyz": [round(float(v), 1) for v in C[j]],
-                            "d_mm": round(float(D[:, j].min()), 2)}
-                           for j in range(len(C))][:400],
-        "wps": wps,
-    }
+    · mod  : 搬 1 个模块 —— 障碍 = 其余 431 个模块
+    · pan  : 搬 1 只方盘 —— 障碍 = 其余方盘 + 料盘 (盘里的模块是货, 不算障碍)
+    · tray : 搬 1 只料盘 —— 障碍 = 其余料盘 + 方盘
+    """
+    import numpy as np
+    d = scene_payload()
+    if not d.get("ok"):
+        return {"ok": False, "err": d.get("err")}
+    side = side if side in ("R", "L") else "R"
+    plan = _side_plan(d, side)
+    if not plan.get("ok"):
+        return {"ok": False, "err": "plan 失败"}
+    steps = plan["steps"]
+    k = int(k) % len(steps)
+    st = steps[k]
+    kind = st.get("kind")
+    md, ps, ts = d["module"], d["pan"]["spec"], d["tray"]["spec"]
+    hmod = np.array([md["L"] / 2.0, md["W"] / 2.0, md["H"] / 2.0], float)
+    hpan = np.array([ps["L"] / 2.0, ps["W"] / 2.0, ps["H"] / 2.0], float)
+    htray = np.array([ts["Lx"] / 2.0, ts["Ly"] / 2.0, ts["T"] / 2.0], float)
+
+    mv = (st.get("pan") or {})
+    mv_id = mv.get("id")
+    mv_from, mv_to = mv.get("from"), mv.get("to")
+
+    C, Hh, ids = [], [], []
+
+    def _add(xyz, half, oid):
+        C.append([float(x) for x in xyz]); Hh.append(half.tolist()); ids.append(oid)
+
+    if kind == "mod":
+        for m in d["pan"]["mods"]:
+            if m.get("id") == st.get("mod_id"):
+                continue
+            _add(m["xyz"], hmod, m["id"])
+    else:
+        # 方盘位置 (桌面 + 架子车), 料盘位置 (桌面栈 + 两侧车)
+        pans = [{"xyz": q, "id": "tab%d" % i} for i, q in enumerate(d["pan"]["pos_mm"])]
+        for sd in ("R", "L"):
+            for rp in (d.get("racks", {}).get(sd, {}) or {}).get("pans", []):
+                pans.append({"xyz": rp["xyz"], "id": rp["id"]})
+        trays = []
+        for tx in d["tray"]["pos_mm"]:
+            trays.append({"xyz": tx, "id": "tray@%.0f,%.0f" % (tx[0], tx[1])})
+        for sk in (d["tray"].get("stacks") or []):
+            for i, q in enumerate(sk.get("xyz") or []):
+                trays.append({"xyz": q, "id": (sk.get("ids") or [None] * 99)[i] or "stack%d_%d" % (i, i)})
+        def _is_moving(xyz, oid):
+            """搬的那只自己不算障碍: 按 id 或按位置 (from/to 1mm 内) 双判 —— 合成 id 对不上时靠位置兜住。"""
+            if mv_id and oid == mv_id:
+                return True
+            for ref in (mv_from, mv_to):
+                if ref and abs(float(xyz[0]) - float(ref[0])) <= 1.0 and \
+                        abs(float(xyz[1]) - float(ref[1])) <= 1.0 and \
+                        abs(float(xyz[2]) - float(ref[2])) <= 1.0:
+                    return True
+            return False
+        if kind == "pan":
+            for q in pans:
+                if _is_moving(q["xyz"], q["id"]):
+                    continue
+                _add(q["xyz"], hpan, q["id"])
+            for q in trays:
+                if _is_moving(q["xyz"], q["id"]):
+                    continue
+                _add(q["xyz"], htray, q["id"])
+        else:                                     # tray
+            for q in trays:
+                if _is_moving(q["xyz"], q["id"]):
+                    continue
+                _add(q["xyz"], htray, q["id"])
+            for q in pans:
+                if _is_moving(q["xyz"], q["id"]):
+                    continue
+                _add(q["xyz"], hpan, q["id"])
+        # 盘里的模块: 跟着盘走, 不算障碍 (只排除与搬运盘 from/to 同位的那些)
+        for m in d["pan"]["mods"]:
+            same = False
+            for ref in (mv_from, mv_to):
+                if not ref:
+                    continue
+                if abs(m["xyz"][0] - ref[0]) <= 160 and abs(m["xyz"][1] - ref[1]) <= 120:
+                    same = True
+                    break
+            if same:
+                continue
+            _add(m["xyz"], hmod, m["id"])
+
+    if kind == "mod" and not st.get("what"):
+        st = dict(st)
+        st["what"] = "模块 %s → 槽 %s" % (st.get("mod_id"), (st.get("slot") or {}).get("id"))
+    C = np.asarray(C, float) if C else np.zeros((0, 3))
+    Hh = np.asarray(Hh, float) if len(Hh) else np.zeros((0, 3))
+    r = _corridor_solve(st["wps"], C, Hh, ids, env_mm, step_mm)
+    return {"ok": True, "unit": "mm", "mode": kind, "side": side,
+            "idx": k, "step_index": k + 1, "n_steps": len(steps),
+            "step": {"kind": kind, "phase": st.get("phase"), "what": st.get("what"),
+                     "moving": mv_id, "t_s": st.get("t_s")},
+            "field": {"attractors": len(d["pan"]["mods"]), "obstacles_used": len(r["view"]),
+                      "env_mm": env_mm, "rate_cap_mm_per_tick": step_mm,
+                      "formula": "U(p)=k_g·|p−goal|² + Σ k_r·((env−d)⁺/env)² ; 每拍 |Δp| ≤ %.1fmm" % step_mm,
+                      "note": "同一个场: 换目标=换吸引子; 障碍集合按这一步搬的对象换 (模块/方盘/料盘)"},
+            "path": r["path"], "path_n": r["path_n"], "metrics": r["metrics"],
+            "near_obstacles": r["near"], "view_obstacles": r["view"], "wps": st["wps"]}
 
 
 SCENE_HTML = r"""<!DOCTYPE html>
@@ -709,7 +803,8 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" id="bFull" title="切回全流程规划 (上料 180 + 倒盘 180)">↺ 全流程</button>
     <button class="b" id="bSpd" title="播放倍速">速度 ×6</button>
     <button class="b" id="bCorr" title="按规划的第 1 条搬运算安全通道: 全部模块=斥力盒, 目标=吸引子, 包络 20mm, 每拍 ≤2mm" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
-    <button class="b" id="bCorrNext" title="下一条搬运 (只换吸引子, 场地不变)">▸ 下一件</button>
+    <button class="b" id="bNext" title="紧接着的下一步: 按规划步序 (上料/换盘/补盘…) 算这一步的轨迹通道" style="border-color:#0b7f8b;color:#0b7f8b;font-weight:600">下一步 ▸</button>
+    <button class="b" id="bCorrNext" title="下一条模块搬运 (只换吸引子, 场地不变)">▸ 下一件</button>
     <button class="b" id="bCorrOff">✕ 清通道</button>
   </div>
   <div id="stat">—</div>
@@ -3060,7 +3155,7 @@ function drawMini(d){
   let sc=Math.min((W-2*PAD)/Math.max(1,x1-x0),(HT-2*PAD)/Math.max(1,y1-y0));
   let ox=PAD+((W-2*PAD)-(x1-x0)*sc)/2, oy=(HT-2*PAD-(y1-y0)*sc)/2;
   const X=v=>ox+(v-x0)*sc, Y=v=>HT-PAD-oy-(v-y0)*sc;
-  obs.forEach(o=>{ const w=md.L*sc, hh=md.W*sc, ins=(o.d_mm<env);
+  obs.forEach(o=>{ const sz=o.size||[md.L,md.W,md.H], w=sz[0]*sc, hh=sz[1]*sc, ins=(o.d_mm<env);
     s+='<rect x="'+(X(o.xyz[0])-w/2).toFixed(1)+'" y="'+(Y(o.xyz[1])-hh/2).toFixed(1)+
        '" width="'+w.toFixed(1)+'" height="'+hh.toFixed(1)+'" fill="'+(ins?'#fecaca':'#dbe3ea')+
        '" stroke="'+(ins?'#ef4444':'#94a3b8')+'" stroke-width="0.7"/>'; });
@@ -3079,7 +3174,7 @@ function drawMini(d){
   const oxz=PAD+((W-2*PAD)-(y1-y0)*scz)/2, oz=(HB-2*PAD-(zb-za)*scz)/2;
   const Yy=v=>oxz+(v-y0)*scz, Zz=v=>HB+HANG+HB-oz-(v-za)*scz;
   const HANG=GAP;
-  obs.forEach(o=>{ const w=md.W*scz, hh=md.H*scz, ins=(o.d_mm<env);
+  obs.forEach(o=>{ const sz=o.size||[md.L,md.W,md.H], w=sz[1]*scz, hh=sz[2]*scz, ins=(o.d_mm<env);
     s+='<rect x="'+(Yy(o.xyz[1])-w/2).toFixed(1)+'" y="'+(Zz(o.xyz[2])-hh/2).toFixed(1)+
        '" width="'+w.toFixed(1)+'" height="'+hh.toFixed(1)+'" fill="'+(ins?'#fecaca':'#dbe3ea')+
        '" stroke="'+(ins?'#ef4444':'#94a3b8')+'" stroke-width="0.7"/>'; });
@@ -3122,15 +3217,22 @@ function drawCorridor(d){
     e.position.set(o.xyz[0], o.xyz[1], o.xyz[2]); e.userData={noFit:true}; CORR.add(e);
   });
   const m=d.metrics;
+  const head = d.n_steps
+    ? ('<b>第 '+(d.step_index)+'/'+d.n_steps+' 步</b> · '+(d.step.kind||'')+' · '+(d.step.what||'')+
+       (d.step.moving?(' &nbsp;<span style="color:#5b6673">'+d.step.moving+'</span>'):''))
+    : ('<b>安全通道</b> · '+(d.transfer?d.transfer.mod_id:'')+' → '+(d.transfer&&d.transfer.slot?d.transfer.slot.id:'')+
+       ' &nbsp; idx '+(d.idx+1)+'/'+d.n_transfers);
   corrInfo(
-    '<b>安全通道</b> · '+(d.transfer.mod_id||'')+' → '+(d.transfer.slot&&d.transfer.slot.id||'')+
-    ' &nbsp; idx '+(d.idx+1)+'/'+d.n_transfers+'<br>'+
-    '路径 '+m.length_mm+' mm · '+m.ticks_2mm+' 拍 (@2mm) · 最小间隙 <b>'+m.min_clearance_mm+
-    ' mm</b> '+(m.pass?'✓ 满足':'✗ 未达')+' 包络 '+m.env_mm+' mm<br>'+
+    head+'<br>'+
+    '路径 '+m.length_mm+' mm · '+m.ticks_2mm+' 拍 (@2mm) · 最小间隙 <b>'+
+    (m.min_clearance_mm==null?'—':m.min_clearance_mm)+' mm</b> '+
+    (m.pass?'✓ 满足':'✗ 未达')+' 包络 '+m.env_mm+' mm'+
+    (m.min_clearance_mm==null?' （这一步没有邻近障碍）':'')+'<br>'+
     '<span style="color:#5b6673">全场 '+(d.field.attractors)+' 个吸引子 / 本次用到 '+d.field.obstacles_used+
-    ' 个斥力盒 · 最近 '+(m.nearest||'—')+' @ '+m.min_at.join(',')+' · 松弛 '+m.iters+' 轮, 最大挪动 '+m.moved_mm+' mm</span>',
+    ' 个斥力盒 · 最近 '+(m.nearest||'—')+' @ '+(((m.min_at||[]).join(',')||'—'))+' · 松弛 '+m.iters+' 轮, 最大挪动 '+m.moved_mm+' mm</span>',
     m.pass);
 }
+let CORR_STEP = -1;
 async function corridor(i){
   CORR_I = (i==null?0:i);
   corrInfo('计算中… '+(CORR_I+1));
@@ -3139,9 +3241,18 @@ async function corridor(i){
     drawCorridor(await r.json());
   }catch(e){ corrInfo('取通道失败: '+e, false); }
 }
-document.getElementById('bCorr').onclick=()=>corridor(0);
+async function corridorStep(k){
+  CORR_STEP=(k==null?0:k);
+  corrInfo('计算中… 第 '+(CORR_STEP+1)+' 步');
+  try{
+    const r=await fetch('/space/tray/scene/corridor.json?side=R&step='+CORR_STEP,{cache:'no-store'});
+    drawCorridor(await r.json());
+  }catch(e){ corrInfo('取通道失败: '+e, false); }
+}
+document.getElementById('bCorr').onclick=()=>corridorStep(0);
+document.getElementById('bNext').onclick=()=>corridorStep(CORR_STEP+1);
 document.getElementById('bCorrNext').onclick=()=>corridor((CORR_LAST?CORR_LAST.idx:0)+1);
-document.getElementById('bCorrOff').onclick=()=>{ corrClear(); corrInfo(''); document.getElementById('corrbox').style.display='none'; };
+document.getElementById('bCorrOff').onclick=()=>{ corrClear(); corrInfo(''); document.getElementById('corrbox').style.display='none'; CORR_STEP=-1; };
 document.getElementById('bStop').onclick=()=>{ dropCarried(); PLAY.on=false;
   ['R','L'].forEach(k=>{ const a=ARMS[k]; if(a){ a.q=a.q0.slice(); updateArm(a); } }); draw();
   statEl.textContent='已停止 (复位到当前真机姿态)'; };

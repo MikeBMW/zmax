@@ -850,8 +850,16 @@ class H(BaseHTTPRequestHandler):
                 _env = float((qs.get("env") or ["20"])[0] or 20)
             except ValueError:
                 _env = 20.0
-            return self._send(200, json.dumps(_TS.corridor_payload(_side, _i, _env),
-                                              ensure_ascii=False), "application/json; charset=utf-8")
+            if (qs.get("step") or [""])[0] != "":
+                try:
+                    _k = int((qs.get("step") or ["0"])[0])
+                except ValueError:
+                    _k = 0
+                _out = _TS.corridor_step_payload(_side, _k, _env)
+            else:
+                _out = _TS.corridor_payload(_side, _i, _env)
+            return self._send(200, json.dumps(_out, ensure_ascii=False),
+                              "application/json; charset=utf-8")
         if p in ("/space/tray/scene/plan.json", "/space/tray/scene/plan"):
             try:
                 import space_tray_scene_page as _TS
