@@ -407,6 +407,15 @@ a{color:#22d3ee;text-decoration:none}
 <h1>11D 流形引擎 · <b>HTTP 微服务</b></h1>
 <div class="sub">低频规划（长轨迹缓存在服务端）+ 高频微调（每拍只回 3 个数）· 单位 mm / N · 包络 20mm · rate_cap 2mm/拍 · 力栅栏 ±18N</div>
 
+<div class="card"><h2>0 统一场景契约 <span class="m">GET /space/manifold/api/v1/manifold/scene</span>
+ <button id="b0">拉取契约</button><button id="b0r">重建</button><button id="b0s">summary</button></h2>
+ <div class="row" id="c0meta" style="color:#8fa2b5;font:11.5px ui-monospace,monospace">—</div>
+ <div class="row" style="margin-top:8px"><span class="lbl">时间游标</span>
+  <input id="ct" type="range" min="0" max="2467" value="0" style="width:100%;flex:1;width:auto">
+  <span class="m" id="ctv">t=0.00s</span></div>
+ <canvas id="cf" style="width:100%;height:330px;display:block;margin-top:6px;background:#0a1016;border:1px solid #1a2432;border-radius:7px"></canvas>
+ <pre id="o0">—</pre></div>
+
 <div class="card"><h2>1 配约束 <span class="m">POST /space/manifold/api/v1/manifold/constraints</span>
  <button id="b1">发一次</button></h2>
 <div class="row"><span class="lbl">σ_radial</span><input id="sr" value="0.3">
@@ -441,6 +450,104 @@ curl -s -X POST http://10.163.146.76:8888/space/manifold/api/v1/manifold/correct
 
 curl -s http://10.163.146.76:8888/space/manifold/api/v1/manifold/status</pre></div>
 <script>
+let CC=null, CVX=0;
+function fmtKB(n){ return (n/1024).toFixed(0)+'KB'; }
+async function loadContract(rebuild){
+  const t0=performance.now();
+  if(rebuild){ try{ await fetch('/space/manifold/api/v1/manifold/scene/rebuild',{method:'POST',headers:{'content-type':'application/json'},body:'{"side":"R"}'}); }catch(e){} }
+  const r=await fetch('/space/manifold/api/v1/manifold/scene',{cache:'no-store'});
+  const txt=await r.text(), ms=performance.now()-t0;
+  CC=JSON.parse(txt); const m=CC.meta;
+  document.getElementById('c0meta').textContent =
+    'HTTP '+r.status+' · '+fmtKB(txt.length)+' · '+ms.toFixed(0)+'ms · geometry '+m.n_geometry+
+    ' · obstacles '+m.n_obstacles+' · tasks '+m.n_tasks+' · points '+m.n_points+
+    ' · UPH '+m.uph+' · d_min '+m.stats.dmin+'mm · F峰 '+m.stats.f_peak+'N';
+  const ct=document.getElementById('ct'); ct.max=m.n_points-1; ct.value=0;
+  document.getElementById('o0').textContent = txt.slice(0,1200)+'\n… 共 '+fmtKB(txt.length)+' (完整: curl -s .../scene)';
+  drawContract();
+}
+function drawContract(){
+  const cv=document.getElementById('cf'); if(!cv) return;
+  const w=cv.clientWidth||900, h=cv.clientHeight||330;
+  if(cv.width!==w||cv.height!==h){ cv.width=w; cv.height=h; }
+  const g=cv.getContext('2d'); g.fillStyle='#0a1016'; g.fillRect(0,0,w,h);
+  if(!CC) return;
+  const m=CC.meta, V=m.view, pad=10, leg=15;
+  const spanY=V.y_max-V.y_min, spanX=V.x_max-V.x_min;
+  const k=Math.min((w-2*pad)/spanY,(h-2*pad-leg)/spanX);
+  const ox=(w-spanY*k)/2, oy=(h-leg-spanX*k)/2+2;
+  const P=(x,y)=>[ox+(y-V.y_min)*k, oy+(x-V.x_min)*k];
+  const R=(r)=>{const a=P(r[0]-r[2]/2,r[1]-r[3]/2),b=P(r[0]+r[2]/2,r[1]+r[3]/2);
+    return [Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.abs(b[0]-a[0]),Math.abs(b[1]-a[1])];};
+  // 静态地形
+  const col={table:'#33475e',cart:'#283a4d',rack:'#283a4d',tray:'#3a5068',pan:'#33475e',slot:'#94a3b8'};
+  CC.static_terrain.geometry.forEach(o=>{
+    const q=R(o.rect); g.strokeStyle=col[o.kind]||'#2b3b4c';
+    g.lineWidth=o.kind==='table'?1.6:(o.kind==='slot'?0.7:1);
+    g.strokeRect(q[0],q[1],q[2],q[3]);
+  });
+  // 排斥山
+  CC.static_terrain.obstacles.forEach(o=>{
+    const a=P(o.center[0]-o.half_size[0],o.center[1]-o.half_size[1]);
+    const b=P(o.center[0]+o.half_size[0],o.center[1]+o.half_size[1]);
+    g.fillStyle='rgba(56,132,255,.13)';
+    g.fillRect(Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.abs(b[0]-a[0]),Math.abs(b[1]-a[1]));
+  });
+  // 全部引力坑 (淡)
+  CC.dynamic_schedule.tasks.forEach(tk=>{
+    const c=P(tk.attractor.x,tk.attractor.y);
+    g.fillStyle='rgba(248,113,113,.18)'; g.beginPath(); g.arc(c[0],c[1],6,0,7); g.fill();
+  });
+  // 轨迹 (每点自带 color_hint)
+  const pts=CC.trajectory_stream.points, curStep=(pts[Math.min(CVX,pts.length-1)]||{}).step_id;
+  for(let pass=0;pass<2;pass++){
+    g.globalAlpha = pass? 1 : 0.10;          // 先铺全局(淡), 再叠当前步(实)
+    for(let j=0;j<pts.length-1;j++){
+      // 跨步不连线 (计划里 TCP 会瞬间跳到别的工位), 单段超 250mm 也当传送跳过
+      if(pts[j].step_id!==pts[j+1].step_id) continue;
+      if((pts[j].step_id===curStep)!==!!pass) continue;
+      const p0=pts[j].pos, p1=pts[j+1].pos;
+      if(Math.hypot(p0[0]-p1[0],p0[1]-p1[1])>250) continue;
+      const a=P(p0[0],p0[1]), b=P(p1[0],p1[1]);
+      g.strokeStyle=pts[j].color_hint; g.lineWidth=pts[j].force_normal>0.05?2.4:1;
+      g.beginPath(); g.moveTo(a[0],a[1]); g.lineTo(b[0],b[1]); g.stroke();
+    }
+  }
+  g.globalAlpha=1;
+  // 力峰
+  let bp=0; pts.forEach((q,i)=>{ if(q.force_normal>pts[bp].force_normal) bp=i; });
+  const fp=P(pts[bp].pos[0],pts[bp].pos[1]);
+  g.strokeStyle='#ef4444'; g.lineWidth=1.4; g.beginPath(); g.arc(fp[0],fp[1],7,0,7); g.stroke();
+  g.fillStyle='#fca5a5'; g.font='10px ui-monospace,monospace';
+  g.fillText('F '+pts[bp].force_normal.toFixed(2)+'N · '+pts[bp].dmin.toFixed(2)+'mm · 第'+(pts[bp].step_id+1)+'步', fp[0]+9, fp[1]-7);
+  // 游标点 + 当前引力坑
+  const cur=pts[Math.min(CVX,pts.length-1)], tk=CC.dynamic_schedule.tasks[cur.step_id]||{};
+  const pc=P(cur.pos[0],cur.pos[1]);
+  g.fillStyle='#eef2f7'; g.beginPath(); g.arc(pc[0],pc[1],4,0,7); g.fill();
+  g.strokeStyle='#22d3ee'; g.lineWidth=1.5; g.beginPath(); g.arc(pc[0],pc[1],6.4,0,7); g.stroke();
+  if(tk.attractor){
+    const c=P(tk.attractor.x,tk.attractor.y);
+    [3,2,1,0].forEach(q=>{ g.strokeStyle='rgba(248,113,113,'+(0.9-q*0.19).toFixed(2)+')'; g.lineWidth=q?1:2;
+      g.beginPath(); g.arc(c[0],c[1],7.5*(1+q*0.9),0,7); g.stroke(); });
+    g.fillStyle='#fca5a5'; g.font='10px ui-monospace,monospace';
+    g.fillText('引力坑 · 第'+(tk.step_id+1)+'步 '+(tk.kind||''), c[0]+12, c[1]-8);
+  }
+  g.fillStyle='#54677a'; g.font='9px ui-monospace,monospace';
+  g.fillText('横=Y(桌长) 竖=X(桌深) · 白点=pos · 线色=color_hint · t='+cur.t.toFixed(2)+'s · F='+cur.force_normal.toFixed(2)+'N · d_min='+cur.dmin.toFixed(2)+'mm',8,h-3);
+  g.fillStyle='#3884ff'; g.fillText('■ 排斥山 '+CC.static_terrain.obstacles.length, w-210, h-3);
+  g.fillStyle='#f87171'; g.fillText('◎ 引力坑 '+CC.dynamic_schedule.tasks.length, w-130, h-3);
+}
+document.getElementById('b0').onclick=()=>loadContract(false);
+document.getElementById('b0r').onclick=()=>loadContract(true);
+document.getElementById('b0s').onclick=async()=>{
+  const r=await fetch('/space/manifold/api/v1/manifold/scene/summary');
+  document.getElementById('o0').textContent=await r.text();
+};
+document.getElementById('ct').oninput=e=>{ CVX=+e.target.value;
+  if(CC){ const p=CC.trajectory_stream.points[CVX]; document.getElementById('ctv').textContent='t='+p.t.toFixed(2)+'s'; drawContract(); } };
+window.addEventListener('resize',()=>{ if(CC) drawContract(); });
+setTimeout(()=>loadContract(false),300);
+
 const $=id=>document.getElementById(id), api='/space/manifold/api/v1/manifold';
 const J=async(u,b)=>{const r=await fetch(api+u,{method:b?'POST':'GET',headers:{'content-type':'application/json'},body:b?JSON.stringify(b):undefined});
   const t=await r.text(); try{return {code:r.status,j:JSON.parse(t)}}catch(e){return {code:r.status,j:t}}};
@@ -472,6 +579,136 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
   if(COR){$('o3').dataset.cor=COR; await $('b3').onclick();}
   await $('b4').onclick();})();
 </script></div></body></html>"""
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 统一场景契约 (Unified Manifold Scene Contract)
+#   meta / static_terrain{geometry,obstacles} / dynamic_schedule{tasks}
+#   / trajectory_stream{points}
+# 一次性预算 + 内存缓存 (源文件变动或 TTL 到期才重建), HTTP 只做序列化拷贝
+# ════════════════════════════════════════════════════════════════════════
+import gzip as _gzip
+import time as _time
+
+_CC = {"key": None, "js": None, "gz": None, "meta": None, "built_ms": None, "t": 0.0}
+
+
+def _color_hint(f):
+    if f <= 0.05:
+        return "#22d3ee"
+    if f < 6.0:
+        return "#38bdf8"
+    if f < 12.0:
+        return "#fbbf24"
+    return "#ef4444"
+
+
+def _src_sig(side):
+    """源指纹: plan/scene 文件 mtime+size (变了就重建)"""
+    import os as _os
+    sig = [side]
+    for f in ("zmax_data/space_tray/plan.json", "zmax_data/space_tray/scene.json",
+              "zmax_data/tray/plan.json", "tools/space_tray_scene_page.py"):
+        try:
+            st = _os.stat(f)
+            sig.append((f, int(st.st_mtime), st.st_size))
+        except OSError:
+            sig.append((f, 0, 0))
+    return tuple(sig)
+
+
+def contract_payload(side="R", rebuild=False):
+    """返回统一契约的 dict (带缓存元信息)"""
+    import space_manifold_hmi_page as HMI
+    key = _src_sig(side)
+    if (not rebuild) and _CC["key"] == key and _CC["js"] is not None:
+        return _CC
+    if rebuild:
+        HMI._CACHE.clear()
+    t0 = _time.time()
+    flat = HMI.series_payload(side=side)
+
+    def r1(v):
+        return round(float(v), 2)
+
+    # ---- 几何 (带稳定 id + parent)
+    geo, cnt = [], {}
+    for r in flat["geo"]:
+        k = r["kind"]
+        cnt[k] = cnt.get(k, 0) + 1
+        gid = {"table": "t1", "cart": "cart1"}.get(k) or "%s_%d" % (k, cnt[k])
+        if k == "slot":
+            gid = "slot_%s_%02d" % (r.get("tray", "?"), cnt[k])
+        item = {"id": gid, "kind": k, "rect": [r1(r["x"]), r1(r["y"]), r1(r["w"]), r1(r["d"])]}
+        if r.get("tray"):
+            item["parent"] = r["tray"]
+        geo.append(item)
+
+    # ---- 障碍 (排斥山)
+    obs = [{"id": "obs_%d" % (i + 1), "center": [r1(o[0]), r1(o[1])],
+            "half_size": [r1(o[2]), r1(o[3])], "type": "module"}
+           for i, o in enumerate(flat["obstacles"])]
+
+    # ---- 时间表 (任务 + 引力坑)
+    tasks = [{"step_id": g["k"], "kind": g["kind"], "phase": g["phase"], "what": g.get("what"),
+              "t_start": round(g["t0"], 3), "t_end": round(g["t1"], 3), "rot_deg": g.get("rot_deg"),
+              "start": {"x": g["start"][0], "y": g["start"][1], "z": g["start"][2]},
+              "attractor": {"x": g["goal"][0], "y": g["goal"][1], "z": g["goal"][2]}}
+             for g in flat["gantt"]]
+
+    # ---- 轨迹流 (每点自带颜色建议)
+    pts = []
+    for i, t in enumerate(flat["t"]):
+        f = flat["f_n"][i]
+        pts.append({"i": i, "t": round(t, 3), "pos": [r1(v) for v in flat["xyz"][i]],
+                    "step_id": flat["step"][i], "force_normal": round(f, 3),
+                    "force_xyz": [round(x, 3) for x in flat["f_xyz"][i]],
+                    "dmin": round(flat["dmin_mm"][i], 2), "color_hint": _color_hint(f)})
+
+    c = {
+        "meta": {
+            "timestamp": round(_time.time(), 1),
+            "iso": _time.strftime("%Y-%m-%d %H:%M:%S"),
+            "side": side,
+            "sampling_rate_hz": flat["fps"],
+            "n_points": len(pts), "n_tasks": len(tasks),
+            "n_geometry": len(geo), "n_obstacles": len(obs),
+            "t_total_s": round(flat["t_total_s"], 2), "uph": flat["uph"],
+            "env_mm": flat["env_mm"], "gate_mm": flat["gate_mm"],
+            "view": {"x_min": flat["view"]["x0"], "x_max": flat["view"]["x1"],
+                     "y_min": flat["view"]["y0"], "y_max": flat["view"]["y1"]},
+            "world": {"x_min": flat["world"]["x0"], "x_max": flat["world"]["x1"],
+                      "y_min": flat["world"]["y0"], "y_max": flat["world"]["y1"]},
+            "stats": flat["stats"],
+            "src": flat["src"],
+            "contract": "meta / static_terrain{geometry,obstacles} / dynamic_schedule{tasks} / trajectory_stream{points}",
+        },
+        "static_terrain": {"geometry": geo, "obstacles": obs},
+        "dynamic_schedule": {"tasks": tasks},
+        "trajectory_stream": {"sampling_rate_hz": flat["fps"], "n_points": len(pts), "points": pts},
+    }
+
+    js = json.dumps(c, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    # 必须是 gzip 封装: zlib.compress 出来是 zlib 流 (x9c), 浏览器会 Failed to fetch
+    _CC.update(key=key, js=js, gz=_gzip.compress(js, 6), meta=c["meta"],
+               built_ms=round((_time.time() - t0) * 1000, 1), t=_time.time())
+    return _CC
+
+
+def contract_json(side="R", gzip_ok=False, rebuild=False):
+    """返回 (bytes, meta, encoding) —— 已预算好的字节, 不重复序列化"""
+    st = contract_payload(side=side, rebuild=rebuild)
+    return (st["gz"] if gzip_ok else st["js"]), st["meta"], ("gzip" if gzip_ok else "identity")
+
+
+def contract_summary(side="R"):
+    st = contract_payload(side=side)
+    m = dict(st["meta"])
+    m["bytes"] = len(st["js"])
+    m["gzip_bytes"] = len(st["gz"])
+    m["built_ms"] = st["built_ms"]
+    m["cache_age_s"] = round(_time.time() - st["t"], 1)
+    return m
 
 
 def page_html() -> bytes:

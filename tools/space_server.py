@@ -453,13 +453,17 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, fmt, *a):                       # 安静
         pass
 
-    def _send(self, code, body, ctype="text/html; charset=utf-8"):
+    def _send(self, code, body, ctype="text/html; charset=utf-8", gz=False, extra=None):
         if isinstance(body, str):
             body = body.encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+        for _k, _v in (extra or {}).items():
+            self.send_header(_k, _v)
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -524,6 +528,11 @@ class H(BaseHTTPRequestHandler):
                 body = {}
             try:
                 import space_manifold_service as _MF
+                if sub.split("?")[0].rstrip("/").endswith("/scene/rebuild"):
+                    _side = (body.get("side") or "R").upper() if isinstance(body, dict) else "R"
+                    _MF.contract_payload(_side, rebuild=True)
+                    return self._send(200, json.dumps(_MF.contract_summary(_side), ensure_ascii=False),
+                                      "application/json; charset=utf-8")
                 code, out = _MF.dispatch("POST", sub, body)
             except Exception as e:                             # noqa: BLE001
                 code, out = 500, {"status": "error", "detail": "manifold: %s" % e}
@@ -860,6 +869,20 @@ class H(BaseHTTPRequestHandler):
             sub = p.split("/manifold", 1)[1] if "/manifold" in p else p
             try:
                 import space_manifold_service as _MF
+                _s = sub.split("?")[0].rstrip("/")
+                if _s in ("/api/v1/manifold/scene", "/scene",
+                          "/api/v1/manifold/scene/summary", "/scene/summary"):
+                    from urllib.parse import parse_qs as _pq
+                    _q = _pq(sub.split("?", 1)[1]) if "?" in sub else {}
+                    _side = (_q.get("side", ["R"])[0] or "R").upper()
+                    if _s.endswith("/summary"):
+                        return self._send(200, json.dumps(_MF.contract_summary(_side), ensure_ascii=False),
+                                          "application/json; charset=utf-8")
+                    _gz = "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+                    _body, _meta, _enc = _MF.contract_json(side=_side, gzip_ok=_gz)
+                    return self._send(200, _body, "application/json; charset=utf-8", gz=_gz,
+                                      extra={"X-Side": _side, "X-N-Points": str(_meta["n_points"]),
+                                             "Vary": "Accept-Encoding"})
                 code, out = _MF.dispatch("GET", sub)
             except Exception as e:                              # noqa: BLE001
                 code, out = 500, {"status": "error", "detail": "manifold: %s" % e}
