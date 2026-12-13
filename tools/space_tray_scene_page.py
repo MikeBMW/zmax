@@ -1137,18 +1137,7 @@ ORIG_TRAY={R:TRAYBY_ID['R_tray1']||(TRAYS[0]&&TRAYS[0].group), L:TRAYBY_ID['L_tr
     sp2.scale.set(120,60,1); sp2.userData.role='rowLabel'; sp2.renderOrder=5;
     return sp2;
   };
-  const spc=(D.tray&&D.tray.spec)||{}, mX=spc.mX||149.7, gap=spc.gap||15, nX=spc.nX||3;
-  const spanX=nX*mX+(nX-1)*gap;
-  const cols=['#38bdf8','#22c55e','#f59e0b'];
-  [[50,'R'],[450,'L']].forEach(function(pair){
-    const ty=pair[0];
-    for(let i=0;i<nX;i++){                       // i=0 → lx 最大 → x 最大 → r1
-      const lx=+spanX/2-mX/2-i*(mX+gap);
-      const s2=mkLabel('r'+(i+1), cols[i%3]);
-      s2.position.set(650+lx, ty-215, 26);
-      scene.add(s2);
-    }
-  });
+  /* 2026-12-13 老倪: 盘上的 r1 r2 r3 行号标签去掉, 不在画面上显示 */
 }
 /* ---------- 蓝车顶面: 顶视相机左右各一只 tray (同一份 space/tray 资产, clone 不另造) ----------
    左右 = 沿车宽 Y; 盘 380 + 柱法兰 189 + 盘 380 = 949 ⇒ 蓝车箱体 Y 由 800 加宽到 1000 (各留 15.5 缝) */
