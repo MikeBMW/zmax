@@ -187,6 +187,21 @@ pre{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;backgr
   <rect x="344" y="590" width="9" height="9" rx="2" fill="#6b7a86"/><text class="ts" x="358" y="598">ActionEncoder</text>
 </svg>
 
+<div class="h">潜变量 t-SNE（192 维 → 2D / 3D，真数据）</div>
+<div class="sub" style="margin:0 0 8px">
+  只看<b>类间是否分开 / 类内是否致密</b>；t-SNE 的绝对坐标没有意义。rank = 中心化后特征协方差谱熵指数（越低越塌）。
+  点图可放大。数据源与帧数标在每张图标题行。
+</div>
+<div class="bar" style="margin-bottom:8px">
+  <button id="bTsne">重算 t-SNE（真渲染 + 真画面）</button>
+  <span class="k" id="tsMeta">—</span>
+</div>
+<div style="display:grid;grid-template-columns:1fr;gap:12px;margin-bottom:10px">
+  <a id="tsMwA" target="_blank" rel="noopener"><img id="tsMw" alt="metaworld 四任务 t-SNE" style="width:100%;height:auto;border:1px solid var(--line);border-radius:10px;background:#0d1117"></a>
+  <a id="tsFdA" target="_blank" rel="noopener"><img id="tsFd" alt="本工位四类画面 t-SNE" style="width:100%;height:auto;border:1px solid var(--line);border-radius:10px;background:#0d1117"></a>
+</div>
+<div class="k" id="tsNote"></div>
+
 <div class="h">接口一览（点复制拿到 curl）</div>
 <table id="apiTbl"><tbody></tbody></table>
 
@@ -235,6 +250,43 @@ function paint(s){
   $('rErr').textContent=s.last_err||'—';
   $('rErr').className='mono '+(s.last_err?'bad':'');
 }
+
+let _regen=false, _lastTs=0;
+async function tsne(){
+  const M=$('tsMeta'), N=$('tsNote');
+  try{
+    const r=await fetch('/space/model/api/intact/tsne',{cache:'no-store'});
+    const d=await r.json();
+    if(!d.panels){ M.textContent = d.reason||'还没算过'; N.textContent=''; return; }
+    const mw=d.panels.metaworld, fd=d.panels.field;
+    if(mw){ $('tsMw').src=mw.png_url; $('tsMwA').href=mw.png_url; }
+    else { $('tsMw').style.display='none'; }
+    if(fd){ $('tsFd').src=fd.png_url; $('tsFdA').href=fd.png_url; $('tsFd').style.display=''; }
+    else { $('tsFd').style.display='none'; }
+    M.textContent = (mw?('metaworld rank '+mw.rank_eff+' · n='+mw.n):'') +
+                    (fd?('　|　本工位 rank '+fd.rank_eff+' · n='+fd.n):'') +
+                    '　·　'+(d.ts_str||'') + (d.running?'　·　重算中…':'');
+    if(d.running){ _regen=true; N.textContent='重算中… '+(d.ts_str||''); }
+    else if(_regen){ _regen=false; N.textContent='已重算完成 · '+(d.ts_str||'')+'（图已更新）'; }
+    else if(!_regen){ N.textContent = '源: '+(mw?mw.source:'')+' '+(fd?('| '+fd.source):''); }
+    _lastTs = d.ts||0;
+  }catch(e){ M.textContent='读不到 t-SNE 元数据'; }
+}
+$('bTsne').onclick=async()=>{
+  const N=$('tsNote'); N.textContent='已提交, 约 60s…'; _regen=true;
+  try{
+    const r=await fetch('/space/model/api/intact/tsne/regen',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({per_class:40})});
+    const d=await r.json();
+    N.textContent = d.ok?('重算中 pid '+d.pid+' ('+(d.per_class||40)+' 帧/类), 完成后自动刷新'):('失败: '+(d.reason||''));
+    const t0=Date.now();
+    const iv=setInterval(async()=>{
+      await tsne();
+      if(!_regen || Date.now()-t0>240000){ clearInterval(iv); }
+    },3000);
+  }catch(e){ N.textContent='提交失败: '+e; }
+};
+tsne();
 
 async function status(){
   try{ const r=await fetch(API+'/status',{cache:'no-store'}); paint(await r.json()); }

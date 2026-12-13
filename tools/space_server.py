@@ -477,6 +477,30 @@ class H(BaseHTTPRequestHandler):
                 sub, _svc = sub[len("/yolo"):], "yolo"
             elif sub.startswith("/intact/"):
                 sub = sub[len("/intact"):]
+            if sub == "/tsne/regen":
+                # 🎨 重算 t-SNE: 起子进程 (sklearn/matplotlib/metaworld 都在 gui-venv311), 立即返回 pid
+                import json as _j
+                import subprocess
+                try:
+                    _n = int(self.headers.get("Content-Length") or 0)
+                    _b = _j.loads(self.rfile.read(min(_n, 65536)).decode("utf-8")) if _n > 0 else {}
+                except Exception:                              # noqa: BLE001
+                    _b = {}
+                _pc = int(_b.get("per_class") or 40)
+                _log = "/tmp/intact_tsne_regen.log"
+                _cmd = [os.path.join(REPO, "gui-venv311/bin/python"),
+                        os.path.join(REPO, "tools/intact_tsne.py"),
+                        "--per-class", str(max(10, min(200, _pc)))]
+                # ⚠️ 服务是 systemd 起的, 没有 DISPLAY: mujoco 必须走 EGL 才能离屏渲染
+                #    (实测: 无 DISPLAY 时 GLFW 报 "OpenGL platform library has not been loaded")
+                _env = dict(os.environ, MUJOCO_GL="egl", PYOPENGL_PLATFORM="egl")
+                _env.pop("DISPLAY", None)
+                _pr = subprocess.Popen(_cmd, cwd=REPO, env=_env, stdout=open(_log, "ab"),
+                                       stderr=subprocess.STDOUT, start_new_session=True)
+                return self._send(200, _j.dumps(
+                    {"ok": True, "pid": _pr.pid, "per_class": _pc, "log": _log,
+                     "hint": "metaworld 约 25s + 本工位约 20s; 轮询 /space/model/api/intact/tsne 看 ts 变化"},
+                    ensure_ascii=False), "application/json; charset=utf-8")
             if sub not in MODEL_API_POST:
                 return self._send(405, json.dumps({"ok": False, "reason": "该接口只接受 GET %s" % sub},
                                                   ensure_ascii=False), "application/json; charset=utf-8")
@@ -852,6 +876,44 @@ class H(BaseHTTPRequestHandler):
                     return self._send(200, _json.dumps(
                         {"ok": False, "reason": "%s: %s" % (type(_e).__name__, _e)},
                         ensure_ascii=False), "application/json; charset=utf-8")
+            if rest == "/intact/tsne/png":
+                import json as _js1
+                import os as _o2
+                _kdir = _o2.path.join(REPO, "zmax_data/reports/intact_tsne")
+                _k = (qs.get("p") or ["metaworld"])[0]
+                try:
+                    with open(_o2.path.join(_kdir, "latest.json"), encoding="utf-8") as _f:
+                        _m = _js1.load(_f)
+                    _rel = (_m.get("panels") or {})[_k]["png"]
+                    with open(_o2.path.join(REPO, _rel), "rb") as _f2:
+                        return self._send(200, _f2.read(), "image/png")
+                except Exception:                              # noqa: BLE001
+                    return self._send(404, b"no png yet", "text/plain; charset=utf-8")
+            if rest in ("/intact/tsne", "/intact/tsne.json"):
+                import json as _js2
+                import os as _o3
+                import subprocess as _sp
+                _kdir = _o3.path.join(REPO, "zmax_data/reports/intact_tsne")
+                try:
+                    with open(_o3.path.join(_kdir, "latest.json"), encoding="utf-8") as _f:
+                        _m = _js2.load(_f)
+                except Exception as _e:                        # noqa: BLE001
+                    return self._send(200, _js2.dumps(
+                        {"ok": False, "reason": "还没算过 (%s); POST /space/model/api/intact/tsne/regen" % type(_e).__name__},
+                        ensure_ascii=False), "application/json; charset=utf-8")
+                for _k, _v in (_m.get("panels") or {}).items():
+                    _v["png_url"] = "/space/model/api/intact/tsne/png?p=%s&v=%d" % (_k, int(_m.get("ts") or 0))
+                _run = False
+                try:
+                    _lk = _o3.path.join(_kdir, "RUNNING")
+                    _pid = int(open(_lk, encoding="utf-8").read().strip() or 0)
+                    _run = _o3.path.exists("/proc/%d" % _pid) if _pid else False
+                except Exception:                              # noqa: BLE001
+                    _run = False
+                _m["running"] = _run
+                _m["log"] = "/tmp/intact_tsne_regen.log"
+                return self._send(200, _js2.dumps(_m, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
             if rest in ("/index.json", "/index"):
                 try:
                     import space_model_index_page as _MI
