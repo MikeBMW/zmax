@@ -850,6 +850,16 @@ class H(BaseHTTPRequestHandler):
                 _env = float((qs.get("env") or ["20"])[0] or 20)
             except ValueError:
                 _env = 20.0
+            if (qs.get("from") or [""])[0] and (qs.get("to") or [""])[0]:
+                # 动作清单点行: 直接用该行的 起点/终点 出轨迹
+                try:
+                    _frm = [float(v) for v in (qs.get("from") or [""])[0].split(",")]
+                    _to = [float(v) for v in (qs.get("to") or [""])[0].split(",")]
+                except ValueError:
+                    return self._send(400, "from/to 需要 x,y,z", "text/plain; charset=utf-8")
+                _out = _TS.corridor_points_payload(_side, _frm, _to, _env)
+                return self._send(200, json.dumps(_out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
             if (qs.get("step") or [""])[0] != "":
                 try:
                     _k = int((qs.get("step") or ["0"])[0])

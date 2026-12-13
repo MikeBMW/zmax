@@ -598,6 +598,61 @@ def corridor_payload(side="R", i=0, env_mm=20.0, step_mm=2.0):
             "cargo": cargo}
 
 
+def corridor_points_payload(side="R", frm=None, to=None, env_mm=20.0, step_mm=2.0):
+    """按"起点→终点"两个坐标出一条搬运轨迹 (动作清单里点哪一行就用哪一行的坐标)。
+
+    先在该侧计划里找 pick 点匹配 (<=5mm) 的 mod 步 —— 命中就直接复用那一步,
+    障碍集合/包络解算口径完全一致; 找不到 (例如清单来自另一版计划) 才走兜底:
+    全部模块做斥力盒, 排除离起点最近的那一个 (=被搬的件)。
+    """
+    d = scene_payload()
+    pl = _side_plan(d, side)
+    if not frm or not to:
+        return {"ok": False, "err": "缺少 from/to"}
+    f = [float(v) for v in frm]
+    t = [float(v) for v in to]
+    if pl.get("ok"):
+        for k, st in enumerate(pl["steps"]):
+            if st.get("kind") != "mod":
+                continue
+            p1 = (st.get("wps") or [{}, {}])[1].get("xyz") or []
+            if len(p1) == 3 and sum((p1[j] - f[j]) ** 2 for j in range(3)) ** 0.5 <= 5.0:
+                out = corridor_step_payload(side, k, env_mm, step_mm)
+                out["matched"] = {"by": "plan_pick_xyz", "step": k}
+                return out
+    # 兜底: 现搭 6 个航点 + 全模块斥力盒
+    import numpy as _np
+    up = float(pl.get("up_mm") or 50.0) if pl.get("ok") else 50.0
+    wps = [{"n": "approach", "xyz": [f[0], f[1], f[2] + up], "grip": 0},
+           {"n": "pick", "xyz": f, "grip": 0},
+           {"n": "lift", "xyz": [f[0], f[1], f[2] + up], "grip": 1},
+           {"n": "over", "xyz": [t[0], t[1], t[2] + up], "grip": 1},
+           {"n": "place", "xyz": t, "grip": 1},
+           {"n": "retreat", "xyz": [t[0], t[1], t[2] + up], "grip": 0}]
+    md = d["module"]
+    hmod = _np.array([md["L"] / 2.0, md["W"] / 2.0, md["H"] / 2.0], float)
+    mods = (d.get("pan") or {}).get("mods") or []
+    C, Hh, ids = [], [], []
+    if mods:
+        best = min(mods, key=lambda m: sum((m["xyz"][j] - f[j]) ** 2 for j in range(3)))
+        for m in mods:
+            if m is best:
+                continue
+            C.append(m["xyz"]); Hh.append(hmod); ids.append(m["id"])
+    C = _np.asarray(C, float) if C else _np.zeros((0, 3))
+    Hh = _np.asarray(Hh, float) if len(Hh) else _np.zeros((0, 3))
+    r = _corridor_solve(wps, C, Hh, ids, env_mm, step_mm)
+    rc = _corridor_solve(wps[1:5], C, Hh + hmod[None, :], ids, env_mm, step_mm)
+    return {"ok": True, "unit": "mm", "side": side, "matched": {"by": "fallback_points"},
+            "step": {"kind": "mod", "what": "点选: %.0f,%.0f,%.0f → %.0f,%.0f,%.0f" % (f + t),
+                     "moving": ""},
+            "field": {"attractors": len(mods), "obstacles_used": int(len(C))},
+            "path": r["path"], "path_n": len(r["path"]), "metrics": r["metrics"],
+            "near_obstacles": r["near"], "view_obstacles": r["view"], "wps": wps,
+            "cargo": {"path": rc["path"], "metrics": rc["metrics"], "pick": f, "place": t,
+                      "size": [md["L"], md["W"], md["H"]]}}
+
+
 def corridor_step_payload(side="R", k=0, env_mm=20.0, step_mm=2.0):
     """安全通道 (按规划步序, 步类型不限): mod / pan / tray 都算, 障碍物按搬运对象换。
 
@@ -1588,6 +1643,29 @@ try{ const _ro=new ResizeObserver(()=>layoutLeft());
 fetch('/space/tray/scene/task.json',{cache:'no-store'}).then(r=>r.json())
   .then(t=>{ try{ paintPanNumbers(t.pans||[]); draw(true); }catch(e){} }).catch(()=>{});
 
+/* 点动作清单里的某一行 → 画那一行的轨迹 (臂通道 + 货物轨迹 + 起终点)
+   再点同一行 = 收起。只读: 不动计划、不动视角。 */
+let _seqSel=null;
+async function showStepPath(side, step, li, frm, to){
+  if(_seqSel && _seqSel.li===li){ corrClear(); li.classList.remove('sel'); _seqSel=null; draw(); return; }
+  if(_seqSel) _seqSel.li.classList.remove('sel');
+  li.classList.add('sel'); _seqSel={li:li, side:side, step:step, frm:frm, to:to};
+  try{
+    const qs = (frm && to)
+      ? ('&from='+encodeURIComponent(frm)+'&to='+encodeURIComponent(to))
+      : ('&step='+step);
+    const r=await fetch('/space/tray/scene/corridor.json?side='+side+qs,{cache:'no-store'});
+    const d=await r.json();
+    if(!d.ok){ li.title='这一步没有可用轨迹: '+(d.err||'?'); return; }
+    drawCorridor(d); draw(true);
+  }catch(e){ li.title='取轨迹失败: '+e; }
+}
+/* 动作清单点击 → 画那一行的轨迹 (清单一再重建, 用事件委托绑一次) */
+seqList.addEventListener('click', ev=>{
+  const li=ev.target.closest('li[data-step]'); if(!li) return;
+  showStepPath(li.dataset.side||'R', li.dataset.step!=null?+li.dataset.step:null, li,
+               li.dataset.from, li.dataset.to);
+});
 function seqBuild(T){
   const head='<span class="ph">上料</span> 方盘 D1/D2/D3/D4 → 料盘 T1/T2 · 位姿来自 ① 视觉引导 · 两侧并行不交叉';
   const rows=[{h:head}];
@@ -2005,7 +2083,8 @@ function planRows(LP){
   (LP.sides||[]).forEach(function(sp){
     (sp.steps||[]).forEach(function(st){
       n++; const m=st.mod.xyz, sl=st.slot.xyz, rc=st.slot.rc||[0,0];
-      rows.push('<li data-vis="1">'+String(n).padStart(2,'0')+' '+sp.side+' · '+(st.pan_label||'D?')+
+      rows.push('<li data-vis="1" data-side="'+sp.side+'" data-step="'+st.i+'"'
+        +' data-from="'+m.join(',')+'" data-to="'+sl.join(',')+'">'+String(n).padStart(2,'0')+' '+sp.side+' · '+(st.pan_label||'D?')+
         ' 槽'+((st.k||0)+1)+' ('+m.map(Math.round).join(',')+') → '+(st.tray_label||'T?')+
         ' [r'+((rc[0]||0)+1)+'c'+((rc[1]||0)+1)+'] ('+sl.map(Math.round).join(',')+')</li>');
     });
@@ -2614,6 +2693,12 @@ function runVision(){
   TAGS.forEach(s=>{ if(s.userData.kind==='tray') s.visible=false; });
   const beam=mkBeam(); beam.visible=true;
   seqEl.style.display='block'; SEQON=true; layoutLeft();
+  if(!seqList.dataset.bound){ seqList.dataset.bound='1';
+    seqList.addEventListener('click', ev=>{
+      const li=ev.target.closest('li[data-step]'); if(!li) return;
+      showStepPath(li.dataset.side||'R', +li.dataset.step, li);
+    });
+  }
   seqSub.textContent='· 只读感知: 顶视相机扫描, 不动机械臂 · 输出位姿给摆盘用';
   seqList.innerHTML='<li data-vis="1">顶视相机 (0,250,328) 俯 35° FOV 87°×58° · 扫描中 …</li>';
   // 数据源用场景里真实的盘对象 (不依赖 TASK 载荷的键名)
@@ -2671,7 +2756,8 @@ function runVision(){
           const rc=(st.slot&&st.slot.rc)||[0,0];
           const tag = st.mod_measured ? ' ✓实测'
             : (st.mod_delta ? ' Δ'+st.mod_delta.map(function(v){return v.toFixed(1);}).join('/') : '');
-          rows.push('<li data-vis="1">'+String(n).padStart(2,'0')+' '+sp.side+' · '
+          rows.push('<li data-vis="1" data-side="'+sp.side+'" data-step="'+st.i+'"'
+            +' data-from="'+m.join(',')+'" data-to="'+sl.join(',')+'">'+String(n).padStart(2,'0')+' '+sp.side+' · '
             +(st.pan_label||'D?')+' 槽'+((st.k||0)+1)+' ('+m.map(Math.round).join(',')+')'
             +' → '+(st.tray_label||'T?')+' [r'+((rc[0]||0)+1)+'c'+((rc[1]||0)+1)+'] ('
             +sl.map(Math.round).join(',')+')'+tag+'</li>');
@@ -3107,6 +3193,12 @@ async function runFill(){
     applyPlan(fp, FILLIKS);
     const rd=fp.round||{};
     seqEl.style.display='block'; SEQON=true; layoutLeft();
+  if(!seqList.dataset.bound){ seqList.dataset.bound='1';
+    seqList.addEventListener('click', ev=>{
+      const li=ev.target.closest('li[data-step]'); if(!li) return;
+      showStepPath(li.dataset.side||'R', +li.dataset.step, li);
+    });
+  }
     const rows=['<li data-vis="1" class="sep">—— 本轮补盘 (按视觉定位) ——</li>',
       '<li data-vis="1">步数 <b>R '+nR+' 步 / L '+nL+' 步</b> · 补件 '+((rd.n_mod)||0)+' 件</li>',
       '<li data-vis="1">空槽 补前 R'+k.t1.free+' / L'+k.t2.free+' → 补后 R'+(k.t1.free-nR)+' / L'+(k.t2.free-nL)+'</li>',
@@ -3134,6 +3226,7 @@ function corrClear(){
 }
 function corrInfo(txt, ok){
   const e=document.getElementById('corrinfo');
+  if(!e) return;                                  // 信息条已按用户要求移除
   if(!txt){ e.style.display='none'; return; }
   e.style.display='block'; e.innerHTML=txt;
   e.style.borderColor = ok===false ? '#fca5a5' : '#c4b5fd';
