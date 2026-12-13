@@ -825,12 +825,6 @@ SCENE_HTML = r"""<!DOCTYPE html>
   <div id="cnt" style="font:12px ui-monospace,monospace;color:#8fb3c9;padding:2px 10px 6px">件数看板 …</div>
   <div id="alarm" style="display:none;font:bold 12px ui-monospace,monospace;color:#fecaca;background:#7f1d1d;border:1px solid #ef4444;border-radius:4px;margin:0 10px 6px;padding:3px 8px"></div>
   <div id="seq"><h4>动作序列 <span id="seqSub" style="color:#5b6673;font-weight:400"></span></h4><ol id="seqList"></ol></div>
-  <div id="corrbox" style="display:none;position:absolute;left:196px;bottom:104px;z-index:7;
-       width:302px;background:rgba(255,255,255,.97);border:1px solid #c4b5fd;border-radius:8px;
-       padding:6px 8px;box-shadow:0 2px 10px rgba(16,24,40,.12)">
-    <div style="font:11px ui-monospace,monospace;color:#5b6673;margin-bottom:3px">上: 俯视 XY　下: 侧视 YZ　(灰=模块 红=包络内 紫=通道)</div>
-    <svg id="corrsvg" width="286" height="192" style="display:block"></svg>
-  </div>
   <div id="corrinfo" style="display:none;position:absolute;left:12px;bottom:38px;z-index:7;
        font:12px ui-monospace,monospace;background:rgba(255,255,255,.95);border:1px solid #c4b5fd;
        border-radius:8px;padding:6px 10px;box-shadow:0 2px 10px rgba(16,24,40,.10);max-width:min(520px,60vw)"></div>
@@ -3152,70 +3146,29 @@ function corrInfo(txt, ok){
   e.style.borderColor = ok===false ? '#fca5a5' : '#c4b5fd';
   e.style.color = ok===false ? '#b42318' : '#12181f';
 }
-function drawMini(d){
-  const svg=document.getElementById('corrsvg'), box=document.getElementById('corrbox');
-  if(!d||!d.ok){ box.style.display='none'; return; }
-  box.style.display='block';
-  const W=286, HT=88, HB=94, PAD=6, GAP=4;
-  const md=(D&&D.module)||{L:149.7,W:22.58,H:10.0};
-  const pts=d.path, env=d.metrics.env_mm;
-  const obs=d.view_obstacles||[];
-  let s='';
-  // ── 上: 俯视 XY (x→右, y→上)
-  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
-  pts.forEach(q=>{x0=Math.min(x0,q[0]);x1=Math.max(x1,q[0]);y0=Math.min(y0,q[1]);y1=Math.max(y1,q[1])});
-  const px=Math.max(40,(y1-y0)*0.10);
-  x0-=px*2;x1+=px*2;y0-=px;y1+=px;
-  let sc=Math.min((W-2*PAD)/Math.max(1,x1-x0),(HT-2*PAD)/Math.max(1,y1-y0));
-  let ox=PAD+((W-2*PAD)-(x1-x0)*sc)/2, oy=(HT-2*PAD-(y1-y0)*sc)/2;
-  const X=v=>ox+(v-x0)*sc, Y=v=>HT-PAD-oy-(v-y0)*sc;
-  obs.forEach(o=>{ const sz=o.size||[md.L,md.W,md.H], w=sz[0]*sc, hh=sz[1]*sc, ins=(o.d_mm<env);
-    s+='<rect x="'+(X(o.xyz[0])-w/2).toFixed(1)+'" y="'+(Y(o.xyz[1])-hh/2).toFixed(1)+
-       '" width="'+w.toFixed(1)+'" height="'+hh.toFixed(1)+'" fill="'+(ins?'#fecaca':'#dbe3ea')+
-       '" stroke="'+(ins?'#ef4444':'#94a3b8')+'" stroke-width="0.7"/>'; });
-  s+='<polyline fill="none" stroke="#7c3aed" stroke-width="2" stroke-linejoin="round" points="'+
-     pts.map(q=>X(q[0]).toFixed(1)+','+Y(q[1]).toFixed(1)).join(' ')+'"/>';
-  s+='<circle cx="'+X(pts[0][0]).toFixed(1)+'" cy="'+Y(pts[0][1]).toFixed(1)+'" r="3.2" fill="#0891b2"/>';
-  const g=pts[pts.length-1];
-  s+='<circle cx="'+X(g[0]).toFixed(1)+'" cy="'+Y(g[1]).toFixed(1)+'" r="3.2" fill="#ffb020"/>';
-  s+='<line x1="2" y1="'+(HT+2)+'" x2="'+(W-2)+'" y2="'+(HT+2)+'" stroke="#e2e8f0" stroke-width="1"/>';
-  // ── 下: 侧视 YZ (y→右, z→上) —— 看"抬 50 过顶、再垂直下插"
-  let za=1e9,zb=-1e9;
-  pts.forEach(q=>{za=Math.min(za,q[2]);zb=Math.max(zb,q[2])});
-  obs.forEach(o=>{za=Math.min(za,o.xyz[2]-md.H/2);zb=Math.max(zb,o.xyz[2]+md.H/2)});
-  const zpad=Math.max(12,(zb-za)*0.18); za-=zpad; zb+=zpad;
-  const scz=Math.min((W-2*PAD)/Math.max(1,y1-y0),(HB-2*PAD)/Math.max(1,zb-za));
-  const oxz=PAD+((W-2*PAD)-(y1-y0)*scz)/2, oz=(HB-2*PAD-(zb-za)*scz)/2;
-  const Yy=v=>oxz+(v-y0)*scz, Zz=v=>HB+HANG+HB-oz-(v-za)*scz;
-  const HANG=GAP;
-  obs.forEach(o=>{ const sz=o.size||[md.L,md.W,md.H], w=sz[1]*scz, hh=sz[2]*scz, ins=(o.d_mm<env);
-    s+='<rect x="'+(Yy(o.xyz[1])-w/2).toFixed(1)+'" y="'+(Zz(o.xyz[2])-hh/2).toFixed(1)+
-       '" width="'+w.toFixed(1)+'" height="'+hh.toFixed(1)+'" fill="'+(ins?'#fecaca':'#dbe3ea')+
-       '" stroke="'+(ins?'#ef4444':'#94a3b8')+'" stroke-width="0.7"/>'; });
-  s+='<polyline fill="none" stroke="#7c3aed" stroke-width="2" stroke-linejoin="round" points="'+
-     pts.map(q=>Yy(q[1]).toFixed(1)+','+Zz(q[2]).toFixed(1)).join(' ')+'"/>';
-  s+='<circle cx="'+Yy(pts[0][1]).toFixed(1)+'" cy="'+Zz(pts[0][2]).toFixed(1)+'" r="3.2" fill="#0891b2"/>';
-  s+='<circle cx="'+Yy(g[1]).toFixed(1)+'" cy="'+Zz(g[2]).toFixed(1)+'" r="3.2" fill="#ffb020"/>';
-  s+='<text x="4" y="'+(HT+HANG+10)+'" font-size="9" fill="#94a3b8">z</text>';
-  svg.innerHTML=s;
-}
 function drawCorridor(d){
   corrClear();
-  drawMini(d);
   if(!d||!d.ok){ corrInfo('通道计算失败: '+((d&&d.err)||'?'), false); return; }
   CORR_LAST=d;
   const pts=d.path.map(q=>new THREE.Vector3(q[0],q[1],q[2]));
+  const _camD = cam.position.distanceTo(pts[0]||new THREE.Vector3());
+  const TUBE_R = Math.max(3.2, Math.min(26, _camD*0.0045));   // 屏幕上恒定 ~6px
   if(pts.length>2){
     const curve=new THREE.CatmullRomCurve3(pts);
-    const tube=new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(900, pts.length*3), 3.0, 8, false),
-      new THREE.MeshBasicMaterial({color:0x7c3aed, transparent:true, opacity:0.95}));
-    tube.userData={noFit:true}; CORR.add(tube);
+    const tube=new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(900, pts.length*3), TUBE_R, 8, false),
+      new THREE.MeshBasicMaterial({color:0x7c3aed, transparent:true, opacity:0.98,
+        depthTest:false, depthWrite:false}));   // 关深度: 被料盘/模块挡住就看不见了
+    tube.renderOrder=995; tube.userData={noFit:true}; CORR.add(tube);
+    const thin=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineBasicMaterial({color:0x6d28d9, depthTest:false, transparent:true}));
+    thin.renderOrder=998; thin.userData={noFit:true}; CORR.add(thin);
   }
   // 吸引子 = 目标槽位 (place 点, 不是后面的拔出点)
   const place=d.wps&&d.wps[4]?new THREE.Vector3(...d.wps[4].xyz):pts[pts.length-1];
   const goal=place, start=pts[0];
   const mk=(p,c,r)=>{ const m=new THREE.Mesh(new THREE.SphereGeometry(r,16,12),
-      new THREE.MeshBasicMaterial({color:c})); m.position.copy(p); m.userData={noFit:true}; CORR.add(m); return m; };
+      new THREE.MeshBasicMaterial({color:c, depthTest:false, transparent:true}));
+      m.renderOrder=997; m.position.copy(p); m.userData={noFit:true}; CORR.add(m); return m; };
   mk(goal, 0xffb020, 9); mk(start, 0x0891b2, 7);
   if(d.wps&&d.wps[5]){ const md=d.wps[5].xyz;
     const g2=new THREE.BufferGeometry().setFromPoints([place, new THREE.Vector3(md[0],md[1],md[2])]);
@@ -3236,9 +3189,13 @@ function drawCorridor(d){
     const cp=d.cargo.path.map(q=>new THREE.Vector3(q[0],q[1],q[2]));
     // 用管道而不是 Line: 1px 的线在缩小的视角里几乎看不见 (老倪看不到轨迹的主因之一)
     const cl=new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(cp),
-      Math.min(600, cp.length*3), 1.6, 6, false),
-      new THREE.MeshBasicMaterial({color:0xf59e0b, transparent:true, opacity:0.98}));
-    cl.userData={noFit:true}; cl.name='cargoLine'; CORR.add(cl);
+      Math.min(600, cp.length*3), Math.max(2.4, Math.min(20, _camD*0.0035)), 6, false),
+      new THREE.MeshBasicMaterial({color:0xf59e0b, transparent:true, opacity:1.0,
+        depthTest:false, depthWrite:false}));
+    cl.renderOrder=996; cl.userData={noFit:true}; cl.name='cargoLine'; CORR.add(cl);
+    const thin2=new THREE.Line(new THREE.BufferGeometry().setFromPoints(cp),
+      new THREE.LineBasicMaterial({color:0xb45309, depthTest:false}));
+    thin2.renderOrder=998; thin2.userData={noFit:true}; CORR.add(thin2);
     const sz=d.cargo.size||[149.7,22.58,10.0];
     const mkBox=(v,col)=>{
       const bx=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(sz[0],sz[1],sz[2])),
@@ -3309,7 +3266,7 @@ function on(id, fn){ const el=document.getElementById(id); if(el) el.onclick=fn;
 on('bCorr', ()=>corridorStep(0));
 on('bNext', ()=>corridorStep(CORR_STEP+1));
 on('bWalk', ()=>walkStep());
-on('bCorrOff', ()=>{ corrClear(); corrInfo(''); document.getElementById('corrbox').style.display='none'; CORR_STEP=-1; });
+on('bCorrOff', ()=>{ corrClear(); corrInfo(''); CORR_STEP=-1; });
 document.getElementById('bStop').onclick=()=>{ dropCarried(); PLAY.on=false;
   ['R','L'].forEach(k=>{ const a=ARMS[k]; if(a){ a.q=a.q0.slice(); updateArm(a); } }); draw();
   statEl.textContent='已停止 (复位到当前真机姿态)'; };
@@ -3393,7 +3350,11 @@ const VIEWS={iso:[-52,26], front:[0,6], side:[90,6], top:[-90,88]};
 function setView(v){ void v; return; }
 function setViewRaw(v){ const a=VIEWS[v]||VIEWS.iso; V.yaw=a[0]*Math.PI/180; V.pitch=a[1]*Math.PI/180;
   document.querySelectorAll('#btns .b[data-v]').forEach(b=>b.classList.toggle('on', b.dataset.v===v));
-  V.dist=FIT; fitView(); }
+  V.dist=FIT; fitView();
+  /* 轴测默认再拉近 28%: fitView 的判据被最靠前的红车角落支配, 主体只占半个画面,
+     通道/轨迹在默认视距下只有几十像素 → 用户"看不到". 仍保证不裁掉主体. */
+  if(v==='iso' && !QS.get('cam') && QS.get('hmi')!=='1'){ V.dist*=0.72; place(); draw(); }
+}
 document.querySelectorAll('#btns .b[data-v]').forEach(b=>b.onclick=()=>setViewRaw(b.dataset.v));
 document.getElementById('bReset').onclick=()=>{ setViewRaw('iso'); };
 { const b=document.getElementById('bCam');
@@ -3577,6 +3538,8 @@ window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN
 
 resize();
 setViewRaw('iso');
+/* 首屏默认拉近一点 (fitView 的判定被最靠前的红车角落支配, 主体只占一半);
+   只影响首次进页, 用户拖过/滚过就不再动 */
 try{ const h=document.getElementById('hint'); if(h && !h.dataset.b) { h.dataset.b='1'; h.textContent += ' · build '+BUILD; } }catch(e){}
 
 /* ?cam=iso|top|topcam — 固定机位 (HMI 多窗口用):
