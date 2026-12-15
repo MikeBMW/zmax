@@ -619,13 +619,35 @@ function drawContract(){
   if(cv.width!==w||cv.height!==h){ cv.width=w; cv.height=h; }
   const g=cv.getContext('2d'); g.fillStyle='#0a1016'; g.fillRect(0,0,w,h);
   if(!CC) return;
-  const m=CC.meta, V=m.view, pad=10, leg=15;
+  const m=CC.meta, V=m.view;
+  const padL=44, padR=10, padT=22, padB=36;
   const spanY=V.y_max-V.y_min, spanX=V.x_max-V.x_min;
-  const k=Math.min((w-2*pad)/spanY,(h-2*pad-leg)/spanX);
-  const ox=(w-spanY*k)/2, oy=(h-leg-spanX*k)/2+2;
+  const k=Math.min((w-padL-padR)/spanY,(h-padT-padB)/spanX);
+  const ox=padL+((w-padL-padR)-spanY*k)/2, oy=padT+((h-padT-padB)-spanX*k)/2;
   const P=(x,y)=>[ox+(y-V.y_min)*k, oy+(x-V.x_min)*k];
   const R=(r)=>{const a=P(r[0]-r[2]/2,r[1]-r[3]/2),b=P(r[0]+r[2]/2,r[1]+r[3]/2);
     return [Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.abs(b[0]-a[0]),Math.abs(b[1]-a[1])];};
+  const X0=ox, X1=ox+spanY*k, Y0=oy, Y1=oy+spanX*k;   // 绘图区: 竖轴=X(桌深), 横轴=Y(桌长)
+  // ── 坐标轴 + 刻度 + 淡网格 ──
+  for(let yv=Math.ceil(V.y_min/200)*200; yv<=V.y_max; yv+=200){
+    const px=P(V.x_min,yv)[0];
+    g.strokeStyle='#141f2b'; g.lineWidth=1; g.beginPath(); g.moveTo(px,Y0); g.lineTo(px,Y1); g.stroke();
+    g.strokeStyle='#3a4c62'; g.beginPath(); g.moveTo(px,Y1); g.lineTo(px,Y1+4); g.stroke();
+    g.fillStyle='#6b7c8f'; g.font='9px ui-monospace,monospace'; g.textAlign='center';
+    g.fillText(String(yv), px, Y1+14);
+  }
+  for(let xv=Math.ceil(V.x_min/100)*100; xv<=V.x_max; xv+=100){
+    const py=P(xv,V.y_min)[1];
+    g.strokeStyle='#141f2b'; g.lineWidth=1; g.beginPath(); g.moveTo(X0,py); g.lineTo(X1,py); g.stroke();
+    g.strokeStyle='#3a4c62'; g.beginPath(); g.moveTo(X0-4,py); g.lineTo(X0,py); g.stroke();
+    g.fillStyle='#6b7c8f'; g.font='9px ui-monospace,monospace'; g.textAlign='right';
+    g.fillText(String(xv), X0-6, py+3);
+  }
+  g.strokeStyle='#3a4c62'; g.lineWidth=1.2; g.textAlign='left';
+  g.beginPath(); g.moveTo(X0,Y1); g.lineTo(X1,Y1); g.moveTo(X0,Y0); g.lineTo(X0,Y1); g.stroke();
+  g.fillStyle='#7c8fa3'; g.font='10px ui-monospace,monospace';
+  g.fillText('→ Y (桌长, mm)', X1-92, Y0-8);
+  g.fillText('↓ X (桌深, mm)', 4, Y0-8);
   // 静态地形
   const col={table:'#33475e',cart:'#283a4d',rack:'#283a4d',tray:'#3a5068',pan:'#33475e',slot:'#94a3b8'};
   CC.static_terrain.geometry.forEach(o=>{
@@ -643,14 +665,13 @@ function drawContract(){
   // 全部引力坑 (淡)
   CC.dynamic_schedule.tasks.forEach(tk=>{
     const c=P(tk.attractor.x,tk.attractor.y);
-    g.fillStyle='rgba(248,113,113,.18)'; g.beginPath(); g.arc(c[0],c[1],6,0,7); g.fill();
+    g.fillStyle='rgba(248,113,113,.18)'; g.beginPath(); g.arc(c[0],c[1],5,0,7); g.fill();
   });
   // 轨迹 (每点自带 color_hint)
-  const pts=CC.trajectory_stream.points, curStep=(pts[Math.min(CVX,pts.length-1)]||{}).step_id;
+  const pts=CC.trajectory_stream.points, cur=pts[Math.min(CVX,pts.length-1)]||{}, curStep=cur.step_id;
   for(let pass=0;pass<2;pass++){
-    g.globalAlpha = pass? 1 : 0.10;          // 先铺全局(淡), 再叠当前步(实)
+    g.globalAlpha = pass? 1 : 0.10;
     for(let j=0;j<pts.length-1;j++){
-      // 跨步不连线 (计划里 TCP 会瞬间跳到别的工位), 单段超 250mm 也当传送跳过
       if(pts[j].step_id!==pts[j+1].step_id) continue;
       if((pts[j].step_id===curStep)!==!!pass) continue;
       const p0=pts[j].pos, p1=pts[j+1].pos;
@@ -667,22 +688,38 @@ function drawContract(){
   g.strokeStyle='#ef4444'; g.lineWidth=1.4; g.beginPath(); g.arc(fp[0],fp[1],7,0,7); g.stroke();
   g.fillStyle='#fca5a5'; g.font='10px ui-monospace,monospace';
   g.fillText('F '+pts[bp].force_normal.toFixed(2)+'N · '+pts[bp].dmin.toFixed(2)+'mm · 第'+(pts[bp].step_id+1)+'步', fp[0]+9, fp[1]-7);
-  // 游标点 + 当前引力坑
-  const cur=pts[Math.min(CVX,pts.length-1)], tk=CC.dynamic_schedule.tasks[cur.step_id]||{};
-  const pc=P(cur.pos[0],cur.pos[1]);
-  g.fillStyle='#eef2f7'; g.beginPath(); g.arc(pc[0],pc[1],4,0,7); g.fill();
-  g.strokeStyle='#22d3ee'; g.lineWidth=1.5; g.beginPath(); g.arc(pc[0],pc[1],6.4,0,7); g.stroke();
+  // 当前步: 起点 + 目标(引力坑) + 连线
+  const tk=CC.dynamic_schedule.tasks[curStep]||{};
+  if(tk.start){
+    const s0=P(tk.start.x,tk.start.y);
+    if(tk.attractor){
+      const c0=P(tk.attractor.x,tk.attractor.y);
+      g.strokeStyle='rgba(110,231,183,.35)'; g.setLineDash([4,4]);
+      g.beginPath(); g.moveTo(s0[0],s0[1]); g.lineTo(c0[0],c0[1]); g.stroke(); g.setLineDash([]);
+    }
+    g.fillStyle='#34d399'; g.beginPath();
+    g.moveTo(s0[0],s0[1]-7); g.lineTo(s0[0]-6,s0[1]+4); g.lineTo(s0[0]+6,s0[1]+4); g.closePath(); g.fill();
+    g.fillStyle='#6ee7b7'; g.font='10px ui-monospace,monospace';
+    g.fillText('起点 ('+tk.start.x.toFixed(1)+', '+tk.start.y.toFixed(1)+', '+tk.start.z.toFixed(1)+')', s0[0]+9, s0[1]+4);
+  }
   if(tk.attractor){
     const c=P(tk.attractor.x,tk.attractor.y);
     [3,2,1,0].forEach(q=>{ g.strokeStyle='rgba(248,113,113,'+(0.9-q*0.19).toFixed(2)+')'; g.lineWidth=q?1:2;
       g.beginPath(); g.arc(c[0],c[1],7.5*(1+q*0.9),0,7); g.stroke(); });
     g.fillStyle='#fca5a5'; g.font='10px ui-monospace,monospace';
-    g.fillText('引力坑 · 第'+(tk.step_id+1)+'步 '+(tk.kind||''), c[0]+12, c[1]-8);
+    g.fillText('目标 引力坑 第'+(tk.step_id+1)+'步 ('+tk.attractor.x.toFixed(1)+', '+tk.attractor.y.toFixed(1)+', '+tk.attractor.z.toFixed(1)+')', c[0]+12, c[1]-24);
   }
-  g.fillStyle='#54677a'; g.font='9px ui-monospace,monospace';
-  g.fillText('横=Y(桌长) 竖=X(桌深) · 白点=pos · 线色=color_hint · i='+cur.i+' · t='+cur.t.toFixed(2)+'s · F='+cur.force_normal.toFixed(2)+'N · d_min='+cur.dmin.toFixed(2)+'mm',8,h-3);
-  g.fillStyle='#3884ff'; g.fillText('■ 排斥山 '+CC.static_terrain.obstacles.length, w-210, h-3);
-  g.fillStyle='#f87171'; g.fillText('◎ 引力坑 '+CC.dynamic_schedule.tasks.length, w-130, h-3);
+  // 游标点
+  if(cur.pos){
+    const pc=P(cur.pos[0],cur.pos[1]);
+    g.fillStyle='#eef2f7'; g.beginPath(); g.arc(pc[0],pc[1],4,0,7); g.fill();
+    g.strokeStyle='#22d3ee'; g.lineWidth=1.5; g.beginPath(); g.arc(pc[0],pc[1],6.4,0,7); g.stroke();
+  }
+  // 图例 + 页脚
+  g.fillStyle='#54677a'; g.font='9px ui-monospace,monospace'; g.textAlign='left';
+  if(cur.pos) g.fillText('▲起点  ◎目标(引力坑)  ●当前点  · i='+cur.i+' · t='+cur.t.toFixed(2)+'s · pos=('+cur.pos[0].toFixed(1)+','+cur.pos[1].toFixed(1)+','+cur.pos[2].toFixed(1)+') · F='+cur.force_normal.toFixed(2)+'N · d_min='+cur.dmin.toFixed(2)+'mm', 8, h-4);
+  g.fillStyle='#3884ff'; g.fillText('■ 排斥山 '+CC.static_terrain.obstacles.length, w-210, h-4);
+  g.fillStyle='#f87171'; g.fillText('◎ 引力坑 '+CC.dynamic_schedule.tasks.length, w-130, h-4);
 }
 document.getElementById('b5').onclick=async()=>{
   const i=+document.getElementById('i5').value||0;
