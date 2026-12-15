@@ -34,7 +34,7 @@ PORT_LABELS = {}
 IMPL_KEY = 'ss_world'
 SOURCE = 'src/lerobot/policies/left_right/state_space/execution.py'
 SOURCE_SYMBOL = 'def tcp_pose_now'
-PARAMS = {'state_space': True, 'desc': '[基础·分段小模型] 物理世界: 执行结果 → 传感器反馈 z_k → 卡尔曼校正闭环', 'source': 'src/lerobot/policies/left_right/state_space/execution.py', 'source_symbol': 'def tcp_pose_now', 'source_line': 122, 'orig_id': 'ssworld', 'code': 'VEH.5.230'}
+PARAMS = {'state_space': True, 'desc': '[基础·分段小模型] 物理世界: 执行结果 → 传感器反馈 z_k → 卡尔曼校正闭环', 'source': 'src/lerobot/policies/left_right/state_space/execution.py', 'source_symbol': 'def tcp_pose_now', 'source_line': 122, 'orig_id': 'ssworld', 'code': 'VEH.5.278'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False
@@ -71,6 +71,15 @@ def compute(ctx):
         return _passthrough(ctx)
     try:
         from lerobot.engineering import registry as _reg
+        if not _reg.get(IMPL_KEY) and IMPL_KEY:
+            try:  # 画布循环/headless 进程未必 import 过 nodes/library.py → 节点自注册 (实现模块同名时)
+                import importlib as _il
+                _m = _il.import_module("lerobot.middleware.nodes.impl." + IMPL_KEY)
+                _fn = getattr(_m, "node_" + IMPL_KEY, None) or getattr(_m, "run", None)
+                if callable(_fn):
+                    _reg.register(IMPL_KEY, [NAME], "自注册 (节点契约内)", _fn)
+            except Exception:
+                pass
         info = _reg.get(IMPL_KEY) or {}
         fn = info.get("fn")
         if not callable(fn):

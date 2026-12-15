@@ -35,7 +35,7 @@ PORT_LABELS = {}
 IMPL_KEY = 'ss_feature'
 SOURCE = 'src/lerobot/verification/verification_layer.py'
 SOURCE_SYMBOL = 'def run'
-PARAMS = {'state_space': True, 'verif_layer': True, 'desc': 'Feature 功能清单: 状态空间系统全部 feature 汇总 (A12/B13/C4/D3/E5/F4/G10/H6; 分级 L2 38/L4 11); 共 57 条自动/半自动断言 · 功能树 113 功能×562 用例 (22 节点); 新增: F-B12 3D视觉引导 / F-B13 触觉反馈闭环 (2026-09-24); 源码 verification_layer.py FEATURES', 'source': 'src/lerobot/verification/verification_layer.py', 'source_symbol': 'def run', 'source_line': 218, 'orig_id': 'ssfeat', 'code': 'VEH.5.101'}
+PARAMS = {'state_space': True, 'verif_layer': True, 'desc': 'Feature 功能清单: 状态空间系统全部 feature 汇总 (A12/B13/C4/D3/E5/F4/G10/H6; 分级 L2 38/L4 11); 共 57 条自动/半自动断言 · 功能树 113 功能×562 用例 (22 节点); 新增: F-B12 3D视觉引导 / F-B13 触觉反馈闭环 (2026-09-24); 源码 verification_layer.py FEATURES', 'source': 'src/lerobot/verification/verification_layer.py', 'source_symbol': 'def run', 'source_line': 218, 'orig_id': 'ssfeat', 'code': 'VEH.5.179'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False
@@ -72,6 +72,15 @@ def compute(ctx):
         return _passthrough(ctx)
     try:
         from lerobot.engineering import registry as _reg
+        if not _reg.get(IMPL_KEY) and IMPL_KEY:
+            try:  # 画布循环/headless 进程未必 import 过 nodes/library.py → 节点自注册 (实现模块同名时)
+                import importlib as _il
+                _m = _il.import_module("lerobot.middleware.nodes.impl." + IMPL_KEY)
+                _fn = getattr(_m, "node_" + IMPL_KEY, None) or getattr(_m, "run", None)
+                if callable(_fn):
+                    _reg.register(IMPL_KEY, [NAME], "自注册 (节点契约内)", _fn)
+            except Exception:
+                pass
         info = _reg.get(IMPL_KEY) or {}
         fn = info.get("fn")
         if not callable(fn):

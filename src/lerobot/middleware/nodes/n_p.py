@@ -35,7 +35,7 @@ PORT_LABELS = {}
 IMPL_KEY = 'ss_phase_view'
 SOURCE = 'tools/gui/phase_space.py'
 SOURCE_SYMBOL = 'class PhaseSpaceView'
-PARAMS = {'state_space': True, 'viz_kind': 'phase', 'role': '可视化层观察器 — 相空间 (Θ,p): 横轴 Θ 轴向位置偏差 mm, 纵轴 p 轴向动量 kg·m/s (只读旁路)', 'desc': '相空间相图: 流线=同 k/α/m 积分出的相轨迹族 · 琥珀虚线=当前 H 的等能线 p²/(2m)+½kΘ²=H · 绿点+尾迹=实测帧; 双击打开相图窗口 (数据源 zmax_data/ss_live/hamiltonian.json, 与右侧参数面板同一个 PhaseSpaceView)', 'data_src': 'zmax_data/ss_live/hamiltonian.json', 'source': 'tools/gui/phase_space.py', 'source_symbol': 'class PhaseSpaceView', 'source_line': 62, 'orig_id': 'ss_phase_view', 'code': 'VEH.5.404'}
+PARAMS = {'state_space': True, 'viz_kind': 'phase', 'role': '可视化层观察器 — 相空间 (Θ,p): 横轴 Θ 轴向位置偏差 mm, 纵轴 p 轴向动量 kg·m/s (只读旁路)', 'desc': '相空间相图: 流线=同 k/α/m 积分出的相轨迹族 · 琥珀虚线=当前 H 的等能线 p²/(2m)+½kΘ²=H · 绿点+尾迹=实测帧; 双击打开相图窗口 (数据源 zmax_data/ss_live/hamiltonian.json, 与右侧参数面板同一个 PhaseSpaceView)', 'data_src': 'zmax_data/ss_live/hamiltonian.json', 'source': 'tools/gui/phase_space.py', 'source_symbol': 'class PhaseSpaceView', 'source_line': 62, 'orig_id': 'ss_phase_view', 'code': 'VEH.5.425'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False
@@ -72,6 +72,15 @@ def compute(ctx):
         return _passthrough(ctx)
     try:
         from lerobot.engineering import registry as _reg
+        if not _reg.get(IMPL_KEY) and IMPL_KEY:
+            try:  # 画布循环/headless 进程未必 import 过 nodes/library.py → 节点自注册 (实现模块同名时)
+                import importlib as _il
+                _m = _il.import_module("lerobot.middleware.nodes.impl." + IMPL_KEY)
+                _fn = getattr(_m, "node_" + IMPL_KEY, None) or getattr(_m, "run", None)
+                if callable(_fn):
+                    _reg.register(IMPL_KEY, [NAME], "自注册 (节点契约内)", _fn)
+            except Exception:
+                pass
         info = _reg.get(IMPL_KEY) or {}
         fn = info.get("fn")
         if not callable(fn):

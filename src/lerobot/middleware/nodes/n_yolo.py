@@ -3,7 +3,7 @@
 
 工程连线 (唯一依据 flows/state_space_obs.json —— 端口就是从这些线推出来的):
     in  in1   ← VEH.5.501, VEH.5.516
-    out out1  → VEH.5.347, VEH.5.254, VEH.5.255, VEH.5.183, VEH.5.253, VEH.5.507
+    out out1  → VEH.5.347, VEH.5.254, VEH.5.255, VEH.5.183, VEH.5.253, VEH.5.507, VEH.5.522
 
 输出 / 输入代码:
     ctx[port] = {"value": …, "age_s": …, "fresh": bool}     ← 从总线取 (bus.latest)
@@ -34,7 +34,7 @@ PORT_LABELS = {}
 IMPL_KEY = 'ss_yolo'
 SOURCE = 'src/lerobot/policies/left_right/state_space/perception_3d.py'
 SOURCE_SYMBOL = 'class YoloStateAligner'
-PARAMS = {'model': 'yolov8s', 'classes': 'peg/hole/hand', 'state_space': True, 'source': 'src/lerobot/policies/left_right/state_space/perception_3d.py', 'desc': '[基础·分段小模型] 感知层·B1 目标识别定位: YOLO 检测光模块/插座/料盘/缺陷等 22 个目标 (类别/位姿/方向, 指标含 mAP/推理时间); 双击=目标清单, 右下角导出=Excel', 'detection_targets': True, 'source_symbol': 'class YoloStateAligner', 'pure_verified': True, 'source_line': 73, 'orig_id': 'ssyolo', 'code': 'VEH.5.204'}
+PARAMS = {'model': 'yolov8s', 'classes': 'peg/hole/hand', 'state_space': True, 'source': 'src/lerobot/policies/left_right/state_space/perception_3d.py', 'desc': '[基础·分段小模型] 感知层·B1 目标识别定位: YOLO 检测光模块/插座/料盘/缺陷等 22 个目标 (类别/位姿/方向, 指标含 mAP/推理时间); 双击=目标清单, 右下角导出=Excel', 'detection_targets': True, 'source_symbol': 'class YoloStateAligner', 'pure_verified': True, 'source_line': 73, 'orig_id': 'ssyolo', 'code': 'VEH.5.252'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = True
@@ -71,6 +71,15 @@ def compute(ctx):
         return _passthrough(ctx)
     try:
         from lerobot.engineering import registry as _reg
+        if not _reg.get(IMPL_KEY) and IMPL_KEY:
+            try:  # 画布循环/headless 进程未必 import 过 nodes/library.py → 节点自注册 (实现模块同名时)
+                import importlib as _il
+                _m = _il.import_module("lerobot.middleware.nodes.impl." + IMPL_KEY)
+                _fn = getattr(_m, "node_" + IMPL_KEY, None) or getattr(_m, "run", None)
+                if callable(_fn):
+                    _reg.register(IMPL_KEY, [NAME], "自注册 (节点契约内)", _fn)
+            except Exception:
+                pass
         info = _reg.get(IMPL_KEY) or {}
         fn = info.get("fn")
         if not callable(fn):

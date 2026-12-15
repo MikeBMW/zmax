@@ -11,12 +11,12 @@
     返回 {输出端口: 值}                                      → 发回总线 (bus.publish)
 话题 =  ss.node.VEH.5.440.<port>
 
-实现绑定: (未绑定注册表实现) · src/lerobot/manifold/phase_corridor.py:class PhaseSpaceCorridor
+实现绑定: registry key=`ss_phase_corr` · src/lerobot/manifold/phase_corridor.py:class PhaseSpaceCorridor
 执行口径: EXEC_MODE=pure · PURE=False (数据面直通; 逐个验证口径后再置 True)
 
 ⚠️ 本文件只是**端口契约** (端口/话题/执行口径), 不含业务逻辑。一个节点在看三处:
    契约  src/lerobot/middleware/nodes/n_phase.py              ← 就是本文件
-   实现  src/lerobot/middleware/nodes/impl/_未绑定.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
+   实现  src/lerobot/middleware/nodes/impl/ss_phase_corr.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
    算法  src/lerobot/manifold/phase_corridor.py                                             ← 纯计算 (模型/几何/控制律)
    三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("VEH.5.440")
 """
@@ -32,10 +32,10 @@ PORTS_IN = ['in1', 'in2']
 PORTS_OUT = ['out1']
 PORT_LABELS = {}
 
-IMPL_KEY = ''
+IMPL_KEY = 'ss_phase_corr'
 SOURCE = 'src/lerobot/manifold/phase_corridor.py'
 SOURCE_SYMBOL = 'class PhaseSpaceCorridor'
-PARAMS = {'state_space': True, 'kind': 'real', 'role': '流形引擎的相空间安全通道 — 人为轨迹强跨相位线时, 用各向异性度规把状态拉回管道', 'source': 'src/lerobot/manifold/phase_corridor.py', 'source_symbol': 'class PhaseSpaceCorridor', 'api': 'compute(cur, des, axis) → V_phase · τ_safe · gate · V̇', 'formula': 'z=[e_pose/tol; e_vel/vlim]; V=½‖z‖²; τ=−α·τ_lim⊙(z_pos+z_vel); α_eff=min(α,λ/2) ⇒ V̇≤−λV', 'metric': '径向 0.3mm / 轴向 6mm · 横向 50mm/s / 轴向 300mm/s · 载荷自适应 √(m/m_ref)', 'gate': 'S¹ 相位不一致(>15°) ⇒ 记忆匹配断裂, 注入置 0', 'measured': '自检 24 点单调性全过; 越界 3mm 时 τ 饱和到 τ_lim 且方向不变', 'desc': '只读: 产出 V/τ/门控给下游判据与显示, 不直接下发运动 (真动仍要 8793 授权)', 'orig_id': 'ss_phase_corr', 'code': 'VEH.5.419'}
+PARAMS = {'state_space': True, 'kind': 'real', 'role': '流形引擎的相空间安全通道 — 人为轨迹强跨相位线时, 用各向异性度规把状态拉回管道', 'source': 'src/lerobot/manifold/phase_corridor.py', 'source_symbol': 'class PhaseSpaceCorridor', 'api': 'compute(cur, des, axis) → V_phase · τ_safe · gate · V̇', 'formula': 'z=[e_pose/tol; e_vel/vlim]; V=½‖z‖²; τ=−α·τ_lim⊙(z_pos+z_vel); α_eff=min(α,λ/2) ⇒ V̇≤−λV', 'metric': '径向 0.3mm / 轴向 6mm · 横向 50mm/s / 轴向 300mm/s · 载荷自适应 √(m/m_ref)', 'gate': 'S¹ 相位不一致(>15°) ⇒ 记忆匹配断裂, 注入置 0', 'measured': '自检 24 点单调性全过; 越界 3mm 时 τ 饱和到 τ_lim 且方向不变', 'desc': '只读: 产出 V/τ/门控给下游判据与显示, 不直接下发运动 (真动仍要 8793 授权)', 'orig_id': 'ss_phase_corr', 'code': 'VEH.5.440'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False
@@ -72,6 +72,15 @@ def compute(ctx):
         return _passthrough(ctx)
     try:
         from lerobot.engineering import registry as _reg
+        if not _reg.get(IMPL_KEY) and IMPL_KEY:
+            try:  # 画布循环/headless 进程未必 import 过 nodes/library.py → 节点自注册 (实现模块同名时)
+                import importlib as _il
+                _m = _il.import_module("lerobot.middleware.nodes.impl." + IMPL_KEY)
+                _fn = getattr(_m, "node_" + IMPL_KEY, None) or getattr(_m, "run", None)
+                if callable(_fn):
+                    _reg.register(IMPL_KEY, [NAME], "自注册 (节点契约内)", _fn)
+            except Exception:
+                pass
         info = _reg.get(IMPL_KEY) or {}
         fn = info.get("fn")
         if not callable(fn):

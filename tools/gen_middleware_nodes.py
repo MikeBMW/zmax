@@ -146,6 +146,15 @@ def compute(ctx):
         return _passthrough(ctx)
     try:
         from lerobot.engineering import registry as _reg
+        if not _reg.get(IMPL_KEY) and IMPL_KEY:
+            try:  # 画布循环/headless 进程未必 import 过 nodes/library.py → 节点自注册 (实现模块同名时)
+                import importlib as _il
+                _m = _il.import_module("lerobot.middleware.nodes.impl." + IMPL_KEY)
+                _fn = getattr(_m, "node_" + IMPL_KEY, None) or getattr(_m, "run", None)
+                if callable(_fn):
+                    _reg.register(IMPL_KEY, [NAME], "自注册 (节点契约内)", _fn)
+            except Exception:
+                pass
         info = _reg.get(IMPL_KEY) or {}
         fn = info.get("fn")
         if not callable(fn):
@@ -275,7 +284,7 @@ def check(specs, links=None, nodes_dir=None):
     drift = []
     for s in specs:
         fn = os.path.join(nodes_dir, "%s.py" % s.module_name)
-        want = render(s, links=links)
+        want = render(s, links=links).replace("%FILE%", os.path.basename(fn))
         if not os.path.isfile(fn):
             drift.append("%s.py 缺失" % s.module_name)
         elif open(fn, encoding="utf-8").read() != want:
@@ -294,6 +303,9 @@ def main():
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args()
     from lerobot.middleware import spec as spec_mod
+    # 导入即注册全部 NODE_LOGIC —— 不导入时 parse_canvas 的 registry.match_node 认不到新注册节点
+    # (实测 2026-12-15: 未导入 ⇒ 新节点 IMPL_KEY='' 被生成成直通壳)
+    from lerobot.engineering.nodes import library as _node_lib  # noqa: F401
     specs, links, meta = spec_mod.parse_canvas(a.canvas)
     if a.list:
         for s in specs:

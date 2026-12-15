@@ -36,7 +36,7 @@ PORT_LABELS = {}
 IMPL_KEY = 'ss_lat'
 SOURCE = 'src/lerobot/calibration/calibration_layer.py'
 SOURCE_SYMBOL = 'class CalibrationLayer:'
-PARAMS = {'state_space': True, 'calib_layer': True, 'desc': '[L4 潜空间/世界模型流形标定] 潜空间=世界模型预测流形 (地图几何标定: 维度/类别/速度场 prior_A) + 轨迹观测 PCA 有效维实测; 输入: L4 流形(接触/性能) + 潜状态/先验预测; 源码 calibration_layer.py LATENT_CALIB', 'source': 'src/lerobot/calibration/calibration_layer.py', 'source_symbol': 'class CalibrationLayer:', 'source_line': 95, 'orig_id': 'sslat', 'code': 'VEH.5.406'}
+PARAMS = {'state_space': True, 'calib_layer': True, 'desc': '[L4 潜空间/世界模型流形标定] 潜空间=世界模型预测流形 (地图几何标定: 维度/类别/速度场 prior_A) + 轨迹观测 PCA 有效维实测; 输入: L4 流形(接触/性能) + 潜状态/先验预测; 源码 calibration_layer.py LATENT_CALIB', 'source': 'src/lerobot/calibration/calibration_layer.py', 'source_symbol': 'class CalibrationLayer:', 'source_line': 95, 'orig_id': 'sslat', 'code': 'VEH.5.427'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False
@@ -73,6 +73,15 @@ def compute(ctx):
         return _passthrough(ctx)
     try:
         from lerobot.engineering import registry as _reg
+        if not _reg.get(IMPL_KEY) and IMPL_KEY:
+            try:  # 画布循环/headless 进程未必 import 过 nodes/library.py → 节点自注册 (实现模块同名时)
+                import importlib as _il
+                _m = _il.import_module("lerobot.middleware.nodes.impl." + IMPL_KEY)
+                _fn = getattr(_m, "node_" + IMPL_KEY, None) or getattr(_m, "run", None)
+                if callable(_fn):
+                    _reg.register(IMPL_KEY, [NAME], "自注册 (节点契约内)", _fn)
+            except Exception:
+                pass
         info = _reg.get(IMPL_KEY) or {}
         fn = info.get("fn")
         if not callable(fn):

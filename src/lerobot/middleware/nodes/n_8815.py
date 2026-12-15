@@ -10,12 +10,12 @@
     返回 {输出端口: 值}                                      → 发回总线 (bus.publish)
 话题 =  ss.node.VEH.5.431.<port>
 
-实现绑定: (未绑定注册表实现) · src/lerobot/middleware/nodes/impl/ss_se3_state.py:def node_ss_se3_state
+实现绑定: registry key=`ss_se3_state` · src/lerobot/middleware/nodes/impl/ss_se3_state.py:def node_ss_se3_state
 执行口径: EXEC_MODE=pure · PURE=False (数据面直通; 逐个验证口径后再置 True)
 
 ⚠️ 本文件只是**端口契约** (端口/话题/执行口径), 不含业务逻辑。一个节点在看三处:
    契约  src/lerobot/middleware/nodes/n_8815.py              ← 就是本文件
-   实现  src/lerobot/middleware/nodes/impl/_未绑定.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
+   实现  src/lerobot/middleware/nodes/impl/ss_se3_state.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
    算法  src/lerobot/middleware/nodes/impl/ss_se3_state.py                                             ← 纯计算 (模型/几何/控制律)
    三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("VEH.5.431")
 """
@@ -31,10 +31,10 @@ PORTS_IN = ['in1']
 PORTS_OUT = ['out1']
 PORT_LABELS = {}
 
-IMPL_KEY = ''
+IMPL_KEY = 'ss_se3_state'
 SOURCE = 'src/lerobot/middleware/nodes/impl/ss_se3_state.py'
 SOURCE_SYMBOL = 'def node_ss_se3_state'
-PARAMS = {'state_space': True, 'kind': 'real', 'hz': 5, 'role': '记忆流形入口 — 把昨天落地的 16 维 SE(3)×S1 状态 (A–E) 摆上画布, 下游相空间通道吃它', 'source': 'src/lerobot/middleware/nodes/impl/ss_se3_state.py', 'source_symbol': 'def node_ss_se3_state', 'truth': 'zmax_data/se3/se3_state_live.json (zmax-se3-state.service · 8815 /api/se3)', 'vector16': 'A_pos_mm(3) B_axis_S2(3) B_err(1) C_quat_S3(4) D_roll(1) E_s(1) E_arc_mm(1) E_i(1) M_age(1)', 'desc': 'SE(3)×S1: 位置 ℝ³ · 轴 S² · 四元数 S³ · 滚转 S¹ · 弧长相位 S¹ (只读, 不新增控制通路)', 'orig_id': 'ss_se3_state', 'code': 'VEH.5.410'}
+PARAMS = {'state_space': True, 'kind': 'real', 'hz': 5, 'role': '记忆流形入口 — 把昨天落地的 16 维 SE(3)×S1 状态 (A–E) 摆上画布, 下游相空间通道吃它', 'source': 'src/lerobot/middleware/nodes/impl/ss_se3_state.py', 'source_symbol': 'def node_ss_se3_state', 'truth': 'zmax_data/se3/se3_state_live.json (zmax-se3-state.service · 8815 /api/se3)', 'vector16': 'A_pos_mm(3) B_axis_S2(3) B_err(1) C_quat_S3(4) D_roll(1) E_s(1) E_arc_mm(1) E_i(1) M_age(1)', 'desc': 'SE(3)×S1: 位置 ℝ³ · 轴 S² · 四元数 S³ · 滚转 S¹ · 弧长相位 S¹ (只读, 不新增控制通路)', 'orig_id': 'ss_se3_state', 'code': 'VEH.5.431'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False
@@ -71,6 +71,15 @@ def compute(ctx):
         return _passthrough(ctx)
     try:
         from lerobot.engineering import registry as _reg
+        if not _reg.get(IMPL_KEY) and IMPL_KEY:
+            try:  # 画布循环/headless 进程未必 import 过 nodes/library.py → 节点自注册 (实现模块同名时)
+                import importlib as _il
+                _m = _il.import_module("lerobot.middleware.nodes.impl." + IMPL_KEY)
+                _fn = getattr(_m, "node_" + IMPL_KEY, None) or getattr(_m, "run", None)
+                if callable(_fn):
+                    _reg.register(IMPL_KEY, [NAME], "自注册 (节点契约内)", _fn)
+            except Exception:
+                pass
         info = _reg.get(IMPL_KEY) or {}
         fn = info.get("fn")
         if not callable(fn):

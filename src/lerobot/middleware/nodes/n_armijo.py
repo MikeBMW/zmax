@@ -12,12 +12,12 @@
     返回 {输出端口: 值}                                      → 发回总线 (bus.publish)
 话题 =  ss.node.VEH.5.443.<port>
 
-实现绑定: (未绑定注册表实现) · src/lerobot/manifold/core/flow10d.py:def run_flow
+实现绑定: registry key=`ss_mani_flow` · src/lerobot/manifold/core/flow10d.py:def run_flow
 执行口径: EXEC_MODE=pure · PURE=False (数据面直通; 逐个验证口径后再置 True)
 
 ⚠️ 本文件只是**端口契约** (端口/话题/执行口径), 不含业务逻辑。一个节点在看三处:
    契约  src/lerobot/middleware/nodes/n_armijo.py              ← 就是本文件
-   实现  src/lerobot/middleware/nodes/impl/_未绑定.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
+   实现  src/lerobot/middleware/nodes/impl/ss_mani_flow.py         ← 取数 → 调算法 → 打标 (改逻辑改这里)
    算法  src/lerobot/manifold/core/flow10d.py                                             ← 纯计算 (模型/几何/控制律)
    三处位置可一次问全: lerobot.engineering.sourceview.get_node_triple("VEH.5.443")
 """
@@ -33,10 +33,10 @@ PORTS_IN = ['in1', 'in2']
 PORTS_OUT = ['out1', 'out2']
 PORT_LABELS = {}
 
-IMPL_KEY = ''
+IMPL_KEY = 'ss_mani_flow'
 SOURCE = 'src/lerobot/manifold/core/flow10d.py'
 SOURCE_SYMBOL = 'def run_flow'
-PARAMS = {'state_space': True, 'kind': 'real', 'src_engine': 'ss_mani_flow', 'role': 'Δξ = −α·G(u(X))⁻¹∇V + 每步硬投影; Armijo 保证 V 单调下降; 速率限幅保物理可执行', 'api': 'analytic_grad() · riemannian_step() · run_flow() · selftest_flow()', 'evidence': '解析∇V vs 有限差分 rel 7.4e-9 · 黎曼 43 步到 V=5.9e-10 · 欧氏同起点 300 步仍 4.44 · 越界 0', 'source': 'src/lerobot/manifold/core/flow10d.py', 'source_symbol': 'def run_flow', 'note': 'action6 取第一步位移(收敛后 ΔX≈0, 取末态等于不发动作)', 'orig_id': 'ss_mani_flow', 'code': 'VEH.5.422'}
+PARAMS = {'state_space': True, 'kind': 'real', 'src_engine': 'ss_mani_flow', 'role': 'Δξ = −α·G(u(X))⁻¹∇V + 每步硬投影; Armijo 保证 V 单调下降; 速率限幅保物理可执行', 'api': 'analytic_grad() · riemannian_step() · run_flow() · selftest_flow()', 'evidence': '解析∇V vs 有限差分 rel 7.4e-9 · 黎曼 43 步到 V=5.9e-10 · 欧氏同起点 300 步仍 4.44 · 越界 0', 'source': 'src/lerobot/manifold/core/flow10d.py', 'source_symbol': 'def run_flow', 'note': 'action6 取第一步位移(收敛后 ΔX≈0, 取末态等于不发动作)', 'orig_id': 'ss_mani_flow', 'code': 'VEH.5.443'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False
@@ -73,6 +73,15 @@ def compute(ctx):
         return _passthrough(ctx)
     try:
         from lerobot.engineering import registry as _reg
+        if not _reg.get(IMPL_KEY) and IMPL_KEY:
+            try:  # 画布循环/headless 进程未必 import 过 nodes/library.py → 节点自注册 (实现模块同名时)
+                import importlib as _il
+                _m = _il.import_module("lerobot.middleware.nodes.impl." + IMPL_KEY)
+                _fn = getattr(_m, "node_" + IMPL_KEY, None) or getattr(_m, "run", None)
+                if callable(_fn):
+                    _reg.register(IMPL_KEY, [NAME], "自注册 (节点契约内)", _fn)
+            except Exception:
+                pass
         info = _reg.get(IMPL_KEY) or {}
         fn = info.get("fn")
         if not callable(fn):

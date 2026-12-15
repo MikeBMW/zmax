@@ -38,7 +38,7 @@ PORT_LABELS = {}
 IMPL_KEY = 'sssk13'
 SOURCE = 'src/lerobot/policies/left_right/state_space/skills/atomic_skills.py'
 SOURCE_SYMBOL = 'class SK13Flip'
-PARAMS = {'state_space': True, 'skill_layer': True, 'ondemand': True, 'skill': {'template': 'SK13', 'stage': '翻转'}, 'desc': '[按需·分段小模型] 原子技能 ⑬ 自动翻转 (SK13): 拉环/模块朝向与目标朝向相反 ⇒ 抬净空 30mm, 绕工具轴每拍 ≤5° 分 36 拍翻 180°, 再回落; 平移到 0.10 m/s、角速度 0.5 rad/s; 不进 8/13 段主链 (判据触发)', 'source': 'src/lerobot/policies/left_right/state_space/skills/atomic_skills.py', 'source_symbol': 'class SK13Flip', 'cap_level': 'L2', 'orig_id': 'sssk13', 'code': 'VEH.5.222'}
+PARAMS = {'state_space': True, 'skill_layer': True, 'ondemand': True, 'skill': {'template': 'SK13', 'stage': '翻转'}, 'desc': '[按需·分段小模型] 原子技能 ⑬ 自动翻转 (SK13): 拉环/模块朝向与目标朝向相反 ⇒ 抬净空 30mm, 绕工具轴每拍 ≤5° 分 36 拍翻 180°, 再回落; 平移到 0.10 m/s、角速度 0.5 rad/s; 不进 8/13 段主链 (判据触发)', 'source': 'src/lerobot/policies/left_right/state_space/skills/atomic_skills.py', 'source_symbol': 'class SK13Flip', 'cap_level': 'L2', 'orig_id': 'sssk13', 'code': 'VEH.5.268'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False
@@ -75,6 +75,15 @@ def compute(ctx):
         return _passthrough(ctx)
     try:
         from lerobot.engineering import registry as _reg
+        if not _reg.get(IMPL_KEY) and IMPL_KEY:
+            try:  # 画布循环/headless 进程未必 import 过 nodes/library.py → 节点自注册 (实现模块同名时)
+                import importlib as _il
+                _m = _il.import_module("lerobot.middleware.nodes.impl." + IMPL_KEY)
+                _fn = getattr(_m, "node_" + IMPL_KEY, None) or getattr(_m, "run", None)
+                if callable(_fn):
+                    _reg.register(IMPL_KEY, [NAME], "自注册 (节点契约内)", _fn)
+            except Exception:
+                pass
         info = _reg.get(IMPL_KEY) or {}
         fn = info.get("fn")
         if not callable(fn):

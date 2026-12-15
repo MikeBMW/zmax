@@ -329,6 +329,14 @@ def _pid_owner_alive(instance: str = "main") -> int | None:
         with io.open(_pid_file(instance), encoding="utf-8") as f:
             p = int(f.read().strip())
         os.kill(p, 0)
+        # 重启后 PID 会被别的进程复用 (实测 torque.pid 里的 pid 成了 deploy_agent) ⇒
+        # 必须核 cmdline, 否则误判"已有写入器"导致 systemd 无限重启循环
+        try:
+            with io.open("/proc/%d/cmdline" % p, "rb") as f:
+                if b"tdrive_bus.py" not in f.read():
+                    return None
+        except Exception:
+            pass
         return p
     except Exception:                                                             # noqa: BLE001
         return None

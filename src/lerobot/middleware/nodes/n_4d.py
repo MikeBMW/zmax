@@ -6,7 +6,7 @@
     in  in2   ← VEH.5.435
     in  in3   ← VEH.5.442
     out out1  → VEH.5.443
-    out out2  → VEH.5.264
+    out out2  → VEH.5.264, VEH.5.522
 
 输出 / 输入代码:
     ctx[port] = {"value": …, "age_s": …, "fresh": bool}     ← 从总线取 (bus.latest)
@@ -37,7 +37,7 @@ PORT_LABELS = {}
 IMPL_KEY = 'ss_mani_eng'
 SOURCE = 'src/lerobot/manifold/core/manifold11d.py'
 SOURCE_SYMBOL = 'def step11'
-PARAMS = {'state_space': True, 'kind': 'real', 'src_engine': 'ss_mani11', 'role': '10D 物理态 ⊕ 1D 成本 C(元/件); G11 带进度×力耦合; 成本势 V_cost=C̃²/2+预算壁垒; 按成本权重卡在「硬怼」与「温柔重试」间取期望成本最小, 报废概率超线则止损回撤', 'api': 'build_metric11() · cost_model() · v_cost() · arbitrate() · step11() · Ledger', 'gate': '输出 gate.force_ok / conf_ok / cost_ok —— engine_gate 三件套 (已放行 ss_mani11)', 'source': 'src/lerobot/manifold/core/manifold11d.py', 'source_symbol': 'def step11', 'card': 'data/database/zmax/manifold11d_weights.json', 'in4': '成本权重卡 (W_time/W_scrap/W_wear); 留空 ⇒ 读 card 文件, 业务 Agent 可热改', 'note': '只出 action6/门控/账单, 不下发运动; 下发仍走 8793 授权 + L2 执行器', 'orig_id': 'ss_mani11', 'code': 'VEH.5.423'}
+PARAMS = {'state_space': True, 'kind': 'real', 'src_engine': 'ss_mani11', 'role': '10D 物理态 ⊕ 1D 成本 C(元/件); G11 带进度×力耦合; 成本势 V_cost=C̃²/2+预算壁垒; 按成本权重卡在「硬怼」与「温柔重试」间取期望成本最小, 报废概率超线则止损回撤', 'api': 'build_metric11() · cost_model() · v_cost() · arbitrate() · step11() · Ledger', 'gate': '输出 gate.force_ok / conf_ok / cost_ok —— engine_gate 三件套 (已放行 ss_mani11)', 'source': 'src/lerobot/manifold/core/manifold11d.py', 'source_symbol': 'def step11', 'card': 'data/database/zmax/manifold11d_weights.json', 'in4': '成本权重卡 (W_time/W_scrap/W_wear); 留空 ⇒ 读 card 文件, 业务 Agent 可热改', 'note': '只出 action6/门控/账单, 不下发运动; 下发仍走 8793 授权 + L2 执行器', 'orig_id': 'ss_mani11', 'code': 'VEH.5.444'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False
@@ -74,6 +74,15 @@ def compute(ctx):
         return _passthrough(ctx)
     try:
         from lerobot.engineering import registry as _reg
+        if not _reg.get(IMPL_KEY) and IMPL_KEY:
+            try:  # 画布循环/headless 进程未必 import 过 nodes/library.py → 节点自注册 (实现模块同名时)
+                import importlib as _il
+                _m = _il.import_module("lerobot.middleware.nodes.impl." + IMPL_KEY)
+                _fn = getattr(_m, "node_" + IMPL_KEY, None) or getattr(_m, "run", None)
+                if callable(_fn):
+                    _reg.register(IMPL_KEY, [NAME], "自注册 (节点契约内)", _fn)
+            except Exception:
+                pass
         info = _reg.get(IMPL_KEY) or {}
         fn = info.get("fn")
         if not callable(fn):

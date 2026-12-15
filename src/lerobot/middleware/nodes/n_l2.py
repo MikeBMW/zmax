@@ -37,7 +37,7 @@ PORT_LABELS = {}
 IMPL_KEY = 'n_exec'
 SOURCE = 'src/lerobot/policies/left_right/state_space/exec_dispatch.py'
 SOURCE_SYMBOL = 'def run'
-PARAMS = {'layer': 'L2', 'role': 'execution sink (唯一能碰执行器的一层)', 'impl': 'src/lerobot/engineering/nodes/exec_dispatch_impl.py', 'fifo': 'zmax_data/l2_cmd.fifo', 'leg': 'sdk (本机直连, ZMAX_L2_FORCE_J=1 ⇒ MoveJ)', 'safety': '授权 epoch · guard_box 包络 · z_floor · 天花板 · 抬升闸 · VL 快层', 'source': 'src/lerobot/policies/left_right/state_space/exec_dispatch.py', 'source_symbol': 'def run', 'state_file': 'zmax_data/ss_live/exec_state.json', 'events_file': 'zmax_data/ss_live/exec_events.jsonl', 'notes': '节点实现只读真值(exec_state.json/exec_events.jsonl), 不下发; 段表下发在常驻进程 tools/l2_daemon.py (FIFO zmax_data/l2_cmd.fifo + 8793 授权 + 闸)', 'dispatcher': 'tools/l2_daemon.py', 'source_line': 15, 'orig_id': 'n_exec', 'code': 'VEH.5.223'}
+PARAMS = {'layer': 'L2', 'role': 'execution sink (唯一能碰执行器的一层)', 'impl': 'src/lerobot/engineering/nodes/exec_dispatch_impl.py', 'fifo': 'zmax_data/l2_cmd.fifo', 'leg': 'sdk (本机直连, ZMAX_L2_FORCE_J=1 ⇒ MoveJ)', 'safety': '授权 epoch · guard_box 包络 · z_floor · 天花板 · 抬升闸 · VL 快层', 'source': 'src/lerobot/policies/left_right/state_space/exec_dispatch.py', 'source_symbol': 'def run', 'state_file': 'zmax_data/ss_live/exec_state.json', 'events_file': 'zmax_data/ss_live/exec_events.jsonl', 'notes': '节点实现只读真值(exec_state.json/exec_events.jsonl), 不下发; 段表下发在常驻进程 tools/l2_daemon.py (FIFO zmax_data/l2_cmd.fifo + 8793 授权 + 闸)', 'dispatcher': 'tools/l2_daemon.py', 'source_line': 15, 'orig_id': 'n_exec', 'code': 'VEH.5.271'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False
@@ -74,6 +74,15 @@ def compute(ctx):
         return _passthrough(ctx)
     try:
         from lerobot.engineering import registry as _reg
+        if not _reg.get(IMPL_KEY) and IMPL_KEY:
+            try:  # 画布循环/headless 进程未必 import 过 nodes/library.py → 节点自注册 (实现模块同名时)
+                import importlib as _il
+                _m = _il.import_module("lerobot.middleware.nodes.impl." + IMPL_KEY)
+                _fn = getattr(_m, "node_" + IMPL_KEY, None) or getattr(_m, "run", None)
+                if callable(_fn):
+                    _reg.register(IMPL_KEY, [NAME], "自注册 (节点契约内)", _fn)
+            except Exception:
+                pass
         info = _reg.get(IMPL_KEY) or {}
         fn = info.get("fn")
         if not callable(fn):

@@ -7306,6 +7306,16 @@ _reg("ss_uph", ["UPH 节拍循环器", "节拍循环器", "UPH循环", "节拍"]
      "🏭 UPH 节拍循环器 — 读 sim_insert 段表按节拍推进当前动作, 输出可驱动 AR 场景虚拟臂 (真机零指令)",
      _uph_impl.run)
 
+# ── 🧭 总调度 Orchestrator (2026-12-15 老倪: 分层架构升级 — L2看清/L3理解/L4预测/11D保命) ──
+from lerobot.middleware.nodes.impl import arch_orch as _arch_orch_impl
+
+_reg("arch_orch", ["总调度", "Orchestrator", "分层仲裁"],
+     "🧭 总调度 Orchestrator — 分层架构仲裁 (影子只读): L2 看清 / L3 理解 / L4 预测 / 11D 保命; "
+     "力否决→force_safe, 置信<0.3→暂停, <0.8→降速, 有候选→normal, 未知无 L4→unknown 保持; "
+     "最终增量一律经 ManifoldEngine11D.correct() rate_cap=2mm/拍 限幅 "
+     "(源码 src/lerobot/architecture/orchestrator.py · 判据 tools/verify_architecture_upgrade.py)",
+     _arch_orch_impl.node_arch_orch)
+
 # ── 迁移收尾: 把本模块命名空间交给注册表 (用户改过的逻辑 exec 时用同一份 globals) ──
 
 # ════════════════════════════════════════════════════════════════

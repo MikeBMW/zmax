@@ -132,5 +132,6 @@
  },
  "ssplan": "longplan",
  "n_geoplan": "geodesic",
- "ss_phase_view": "phaseview"
+ "ss_phase_view": "phaseview",
+ "VEH.5.522": "orchestrator"
 }
