@@ -452,6 +452,98 @@ a{color:#22d3ee;text-decoration:none}
 <div style="margin-top:8px">数字示例：e=(1, 0, 10)mm，σr=0.3、σa=6 ⇒ 归一增益 (1, 1, 0.0025) ⇒ natural_gradient 下 δ=(1, 0, 0.025)mm（Z 只走 0.25%）；proportional 下 δ=(0.5, 0, 5)→ 被限幅到 2mm/拍。</div>
 </div></div>
 
+<div class="card" id="walk"><h2>摆盘场景 · 一步一步推导示例 <span class="m">用 0 号场景契约 step_id=2 (摆盘取放 · 真调数据) · 可以照着手算</span></h2>
+<div style="font-size:12px;line-height:1.9;color:#c7d4e2">
+<b>取哪一步</b>：GET /scene 拿到 74 步摆盘计划（`dynamic_schedule.tasks`）。示例用 step_id=2（上料位抓模块 → 插进料盘槽位）：
+<pre style="max-height:none">{"step_id":2,"kind":"mod","phase":"load","t_start":4.79,"t_end":12.45,"rot_deg":0.0,
+ "start":{"x":535.0,"y":-433.7,"z":81.0},"attractor":{"x":485.3,"y":-119.1,"z":15.0}}</pre>
+<b>先把结果导出来</b>（照抄即可，文件留在本机）：
+<pre style="max-height:none">BASE=http://10.163.146.76:8888/space/manifold/api/v1/manifold
+curl -s $BASE/scene -o scene.json          # 场景契约 409KB: meta/terrain/tasks/trajectory_stream
+python3 -c 'import json;d=json.load(open("scene.json"));print(d["dynamic_schedule"]["tasks"][2])'
+curl -s -X POST $BASE/constraints -H 'content-type: application/json' \
+  -d '{"task_id":"TASK-07-AOI","sigma_radial":0.3,"sigma_axial":6,"cost_weight":1,"max_velocity":300}' -o cfg.json
+CFG=$(python3 -c 'import json;print(json.load(open("cfg.json"))["config_id"])')
+curl -s -X POST $BASE/plan -H 'content-type: application/json' \
+  -d '{"config_id":"'$CFG'","start_pose":{"x":535.0,"y":-433.7,"z":81.0,"qw":1,"qx":0,"qy":0,"qz":0},
+       "goal_pose":{"x":485.3,"y":-119.1,"z":15.0,"qw":1,"qx":0,"qy":0,"qz":0}}' -o plan_step2.json
+CID=$(python3 -c 'import json;print(json.load(open("plan_step2.json"))["corridor_id"])')
+curl -s -X POST $BASE/correct -H 'content-type: application/json' \
+  -d '{"corridor_id":"'$CID'","current_pose":{"x":484.8,"y":-118.9,"z":13.0,"qw":1,"qx":0,"qy":0,"qz":0},
+       "force_torque":[0.3,-0.2,1.5,0,0,0],"law":"natural_gradient"}' -o tick1.json
+curl -s "$BASE/debug/state?i=1184" -o state1184.json</pre>
+<div style="margin-top:8px"><b>第 1 步 · 场景契约里引擎预算了什么（/scene）</b></div>
+<pre style="max-height:none">· meta: side=R, 74 步, 2468 点 @5Hz, t_total 496.35s, UPH 435.2, env_mm 20, gate_mm 5
+· static_terrain.obstacles: 432 个模块盒 (center+half_size, Minkowski 半尺寸) → 排斥山
+· dynamic_schedule.tasks: 每步 start + attractor(引力坑) + rot_deg(→四元数取虚部当朝向)
+· trajectory_stream.points: 每点 pos/step_id/force_normal/force_xyz/dmin/color_hint
+    force_normal = 18·(1 − d/5mm) 上限 18N  ← 势场斥力(几何算出, 不是力传感器)
+    dmin = 到 432 个盒面的最小距离
+· 能量口径: V = 0.5·V_R3 + 0.3·V_F + 0.15·V_S3 (+V_T+V_C, 正常为 0)</pre>
+<div style="margin-top:8px"><b>第 2 步 · 配约束（/constraints）</b></div>
+<pre style="max-height:none">POST {"task_id":"TASK-07-AOI","sigma_radial":0.3,"sigma_axial":6,"cost_weight":1,"max_velocity":300}
+→ cfg_xxx; 由 σ 得度规权重 W=(1/σr², 1/σr², 1/σa²) = (11.111, 11.111, 0.0278)
+  归一增益 W/max(W) = (1, 1, 0.0025)   ← 径向 XY 满步, 轴向 Z 只走 0.25%</pre>
+<div style="margin-top:8px"><b>第 3 步 · 规划管道（/plan）</b></div>
+<pre style="max-height:none">POST start=(535.0,-433.7,81.0)  goal=(485.3,-119.1,15.0)
+→ corridor_id=cor_xxx  status=valid  solve_ms≈12
+  metrics: length_mm 525.27 · n_points 130 · min_clearance_mm 32.92 @ [485.3,-119.1,35.8]
+           nearest r_R_tab0_11 · env_mm 20 · pass true · iters 1 · moved_mm 0
+  how.waypoints: start+up(535,-433.7,131) → start(pick,81) → start+up(lift,131)
+                 → goal+up(over,65) → goal(place,15) → goal+up(retreat,65)
+  每 4mm 采样一条折线 (trajectory[i].s 是累计弧长) ; corridor 缓存 1800s
+  ⚠ 游标: /correct 的参考点沿弧长单调推进; 上电先随轨迹喂 1mm/拍走过来(476 拍)
+     → index=118, s_mm=476.78, 该拍 target=[485.3,-119.1,16.51]</pre>
+<div style="margin-top:8px"><b>第 4 步 · 一拍 /correct 手算（可对答案）</b></div>
+<pre style="max-height:none">输入: current=(484.8,-118.9,13.0)  F=(0.3,-0.2,1.5) N  law=natural_gradient  lookahead=0
+① 参考点 target = [485.3,-119.1,16.51]  (游标 index=118)
+② 误差   e = target − current = (0.5, −0.2, 3.514) mm ; ‖e‖=3.555
+③ 度规   W = (11.111, 11.111, 0.0278) ; 归一 gain = (1, 1, 0.0025)
+④ 修正律 natural_gradient: d_law = e ⊙ gain = (0.5, −0.2, 3.514×0.0025=0.008785)
+⑤ 力柔顺 d_F = (−0.05·0.3, −0.05·(−0.2), 0) = (−0.015, +0.01, 0)
+⑥ 合成   d = d_law + d_F = (0.485, −0.19, 0.008785) ; ‖d‖ = 0.5209 ≤ 2mm ⇒ 不限幅
+⑦ 能量   V_pos = ½[11.111·0.5² + 11.111·(−0.2)² + 0.0278·3.514²]
+                = ½(2.7778 + 0.4444 + 0.3431) = 1.7826
+         ‖F‖ = √(0.3²+0.2²+1.5²) = 1.5427 ; V = 1.7826 + ½·(1.5427/18)² = 1.7863
+⑧ 判定   |e_x|=0.5 > σr=0.3 ⇒ warning=out_of_tolerance
+         ‖F‖≤18 且 ‖d‖>0.01 ⇒ is_injected=true
+⑨ 输出   delta=(0.485, −0.19, 0.0088)  ← 与 §3 返回逐位一致:
+  {"delta_x":0.485,"delta_y":-0.19,"delta_z":0.0088,"is_injected":true,"warning":"out_of_tolerance",
+   "index":118,"s_mm":476.78,"target":[485.3,-119.1,16.51],"error_mm":[0.5,-0.2,3.514],
+   "error_norm_mm":3.555,"V":1.78626,"V_pos":1.78259,"force_n":1.54,"law":"natural_gradient",
+   "gains_1_over_sigma2":[11.111,11.111,0.028],"gain_norm":[1.0,1.0,0.0025],"clearance_mm":20.0}
+同拍换 law=proportional: d_law=0.5·e=(0.25,−0.1,1.757) + d_F ⇒ d=(0.235,−0.09,1.757)
+  ‖d‖=1.774≤2 ⇒ 返回 delta=(0.235,−0.09,1.7569)  (轴向这次真的往下了) </pre>
+<div style="margin-top:8px"><b>第 5 步 · 流形引擎到底运算了什么（11D 状态, /debug/state?i=1184）</b></div>
+<pre style="max-height:none">state_11d.labels: x,y,z,t,fx,fy,fz,sigma_radial,sigma_axial,confidence,cost
+values: [535.0, -310.8, 37.8, 238.21, 0.0, 0.0, 11.56, 0.3, 6.0, null, 0.6072]
+provenance: 每维带来源(measured:plan / derived:geometry / configured:constraints /
+            absent:无真值 / derived:cost) —— null 就是真值缺失, 不编数
+metric: dim=11, diag; raw_weights=[11.1111,11.1111,0.0278,1,1,1,1,1,1,1,1]
+        g_diag=[9.9335,9.9335,0.0248,0.894,...], cond=400, positive_definite=true
+        g = M·G (det G = 1)  [src/lerobot/manifold/core/metric_field.py]
+        注: 只有 x/y/z 三维有物理容差(σr=0.30mm, σa=6.00mm), 其余维中性 1.0
+potential: Φ=138.264 = 吸引 71.909 + 斥力 66.355
+           nearest obs_390 d=1.8mm F=11.52N
+           ∇Φ_xyz = [-0.1119, -0.212, -41.4629]
+           自然梯度方向 -g⁻¹∇Φ = [+0.0113, +0.0213, +1669.62] → 截断 1669.62mm→2.0mm/拍
+           descent_dir = [0,0,1], h=0.5mm
+tolerance_band: V_tube=107.22 (未截断 1994596.7), in_tolerance=false,
+                err_mm=[-279.7,-529.9,22.8]  ← σ 只算容差, 步长只受 rate_cap 管</pre>
+<div style="margin-top:8px"><b>返回字段速查</b></div>
+<table><tr><th>字段</th><th>含义</th></tr>
+<tr><td>delta_x / delta_y / delta_z</td><td>这一拍给执行侧的修正量 (mm), 直接叠加到当前位姿</td></tr>
+<tr><td>is_injected</td><td>是否可注入: ‖F‖≤18N 且 ‖δ‖>0.01mm</td></tr>
+<tr><td>warning</td><td>ok / near_obstacle(净空&lt;20mm) / force_over_gate(‖F‖&gt;18N) / out_of_tolerance(超 σ 盒) / converged(‖e‖&lt;0.5mm)</td></tr>
+<tr><td>index / s_mm</td><td>游标锁到的管道点序号 / 累计弧长 mm</td></tr>
+<tr><td>target</td><td>该拍参考点 xyz (mm)</td></tr>
+<tr><td>error_mm / error_norm_mm</td><td>e=target−current 三分量 / 范数</td></tr>
+<tr><td>V / V_pos / force_n</td><td>总能量 / 位置势 / 合力大小 N</td></tr>
+<tr><td>law</td><td>实际生效的修正律 (natural_gradient | proportional)</td></tr>
+<tr><td>gains_1_over_sigma2 / gain_norm</td><td>度规权重 W=1/σ² / 归一增益 W/max(W)</td></tr>
+<tr><td>clearance_mm</td><td>该点到最近障碍盒面的净空 (封顶 20mm)</td></tr></table>
+</div></div>
+
 <div class="card"><h2>0 统一场景契约 <span class="m">GET /space/manifold/api/v1/manifold/scene</span>
  <button id="b0">拉取契约</button><button id="b0r">重建</button><button id="b0s">summary</button></h2>
  <div class="row" id="c0meta" style="color:#8fa2b5;font:11.5px ui-monospace,monospace">—</div>
