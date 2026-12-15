@@ -85,6 +85,17 @@ trigger: "Use when `git push` is rejected non-fast-forward, when the same repo i
    ```
    收尾回主树 `git fetch -q origin && git reset -q --mixed origin/main` (mixed/soft, **不是 --hard**),
    再 `git diff --stat HEAD -- <你的文件>` 必须为空 —— 内容已在上游, 工作树里别人的未提交改动一点没动。
+   🔴 **worktree 里 cherry-pick 输出 `keep redundant, empty commits` 且 `git log -1` 还停在你基提交 = 什么都没落地**:
+   此时紧接着的 `git push` 是 no-op (exit 0), 很容易当成“已推”。判据必须看 `git log -1` 的 sha, 不是 push 退出码。
+   绕法: **临时浅克隆远端 + `git am` 打补丁** (完全避开那棵病态工作树/索引):
+   ```bash
+   git format-patch -1 <你的提交> --stdout > /tmp/t.patch
+   git clone -q --depth 1 --branch main <remote-url> /tmp/zc && cd /tmp/zc
+   git config user.name <n> && git config user.email <e>   # 浅克隆没有本地 identity, 不配就 am 报 Committer identity unknown
+   git am -q /tmp/t.patch && git push -q origin main
+   cd <repo> && git fetch -q origin && git reset -q --mixed origin/main && rm -rf /tmp/zc
+   ```
+   浅克隆 push 是支持的; 回主树后比对 `git diff --stat origin/main -- <你的文件>` 必须为空。
    🔴 **rebase 报 “cannot rebase: You have unstaged changes” 而 `git stash -q -u` 之后仍报同一句 ⇒ 是 CRLF 归一化在
 temp 里反复把文件重新改脏** (`core.autocrlf` / 行尾 warning 一大片), stash 永远不会给你一棵干净的树。
    这种仓**不要绕 rebase/stash**, 直接上 worktree; worktree 刚检出时本身也会显示几处 “M” (行尾差异),

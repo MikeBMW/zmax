@@ -297,6 +297,25 @@ B S²(`sphere`) / C S³(`su2`) / D S¹(`torus`) / E S¹(`torus`), C⇄(B,D) 用 
 耗时: `step11` 单拍 **465µs** (numpy 单核), 7 拍块 3.5ms ⇒ 2kHz 理论 / 1kHz 实测有量;
 投影**幂等** (二次投影再改 0.0000mm) 且**确定** (逐位相同), 可安全重放。
 
+## 20. 11D 调试口 (把矩阵摊给研发看时, 规则五条)
+
+1. **逐维标 provenance, 缺真值的维写 `null` 并标 `absent`** — 不要为了“看起来是 11 维”
+   把置信度填 0.98、权重填 10000。11 维里有一维是空的就必须写在输出里 (采集只有 pose/joint
+   ⇒ confidence 无真值), 否则这份调试数据比不报更坏: 人会拿它当测量值做判断。
+2. **σ 是容差, 不是潜在吸引的尺度**。`0.5·(Δ/σ)²` 在 Δ=530mm / σ=0.3mm 时是 **1.99e6**,
+   这个数没任何信息量。拆成两项: 路径吸引用独立长度 `Φ_att = 0.5·Δ²/L²` (L≈50mm),
+   容差单列 `V_tube = 0.5Σ(e/σ)²` 并给 `in_tolerance`; 超 10σ 时**截断显示**原值也一并给。
+3. **符号与截断都要显式**: 自然梯度 `∇̂Φ = g⁻¹∇Φ`, 真正能执行的是下降方向 `δ = −g⁻¹∇Φ`,
+   两个都输出。`g⁻¹` 轴向权重很大会把 raw step 放大到 **1669mm**, 必须同时给
+   `step_raw_mm` 与 `step_clipped_mm`(rate_cap 2mm/拍) + 单位方向, 只报 raw 值会被人当真实行程。
+4. **盒面距离要扣三个方向的半尺寸**, 尤其 z: 模块 10mm 高(z 26..36) ⇒ `dz=max(0,|z−31|−5)`。
+   漏掉 z 半高实测得 d=6.8mm/力 0N, 真实是 1.8mm/11.52N。**这条就是与序列 `dmin/f_n` 的对账判据**:
+   调试口算出的最近盒距离与力必须和轨迹序列同点的 `dmin`/`force_normal` 吻合到 0.05mm / 0.1N。
+5. **度规用真实现** `src/lerobot/manifold/core/metric_field.py` (`MetricField(dim=11, mode='diag', diag=1/σ²)`,
+   纯 numpy, 系统 python3 可直接 import)。它把 `det G` 归一到 1 ⇒ `g_diag`/`ginv_diag` 与原始
+   `raw_weights=1/σ²` 差一个常数因子, **三个都报**并附 `det_g / cond / positive_definite`,
+   否则别人拿 ginv 反推 σ 会得错值。径向/轴向敏感度比 (实测 400 倍) 是这条接口唯一能自证的事。
+
 ## HTTP 服务化 (低频规划 + 高频微调) —— 四条实测铁律
 
 1. `BaseHTTPRequestHandler` 默认 HTTP/1.0 ⇒ 每拍重建 TCP。要 `protocol_version="HTTP/1.1"`
@@ -309,6 +328,39 @@ B S²(`sphere`) / C S³(`su2`) / D S¹(`torus`) / E S¹(`torus`), C⇄(B,D) 用 
    实测 5.7mm → 0.1mm 只需 7 拍 (rate_cap 2mm/拍)。
 4. 修正量语义 = “压回管道”, 不是“拉着它往前走”: lookahead 默认 **0**,
    否则稳态误差恒等于 lookahead (12mm 预瞄时 |e| 钉在 12~14mm, 看起来永不收敛)。
+
+5. **统一场景契约** (一个 JSON 吐全部: meta / static_terrain{geometry,obstacles} /
+   dynamic_schedule{tasks} / trajectory_stream{points}): 前端只拉一次就能画。
+   必做三层: ①服务端预计算 + 字节缓存 (409KB 构建 300ms, 命中后吐字节 1ms);
+   源指纹用 plan/scene/页面 的 mtime+size, 变了自动重建; ②`Accept-Encoding` 协商 gzip
+   (409KB → 54.5KB); ③每点自带 `color_hint` 让前端零计算着色。
+   **gzip 坑**: `zlib.compress` 出的是 zlib 流 (头 `x9c`), 配 `Content-Encoding: gzip` 浏览器
+   直接 `Failed to fetch`; 必须 `gzip.compress(js, 6)`。
+   画布渲染: 跳步不连线 + 单段 >250mm 当传送跳过, 否则 60 个 mod 步的长斜线把图糊成一团;
+   先全局 alpha 0.10 铺一遍, 再叠当前步全色。
+
+6. **“11D 矩阵”落地成 /correct 的修正律时, 三个必须修正的数学错** (用户给的典型伪代码就错两个):
+   - **符号**: 若 `e = goal - current`, 则下降方向是 `+g⁻¹e`, **不是** `−(M@e)`; 后者直接把机器人推离目标。
+   - **量级**: `M@e` 未归一, 5mm 偏差 @σ=0.3 就是 55mm, 大于 rate_cap; 必须 `d = e ⊙ (g/max(g))` 再 `clip(N, 2mm)`。
+   - **σ 不是步长**: 用 σ 当步长会让 5mm 偏差要 17 拍才收 (实测); σ 只进增益/容差判据。
+   双律共存: `law=natural_gradient` (XY 满步 · Z 只 0.25%, 横向对准用) / `law=proportional` (各向同性, Z 也修, 插装类用)。
+   🔴 **V 读数会骗人: `V≈0` 时 `|e|` 可能还剩半毫米, 且全在轴向** (实测 V 0.00 / |e| 0.52mm)。
+   V 按 (e/σ)² 归一, 轴向 σ=6mm ⇒ 0.52mm 只贡献 0.0075 ⇒ 看起来"收敛了"。
+   判收敛只认 `|e|` + 分轴误差; 插装/入孔类必须切 `law=proportional`, 否则 Z 永远差那半毫米。
+   另: 力三维的权重 (`w_force`) 不许照用户的示例值 (50) 编 —— 没有力容差标定就是中性 1.0 并在 provenance 标 `derived:geometry`。
+
+### 挂在哪里: 不新起服务, 不新占端口
+
+- 不写 FastAPI/uvicorn 独立进程 —— 部署机只有 8888 一个对外出口, 而且 `space_server.py` 不能 import torch。
+  定式: 算法模块单独一个文件 (`tools/space_manifold_service.py`, 只靠 **系统 python3 + numpy**),
+  `space_server.py` 的 `do_POST/do_GET` 里按路径前缀分发过去 (`module.handle(path, body) -> (code, dict)`)。
+- **双路径挂载**: 文档口径 `/space/manifold/api/v1/manifold/{constraints,plan,correct,status}` + 无前缀别名
+  `/api/v1/manifold/*` (团队客户端直接拈文档里的 URL 也能跑)。交付前两条都 `curl -o /dev/null -w '%{http_code}'`。
+- **几何必须复用页面那套 solver/real-scene**: 服务与 `/space/tray/scene` 的轨迹/通道指标要逐位对得上,
+  另写一套简化版就会出现“服务说 20mm、页面说 14mm”。corridor 存内存 + `corridor_id` + TTL, `correct` 只回 3 个数。
+- 页面 `/space/manifold` 打开就自动跑一遍 4 个接口、每按钮回显服务端原文 JSON (偏好: 点了必有结果、可复制)。
+- 验收叙述顺序: constraints → plan (长度/点数/最小间隙/解算 ms) → correct 收敛曲线 (`|e| 5.7→0.1mm / V 178.8→0.08`) →
+  力柔顺真实性 (5N → `0.05mm/N×5=0.25mm`) → 力栅栏 (`is_injected:false`) → 404。缺一项就是“看着有个服务”。
 
 ## 改动画布时
 六断言 + `_archive` 备份 + 剔除新增后逐条比对，见 `state-space-canvas-engineering`。

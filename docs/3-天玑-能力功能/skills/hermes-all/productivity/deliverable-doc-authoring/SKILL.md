@@ -437,6 +437,25 @@ soffice --headless --norestore -env:UserInstallation=file://<临时profile> \
 做法：文字版/派生件加格式后缀（`…_文字版.docx/.pdf`），导出后**逐份 `pdfinfo | grep Pages` 与该件的预期页数比对**，
 不一致就是被覆盖；交付说明的清单里也要把「同名不同格式」拆成两行写清。
 
+### 铁律十·补：直接用 python-docx 生成时，落版就这三条
+
+不走 md 派生、直接 `python-docx` 出正式件（软著说明书、参数册、投标附件）时，真正会坏排版的是这三件事：
+
+1. **表格列宽之和必须 ≤ A4 正文宽 156 mm**（210 − 左 28 − 右 26）。超了 LibreOffice 会把每列挤成两三行，
+   路径/字段名被拆成“api/v1/manifold/”+“constraints”；做法是**按比例缩放**到 156 mm 并 `table.autofit = False`，
+   否则设的 `cell.width` 不生效。判定：转 PDF 后看代码/路径列是否还能单行。
+2. **代码块与 JSON 示例要逐段 `keep_together = True` + `keep_with_next = True`**，否则一段请求示例被分页切成两半
+   （上页末尾是 `POST …`，下页开头是 `200 OK`）。表注同样 `keep_together`，图注紧跟图片。
+3. **`TOC` / `PAGE` / `NUMPAGES` 是域不是文本**：手写 `w:fldChar`（begin → `w:instrText` → separate → end），
+   文件打开后要 `Ctrl+A → F9` 才出页码；交付说明里必须写这句，否则用户打开看到一块占位文字会以为坏了。
+
+插图的尺寸口径：界面截图按 16.4 cm 宽嵌入（A4 正文满宽），**整页浏览器长截图不能整张塞** ——
+1265×2705 的整页图按 16.4 cm 宽放进去有 35 cm 高，一定先裁顶部约 40%（卡片区）再嵌；
+白底截图留给 Word（白纸合适），深色版式 PPT 要换深色界面截图，否则是一块刺眼的白。
+
+> 软著四件套（说明书 / 源程序 50 行每页 / 登记信息表 / 汇报 PPT）的完整流程与字段口径见技能
+> `software-copyright-package`（它自带一份中文 docx 骨架脚本 `docx_cn_skeleton.py`，含上面三条的实现）。
+
 ## 铁律十一：引用型交付件 —— 照客户原文写，不照自己的理解写
 
 交付物是「按客户技术协议/需求文件出的工艺卡、规格对照、应答表」时，内容是**引用**，不是创作：

@@ -90,6 +90,11 @@ zmax_data/release_<ver>_<YYYYMMDD>/
   `docs/3-天玑-能力功能/skills/hermes-all/**`、`docs/7-琥珀-记忆追溯/memory/**`、`*.code-workspace`),
   归档要的是"这版交付了什么", 不是备份技能库 ⇒ 循环里 `skip` 掉这三类, 剩下才是产品代码(本次 11 个文件)。
   判据: `find code -type f` 清单里既要有本轮新工具, 也要有改过的页面/服务(.html/.py), 一个都不能缺。
+  🔴 **噪声过滤用 pathspec, 不要用 `grep -vE '^docs/3-'` 后置过滤**: git 把中文目录名输出成
+  `"docs/7-\347..."`(带引号 + 八进制转义), 前缀正则一条都匹配不到 ⇒ 技能库备份整批被当产品代码拷进 `code/`
+  (实测 84 个文件里绝大半是同步噪声)。正确写法把范围钉在目录上:
+  `git diff --name-only <tag>..HEAD -- tools/ src/ dds/ gui/ .github/ VERSION.md deploy/`,
+  再在循环里 `case` 掉 `deploy/update/*` 与 `*.code-workspace`; 跑完报 `code files: N` 并抽查本轮新脚本在不在。
 - **归档文件数上千是正常的**: `data/config` 全量拷贝（calib + platform）单项就有 700 余个文件、5 MB。
   看到 700+ 文件不要以为拷错了, 按目录 `find | wc -l` 分组报一次即可。
 - 🔴 **日志先截尾再归档**: 常驻服务的 log 是 GB 级增长, 整份拷进去会把归档从几十 MB 撑到 760 MB
@@ -348,6 +353,13 @@ skills.zip + data_core.zip + sync_windows.ps1 + README），rsync 进对端 ngin
 - **发布前先量本机有没有到对端的路由**: `ip -4 addr` 只看到 `lo`/`docker0`/一条 WiFi 时就是物理不通
   （产线 23 段要 USB 网卡 + 静态 .100），不要去查 nginx/防火墙；报告里写「包已就绪 + 一条命令待链路」
   并给出 Windows 侧不依赖对端的替代路径（`git fetch --tags && git checkout v<ver>`）。
+- 🔴 **「通知 550C 推代码」而链路不通时的唯一落点**: 本机只剩 WiFi 段时, 550C 的两个地址都不可达
+  (产线 `192.168.23.70` 要 USB 网卡; WiFi `10.163.149.123` 与 `10.163.146.76/23` 不是同一 /23, 无 L2 路由),
+  连它的版本中转 `http://10.163.149.123:8081/zmax_sync` 也超时 ⇒ **不要反复试 ssh/curl, 更不许说"已通知"**;
+  直接飞书发一条**对端能自助执行**的指令: 标题写版本 + commit sha + tag, 正文给
+  `cd <对端仓库> && git fetch --tags --prune && git checkout v<ver>`, 再补「本地若有未推提交: `git push origin HEAD:main`」,
+  末尾写明「对端不可达: 哪个地址、什么原因」。发完仍按 §⑥ 用 `feishu_check_messages.py --n 3` 回读,
+  回复里说清"通知已发、对端尚未执行"——200 + message_id 只证明送达, 不证明它推了。
 
 ## 显示面：用户看到的号可能不在仓库里（「开启后还是旧版」）
 

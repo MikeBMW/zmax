@@ -75,6 +75,8 @@ metadata:
    只有**没有任何实例**时才 `systemd-run … /usr/bin/code <ZMAX.code-workspace>`, 起完再 `code -g` 开文件。
    一次定位多处用重复 `-g`(`code -r -g /abs/a.py:311 -g /abs/a.py:346 -g /abs/b.py:196`), 窗口标题只显示当前那个
    ⇒ 回复里必须**逐条列 绝对路径:行号 + 该行是什么函数/职责**, 让他能直接复制跳转; 只回"已打开"等于没交付。
+   用 `:行:列`(如 `-g file.py:285:1`)可落到列; **标题只证明"打开了哪个文件", 不证明"停在哪一行"** ——
+   要自证就 `scrot -o /tmp/vs.png` 截下来看状态栏 `Ln 285, Col 1`, 再回话。
    提问是"某段数据从哪来/在哪转换"时, 行号选在**转换发生的那一行**(如编码/投影/融合调用处), 不要笼统给文件头。
 10. 🔴 **按 F5 没反应 / 断点永远不停, 先查 Python 扩展到底有没有激活** —— 大仓(含 `venv*` / 数据集 / 权重 / `outputs`)
    里 `ms-python.python` 会在启动时 `Timed out while searching for 'workspaceContains' pattern` 后**放弃激活**;
