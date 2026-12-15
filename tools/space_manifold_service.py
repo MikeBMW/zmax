@@ -581,6 +581,7 @@ tolerance_band: V_tube=107.22 (未截断 1994596.7), in_tolerance=false,
  <button id="b5">拉一次</button></h2>
  <div class="row"><span class="lbl">点序号 i</span><input id="i5" value="1184" style="width:88px">
  <span class="m" id="m5">—</span></div>
+ <div class="m" style="margin-top:4px;color:#8fa2b5">跟图片对上：图上「时间游标」t（5Hz）↔ 点序号 i = round(t × 5.0)。例：t=5.20s → i=26，白点 pos=[535.0,-433.7,53.0]，step_id=2 (mod/load)，dmin=156.07mm，F=0；把 26 填进上面 i 就能看该点的 11D 状态/势能/自然梯度。</div>
  <div id="t5" style="margin-top:8px"></div>
  <pre id="o5">—</pre></div>
 
@@ -679,7 +680,7 @@ function drawContract(){
     g.fillText('引力坑 · 第'+(tk.step_id+1)+'步 '+(tk.kind||''), c[0]+12, c[1]-8);
   }
   g.fillStyle='#54677a'; g.font='9px ui-monospace,monospace';
-  g.fillText('横=Y(桌长) 竖=X(桌深) · 白点=pos · 线色=color_hint · t='+cur.t.toFixed(2)+'s · F='+cur.force_normal.toFixed(2)+'N · d_min='+cur.dmin.toFixed(2)+'mm',8,h-3);
+  g.fillText('横=Y(桌长) 竖=X(桌深) · 白点=pos · 线色=color_hint · i='+cur.i+' · t='+cur.t.toFixed(2)+'s · F='+cur.force_normal.toFixed(2)+'N · d_min='+cur.dmin.toFixed(2)+'mm',8,h-3);
   g.fillStyle='#3884ff'; g.fillText('■ 排斥山 '+CC.static_terrain.obstacles.length, w-210, h-3);
   g.fillStyle='#f87171'; g.fillText('◎ 引力坑 '+CC.dynamic_schedule.tasks.length, w-130, h-3);
 }

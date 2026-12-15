@@ -474,6 +474,8 @@ class H(BaseHTTPRequestHandler):
         """页面「上报画面」: 接收当前 canvas PNG + 看板/状态, 落盘到 zmax_data/screenshots/
         用途: 老倪看到画面异常时一键把**他看到的那一帧**送到服务端, 便于逐像素定位。"""
         u = urlparse(self.path).path
+        _uq = urlparse(self.path).query
+        _uq = ("?" + _uq) if _uq else ""
         # 🧠 模型服务 POST (/space/model/api/intact/{warmup,selftest,infer,reset}) — 透传给模型进程
         if u.startswith("/space/model/api"):
             sub = u[len("/space/model/api"):] or "/status"
@@ -520,7 +522,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(code, out, "application/json; charset=utf-8")
         # 🧿 11D 流形引擎 (HTTP 微服务): constraints / plan / correct
         if u.startswith("/space/manifold/api/") or u.startswith("/api/v1/manifold/"):
-            sub = u.split("/manifold", 1)[1] if "/manifold" in u else u
+            sub = (u.split("/manifold", 1)[1] if "/manifold" in u else u) + _uq
             try:
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(min(n, 1024 * 1024)).decode("utf-8")) if n > 0 else {}
@@ -866,7 +868,7 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "manifold page: %s" % e, "text/plain; charset=utf-8")
         if p.startswith("/space/manifold/api/") or p.startswith("/api/v1/manifold/"):
-            sub = p.split("/manifold", 1)[1] if "/manifold" in p else p
+            sub = p.split("/manifold", 1)[1] + (("?" + u.query) if u.query else "")
             try:
                 import space_manifold_service as _MF
                 _s = sub.split("?")[0].rstrip("/")
