@@ -109,7 +109,7 @@ const software = /swiftshader|llvmpipe|software/i.test(gpuName);
 let DS = 1;
 const qs = new URLSearchParams(location.search).get('ds');
 if (qs) DS = Math.max(1, Math.min(8, parseInt(qs, 10) || 1));
-else if (software) DS = 2;
+else if (software || T * C * W * H > 150000) DS = 2;   /* 451k 块 ×4 视口 ×dpr2 会把页面卡死(实测 ?ds=1 超 60s) */
 
 const WX = Math.ceil(W / DS), WY = Math.ceil(H / DS), N = WX * WY * LAY;
 
@@ -253,7 +253,7 @@ function show() {
 
 const GEN = new Date().toLocaleString('zh-CN');
 function metaLine() {
-  const ds = DS > 1 ? ` · 采样 1/${DS}(${WX}×${WY}×${C}, ${N.toLocaleString()} 块)` : ` · 全采样 ${N.toLocaleString()} 块`;
+  const ds = DS > 1 ? ` · 采样 1/${DS}(${WX}×${WY}×${LAY}, ${N.toLocaleString()} 块)` : ` · 全采样 ${N.toLocaleString()} 块`;
   document.getElementById('meta').textContent =
     `输入 [3帧×RGB] = 224×224×9 mm(1 体素=1mm) · 生成 ${GEN}` + ds + ` · 厚向视觉 ×${layerZ}`;
   document.getElementById('nv').textContent = N.toLocaleString();
@@ -268,10 +268,14 @@ function resize() {
 }
 new ResizeObserver(resize).observe(document.getElementById('views'));
 
-let t0 = performance.now();
+let t0 = performance.now(), _lastDraw = 0;
 function loop() {
   const now = performance.now(), dt = (now - t0) / 1000; t0 = now;
   if (rotate && !drag) { yaw += dt * 0.35; placeCams(dom.clientWidth, dom.clientHeight); }
+  /* 限帧 15fps: 4 个视口 × 11 万级实例, 60fps 满速会把核/风扇顶满 */
+  if (document.hidden) { requestAnimationFrame(loop); return; }
+  if (now - _lastDraw < 1000 / 15 - 1) { requestAnimationFrame(loop); return; }
+  _lastDraw = now;
   const w = dom.clientWidth, h = dom.clientHeight;
   const qw = Math.floor(w / 2), qh = Math.floor(h / 2);
   // WebGL 视口 y 从底部算: 左上=主, 右上=左, 左下=俯, 右下=轴

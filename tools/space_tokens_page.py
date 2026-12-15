@@ -390,10 +390,13 @@ function resize() {
 }
 new ResizeObserver(resize).observe(document.getElementById('views'));
 
-let t0 = performance.now();
+let t0 = performance.now(), _ld = 0;
 function loop() {
   const now = performance.now(), dt = (now - t0) / 1000; t0 = now;
   if (rotate && !drag) { yaw += dt * 0.35; placeCams(dom.clientWidth, dom.clientHeight); }
+  if (document.hidden) { requestAnimationFrame(loop); return; }
+  if (now - _ld < 1000 / 20 - 1) { requestAnimationFrame(loop); return; }   /* 限帧 20fps */
+  _ld = now;
   const w = dom.clientWidth, h = dom.clientHeight, qw = Math.floor(w / 2), qh = Math.floor(h / 2);
   for (const [x, y, cam] of [[0, qh, camF], [qw, qh, camS], [0, 0, camT], [qw, 0, camI]]) {
     renderer.setViewport(x, y, qw, qh); renderer.setScissor(x, y, qw, qh);

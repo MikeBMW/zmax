@@ -3678,7 +3678,7 @@ let _fitOnce=false, _userTouched=false;
 host.addEventListener('pointerdown',()=>{_userTouched=true;}, {passive:true});
 host.addEventListener('wheel',()=>{_userTouched=true;}, {passive:true});
 new ResizeObserver(()=>{ resize();
-  if(!_fitOnce && !_userTouched && host.clientWidth>400){ _fitOnce=true;
+  if(!_fitOnce && !_userTouched && host.clientWidth>400 && !QS.get('cam')){ _fitOnce=true;
     setTimeout(()=>{ if(!_userTouched) setViewRaw('iso'); }, 120); }
 }).observe(host);
 setTimeout(resize,150); setTimeout(resize,600);

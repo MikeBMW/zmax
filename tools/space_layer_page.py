@@ -292,10 +292,13 @@ function resize() {
 }
 new ResizeObserver(resize).observe(document.getElementById('main'));
 
-let t0 = performance.now();
+let t0 = performance.now(), _ld = 0;
 function loop() {
   const now = performance.now(), dt = (now - t0) / 1000; t0 = now;
   if (rotate && !drag) { yaw += dt * 0.12; placeCam(dom.clientWidth, dom.clientHeight); }
+  if (document.hidden) { requestAnimationFrame(loop); return; }
+  if (now - _ld < 1000 / 20 - 1) { requestAnimationFrame(loop); return; }   /* 限帧 20fps */
+  _ld = now;
   renderer.render(scene, cam);
   requestAnimationFrame(loop);
 }

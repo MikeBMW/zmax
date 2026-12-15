@@ -371,7 +371,12 @@ function resize() {
 }
 new ResizeObserver(resize).observe(document.getElementById('main'));
 
+let _ld = 0;
 function loop() {
+  const _now = performance.now();
+  if (document.hidden) { requestAnimationFrame(loop); return; }
+  if (_now - _ld < 1000 / 20 - 1) { requestAnimationFrame(loop); return; }   /* 限帧 20fps */
+  _ld = _now;
   if (rotate && !drag) { yaw += 0.0022; placeCams(dom.clientWidth, dom.clientHeight); }
   const w = dom.clientWidth, h = dom.clientHeight, hw = w / 2, hh = h / 2;
   renderer.setScissorTest(true);
