@@ -427,7 +427,30 @@ th{color:#6b7c8f;font-weight:500}
 a{color:#22d3ee;text-decoration:none}
 </style></head><body><div id="w">
 <h1>11D 流形引擎 · <b>HTTP 微服务</b></h1>
-<div class="sub">低频规划（长轨迹缓存在服务端）+ 高频微调（每拍只回 3 个数）· 单位 mm / N · 包络 20mm · rate_cap 2mm/拍 · 力栅栏 ±18N</div>
+<div class="sub">低频规划（长轨迹缓存在服务端）+ 高频微调（每拍只回 3 个数）· 单位 mm / N · 包络 20mm · rate_cap 2mm/拍 · 力栅栏 ±18N · 修正律 natural_gradient(默认) / proportional</div>
+
+<div class="card" id="scheme"><h2>方案描述 · 计算过程 <span class="m">当前算法: natural_gradient 自然梯度律 (2026-12-14 更新, 默认) · proportional 比例律</span></h2>
+<div style="font-size:12px;line-height:1.9;color:#c7d4e2">
+<b>一句话方案</b>：把一段 TCP 运动约束成「安全管道」—— 低频 <code>/plan</code> 只算一次管道；高频 <code>/correct</code> 每拍只回 3 个修正量 (Δx, Δy, Δz, mm)，把机器人压回管道，并把接触力矩揉进修正量；执行侧把这 3 个数叠加到当前位姿。<br>
+<b>① 低频规划 <code>/plan</code></b>：start→goal 六航点折线（start+50mm↑ → start → start+50↑ → goal+50↑ → goal → goal+50↑），4mm 采样，安全包络 20mm；返回 corridor_id 服务端缓存 1800s。场景里静态障碍=排斥山，任务点=引力坑。
+<div style="margin-top:8px"><b>② 高频修正 <code>/correct</code>（每拍计算链）</b>：</div>
+<pre style="max-height:none">① 参考点 : 弧长游标单调前进（只在前向窗口 cur-1..cur+5 内找最近点，一拍最多前探 20mm）
+           target = 游标点 + lookahead_mm（默认 0；允许 0–30mm）
+② 误差   : e = target − current                       [mm]
+③ 度规   : g = diag(1/σr², 1/σr², 1/σa²)             σr=0.3mm(径向 XY)  σa=6mm(轴向 Z)
+           归一增益 W/max(W) = (1, 1, (σr/σa)²) = (1, 1, 0.0025)  ← 径向极敏感、轴向宽容
+④ 修正律 : natural_gradient (默认): V=½‖e‖², δ = −g⁻¹∇V 归一化 = e ⊙ (W/max W)
+           proportional        : δ = α·e  (α=0.5, 各向同性；插装类动作选这条)
+⑤ 力柔顺 : δ ← δ + (−0.05·Fx, −0.05·Fy, 0)            [每 1N 退让 0.05mm，Z 不推]
+⑥ 限幅   : 若 ‖δ‖ > rate_cap(2mm/拍) ⇒ δ ← δ·2/‖δ‖
+⑦ 能量   : V = ½·Σ W_i·e_i²  +  ½·(‖F‖/F_gate)²       F_gate = 18N
+⑧ 判定   : is_injected = (‖F‖ ≤ 18N) 且 (‖δ‖ > 0.01mm)
+           warning 可组合: near_obstacle(净空<20mm) / force_over_gate(‖F‖>18N) /
+                           out_of_tolerance(|e_xy|>σr 或 |e_z|>σa) / converged(‖e‖<0.5mm)
+⑨ 输出   : delta_x/y/z · error_mm · error_norm_mm · V · V_pos · target · index · law ·
+           gains_1_over_sigma2 · gain_norm · clearance_mm</pre>
+<div style="margin-top:8px">数字示例：e=(1, 0, 10)mm，σr=0.3、σa=6 ⇒ 归一增益 (1, 1, 0.0025) ⇒ natural_gradient 下 δ=(1, 0, 0.025)mm（Z 只走 0.25%）；proportional 下 δ=(0.5, 0, 5)→ 被限幅到 2mm/拍。</div>
+</div></div>
 
 <div class="card"><h2>0 统一场景契约 <span class="m">GET /space/manifold/api/v1/manifold/scene</span>
  <button id="b0">拉取契约</button><button id="b0r">重建</button><button id="b0s">summary</button></h2>
