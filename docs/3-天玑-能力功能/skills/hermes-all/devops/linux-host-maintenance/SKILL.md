@@ -14,6 +14,8 @@ metadata:
 
 > 用户说"机器太卡了 / 清理系统"这一支的一手口径（谁在 swap · 停服顺序 · 自产负载 · 改前改后数字）见
 > `references/lag-triage-swap-and-stop-order.md`。
+> 用户说"风扇声音为什么这么大 / 静音"（以及抱怨吵之后的"清理"= 降载, 不是磁盘清理）见
+> `references/fan-noise-and-quiet-triage.md`。
 
 ## GUI 窗口跑到屏幕外 (拔副屏 / 只剩单屏后看不见窗口)
 

@@ -204,6 +204,13 @@ git branch -f local-backup-$(date +%m%d) HEAD   # 保险
    这条也是"机器莫名变慢/界面卡"的常见元凶之一(每分钟的 ssh rsync), 降为 `*/15` 即明显缓解。
    ① 本地领先远端(`## main...origin/main [ahead N]`)的提交要 push, 别让工作留在本机等关机;
    ② 报告里点名"这几条不是我提的 + 它们做了什么", 不揽功, 也不要把别人没做完的改动当已完成汇报。
+   🔴 **收工先 `git fetch origin` 对齐再报基线**: 本地 HEAD 可能**落后** origin/main（cron 的 `sync:` 提交插进来），
+   `git status -sb` 只显示 `## main...origin/main` 时看不出 ahead/behind ⇒ `git pull --ff-only` 后用
+   `test "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)"` 回读相等才报 HEAD。
+   🔴 **只剩行尾(CRLF)差异的 `M` 文件 `git checkout` 也清不掉**: `git diff --ignore-cr-at-eol --stat` 无输出 = 内容没变，
+   只有 CRLF↔LF；不 commit、也不当没看见，汇报里点名「仅行尾差异、未提交」。
+   🔴 **`systemctl set-property` 的 drop-in 在 `/etc/systemd/system.control/`，不在 `/etc/systemd/system/zmax-*.service`**：
+   状态快照要连它一起 `cp`；sysfs 调参（如 `intel_pstate/max_perf_pct`）重启即回默认、不进归档，写进《关机清单》并写明恢复/失效口径。
    🔴 **`git status` 看不见被 .gitignore 的配置**: 本轮改的 `.vscode/launch.json` 这类调试/启动配置压根不入库
    ⇒ 对你改过的每个路径跑 `git check-ignore -v <path>`, 命中的 `cp` 一份进 `zmax_data/ss_live/<name>.bak-<date>`,
    报告里给绝对路径; 否则关完机这份"下次能复现"的配置没有任何副本。

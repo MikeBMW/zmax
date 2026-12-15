@@ -215,6 +215,9 @@ tau = np.clip(tau, -tau_lim, tau_lim)
   · 必须加每步速率上限（实测 17.5N 处首步 dfx=−18.2N，真机一个控制拍掉不了 18N）：macro 2mm/步、
     force 2N/步、tol 0.01mm/步、conf 0.05/步；−G⁻¹∇V 在隐藏子空间无界，可执行性靠 rate_cap 兜，
     不靠势函数形状。加限幅后收敛 24→43 步，但每步可执行且 V 仍单调。
+  · σ/公差是**容差盒**不是步长：拿 σ 当步长会让 5mm 偏差要十几拍才收，步长只受 rate_cap 管。
+    常度量规下自然梯度退化成 −ΔX，服务端口径是把 −g⁻¹∇V 按最大权重归一化成 `e⊙(W/max W)`
+    （轴向增益比 =(σr/σa)²，0.3/6 → 0.0025）；另有 `proportional`(0.5·e) 给插装类用。
 
 律 7：块对角十维（4D 宏观 ⊕ 6D 隐藏）—— 动作必须走带约束的 QP，不能走 G⁻¹∇V
 
@@ -403,6 +406,7 @@ for sigma in (0.0, 0.05, 0.10, 0.20, 0.40):            # 相对平均步长的�
 - `references/metric-potential-gradient-flow.md` — c 分布实测 / 权重分段 / 完整四臂 A/B 表 / 逐步失败记录(两次错误的翻转尝试与它们为什么必然失败)
 - `references/11d-cpm-predictive-loop.md` — 11D 闭环怎么串；**含“大脑→脊髓”的桥怎么审计**（目标从哪来 / 解码头是否存在 / solve(G,GΔ) 伪装 / 合成动作的消费方是否孤岛 / 有没有双时钟）+ 合成公式的量纲与职责分离 + **建桥前的可行性探针协议与实测基线**（双平凡基线、分组折、泄漏命名、视频25fps↔状态100Hz 换算）
 - `references/layered-empowerment-mapping.md` — 把约束层叠到**已有多层栈**(语义/空间/物理)上: 按维度分配哪层上球面、三层数据契约、零侵入门控、在线 EMA 自主进化、跨平台确定性取证
+- `references/manifold-http-service.md` — 11D 流形引擎 HTTP 微服务 (8888 /space/manifold): 输入/输出精确口径、查询串转发坑、时间游标 t↔点序号 i、契约轨迹 vs /plan 管道、/debug/state 的 11D/度规/势能解读、摆盘场景契约字段、给用户做「一步一步推导」卡片的配方
 
 ## 相关(不在本技能内)
 - 球面算子实现与可视化: `manifold-sphere-geometry`

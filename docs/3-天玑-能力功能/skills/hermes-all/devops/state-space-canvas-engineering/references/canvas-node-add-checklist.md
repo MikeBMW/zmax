@@ -150,3 +150,12 @@ print(tr[0]["status"], tr[0].get("ms"), tr[0]["out"])
 - **老连线没有 `id`**：画布里有 `{"f":…,"t":…}` 这种无 id 的老连线，遍历类脚本（如按 `l["id"]` 取键的
   分析器）会 `KeyError` 崩。崩的是老数据，不是你这轮的改动——先确认崩点在自己新加的条目之外，再继续。
   **新加的连线一律带 `id`**，别跟着老格式走。
+
+## 2026-12-15 实测补坑 (加 VEH.5.522 总调度 Orchestrator)
+
+- **IMPL_KEY='' 的直通壳**: `gen_middleware_nodes.py` 生成前不 import `nodes/library.py` ⇒ registry 里没有新注册的 key ⇒ parse_canvas 的 `match_node` 匹配不到 → 生成的 n_xxx.py 是 `IMPL_KEY=''` 直通壳。工具已修: parse_canvas 前 `from lerobot.engineering.nodes import library`。见 IMPL_KEY='' 先查这条。
+- **节点被判成 act**: `_exec_mode` 取 `节点名 + json.dumps(params)[:400]` 查 _ACT_HINTS（含「下发」「执行器」「授权」「安全执行边界」「运动」「动作块」等）。影子只读节点 desc/note/api 里这些词一个都别写，否则 EXEC_MODE=act 与 PURE=True 矛盾。
+- **headless load_project 不 import library**: 节点契约 compute() 里要自注册实现，否则 `p.step(only=[新id])` 返回「直通 (实现未注册: key)」。生成模板已加兜底（impl 模块名 == IMPL_KEY 且函数名 node_<key>/run 时自注册）；不满足时要在节点契约里手写一段 `_reg.register(...)`（注意 regen 会覆盖，最好在 gen 模板里补）。
+- **gen --check 全红**: 旧 check 拿未替换 `%FILE%` 的 render 去比 → 87 个全不一致，已修成 replace("%FILE%", basename)。修完仍报 `n_4d.py`/`n_planner.py` 不一致是模块名被多个节点共享的既有现象(最后者赢)，不是你改的。
+- **engineering_db check 报 fn_notes 86/87 红**: 要往 `data/database/zmax/function_notes.json` 的 `notes_by_name[节点全名]` 与 `notes[FN-SYS0-xx]` 各写一条 (work/pain/state, 禁词 0) 再 build+check 才全绿。
+- **gen 会批量重写/删 n_*.py**: 本次 64 删/46 新/19 改（工具本意：只留画布内节点模块）。commit 一起带上，别只 commit 新文件。
