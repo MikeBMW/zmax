@@ -769,9 +769,13 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                                  # noqa: BLE001
                 return self._send(500, "tensor page: %s" % e, "text/plain; charset=utf-8")
         if p == "/space/tensor/three.module.js":
+            # 直接读仓库里的 three.module.js: 不再依赖 space_tensor_page(该模块已不在仓库,
+            # 之前 import 失败 ⇒ 所有 base=/space/tensor/ 的页(YOLO/BACKBONE 等)模块 import 500 白屏)
             try:
-                import space_tensor_page as _T
-                return self._send(200, _T.three_js_bytes(), "text/javascript; charset=utf-8")
+                import os as _os
+                _p = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "three.module.js")
+                with open(_p, "rb") as _f:
+                    return self._send(200, _f.read(), "text/javascript; charset=utf-8")
             except Exception as e:                                  # noqa: BLE001
                 return self._send(500, "three: %s" % e, "text/plain; charset=utf-8")
 
