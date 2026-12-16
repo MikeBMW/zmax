@@ -3287,9 +3287,21 @@ function _syncStepAttractor(step){
   _setAttractor(xyz?xyz[0]:null, xyz?xyz[1]:null, xyz?xyz[2]:null);
   if(first || QS.get('lite')==='1') return;           // 首次只本地显示, 不广播
   try{ if(_ATTR_CH) _ATTR_CH.postMessage({step:step, xyz:xyz}); }catch(e){}
+  /* 跨浏览器/跨设备兜底: 服务端中继当前步吸引子 */
+  try{ fetch('/space/tray/scene/step_state', {method:'POST', headers:{'content-type':'application/json'},
+        body: JSON.stringify({step:step, xyz:xyz, src:location.search}), keepalive:true}).catch(()=>{}); }catch(e){}
 }
 if(_ATTR_CH) _ATTR_CH.onmessage = (ev)=>{ const m=ev.data||{}; const p=m.xyz;
   if(p && p.length>=3) _setAttractor(p[0],p[1],p[2]); else _setAttractor(null); };
+/* 轮询服务端中继 (不同浏览器/不同标签被隔离时仍能跟随动作源头) */
+setInterval(()=>{
+  if(PLAY && PLAY.on) return;                        // 本窗在播时以本窗为准
+  fetch('/space/tray/scene/step_state.json',{cache:'no-store'}).then(r=>r.json()).then(d=>{
+    if(PLAY && PLAY.on) return;
+    if(d && d.xyz && d.xyz.length===3 && d.age_s!=null && d.age_s<20)
+      _setAttractor(d.xyz[0], d.xyz[1], d.xyz[2]);
+  }).catch(()=>{});
+}, 400);
 const CORR = new THREE.Group(); CORR.name='corridor'; CORR.userData={noFit:true}; scene.add(CORR);
 let CORR_I = 0, CORR_LAST = null;
 function corrClear(){

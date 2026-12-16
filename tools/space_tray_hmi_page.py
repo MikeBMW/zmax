@@ -405,7 +405,7 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
             <div class="vb"><iframe data-src="/space/tray/scene?hmi=1&lite=1&cam=topcam"></iframe><div class="catcher"></div></div>
           </div>
           <div class="vw small" data-v="top">
-            <div class="vh"><b>③ 俯视</b><span class="cid">正上方 88° 俯视 · ◎ 红圈=本步引力坑</span><span class="zoom">⛶ 放大</span></div>
+            <div class="vh"><b>③ 俯视</b><span class="cid">正上方 88° 俯视 · ◎ 红圈=本步引力坑</span><span class="cid" id="attrNow" style="color:#fca5a5">引力坑 —</span><span class="zoom">⛶ 放大</span></div>
             <div class="vb"><iframe data-src="/space/tray/scene?hmi=1&lite=1&cam=top"></iframe><div class="catcher"></div></div>
           </div>
         </div>
@@ -1151,6 +1151,8 @@ function poll(){
     $('#oWhat').textContent=info.what||'—';
     $('#oPhase').textContent=info.phase==='unload'?'下料(倒盘)':'上料';
     $('#oSpd').textContent='×'+info.speed;
+    { const an=$('#attrNow'); if(an){ const ax=attractorOfStep(info.step);
+        an.textContent = ax? ('引力坑 步'+info.step+' @('+ax.map(v=>Math.round(v)).join(',')+')') : '引力坑 —'; } }
     $('#fStep').textContent=info.step+' / '+info.nstep;
     $('#fWhat').textContent=info.what||'—';
     $('#fPhase').textContent=info.phase==='unload'?'下料(倒盘)':'上料';

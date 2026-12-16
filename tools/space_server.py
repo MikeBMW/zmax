@@ -443,6 +443,8 @@ bind('cFr',drawFront); bind('cSd',drawSide);
 
 _BEATS = []
 _BEAT = {}
+# 当前步吸引子 (跨窗/跨浏览器同步: 动作源头场景页 POST, HMI lite 窗轮询)
+_STEP_STATE = {"step": None, "xyz": None, "t": 0.0, "src": ""}
 
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"      # 长连接: 流形引擎 correct 高频调用不能每拍重建 TCP
@@ -539,6 +541,21 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                             # noqa: BLE001
                 code, out = 500, {"status": "error", "detail": "manifold: %s" % e}
             return self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
+        if u == "/space/tray/scene/step_state":
+            try:
+                import time as _t
+                n = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(max(0, min(n, 8192)))
+                j = json.loads(raw.decode("utf-8")) if raw else {}
+                xyz = j.get("xyz")
+                if xyz is not None and (not isinstance(xyz, list) or len(xyz) != 3):
+                    xyz = None
+                _STEP_STATE.update({"step": int(j.get("step") or 0),
+                                    "xyz": [float(v) for v in xyz] if xyz else None,
+                                    "t": _t.time(), "src": str(j.get("src") or "")})
+            except Exception as e:                              # noqa: BLE001
+                return self._send(400, json.dumps({"ok": False, "err": str(e)}), "application/json")
+            return self._send(200, '{"ok":true}', "application/json")
         if u != "/space/tray/scene/shot":
             return self._send(404, "404", "text/plain")
         try:
@@ -596,6 +613,12 @@ class H(BaseHTTPRequestHandler):
         p = u.path.rstrip("/") or "/"
         qs = parse_qs(u.query)
         # 页面心跳: 用户在真浏览器里"卡住"时, 用它把现场(状态栏/播放/报错/在飞请求)带回来
+        if p in ("/space/tray/scene/step_state.json", "/space/tray/scene/step_state"):
+            import time as _t
+            r = dict(_STEP_STATE)
+            r["ok"] = True
+            r["age_s"] = round(_t.time() - float(r.get("t") or 0.0), 3) if r.get("t") else None
+            return self._send(200, json.dumps(r, ensure_ascii=False), "application/json; charset=utf-8")
         if p in ("/space/tray/scene/beat", "/space/tray/scene/beats"):
             global _BEAT
             d = qs.get("d", [""])[0]
