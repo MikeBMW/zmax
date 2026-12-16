@@ -210,6 +210,14 @@ xdotool windowactivate $(wmctrl -l | awk '/mfdbg/{print $1}') && sleep 2 && xdot
      `skill_calls.log` 里常带 `pid` 字段: 它不等于调试进程 pid 就说明另有一个常驻引擎
      (如 `zmax-ss-engine-loop.service`) 在写。先 `systemctl stop` 那个 unit 再取样, 否则
      `n_cycle`/`state` 永远停在别人的值上, 你会误判"断点没进"。
+  ⑧b **目标函数跑在 systemd 常驻 HTTP 服务里 ⇒ 断点永远不进**: 走 HTTP 的调用脚本 (curl、`manifold_scene_demo.py` 等)
+     只把请求发给服务进程 (如 `zmax-space-8888`), 调试会话里的模块没被调用——用户会反复问「断点怎么不进」。
+     修法 = 写离线入口脚本 (如 `tools/manifold_plan_debug.py` / `tools/manifold_correct_debug.py`): 先 `os.chdir(仓库根)`
+     (对齐 systemd WorkingDirectory) + `sys.path.insert(0, tools目录)` 再 `import <service_module>` 直接调目标函数
+     (post_constraints→post_plan→post_correct), `.vscode/launch.json` 加 type=python 配置指向它 (justMyCode=true)。
+     这不违背「常驻画布节点要看全貌不要小 runner」: 用户明确要自己单步某个算法/接口函数时离线直调就是对的;
+     回复里说清「离线进程里的配置/管道编号(_CFG/_COR)与 8888 服务不是一套」。
+     `.vscode/` 若在 .gitignore 但 launch.json 已跟踪，提交配置要 `git add -f .vscode/launch.json`; 开文件用 `code -r -g <abs>:<line>`，用 `wmctrl -l` 确认窗口标题。
   ⑨ **import 走的是软链/别名 ⇒ 断点文件和执行文件不是同一个路径**。节点壳 `from .plan_impl import run`,
      而 `plan_impl.py` 是指向 `policies/left_right/state_space/motion_plan.py` 的软链 ⇒ `run.__code__.co_filename`
      是 `.../nodes/impl/plan_impl.py`, 在 `state_space/motion_plan.py` 里下的红点匹配不上, 一行都不停。
