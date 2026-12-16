@@ -833,7 +833,6 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" id="bResetScene" title="复位场景: 所有件回到方盘、料盘回桌面、车回原位 (等于重新打开页面)" style="border-color:#b45309;color:#b45309">↺ 复位场景</button>
     <button class="b" id="bFull" title="切回全流程规划 (上料 180 + 倒盘 180)">↺ 全流程</button>
     <button class="b" id="bCorr" title="安全通道: 用 manifold 流形服务算一条搬运步的可行通道并渲染 (紫色=臂通道, 橙色=模块轨迹, 红框=膨胀障碍); 再点一次收起; 点左侧动作行可切到那一步" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
-    <button class="b" id="bSpd" title="播放倍速">速度 ×6</button>
   </div>
   <div id="stat">—</div>
   <div id="cnt" style="font:12px ui-monospace,monospace;color:#8fb3c9;padding:2px 10px 6px">件数看板 …</div>
@@ -1449,7 +1448,7 @@ const matRing =new THREE.MeshStandardMaterial({color:0x2ee05f, roughness:.55, em
 const matHole =new THREE.MeshStandardMaterial({color:0x0d2f16, roughness:.9});
 const statEl=document.getElementById('stat');
 let PLAN=null, MODMESH=[], KF=null, LOADGEN=0;
-const PLAY={on:false, k:0, t:0, speed:6, lastT:0, frame:0};
+const PLAY={on:false, k:0, t:0, speed:1, lastT:0, frame:0};
 
 /* ════════ 执行链: 每拍调用 manifold /correct (安全层真实生效) ════════
    安全段 approach/pick/lift: 每 80ms 把当前 TCP 真值 + 力(现在 sim_zero) 送 /space/tray/scene/exec_correct
@@ -2842,7 +2841,7 @@ function advance(dt){
     const d=Math.hypot(a.xyz[0]-b.xyz[0],a.xyz[1]-b.xyz[1],a.xyz[2]-b.xyz[2]);
     // 时长不只按直线距离: 关节要转得多就多给时间(按 200°/s), 否则一帧内甩腕 = 画面上的「绕大回环」
     let dj=0; if(a.q&&b.q) for(let i=0;i<6;i++) dj=Math.max(dj, Math.abs(b.q[i]-a.q[i]));
-    const dur=Math.max(240/PLAY.speed, (d/(300*PLAY.speed))*1000, (dj*57.2958/200)*1000/PLAY.speed);
+    const dur=Math.max(240, (d/300)*1000, (dj*57.2958/200)*1000);   // 固定正常速度 (1x), 不再倍速
     sd.t+=dt;
     const f=Math.min(1, sd.t/dur);
     sd.f=f;
@@ -2895,7 +2894,7 @@ function advance(dt){
     }
     if(!sd.done) allDone=false;
   });
-  statEl.textContent='▶ ×'+PLAY.speed+' · '+txt.slice(0,2).join('  |  ')
+  statEl.textContent='▶ 播放 · '+txt.slice(0,2).join('  |  ')
     + (EXEC.on ? ' · 🛡correct '+EXEC.calls+' 拍' : '');
   if(SEQON) seqSync();
   draw();
@@ -3005,7 +3004,7 @@ function playPlan(){
   resetItems();
   execResetAll();
   PLAY.lastT=0; PLAY.on=true;
-  statEl.textContent='▶ ×'+PLAY.speed+' 双臂同时播放 ('+PLAN.n+' 步 · 🛡correct 每拍生效)';
+  statEl.textContent='▶ 双臂同时播放 ('+PLAN.n+' 步 · 🛡correct 每拍生效)';
   startTick();
 }
 if(QS.get('lite')==='1'){ statEl.textContent='只读画面 (lite) · 未加载 plan/ik'; }   // HMI 侧窗: 只要静态几何
@@ -3691,10 +3690,6 @@ async function runFill(){
   }catch(e){ statEl.textContent='补盘失败: '+e.message; }
 }
 document.getElementById('bFull').onclick=()=>restoreFull();
-document.getElementById('bSpd').onclick=()=>{
-  const seq=[1,2,4,6,8,16,32,64]; const i=seq.indexOf(PLAY.speed);
-  PLAY.speed=seq[(i+1)%seq.length]; document.getElementById('bSpd').textContent='速度 ×'+PLAY.speed;
-};
 // ───────── 🛡 安全通道 (共享场 + 多吸引子): 只叠加显示, 不改相机/不刷新场景 ─────────
 /* ◎ 引力坑 (当前步落点/吸引子): HMI 父页按当前步经 __S.setAttractor(x,y,z) 推送, 三个视口同步 */
 let ATTRA = null, ATTRA_POS = null;
@@ -4355,7 +4350,7 @@ window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN
   animStep(dt){ if(!PLAY.on) return {on:false,k:SIDES.length?SIDES[0].k:0};
                   const done=advance(Math.min(200, dt||120)); if(done) PLAY.on=false;
                   return {on:PLAY.on, k:SIDES.length?SIDES[0].k:0}; },
-  play(on,speed){ if(speed) PLAY.speed=speed; if(on&&!PLAY.on){ const b=document.getElementById('bPlay'); if(b&&!PLAY.on) b.click(); }
+  play(on,speed){ PLAY.speed=1; if(on&&!PLAY.on){ const b=document.getElementById('bPlay'); if(b&&!PLAY.on) b.click(); }
                   else if(!on&&PLAY.on){ const b=document.getElementById('bPlay'); if(b) b.click(); } return {on:PLAY.on,speed:PLAY.speed}; }
 };
 
