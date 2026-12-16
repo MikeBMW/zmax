@@ -537,6 +537,14 @@ a{color:#22d3ee;text-decoration:none}
 #m11 .pv{color:#64748b;font-size:10px}
 .mf-legend{font:10.5px/1.6 ui-monospace,monospace;color:#6b7c8f;margin-top:6px}
 .mf-legend b{color:#a5f3fc;font-weight:500}
+.sl-wrap{display:flex;gap:12px;flex-wrap:wrap}
+.sl-left{flex:1 1 520px;min-width:300px}
+.sl-right{flex:1 1 460px;min-width:300px}
+#cySlice{width:100%;height:360px;display:block;background:#070d13;border:1px solid #1a2a3a;border-radius:8px}
+#pc11{width:100%;height:360px;display:block;background:#070d13;border:1px solid #1a2a3a;border-radius:8px}
+.sl-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0;font:11px ui-monospace,monospace;color:#8fa2b5}
+.sl-tools select{background:#0b1118;border:1px solid #24344a;color:#a5f3fc;border-radius:5px;padding:2px 6px;font:11px ui-monospace,monospace}
+#slInfo{font:11px/1.6 ui-monospace,monospace;color:#8fa2b5;margin-top:6px}
 </style></head><body><div id="w">
 <h1>流形引擎 · <b>安全管道（安全层）+ 每拍纠偏</b></h1>
 <div class="sub">一句话：先给机械臂规划一条不撞东西的安全通道，之后每 0.1 秒看它偏了多少、碰到多大力，只回 3 个毫米级修正量。单位 mm / N · 包络 20mm · 单拍最多修 2mm · 力栅栏 18N</div>
@@ -567,6 +575,28 @@ a{color:#22d3ee;text-decoration:none}
     <canvas id="mMetric"></canvas>
     <div class="m" style="margin:8px 0 4px">③ 当前点 11 维状态（值 · 权重 · provenance）</div>
     <table id="m11"><tbody id="m11body"></tbody></table>
+  </div>
+</div>
+</div>
+
+<div class="card" id="sliceCard" style="border-color:#a78bfa55">
+<h2>高维切面视角 · 11D 整体 <span class="m">参考 6D 卡拉比-丘：高维整体不可直画 → 取二维切面 + 11 轴平行坐标（真数据 debug/state + 契约轨迹）</span></h2>
+<div class="sl-wrap">
+  <div class="sl-left">
+    <div class="sl-tools">
+      <span>切面维度</span>
+      <select id="slA"></select>
+      <span>×</span>
+      <select id="slB"></select>
+      <span id="slNote"></span>
+    </div>
+    <canvas id="cySlice"></canvas>
+    <div id="slInfo">加载切面数据…</div>
+  </div>
+  <div class="sl-right">
+    <div class="m" style="margin-bottom:4px">11 维整体：平行坐标（每根轴 = 一个维度；青线=当前选点，灰线=契约轨迹采样；Δ 间距 = null 缺真值）</div>
+    <canvas id="pc11"></canvas>
+    <div class="m" style="margin-top:4px">归一化范围：x/y/z 与 t 取契约轨迹 min~max，力取 ±20N，σr 取 0~1，σa 取 0~10；confidence 无真值（断线），不做编造。</div>
   </div>
 </div>
 </div>
@@ -956,7 +986,7 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
 <script>
 (() => {
   const $ = id => document.getElementById(id), API = '/space/manifold/api/v1/manifold';
-  const ST = {scene: null, plan: null, traj: [], hmi: [], sel: 0, hits: [], obsN: 0, ready: false};
+  const ST = {scene: null, plan: null, traj: [], hmi: [], sel: 0, hits: [], obsN: 0, ready: false, lastD: null, rng: null};
   const YAW = 0.58, ELEV = 0.47;
 
   async function jget(u) { const r = await fetch(u, {cache: 'no-store'}); return await r.json(); }
@@ -1169,7 +1199,181 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
     g.fillText('max=' + maxW.toFixed(1), w - 60, h - 5);
   }
 
+  function dimRange(k, d) {
+    const w = d.metric.raw_weights || [], sr = d.metric.raw_weights[0] ? Math.sqrt(1 / d.metric.raw_weights[0]) : 0.3,
+      sa = d.metric.raw_weights[2] ? Math.sqrt(1 / d.metric.raw_weights[2]) : 6.0;
+    if (k < 3) return 3.5 / Math.sqrt(w[k] || 1);
+    if (k < 7) return 3.5;
+    if (k === 7) return 0.35;
+    if (k === 8) return 3.5;
+    if (k === 9) return 1;
+    return 1;
+  }
+  function sliceValue(k, d) {
+    const v = d.state_11d.values[k];
+    if (v !== null) return v;
+    if (k === 7) return d.metric.raw_weights[0] ? Math.sqrt(1 / d.metric.raw_weights[0]) : 0.3;
+    if (k === 8) return d.metric.raw_weights[2] ? Math.sqrt(1 / d.metric.raw_weights[2]) : 6.0;
+    return 0;
+  }
+  function trajSliceVal(p, k, d) {
+    if (k <= 2) return p.pos[k];
+    if (k === 3) return p.t;
+    if (k >= 4 && k <= 6) return (p.force_xyz || [0, 0, 0])[k - 4];
+    if (k === 7) return d.metric.raw_weights[0] ? Math.sqrt(1 / d.metric.raw_weights[0]) : 0.3;
+    if (k === 8) return d.metric.raw_weights[2] ? Math.sqrt(1 / d.metric.raw_weights[2]) : 6.0;
+    return null;
+  }
+  function renderSlice(d) {
+    const cv = $('cySlice'), {g, w, h} = setupCanvas(cv);
+    g.fillStyle = '#070d13'; g.fillRect(0, 0, w, h);
+    const labels = d.state_11d.labels;
+    const ia = +($('slA').value || 2), ib = +($('slB').value || 0);
+    const A = Math.min(ia, ib), B = Math.max(ia, ib);
+    const wa = d.metric.raw_weights[A] || 1, wb = d.metric.raw_weights[B] || 1;
+    const ra = dimRange(A, d), rb = dimRange(B, d);
+    const ca = sliceValue(A, d), cb = sliceValue(B, d);
+    const padL = 46, padR = 16, padT = 22, padB = 34;
+    const pw = w - padL - padR, ph = h - padT - padB;
+    const cx = padL + pw / 2, cy = padT + ph / 2;
+    function S(a, b) {
+      return [cx + (a - ca) / ra * (pw / 2), cy - (b - cb) / rb * (ph / 2)];
+    }
+    // 势场热力图（沿切面二维：V = 0.5*(wA*dA^2 + wB*dB^2)）
+    const cols = 40, rows = 28;
+    const cw = pw / cols, ch = ph / rows;
+    let vmax = 0;
+    const grid = [];
+    for (let iy = 0; iy < rows; iy++) for (let ix = 0; ix < cols; ix++) {
+      const a = ca + ((ix + 0.5) / cols - 0.5) * 2 * ra, b = cb - ((iy + 0.5) / rows - 0.5) * 2 * rb;
+      const v = 0.5 * (wa * (a - ca) * (a - ca) + wb * (b - cb) * (b - cb));
+      vmax = Math.max(vmax, v); grid.push(v);
+    }
+    let q = 0;
+    for (let iy = 0; iy < rows; iy++) for (let ix = 0; ix < cols; ix++) {
+      const t = Math.max(0, Math.min(1, grid[q++] / (vmax || 1)));
+      const al = 0.06 + 0.38 * t * t;
+      g.fillStyle = 'rgba(56,132,255,' + al.toFixed(3) + ')';
+      g.fillRect(padL + ix * cw, padT + iy * ch, cw + 0.5, ch + 0.5);
+    }
+    // 度规同心椭圆（g 单位球切面）
+    for (let lv = 1; lv <= 4; lv++) {
+      const s = lv / 2;
+      const rxa = Math.sqrt(s / wa) / ra * (pw / 2), ryb = Math.sqrt(s / wb) / rb * (ph / 2);
+      g.strokeStyle = lv === 2 ? 'rgba(226,232,240,.85)' : 'rgba(125,211,252,.32)';
+      g.lineWidth = lv === 2 ? 1.4 : 1;
+      g.setLineDash(lv === 2 ? [4, 3] : []);
+      g.beginPath(); g.ellipse(cx, cy, Math.max(1, rxa), Math.max(1, ryb), 0, 0, Math.PI * 2); g.stroke();
+      g.setLineDash([]);
+    }
+    // 轨迹切面投影（契约轨迹窗口内）
+    const hmi = ST.hmi || [];
+    let inWin = 0, lastQ = null;
+    for (let i = 0; i < hmi.length; i++) {
+      const p = hmi[i];
+      const va = trajSliceVal(p, A, d), vb = trajSliceVal(p, B, d);
+      if (va === null || vb === null) continue;
+      if (Math.abs(va - ca) > ra || Math.abs(vb - cb) > rb) { lastQ = null; continue; }
+      const q2 = S(va, vb); inWin++;
+      if (lastQ) {
+        g.strokeStyle = 'rgba(148,163,184,.28)'; g.lineWidth = 0.8;
+        g.beginPath(); g.moveTo(lastQ[0], lastQ[1]); g.lineTo(q2[0], q2[1]); g.stroke();
+      }
+      lastQ = q2;
+    }
+    // 轴 + 刻度
+    g.strokeStyle = 'rgba(148,163,184,.45)'; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(padL, cy); g.lineTo(w - padR, cy); g.stroke();
+    g.beginPath(); g.moveTo(cx, padT); g.lineTo(cx, h - padB); g.stroke();
+    g.fillStyle = '#64748b'; g.font = '9px ui-monospace,monospace'; g.textAlign = 'left';
+    g.fillText(labels[A] + '  ±' + ra.toFixed(3), 8, padT + 12);
+    g.save(); g.translate(12, padT + 26); g.rotate(-Math.PI / 2); g.fillText(labels[B] + '  ±' + rb.toFixed(3), 0, 0); g.restore();
+    g.fillStyle = '#7dd3fc'; g.font = '10px ui-monospace,monospace';
+    g.fillText('切面 (' + labels[A] + ', ' + labels[B] + ') · 虚线=单位度规椭圆 g(Δ)=1 · 当前点 Δ=0 · 轨迹窗口内 ' + inWin + ' 点', padL + 6, 15);
+    // 当前点
+    const c0 = S(ca, cb);
+    g.fillStyle = '#eef2f7'; g.beginPath(); g.arc(c0[0], c0[1], 4.5, 0, 7); g.fill();
+    g.strokeStyle = '#22d3ee'; g.lineWidth = 1.6; g.beginPath(); g.arc(c0[0], c0[1], 7.5, 0, 7); g.stroke();
+    g.fillStyle = '#94a3b8'; g.font = '9px ui-monospace,monospace';
+    g.fillText('Δ=0 (当前 11D 状态)', c0[0] + 9, c0[1] - 8);
+    // 说明
+    const phys = [A, B].every(k => k < 3);
+    const note = '切面 (' + labels[A] + ', ' + labels[B] + ') · g=diag(' + wa + ', ' + wb + ') · ' +
+      (phys ? '物理容差维：单位椭圆半径 = σ 轴（' + (A < 2 ? 'XY σr' : 'Z σa') + ' 等）' : '非物理/中性维：切面只展示度规尺度；势场主要在 x/y/z') +
+      ' · 窗口内轨迹点 ' + inWin + ' · 两轴各自按 ±3.5σ 铺满画布（屏幕长宽比不代表物理比例；σ 真实比见数值）';
+    $('slInfo').textContent = note;
+  }
+
+  function drawParallel(d) {
+    const cv = $('pc11'), {g, w, h} = setupCanvas(cv);
+    g.fillStyle = '#070d13'; g.fillRect(0, 0, w, h);
+    const labels = d.state_11d.labels, vals = d.state_11d.values, prov = d.state_11d.provenance;
+    const padL = 36, padR = 20, padT = 28, padB = 42, n = 11;
+    const xs = []; for (let k = 0; k < n; k++) xs.push(padL + (w - padL - padR) * k / (n - 1));
+    const y0 = padT, y1 = h - padB;
+    const hmi = ST.hmi || [];
+    let mins = Array(11).fill(1e9), maxs = Array(11).fill(-1e9);
+    if (hmi.length) {
+      for (const p of hmi) {
+        for (let k = 0; k < 7; k++) { const v = trajSliceVal(p, k, d); if (v !== null) { mins[k] = Math.min(mins[k], v); maxs[k] = Math.max(maxs[k], v); } }
+        for (let k = 7; k < 9; k++) { const v = trajSliceVal(p, k, d); if (v !== null) { mins[k] = Math.min(mins[k], v); maxs[k] = Math.max(maxs[k], v); } }
+      }
+    }
+    const fixR = {0: [0, 1000], 1: [-500, 800], 2: [0, 200], 3: [0, 520], 4: [-20, 20], 5: [-20, 20], 6: [-20, 20], 7: [0, 1], 8: [0, 10], 9: [0, 1], 10: [0, 5]};
+    const R = [];
+    for (let k = 0; k < n; k++) {
+      if (k < 9 && hmi.length && isFinite(mins[k]) && maxs[k] > mins[k]) {
+        const span = maxs[k] - mins[k]; R.push([mins[k] - span * 0.05, maxs[k] + span * 0.05]);
+      } else R.push(fixR[k]);
+    }
+    // 轴
+    g.font = '9px ui-monospace,monospace';
+    for (let k = 0; k < n; k++) {
+      g.strokeStyle = 'rgba(100,116,139,.45)'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(xs[k], y0); g.lineTo(xs[k], y1); g.stroke();
+      g.fillStyle = k < 3 ? '#7dd3fc' : (k === 9 ? '#f87171' : '#64748b');
+      const shortL = ['x','y','z','t','Fx','Fy','Fz','σr','σa','conf','cost'];
+      g.fillText(shortL[k], xs[k] - 6, y1 + 15);
+      if (k === 9) g.fillText('null', xs[k] - 7, y1 + 27);
+    }
+    function Y(k, v) {
+      if (v === null || v === undefined) return null;
+      const [lo, hi] = R[k];
+      const t = Math.max(0, Math.min(1, (v - lo) / (hi - lo || 1)));
+      return y1 - t * (y1 - y0);
+    }
+    // 轨迹采样（前 7 维 + σ）
+    const step = Math.max(1, Math.floor(hmi.length / 70));
+    for (let i = 0; i < hmi.length; i += step) {
+      const p = hmi[i]; g.strokeStyle = 'rgba(100,116,140,.14)'; g.lineWidth = 0.7;
+      let started = false; g.beginPath();
+      for (let k = 0; k < n; k++) {
+        const v = trajSliceVal(p, k, d); if (v === null) { started = false; continue; }
+        const yy = Y(k, v); if (yy === null) { started = false; continue; }
+        started ? g.lineTo(xs[k], yy) : g.moveTo(xs[k], yy); started = true;
+      }
+      g.stroke();
+    }
+    // 当前 11D 线
+    g.strokeStyle = '#22d3ee'; g.lineWidth = 2.0; g.beginPath();
+    let have = false, lastX = 0, lastY = 0;
+    for (let k = 0; k < n; k++) {
+      const yy = Y(k, vals[k]);
+      if (yy === null) { have = false; continue; }
+      if (have) g.lineTo(xs[k], yy); else g.moveTo(xs[k], yy);
+      have = true; lastX = xs[k]; lastY = yy;
+      g.fillStyle = k < 3 ? '#67e8f9' : '#cbd5e1';
+      g.beginPath(); g.arc(xs[k], yy, 2.8, 0, 7); g.fill();
+      g.fillStyle = '#94a3b8'; g.font = '8.5px ui-monospace,monospace';
+      g.fillText(vals[k] === null ? 'null' : (typeof vals[k] === 'number' ? (+vals[k]).toFixed(2) : vals[k]), xs[k] - 11, Math.max(y0 - 4, yy - 5));
+    }
+    g.stroke();
+    g.fillStyle = '#7dd3fc'; g.font = '10px ui-monospace,monospace'; g.textAlign = 'left';
+    g.fillText('11D 平行坐标 · 当前选点 i=' + d.point_index + ' · 灰线 = 契约轨迹采样', padL, 15);
+  }
+
   function render11(d) {
+    ST.lastD = d;
     const labels = d.state_11d.labels, vals = d.state_11d.values, prov = d.state_11d.provenance;
     const w = d.metric.raw_weights || [], maxW = Math.max.apply(null, w.concat([1]));
     let html = '';
@@ -1193,6 +1397,18 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
                   d.metric.raw_weights[2] ? Math.sqrt(1 / d.metric.raw_weights[2]) : 6.0,
                   w.map(v => v / maxW));
     drawMetric(d.metric);
+    const selA = $('slA'), selB = $('slB');
+    if (!selA.options.length) {
+      labels.forEach((lab, k) => {
+        const o1 = document.createElement('option'); o1.value = k; o1.textContent = k + ' · ' + lab; selA.appendChild(o1);
+        const o2 = document.createElement('option'); o2.value = k; o2.textContent = k + ' · ' + lab; selB.appendChild(o2);
+      });
+      selA.value = 2; selB.value = 0;
+      selA.onchange = () => ST.lastD && renderSlice(ST.lastD);
+      selB.onchange = () => ST.lastD && renderSlice(ST.lastD);
+    }
+    renderSlice(d);
+    drawParallel(d);
   }
 
   async function findNearestHmi(xyz) {
