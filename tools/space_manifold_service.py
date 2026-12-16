@@ -596,7 +596,7 @@ a{color:#22d3ee;text-decoration:none}
   <div class="sl-right">
     <div class="m" style="margin-bottom:4px">11 维整体：平行坐标（每根轴 = 一个维度；青线=当前选点，灰线=契约轨迹采样；Δ 间距 = null 缺真值）</div>
     <canvas id="pc11"></canvas>
-    <div class="m" style="margin-top:4px">归一化范围：x/y/z 与 t 取契约轨迹 min~max，力取 ±20N，σr 取 0~1，σa 取 0~10；confidence 无真值（断线），不做编造。</div>
+    <div class="m" style="margin-top:4px"><b>灰线怎么读</b>：每条灰线 = 契约轨迹在 1 个采样时刻的整条 11 维状态向量（约 70 条），不是维度之间的两两相关/因果连线；相邻两轴间的斜率只表示该时刻这两维的相对变化方向。范围：各维取契约轨迹 min~max（±5% 边距）；σr/σa 是配置常量；confidence 无真值 → null 断线，不编造。</div>
   </div>
 </div>
 </div>
@@ -1344,6 +1344,7 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
     }
     // 轨迹采样（前 7 维 + σ）
     const step = Math.max(1, Math.floor(hmi.length / 70));
+    const nLines = hmi.length ? Math.ceil(hmi.length / step) : 0;
     for (let i = 0; i < hmi.length; i += step) {
       const p = hmi[i]; g.strokeStyle = 'rgba(100,116,140,.14)'; g.lineWidth = 0.7;
       let started = false; g.beginPath();
@@ -1369,7 +1370,7 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
     }
     g.stroke();
     g.fillStyle = '#7dd3fc'; g.font = '10px ui-monospace,monospace'; g.textAlign = 'left';
-    g.fillText('11D 平行坐标 · 当前选点 i=' + d.point_index + ' · 灰线 = 契约轨迹采样', padL, 15);
+    g.fillText('11D 平行坐标 · 当前选点 i=' + d.point_index + ' · 灰线 = ' + nLines + ' 个采样时刻的 11D 状态（每条灰线是一个时刻，不是相关连线）', padL, 15);
   }
 
   function render11(d) {
