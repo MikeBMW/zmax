@@ -24,10 +24,15 @@
 - 点击开始/上料前先 `healOverlaps()`，防止上次停机留下的叠件让新一轮一开跑就急停。
 - 恢复后必须实测两条路径：① 播放中「■ 停止」→ 再「▶ 播放全流程」能跑完且无报警；②「↺ 复位场景」→ 全流程跑完目标件数（如 48 件）且 `alarm` 为空。
 
-## 看门狗与遮挡：重启 rAF 链要用代次
+## 看门狗与遮挡：用 lastDraw 判活，别把 lastT 置 0
 
-- `document.hidden` 只能拦后台标签页；窗口被另一个窗口遮挡时 Chromium 也可能暂停 rAF 但 `hidden===false`。看门狗在前台超过 ~6s 无新帧时应直接重启动画循环，而不是只在 `!PLAY.loop` 时补一次。
-- 重启用 `PLAY.gen` + `scheduleTick()`：每次 `startTick()` 递增 gen，旧 rAF 回调发现 gen 不符就退出，避免出现双循环。`visibilitychange` 回到可见且 `PLAY.on` 时同样 `startTick()`。
+- `document.hidden` 只能拦后台标签页；窗口被另一个窗口遮挡（如终端盖住浏览器）时 Chromium 也可能暂停 rAF 但 `hidden===false`。看门狗只要看到 `PLAY.on && !document.hidden` 且超过 ~6s 没有新帧，就必须**直接推进动画**，不能只等 `PLAY.loop` 或只重新调度 rAF。
+- **死锁坑（必须避）**：不要把「上一次帧时间」同时当计时器和「是否已启动」哨兵。旧写法 `startTick()` 里把 `PLAY.lastT=0`，看门狗只在 `PLAY.lastT && now-PLAY.lastT>6000` 时救场；如果遮挡期间浏览器丢弃了刚调度的 rAF 回调，`lastT` 永远是 0，条件永远为假，而 `PLAY.on` 仍是 true → 页面永久卡在最后一帧，任何点击都不推进。
+- 正确判据：给 `draw()` 实际写入 `PLAY.lastDraw`（每画一帧就更新），看门狗读它：`const age=now-(PLAY.lastDraw||0); if(PLAY.on && !document.hidden && age>6000){ PLAY.lastT=now-60; tick(now); }`。`tick(now)` 会先推 dt≈60ms 并继续 `scheduleTick()`；即使这次 rAF 又被丢弃，下个看门狗周期仍会看到 `lastDraw` 陈旧并继续自救，不会有 falsy 死锁。
+- rAF 链本身仍用代次：`startTick()` 每次递增 `PLAY.gen`，旧回调发现 gen 不符就 return；`visibilitychange` 回到可见且 `PLAY.on` 时也调用 `startTick()`。这样修复推帧与正常 rAF 链不会形成双循环。
+- **现场诊断口径**：先读服务端中继的 `anim_state`（`on=true` 但 `age_s` 持续涨、`step_state.k` 不推进）和用户浏览器 `S.stepInfo()/S.anim/S.frameAge()`；同一个 URL 换新 `?v=` 在新标签/headless 里能正常播放，说明服务端代码正常、是用户旧标签页内存里仍是修前脚本（或仍被遮挡），不是后端参数错。改完页面脚本要重启 `zmax-space-8888`，并明确让用户对旧标签 `Ctrl+Shift+R` 硬刷；旧标签不刷新无法远程解除。
+- 验证看门狗修复不要只看新页面能播：在控制台人为制造旧死锁状态（`S.anim.on=true; S.anim.lastT=0;` 不启动 rAF），等 >6s 后应看到 `k` 自动推进或页面恢复；同时回归正常「② 上料」播放能跑完 24 步/48 件。
+
 
 ## 多窗动作同步（HMI 总览）
 
@@ -54,8 +59,48 @@
 - 可见性：`depthTest:false` + `renderOrder` 保证通道不被模块遮挡；紫管半径要明确比橙管粗一圈（例如 `max(5,min(34,_camD*0.006))` vs 橙管 `max(2.2,min(16,_camD*0.0028))`），否则缩小视角后紫管被橙管完全盖住，看起来像只有橙线。
 - 验证渲染：先 `curl` 回读 `corridor.json` 的 `ok/cargo/metrics` 与 `transfer`；浏览器里 `document.getElementById('bCorr').click()` 后查 `scene.getObjectByName('corridor').children.length`（应有 18 个）与按钮文案 `🛡 安全通道 ✓`，再点一次归 0。headless 截图若呈空白，先同步拷 `renderer.domElement` 到 2D canvas/`<img>` 再截，或调 `__S.probe()` 看 `renderer.info.render.calls`（应 ~2400、tris ~37000）；不要只凭截图空白判定没渲染——页面按需重绘且 WebGL 缓冲在截图前可能已清空。
 
-## 视觉引导位姿口径（场景页）
+## 流形 /correct 接入执行链（每拍纠偏）
 
-- 当前 `/space/tray/scene` 的 ① 视觉引导不是从顶视相机像素做 CV：`runVision()` 只是播放扫描光束动画，实际位姿来自场景真值对象——`PANBY_ID`/`TRAYS` 的世界坐标过滤桌面区域，方盘给中心 `(x,y)`+`Rz`，料盘给中心 xyz；`panSources()` 遍历可见模块 mesh 世界坐标，按最近方盘槽归成 `id@盘:k@x,y,z`；`trayOccupancy()` 用 30 槽位中心 ±9mm XY/±7mm Z 生成占位掩码；查询串 `occ+n+src` 交服务端 `/task.json`。
-- 服务端 `space_tray_scene_task.py::task_plan2()`：方盘件名义坐标 `lx=-12*pt/2+modW/2+k*pt`（`pt=modW+2`）、`z=pan.z+H/2-modH/2-4`；目标槽 `_slot_xyz`：`spanX=nX*mX+(nX-1)*gap`，`lx=-spanX/2+mX/2+rc[0]*(mX+gap)`，y 同理，`z=tray.z+T/2-mH/2`；有 `src` 实测坐标时优先用它并写 `mod_measured=true/mod_delta`，否则用名义网格。例：D2 `[765,-297.5,20]` k=11 → `[765,-163.31,31]`；T1 `[650,50,5]` rc=[2,0] → `[814.7,-119.11,5]`；6 航点 z 加 `TOOL_LEN=86.6` 供 IK，`/task_ik.json` 解关节关键帧。
-- 回答“视觉引导怎么算位姿”必须先说清：这是仿真内真值几何口径（不是相机图像检测）；若要真实 CV，需要另接顶视相机帧 + 检测/像素到世界变换，当前页面没有。
+- 场景页播放要真调 `/correct` 才叫「接进执行链」：开播前预取并缓存**全步** corridor（`/space/tray/scene/exec_corridor`，返回 `engine/trajectory/metrics`；每条约 40ms，避免第一步迟到的首拍跨过折返），播放时 R/L 每 ~50ms POST `/space/tray/scene/exec_correct`，把 `delta_x/y/z` 叠加到当前执行关节；`/space/tray/scene/exec_state.json` 回读 `corridor_calls/correct_calls/last_correct`，状态条显示 `🛡correct N 拍`（页面探针 `__S.exec()`/`window.__EXEC_LAST`）。
+- 客户端必须带 `cursor_s_mm` 进度 hint：从上位关键帧/`st.wps` 按航点段落投影到 corridor `trajectory` 的最近点 s（先求每航点对应 idx，再在相邻航点 idx 之间按 `f` 找最近点）；别按总长度线性缩放，路径有斥力绕行时会差几十 mm。否则高速/稀疏调用跨过「下插→抬起」折返时，`/correct` 默认局部游标会卡在旧分支，`error_norm` 变大触发 hold。
+- 迟到的响应必须用**当前** `arm.tcp` / `arm.q` + delta 求解，不能拿请求时的旧位姿当 IK 目标：`/correct` 往返几十 ms，臂已沿关键帧前进 30~60mm（实测 `FK(arm.q)` 与 `reqTcp` 差 35~57mm）；用旧目标会每次解出 0.05~0.2rad 大偏差，高速时位姿跑飞并被 >60mm 安全闸拦成 hold。
+- 增量 IK 不要用页面的 CCD `ikSolve`：它早停阈值 2.5mm 会把 1~2mm 的 correct delta 整个吞掉（`qBias` 恒 0，等于没接）；且位置-only CCD 会给出 0.14rad 的空转腕角。用局部阻尼最小二乘 `ikSolveLocal`（数值雅可比 3×6、λ=100、每步 clamp 0.03rad、tol 0.02mm）；正常 `qBias` 只有 ~0.002rad。IK 目标要先减 L 臂 `arm.base`（否则 L 偏 500mm 解飞）。
+- 安全闸：`error_norm_mm > 60mm` 时记 `out_of_sync_hold` 不施 delta；响应回来若 `sd.exec!==ex`（换步/换 plan）或 `!PLAY.on`（已 stop/复位）直接丢弃，别用当前 home 位姿套旧 delta。
+- 验收：正常速度 1× 跑完 24 步/侧 = 48 件 `done=true`，exec_state `corridor_calls=48`、`correct_calls≈97`，页面 stat 有 `🛡correct N 拍`；`__S.exec()` 的 `last_fk≈0`、`last_ikres≈0`、`qBias≤~0.005`。`/correct` 只做安全层，落槽精度仍走 `space_place_precision.py`；场景页 `force` 仍为 `sim_zero`，真机接真实 TCP 位姿 + 六维力。
+
+## 场景页控件与播放速度（用户偏好）
+
+- 场景页工具条只保留真正有动作的按钮；用户要求删掉过：`复位`、`顶视相机 开`、`播放全流程`、`停止`、`复位场景`、`全流程`。动作入口保留 ①视觉引导 / ②上料 / ③~⑥ 等流程按钮与视图/导出/安全通道按钮；不要把“调试用但用户不用”的按钮留在主界面。
+- **默认正常速度 1×，不做倍速**：删除 `速度 ×6` 按钮，`PLAY` 的 `speed` 固定 1；`dur = max(240ms, 直线距离/300mm/s, 最大关节角差/200°/s)`，不再除倍速；状态条不显示 `×N`。用户觉得“是不是加速了”通常就是因为默认 `speed=6`，不要再用默认倍速演示。
+- 删按钮时必须同步处理 JS 绑定：`document.getElementById('bX').onclick=...` 在元素被删后会抛 `Cannot set properties of null`，整个 module 脚本中断，页面所有交互/数据都不出来。统一写成 `{ const b=document.getElementById('bX'); if(b) b.onclick=...; }`（或先判空），并检查原先按钮 id 的所有引用（`S.play()` 等）；重启后浏览器确认按钮消失且 console `js_errors=[]`，再点 ① 验流程仍可用。
+
+## 视觉引导位姿口径（场景页，已接真实 YOLO）
+
+- ① 视觉引导的位姿现在来自真实 YOLO 推理，不再直接读场景真值：页面用克隆相机离屏渲染近/远 2 帧 960×720（近侧目标 `[650,-95,10]`、远侧 `[650,675,10]`，俯仰 ~66°、距离 1020mm、FOV 50°），POST `/space/tray/scene/yolo_vision`；服务端 `/usr/bin/python3`（8888 进程，无 torch）用子进程 `gui-venv311/bin/python tools/tray_yolo_3d_batch.py` 加载 `models/yolo_tray_mod3d_pose.pt`，YOLO11n-Pose 输出每个模块的 4 个顶面角点 + 类别（`0=module_pan`, `1=module_tray`），再用标定 K/外参做 PnP 并向已知水平面（pan 顶 z=36、tray 顶 z=10）求交得到 3D center/yaw/conf。
+- 页面把每个检测 center 在 14mm XY 内匹配到最近已知槽位（桌面方盘 12 槽/盘、料盘 30 槽/盘）来编槽号、生成 `src` 与占用掩码；检测坐标本身写进 `src` 传给 `/task.json`（`mod_measured=true`），plan/IK 用检测位姿冻结。场景 truth 只用于相机几何与槽位编号对齐，不参与检测位姿。
+- 实测（整桌 48 件）：2 帧共 49 个 box，48 个唯一归槽（R 24/L 24），1 个误检未归槽；模型 2.3s、服务端 3.2s、页面 3.4s；② 上料按冻结计划正常走到 R/L 第 10/24 步。
+- 页面离屏渲染必须先把 `renderer.setPixelRatio(1)` 再 `setSize(960,720,false)`，否则 DPR=2 时画布实际 1920×1440 而给服务的 K 按 960×720 算 → 反投影坐标整体错位、`nPan/nTray=0` 全归到 `nUnmapped`；渲染完要恢复旧 pixelRatio、`resize()`、`draw(true)`，并临时隐藏 `VIS_MARKS`/`corridor`/光束。
+- 推理失败或检测全未归槽时不要静默回退 truth：页面显示「① 视觉引导失败: YOLO…」；`resetItems()` 清 `VISION_RESULT`，下一次 ① 重新推理。调试口：`window.__VISION_LAST`（检测归槽结果）与 `window.__VISION_LAST_RAW`（原始 boxes_3d/耗时）。
+
+- 训练侧口径（光模块 3D bbox）：模型是 YOLO11n-Pose，2 类 + 固定顺序 4 个顶面角点；Z 不靠单目 PnP 深度（小平面目标深度误差可达 ~30mm），必须用角点射线 × 已知类别水平面（pan 顶 z=36 / tray 顶 z=10）求交，center_z = z_top - h/2，实测 ~2mm。合成标签取渲染场景的真实世界矩阵时，模块若挂在盘/架 Group 下有局部坐标，先 `S.scene.attach(m)` reparent 到 scene 再读 world 坐标，否则标签全错。自定义类别/关键点数的 ultralytics yaml 放仓库内、训练脚本显式传入，不要改 venv `site-packages`（重装即丢）。
+
+## task_plan 服务 (/space/plan) 与轨迹形成口径
+
+- `/space/plan` 是独立任务规划服务入口（与其它 `/space/*` 同进程 8888，页面模块 `tools/space_plan_service.py`），页面自带在线试算 + 可复制 curl；API 同时支持 GET 查询串与 POST JSON：`GET /space/plan/health`、`GET|POST /space/plan/task_plan?occ=..&n=..&src=..[&limit=N]`、`GET|POST /space/plan/task_ik?occ=..&n=..&src=..`（兼容别名 `/task_plan.json`、`/plan`、`/api/task_plan` 等）。核心复用 `space_tray_scene_task.task_plan2()/task_ik()`，不要复制第二份算法；返回追加 `service:"task_plan"`、`service_path`、`plan_ms`/`ik_ms`，便于页面和验收确认真的走了服务。
+- 全流程页面 `/space/tray/scene` 的 ① 视觉引导与 ② 上料（含 HMI 镜像）统一请求 `/space/plan/task_plan` + `/space/plan/task_ik`，旧的 `/space/tray/scene/task.json`、`task_ik.json` 保留给兼容/旧调用；改路由时两者都要能取到同一份结果。页面把最后一次规划信息暴露在 `window.__PLAN_LAST={service,service_path,plan_ms,ik_ms,q,...}`，验收要读到 `service:"task_plan"` 与 `service_path:"/space/plan/task_plan"`，不能只看页面文字。
+- 规划不是学习策略：YOLO 只给源件位姿；`task_plan2(occ,n,src)` 解析每侧 tray 30 槽占用掩码，空槽按蛇形顺序生成目标序列（靠观察者一排先填、逐排交替方向），每个目标槽从剩余 `src` 源件里挑 XY 最近的一件；每件固定 6 航点 `approach(源 z+50, grip0)→pick(源,0)→lift(源 z+50,1)→over(目标 z+50,1)→place(目标,1)→retreat(目标 z+50,0)`，所有航点 Z 再加 `TOOL_LEN=86.6mm`（法兰→工件中心），`safe_ok` 检查抬升/水平移动都在 50mm 安全层。
+- `task_ik.json` 调 `space_tray_scene_ik.build()` 把每个航点解 6 轴关节关键帧并按 `md5(occ|n|src)` 落盘缓存（只留最近 8 份）；实测 48 件 288 关键帧、errMax≈0.4mm，首次未缓存解算 ~5.9s、命中缓存 ~0.2ms。页面播放对关节角线性插值，每段耗时固定正常速度 `max(240ms, 直线距离/300mm/s, 最大关节角差/200°/s)`（不再有倍速）；当前只驱动仿真页面，未接真机 8793 授权执行链。
+- 验收顺序：页面 `/space/plan` 在线试算（task_plan 返回 R/L 步数与 `safe_all`；task_ik 返回 `ok` 与 errMax）→ 场景页硬刷后 ① 视觉引导（`__VISION_LAST` 检出/归槽数、`__PLAN_LAST.service`）→ ② 上料观察 `stepInfo` 推进；服务改动需重启 `zmax-space-8888`，旧标签页必须 `Ctrl+Shift+R` 才能加载新脚本。
+
+## 场景页状态条可读性（用户会嫌长句挡画面）
+
+- `#stat` 是绝对定位在画布上的状态条；没有宽度约束时 `inline/div` 里的长句会单行横跨整个舞台，盖住场景。CSS 必须带 `max-width:min(560px,calc(100vw - 400px)); white-space:normal; overflow-wrap:anywhere; line-height:1.45`（已有 `position/left/top/z-index/font` 保留）。
+- 文案要主动短写：完成态优先保留「步骤名 + 关键结果 + 下一步」，例如 `✓ 视觉引导(YOLO) · 计划冻结 R24/L24 (48件) → 点 ② 上料`（约 42 字/单行 25px 高）；不要写成「视觉引导完成 (YOLO) · 计划已冻结: R 24 步 / L 24 步 · 共 48 件 · 源=YOLO检测的桌面方盘 目标=T1/T2 空槽 → 点 ② 上料 按此执行」这种长句。
+- 同类长句一起缩短：扫描中 `扫描 x=..mm · 方盘 a/b · 料盘 c/d`；YOLO 推理中 `YOLO: N 框 · 归槽 R../L.. → 规划中…`；完成 `✓ YOLO 引导 R../L.. (N件) · Ns → 点 ② 上料`；空盘 `YOLO: 方盘已空 · 0 件可取 → 先 ③ 换盘`；上料 `▶ 上料(①计划) R../L..`。
+- 验收改页面文案/布局：重启 `zmax-space-8888` → 浏览器硬刷 → 跑 ① 后读 `#stat` 的 `innerText.length`、`getBoundingClientRect()` 和 `getComputedStyle(#stat)`（`whiteSpace:normal`、`maxWidth:560px`、`overflowWrap:anywhere`），确认单行/自动换行且高度不压住下方清单。
+- 改完页面脚本必须让用户 `Ctrl+Shift+R`：旧标签页里仍是旧 JS，刷新前看到的仍是旧文案/旧布局。
+
+## 真值几何口径（保留，供不用 YOLO 的链路/诊断对照）
+
+- 服务端 `space_tray_scene_task.py::task_plan2()`：方盘件名义坐标 `lx=-12*pt/2+modW/2+k*pt`（`pt=modW+2`）、`z=pan.z+H/2-modH/2-4`；目标槽 `_slot_xyz`：`spanX=nX*mX+(nX-1)*gap`，`lx=-spanX/2+mX/2+rc[0]*(mX+gap)`，y 同理，`z=tray.z+T/2-mH/2`；有 `src` 实测坐标时优先用它并写 `mod_measured=true/mod_delta`，否则用名义网格。例：D2 `[765,-297.5,20]` k=11 → `[765,-163.31,31]`；T1 `[650,50,5]` rc=[2,0] → `[814.7,-119.11,5]`。
+- 旧口径的 `panSources()`/`trayOccupancy()` 仍保留作无 YOLO 时的对照/兜底函数，但页面 ① 正常路径走 YOLO；回答「视觉引导怎么算位姿」要先说清是“页面渲染图像→真实 YOLO→PnP 反投影→已知平面约束”，不是直接读 truth。

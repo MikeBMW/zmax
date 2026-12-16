@@ -1,6 +1,6 @@
 ---
 name: space-blueprint-pages
-description: Use when 在 8888 space 加/改三视图页、拼工位场景页，或给这些页加导出/节拍统计/甘特交付件。
+description: Use when 在 8888 space 加/改三视图页、场景页或 /space/plan 规划服务。
 ---
 
 # 8888 space 图纸页工程
@@ -9,10 +9,19 @@ description: Use when 在 8888 space 加/改三视图页、拼工位场景页，
 
 - 新建/修改 `/space/*` 三视图页、体素页、特征图页、权重页。
 - 拼工位全景场景页(`/space/tray/scene` 这类)，或在里面加动作规划、播放、搬运仿真。
+- 新建/修改 `/space/plan` 这类 task_plan 任务规划服务页与 `task_plan`/`task_ik` 接口。
 - 给 space 页加「导出 Excel / PDF / CSV」按钮、节拍与 UPH 统计、甘特图。
 - 页面看着不对(黑屏 / 缺件 / 清单少一行)时定位是代码、派缓存还是服务没起。
+- 新建/修改 `/space/state-space` 状态空间整体工程服务或节点 hook（默认全部挂起；启用=服务替代节点原代码；独立注册表不改画布 JSON）→ `references/state-space-service-hooks.md`。
 
 一个 stdlib HTTP 服务承载所有 `/space/*` 三视图页，每页一个页面模块，几何数值集中在 `SPEC`。
+
+**场景页 UI 极简（用户反复要求）**：只保留 ①~⑥ 动作、视图切换、导出/复制/上报/Excel、🛡 安全通道；无倍速按钮（固定 1×，`PLAY.speed=1` 不除倍速）；不要播放全流程/停止/复位场景/全流程/顶视相机/复位按钮、右侧场景对象边栏、加载后「规划就绪…」提示。删按钮/容器必须同步给 `getElementById(...).onclick=`、`listEl.innerHTML` 加存在性判断或删逻辑，否则顶层 TypeError 整页不初始化；改完浏览器 console 无报错。
+
+## 资源登记与巡检（每个 /space 页/服务都要做）
+
+- 新/改 `/space/*` 页或服务必须登记 `tools/space_index_page.py::ITEMS`（唯一真源）并补 `/space/{key}.json` 路由；`tools/space_resource_scan.py` 巡检页面/JSON/模型/systemd，交付前 0 告警（报告 `zmax_data/resources/space_resource_inventory.{json,md}`）。
+- 场景页 `#stat` 文案 ≤~45 汉字（72 等宽），CSS `max-width:min(560px,calc(100vw - 400px)); white-space:normal; overflow-wrap:anywhere; line-height:1.45` 自动换行，别写成横跨整屏的长句。真实 YOLO 视觉引导、`/space/plan` task_plan 服务、安全层/精准落槽分层与看门狗口径见 `references/scene-yolo-precision.md`。
 
 ## 场景页播放不变量 (必读)
 
@@ -21,9 +30,10 @@ description: Use when 在 8888 space 加/改三视图页、拼工位场景页，
 - 「▶ 播放全流程」在调用 `runVision()` 前清空旧 `PLAN_RUN/PLAN_RUN_IK` 并递增 `PLAY_TOK`，异步等待后核对代次；否则旧计划会抢跑新扫描，把件叠到已占槽位触发碰撞急停。
 - 「■ 停止」/急停把 `CARRY` 中的件退回 `mesh.userData.home`，禁止竖直丢掉（会砸在已摆件上叠件）。
 - 碰撞判据只判已落稳的件（跳过 `CARRY` 与最近 250ms 仍在移动的件）；修复重叠用 `checkCollisions(true)` 自愈并把件退回 home。
-- 播放看门狗重启 rAF 用代次 `PLAY.gen`/`scheduleTick()`，防止遮挡标签页暂停后停播或双循环。
+- 播放看门狗判「无进展」用 draw 实际写入的 `PLAY.lastDraw`，绝不能用 `PLAY.lastT` 当计时器兼哨兵（重置为 0 会永久锁死）；超 6s 直接强制推一帧（dt≈60ms）并重挂 rAF，rAF 链仍用 `PLAY.gen` 防双循环。详见 `references/scene-playback-runtime.md`。
 - 料盘/方盘/模块的落位 z 按「盘心 z + T/2 - mH/2」算，槽格线贴盘沿；服务端 `_slot_xyz`、页面 `_side_plan`、页面运行时 `traySlotWorld()` 三处必须同步，改 z 后同步改 `modCounts()`/`reindexMods()` 的判件高度范围（详见 `references/scene-playback-runtime.md`）。
 - 「🛡 安全通道」按钮/逐步骤叠加渲染、统一求解器、按需 `draw(true)`、slot_xyz 三处公式、视觉引导位姿口径与验证手法见 `references/scene-playback-runtime.md` 的「安全通道叠加渲染」「视觉引导位姿口径」节。
+- ① 视觉引导已接真实 YOLO：页面离屏渲近/远 2 帧 → `POST /space/tray/scene/yolo_vision` → `gui-venv311` 子进程跑 `models/yolo_tray_mod3d_pose.pt` → 4 角点 PnP+已知平面约束 Z → 14mm 内归槽生成 src/occ → 冻结计划；不再直接读场景 truth（truth 只用于相机几何/槽位编号对齐）。离屏渲染前必须 `renderer.setPixelRatio(1)`，否则 DPR=2 时画布 1920×1440 与 K 的 960×720 错位，检测 box 全归不成槽。详见 `references/scene-playback-runtime.md` 的「视觉引导位姿口径（场景页，已接真实 YOLO）」节。
 
 ## 结构
 
