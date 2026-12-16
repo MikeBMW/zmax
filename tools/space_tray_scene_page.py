@@ -507,82 +507,9 @@ def plan_payload():
 
 
 def _corridor_solve(wps, C, Hh, ids, env_mm=20.0, step_mm=2.0):
-    """通用: 沿航点折线做斥力松弛, 回读包络指标。C=盒心 (M,3), Hh=盒半尺寸 (M,3)。"""
-    import numpy as np
-    seg, P = [], []
-    for a, b in zip(wps, wps[1:]):
-        A, B = np.asarray(a["xyz"], float), np.asarray(b["xyz"], float)
-        L = float(np.linalg.norm(B - A))
-        n = max(1, int(L / 4.0))
-        for k in range(n):
-            P.append(A + (B - A) * (k / n))
-    P.append(np.asarray(wps[-1]["xyz"], float))
-    P0 = np.asarray(P, float)
-
-    if len(C):
-        lo, hi = P0.min(0) - 200.0, P0.max(0) + 200.0
-        keep = np.all((C > lo) & (C < hi), axis=1)
-        C, Hh = C[keep], Hh[keep]
-        ids = [i for i, k in zip(ids, keep) if k]
-
-    def _d(PP, CC, HH):
-        dd = np.abs(PP[:, None, :] - CC[None, :, :]) - HH[None, :, :]   # HH 是 (M,3): 只能加一个 None
-        return np.linalg.norm(np.clip(dd, 0.0, None), axis=2)
-
-    P = P0.copy()
-    iters = 0
-    if len(C):
-        for iters in range(1, 161):
-            D = _d(P, C, Hh)
-            if not (D < env_mm).any():
-                break
-            Q = np.clip(P[:, None, :], C[None, :, :] - Hh, C[None, :, :] + Hh)
-            V = P[:, None, :] - Q
-            nv = np.linalg.norm(V, axis=2, keepdims=True)
-            V = np.where(nv > 1e-6, V / np.maximum(nv, 1e-9), np.array([0.0, 0.0, 1.0]))
-            w = np.where(D < env_mm, (env_mm - D) / env_mm, 0.0)
-            F = (V * w[:, :, None]).sum(1)
-            S = np.zeros_like(P)
-            S[1:-1] = 0.5 * (P[:-2] + P[2:]) - P[1:-1]
-            P = P + np.clip(F * 2.2 + S * 0.12, -step_mm, step_mm)
-            P[0], P[-1] = P0[0], P0[-1]
-
-    if len(C):
-        D = _d(P, C, Hh)
-        pi, oi = np.unravel_index(int(np.argmin(D)), D.shape)
-        dmin, minsz = float(D[pi, oi]), oi
-        Dn = D.min(0)
-        near = [{"id": ids[j], "xyz": [round(float(v), 1) for v in C[j]],
-                 "gap_mm": round(float(Dn[j]), 2)} for j in np.argsort(Dn)[:8] if Dn[j] < env_mm * 2.5]
-        view = [{"id": ids[j], "xyz": [round(float(v), 1) for v in C[j]],
-                 "size": [round(float(v), 1) for v in (Hh[j] * 2.0)],
-                 "d_mm": round(float(Dn[j]), 2)} for j in range(len(C))][:400]
-    else:
-        dmin, minsz, near, view = 1e9, -1, [], []
-
-    length = float(np.linalg.norm(np.diff(P, axis=0), axis=1).sum())
-    idx_pts = list(range(0, len(P), 2)) + ([len(P) - 1] if (len(P) - 1) % 2 else [])
-    path = [[round(float(v), 1) for v in P[i]] for i in idx_pts]
-    seg_l = np.linalg.norm(np.diff(P, axis=0), axis=1)
-    arc = np.concatenate([[0.0], np.cumsum(seg_l)])
-    # 每个点都带数值: xyz + 累积弧长 + 到最近盒面距离 + 该点拍号
-    pd_all = _d(P, C, Hh).min(1) if len(C) else np.full(len(P), None, dtype=object)
-    path_d = [None if len(C) == 0 else round(float(pd_all[i]), 2) for i in idx_pts]
-    path_s = [round(float(arc[i]), 1) for i in idx_pts]
-    path_k = [int(round(arc[i] / step_mm)) for i in idx_pts]
-    return {"path": path, "path_d": path_d, "path_s": path_s, "path_k": path_k,
-            "path_n": len(P), "near": near, "view": view,
-            "metrics": {"length_mm": round(length, 1),
-                        "ticks_2mm": int(np.ceil(length / step_mm)),
-                        "min_clearance_mm": round(dmin, 2) if dmin < 1e8 else None,
-                        "min_at": [round(float(v), 1) for v in P[int(np.argmin(_d(P, C, Hh).min(1)))] ] if len(C) else None,
-                        "nearest": ids[minsz] if minsz >= 0 else None,
-                        "env_mm": env_mm,
-                        # 没有邻近障碍时不算违规 (这一步是空场飞行), 不能因此判 FAIL
-                        "pass": bool((len(C) == 0) or (dmin >= env_mm)),
-                        "iters": iters,
-                        "moved_mm": round(float(np.linalg.norm(P - P0, axis=1).max()), 2)}}
-
+    """场景页安全通道求解 → 统一走 /space/manifold 流形服务实现 (space_manifold_service.solve_corridor)。"""
+    import space_manifold_service as _MF
+    return _MF.solve_corridor(wps, C, Hh, ids, env_mm=env_mm, step_mm=step_mm)
 
 def corridor_payload(side="R", i=0, env_mm=20.0, step_mm=2.0):
     """安全通道 (只跑模块转运步): 全场一套维度, 432 模块=斥力盒, 目标=吸引子。"""
@@ -603,6 +530,12 @@ def corridor_payload(side="R", i=0, env_mm=20.0, step_mm=2.0):
     C = np.asarray([m["xyz"] for m in obs], float)
     Hh = np.tile(h, (len(C), 1))
     r = _corridor_solve(st["wps"], C, Hh, [m["id"] for m in obs], env_mm, step_mm)
+    # 货物轨迹 (模块自己走的 pick→place 段, 障碍按模块半尺寸膨胀)
+    rc = _corridor_solve(st["wps"][1:5], C, Hh + h[None, :], [m["id"] for m in obs], env_mm, step_mm)
+    cargo = {"path": rc["path"], "metrics": rc["metrics"],
+             "pick": st["wps"][1]["xyz"], "place": st["wps"][4]["xyz"],
+             "module": st.get("mod_id"), "slot": (st.get("slot") or {}).get("id"),
+             "size": [md["L"], md["W"], md["H"]]}
     return {"ok": True, "unit": "mm", "mode": "mod", "side": side,
             "idx": int(i), "step_index": st.get("i"), "n_transfers": len(tr),
             "step": {"kind": "mod", "what": "模块 %s → 槽 %s" % (st.get("mod_id"),

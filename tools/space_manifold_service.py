@@ -8,8 +8,9 @@
     GET  /space/manifold/api/v1/manifold/status        能量 V / 是否注入 / 计数
 
 真实计算 (不是占位数值):
-  · 管道几何 = 与摆盘页同一套: 6 航点 (approach/pick/lift/over/place/retreat) → 每 4mm 采样
-    → 432 个光模块盒做斥力 (Minkowski 盒面距离) → 迭代松弛到 ≥ env_mm 包络
+  · 管道几何 = 统一由 solve_corridor() 实现 (场景页 /space/tray/scene/corridor.json 与本服务 /plan 共用):
+    航点折线 (6 航点 approach/pick/lift/over/place/retreat) → 每 4mm 采样 → 模块盒做斥力
+    (Minkowski 盒面距离) → 迭代松弛到 ≥ env_mm 包络
   · radius  = 该点到最近障碍盒面的真实距离 (mm), 封顶 env_mm —— 就是"这条管道的可用半径"
   · correct = 误差 e = target - current, 度规 W = diag(1/σxy², 1/σxy², 1/σz²)
               Δ = clip(-α·e + admittance(F), ±σ盒, |Δ|≤rate_cap)
@@ -65,72 +66,118 @@ def _obstacles(exclude_xyz=None):
 
 
 # ----------------------------------------------------------------------------- 管道解算
-def _corridor(p_start, p_goal, up_mm=50.0, env_mm=ENV_MM, sample_mm=4.0):
-    """6 航点 + 斥力松弛 → (path(N,3), radius(N,), metrics)"""
-    s, g = np.asarray(p_start, float), np.asarray(p_goal, float)
-    wps = [s + [0, 0, up_mm], s, s + [0, 0, up_mm],
-           g + [0, 0, up_mm], g, g + [0, 0, up_mm]]
-    P = []
+def solve_corridor(wps, C, Hh, ids, env_mm=ENV_MM, step_mm=RATE_CAP_MM,
+                   sample_mm=4.0, dense=False):
+    """安全通道统一求解 (场景页 / manifold /plan 共用这一份实现)。
+
+    wps: 航点列表 [{xyz:[x,y,z]}, ...] 或 [[x,y,z], ...]
+    C  : (M,3) 障碍盒心; Hh: (M,3) 障碍盒半尺寸; ids: 障碍 id 列表
+    做法: 沿航点折线按 sample_mm 采样 → 对附近障碍盒算 Minkowski 盒面距离
+          → 距离 < env_mm 的斥力 + 折线平滑松弛 (每拍每点位移 ≤ step_mm)
+          → 回读路径/最小间隙/包络是否通过。
+    dense=True 时额外返回稀疏前(每拍)轨迹 P / 累积弧长 arc / 逐点最近盒面距离 dmin_all / 筛选后的障碍。
+    """
+    seg, P = [], []
     for a, b in zip(wps, wps[1:]):
-        L = float(np.linalg.norm(b - a))
+        A = np.asarray(a["xyz"] if isinstance(a, dict) else a, float)
+        B = np.asarray(b["xyz"] if isinstance(b, dict) else b, float)
+        L = float(np.linalg.norm(B - A))
         n = max(1, int(L / sample_mm))
         for k in range(n):
-            P.append(a + (b - a) * (k / n))
-    P.append(wps[-1])
+            P.append(A + (B - A) * (k / n))
+    last = wps[-1]
+    P.append(np.asarray(last["xyz"] if isinstance(last, dict) else last, float))
     P0 = np.asarray(P, float)
 
-    C, H, ids = _obstacles(exclude_xyz=s)
     if len(C):
         lo, hi = P0.min(0) - 200.0, P0.max(0) + 200.0
         keep = np.all((C > lo) & (C < hi), axis=1)
-        C, H = C[keep], H[keep]
-        ids = [x for x, k in zip(ids, keep) if k]
+        C, Hh = C[keep], Hh[keep]
+        ids = [i for i, k in zip(ids, keep) if k]
 
-    def dist(PP):
-        if not len(C):
-            return np.full((len(PP), 1), 1e9)
-        dd = np.abs(PP[:, None, :] - C[None, :, :]) - H[None, :, :]
+    def _d(PP, CC, HH):
+        dd = np.abs(PP[:, None, :] - CC[None, :, :]) - HH[None, :, :]
         return np.linalg.norm(np.clip(dd, 0.0, None), axis=2)
 
     P = P0.copy()
     iters = 0
     if len(C):
         for iters in range(1, 161):
-            D = dist(P)
+            D = _d(P, C, Hh)
             if not (D < env_mm).any():
                 break
-            Q = np.clip(P[:, None, :], C[None, :, :] - H, C[None, :, :] + H)
-            Vv = P[:, None, :] - Q
-            nv = np.linalg.norm(Vv, axis=2, keepdims=True)
-            Vv = np.where(nv > 1e-6, Vv / np.maximum(nv, 1e-9), np.array([0.0, 0.0, 1.0]))
+            Q = np.clip(P[:, None, :], C[None, :, :] - Hh, C[None, :, :] + Hh)
+            V = P[:, None, :] - Q
+            nv = np.linalg.norm(V, axis=2, keepdims=True)
+            V = np.where(nv > 1e-6, V / np.maximum(nv, 1e-9), np.array([0.0, 0.0, 1.0]))
             w = np.where(D < env_mm, (env_mm - D) / env_mm, 0.0)
-            F = (Vv * w[:, :, None]).sum(1)
+            F = (V * w[:, :, None]).sum(1)
             S = np.zeros_like(P)
             S[1:-1] = 0.5 * (P[:-2] + P[2:]) - P[1:-1]
-            step = np.clip(F * 2.2 + S * 0.12, -RATE_CAP_MM, RATE_CAP_MM)
-            P = P + step
+            P = P + np.clip(F * 2.2 + S * 0.12, -step_mm, step_mm)
             P[0], P[-1] = P0[0], P0[-1]
 
-    D = dist(P)
-    dmin_pt = D.min(1) if len(C) else np.full(len(P), 1e9)
-    radius = np.minimum(dmin_pt, env_mm)
-    seg = np.linalg.norm(np.diff(P, axis=0), axis=1)
-    arc = np.concatenate([[0.0], np.cumsum(seg)])
-    j = int(np.argmin(dmin_pt)) if len(C) else 0
-    oi = int(np.argmin(D[j])) if len(C) else -1
-    metrics = {
-        "length_mm": round(float(arc[-1]), 2),
-        "n_points": int(len(P)),
-        "min_clearance_mm": round(float(dmin_pt.min()), 2) if len(C) else None,
-        "min_at": [round(float(v), 1) for v in P[j]],
-        "nearest": ids[oi] if oi >= 0 else None,
-        "env_mm": env_mm,
-        "pass": bool((not len(C)) or dmin_pt.min() >= env_mm),
-        "iters": iters,
-        "moved_mm": round(float(np.linalg.norm(P - P0, axis=1).max()), 2),
-    }
-    return P, radius, arc, metrics, (C, H, ids)
+    if len(C):
+        D = _d(P, C, Hh)
+        pi, oi = np.unravel_index(int(np.argmin(D)), D.shape)
+        dmin, minsz = float(D[pi, oi]), oi
+        Dn = D.min(0)
+        near = [{"id": ids[j], "xyz": [round(float(v), 1) for v in C[j]],
+                 "gap_mm": round(float(Dn[j]), 2)} for j in np.argsort(Dn)[:8] if Dn[j] < env_mm * 2.5]
+        view = [{"id": ids[j], "xyz": [round(float(v), 1) for v in C[j]],
+                 "size": [round(float(v), 1) for v in (Hh[j] * 2.0)],
+                 "d_mm": round(float(Dn[j]), 2)} for j in range(len(C))][:400]
+    else:
+        dmin, minsz, near, view = 1e9, -1, [], []
 
+    length = float(np.linalg.norm(np.diff(P, axis=0), axis=1).sum())
+    idx_pts = list(range(0, len(P), 2)) + ([len(P) - 1] if (len(P) - 1) % 2 else [])
+    path = [[round(float(v), 1) for v in P[i]] for i in idx_pts]
+    seg_l = np.linalg.norm(np.diff(P, axis=0), axis=1)
+    arc = np.concatenate([[0.0], np.cumsum(seg_l)])
+    pd_all = _d(P, C, Hh).min(1) if len(C) else np.full(len(P), 1e9)
+    path_d = [None if len(C) == 0 else round(float(pd_all[i]), 2) for i in idx_pts]
+    path_s = [round(float(arc[i]), 1) for i in idx_pts]
+    path_k = [int(round(arc[i] / step_mm)) for i in idx_pts]
+    out = {"path": path, "path_d": path_d, "path_s": path_s, "path_k": path_k,
+           "path_n": len(P), "near": near, "view": view,
+           "metrics": {"length_mm": round(length, 1),
+                       "ticks_2mm": int(np.ceil(length / step_mm)),
+                       "min_clearance_mm": round(dmin, 2) if dmin < 1e8 else None,
+                       "min_at": [round(float(v), 1) for v in P[int(np.argmin(_d(P, C, Hh).min(1)))]] if len(C) else None,
+                       "nearest": ids[minsz] if minsz >= 0 else None,
+                       "env_mm": env_mm,
+                       "pass": bool((len(C) == 0) or (dmin >= env_mm)),
+                       "iters": iters,
+                       "moved_mm": round(float(np.linalg.norm(P - P0, axis=1).max()), 2)}}
+    if dense:
+        out["P"] = P
+        out["arc"] = arc
+        out["dmin_all"] = pd_all
+        out["C"] = C
+        out["Hh"] = Hh
+        out["ids"] = ids
+    return out
+
+
+def _corridor(p_start, p_goal, up_mm=50.0, env_mm=ENV_MM, sample_mm=4.0):
+    """6 航点 + 斥力松弛 → (path(N,3), radius(N,), arc(N,), metrics, (C,H,ids))。"""
+    s, g = np.asarray(p_start, float), np.asarray(p_goal, float)
+    up = np.array([0.0, 0.0, float(up_mm)])
+    wps = [s + up, s, s + up, g + up, g, g + up]
+    C, H, ids = _obstacles(exclude_xyz=s)
+    r = solve_corridor(wps, C, H, ids, env_mm=env_mm, step_mm=RATE_CAP_MM,
+                       sample_mm=sample_mm, dense=True)
+    P = r["P"]
+    dmin = r["dmin_all"]
+    radius = np.minimum(dmin, env_mm)
+    arc = r["arc"]
+    m = r["metrics"]
+    metrics = {"length_mm": round(float(arc[-1]), 2), "n_points": int(len(P)),
+               "min_clearance_mm": m["min_clearance_mm"], "min_at": m["min_at"],
+               "nearest": m["nearest"], "env_mm": m["env_mm"], "pass": m["pass"],
+               "iters": m["iters"], "moved_mm": m["moved_mm"]}
+    return P, radius, arc, metrics, (r["C"], r["Hh"], r["ids"])
 
 def _dense(P, arc, sample=4.0):
     """把折线按弧长重采样成等距点 (给 correct 找最近点用)"""
