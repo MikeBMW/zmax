@@ -30,7 +30,18 @@ ITEMS = [
      "低频规划+高频微调: plan 把 6 航点(approach/pick/lift/over/place/retreat)沿 4mm 采样对 432 个模块盒做斥力松弛, "
      "每点带真实 radius; correct 用 e=target-current + 力柔顺 0.05mm/N, 只回 3 个数, rate_cap 2mm/拍, 力栅栏 ±18N; "
      "状态给 V 能量/是否注入/每管道调用数 · 源 tools/space_manifold_service.py (系统 python3 + numpy, 不占端口)", "2026-12-13 22:40"),
-    ("tray/hmi", "★ Z100FD 摆盘工位 HMI · 按 Visio 规格的可点界面",
+ ("plan", "★ task_plan 摆盘轨迹规划服务 (task_plan / task_ik · YOLO 下游)",
+ "每件 6 航点 · UP_MM=50 · TOOL_LEN=86.6 · 蛇形 30 槽 · 双臂并行 · 实测 48 件 45.3m 112s",
+ "独立服务页 /space/plan: GET/POST /space/plan/task_plan + /space/plan/task_ik + /health; 复用 space_tray_scene_task.task_plan2/task_ik; "
+ "输入 occ/n/src, 输出每件 approach/pick/lift/over/place/retreat 轨迹 + 6 轴关节关键帧 (按 occ|n|src 哈希缓存). "
+ "场景页 ① 视觉引导: 真实 YOLO 检测 → /space/plan/task_plan → /space/plan/task_ik → ② 上料执行 · 源 tools/space_plan_service.py",
+ "2026-12-16 21:00"),
+ ("model/yolo", "YOLO 模型服务 (peg/OPT_Gold 2D 在线 · 光模块 3D bbox 权重)",
+ "YOLO11n-Pose 2.65M 参数 · 4 顶面角点+已知水平面约束 · 768 输入 · val 3D 中心均值 2.29mm · 真页 48/48 检出",
+ "在线推理服务 tools/yolo_model_service.py (zmax-yolo-model.service), 页面 API 前缀 /space/model/api/yolo/{status,infer} · 权重 yolo_peg_live.pt; "
+ "另有 3D 权重 models/yolo_tray_mod3d_pose.pt 被场景页 ① 视觉引导经 /space/tray/scene/yolo_vision 调用 · 源 tools/space_yolo_page.py",
+ "2026-12-16 21:00"),
+ ("tray/hmi", "★ Z100FD 摆盘工位 HMI · 按 Visio 规格的可点界面",
      "登录 → 总览(三画面: 场景3D / 顶视相机 / 俯视, 点谁放大谁) · 控制面板(吸盘1-4·夹爪1-4·变距1-2·双臂各6轴) · 作业流程(上料/下料各5步 + UPH 节拍实时) · 配置选择(三配置 880·660·450 + 11 机种表)",
      "按 Downloads/Z100FD操作交互界面.vsdx 5 页规格做成可点 HTML: 真件=机械臂 12 轴点动(直接改 3D FK 关节角)+播放/倍速+工序跟随+事件报警; 预留=吸盘/夹爪/变距(本工位无执行机构, 标徽标不假装动作); 门禁为演示(不鉴权)。内嵌 /space/tray/scene?hmi=1, 数据同一份 plan.json · 源 tools/space_tray_hmi_page.py",
      "2026-12-11 11:40"),

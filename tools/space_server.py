@@ -964,7 +964,7 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _PL.page_bytes(), "text/html; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "plan page: %s" % e, "text/plain; charset=utf-8")
-        if p.rstrip("/") in ("/space/plan/health", "/space/plan/api/health"):
+        if p.rstrip("/") in ("/space/plan/health", "/space/plan/api/health", "/space/plan.json"):
             try:
                 import space_plan_service as _PL
                 return self._send(200, json.dumps(_PL.health(), ensure_ascii=False),
@@ -1231,6 +1231,12 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _MI.page_bytes(), "text/html; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "model index page: %s" % e, "text/plain; charset=utf-8")
+        if p == "/space/model/yolo.json":
+            try:
+                _c, _b = _model_api("/status", "GET", timeout=5, svc="yolo")
+                return self._send(_c, _b, "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": str(e)}), "application/json")
         if p in ("/space/model/yolo", "/space/model/yolo.html"):
             try:
                 import space_yolo_page as _MY
