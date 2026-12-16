@@ -599,6 +599,7 @@ a{color:#22d3ee;text-decoration:none}
     <div class="m" style="margin-top:4px"><b>灰线怎么读</b>：每条灰线 = 契约轨迹在 1 个采样时刻的整条 11 维状态向量（约 70 条），不是维度之间的两两相关/因果连线；相邻两轴间的斜率只表示该时刻这两维的相对变化方向。范围：各维取契约轨迹 min~max（±5% 边距）；σr/σa 是配置常量；confidence 无真值 → null 断线，不编造。</div>
   </div>
 </div>
+<div class="m" style="margin-top:8px;padding:6px 8px;border:1px solid #1a2a3a;border-radius:6px;background:#0a1420"><b>11 维整体长什么样</b>：本工程的 11D = 状态向量 + 对角度规 g=diag(1/σr²,1/σr²,1/σa²,1,…,1)，几何上等价于 11 维椭球 Σg_iΔ_i²≤1。只有 x/y/z 三维有物理容差 (σr=0.3mm, σr=0.3mm, σa=6mm) → 物理子空间是沿 Z 拉长 20:1 的针状椭球；其余 8 维权重=1 为中性维，没有容差判据。二维切面是它在两个维度平面的截面（选不同维才有面积；选同一维会退化成直线）；平行坐标是 11 维整体的投影视图。参考卡拉比-丘：CY 是 6 维弯曲复流形靠二维切面展示；本 11D 是对角度规椭球，不是 CY 那种弯曲曲面，不虚构曲率。</div>
 <div id="causalBox" style="margin-top:10px;border-top:1px solid #1a2a3a;padding-top:8px">
   <h2 style="font-size:14px;margin:0 0 6px">11 维因果关系（详细） <span class="m">连线只是把同一时刻的 11 个分量连起来；真正的因果关系是下面这些依赖，方向均由上游数值决定下游数值</span></h2>
   <table style="width:100%;border-collapse:collapse;font-size:11.5px;line-height:1.55">
@@ -1248,6 +1249,13 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
     g.fillStyle = '#070d13'; g.fillRect(0, 0, w, h);
     const labels = d.state_11d.labels;
     const ia = +($('slA').value || 2), ib = +($('slB').value || 0);
+    if (ia === ib) {
+      g.fillStyle = '#f87171'; g.font = '12px ui-monospace,monospace'; g.textAlign = 'left';
+      g.fillText('切面必须选两个不同维度（同一维切两次会退化成 Δx=Δx 的直线，画面上的同心环只是重复轴伪影）', 24, h / 2);
+      $('slInfo').textContent = '切面必须选择两个不同维度；已阻止 (x, x) 这类退化切面。';
+      return;
+    }
+    g.textAlign = 'left';
     const A = Math.min(ia, ib), B = Math.max(ia, ib);
     const wa = d.metric.raw_weights[A] || 1, wb = d.metric.raw_weights[B] || 1;
     const ra = dimRange(A, d), rb = dimRange(B, d);
@@ -1424,8 +1432,8 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
         const o2 = document.createElement('option'); o2.value = k; o2.textContent = k + ' · ' + lab; selB.appendChild(o2);
       });
       selA.value = 2; selB.value = 0;
-      selA.onchange = () => ST.lastD && renderSlice(ST.lastD);
-      selB.onchange = () => ST.lastD && renderSlice(ST.lastD);
+      selA.onchange = () => { if (selA.value === selB.value) selB.value = String((+selA.value + 1) % labels.length); ST.lastD && renderSlice(ST.lastD); };
+      selB.onchange = () => { if (selA.value === selB.value) selA.value = String((+selB.value + 1) % labels.length); ST.lastD && renderSlice(ST.lastD); };
     }
     renderSlice(d);
     drawParallel(d);
