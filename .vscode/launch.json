@@ -2,6 +2,28 @@
   "version": "0.2.0",
   "configurations": [
     {
+      "name": "🧭 流形引擎 /plan 规划调试 (manifold_plan_debug)",
+      "type": "python",
+      "request": "launch",
+      "program": "${workspaceFolder}/tools/manifold_plan_debug.py",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "🧩 流形引擎 × 摆盘场景闭环 (manifold_scene_demo)",
+      "type": "python",
+      "request": "launch",
+      "program": "${workspaceFolder}/tools/manifold_scene_demo.py",
+      "args": [
+        "--step",
+        "2"
+      ],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
       "name": "🦾 右臂示教 → 右臂仿真跟随 (r2r_sim_follow)",
       "type": "python",
       "request": "launch",
