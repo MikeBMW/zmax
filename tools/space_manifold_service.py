@@ -599,7 +599,7 @@ a{color:#22d3ee;text-decoration:none}
     <div class="m" style="margin-top:4px"><b>灰线怎么读</b>：每条灰线 = 契约轨迹在 1 个采样时刻的整条 11 维状态向量（约 70 条），不是维度之间的两两相关/因果连线；相邻两轴间的斜率只表示该时刻这两维的相对变化方向。范围：各维取契约轨迹 min~max（±5% 边距）；σr/σa 是配置常量；confidence 无真值 → null 断线，不编造。</div>
   </div>
 </div>
-<div class="m" style="margin-top:8px;padding:6px 8px;border:1px solid #1a2a3a;border-radius:6px;background:#0a1420"><b>11 维整体长什么样</b>：本工程的 11D = 状态向量 + 对角度规 g=diag(1/σr²,1/σr²,1/σa²,1,…,1)，几何上等价于 11 维椭球 Σg_iΔ_i²≤1。只有 x/y/z 三维有物理容差 (σr=0.3mm, σr=0.3mm, σa=6mm) → 物理子空间是沿 Z 拉长 20:1 的针状椭球；其余 8 维权重=1 为中性维，没有容差判据。二维切面是它在两个维度平面的截面（选不同维才有面积；选同一维会退化成直线）；平行坐标是 11 维整体的投影视图。参考卡拉比-丘：CY 是 6 维弯曲复流形靠二维切面展示；本 11D 是对角度规椭球，不是 CY 那种弯曲曲面，不虚构曲率。</div>
+<div class="m" style="margin-top:8px;padding:6px 8px;border:1px solid #1a2a3a;border-radius:6px;background:#0a1420"><b>11 维整体长什么样</b>：本工程的 11D = 状态向量 + 对角度规 g=diag(1/σr²,1/σr²,1/σa²,1,…,1)。这里长度平方定义为 ||Δ||²=ΔᵀgΔ=Σg_iΔ_i²，所以“单位球” {Δ: Σg_iΔ_i²≤1} 就是轴对齐椭球，半轴 = 1/√g_i = σ_i（x/y/z 为 0.3/0.3/6mm），即 (Δx/0.3)²+(Δy/0.3)²+(Δz/6)²≤1 → 沿 Z 拉长 20:1 的针状椭球；这只是度规二次型的几何意义，不代表 11 维有同一套物理空间坐标。其余 8 维权重=1 为中性维，没有容差判据。二维切面是它在两个维度平面的截面（选不同维才有面积；选同一维会退化成直线）；平行坐标是 11 维整体的投影视图。参考卡拉比-丘：CY 是 6 维弯曲复流形靠二维切面展示；本 11D 是对角度规椭球，不是 CY 那种弯曲曲面，不虚构曲率。</div>
 <div id="causalBox" style="margin-top:10px;border-top:1px solid #1a2a3a;padding-top:8px">
   <h2 style="font-size:14px;margin:0 0 6px">11 维因果关系（详细） <span class="m">连线只是把同一时刻的 11 个分量连起来；真正的因果关系是下面这些依赖，方向均由上游数值决定下游数值</span></h2>
   <table style="width:100%;border-collapse:collapse;font-size:11.5px;line-height:1.55">
