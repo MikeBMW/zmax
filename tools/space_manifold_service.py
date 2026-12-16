@@ -84,7 +84,7 @@ def _corridor(p_start, p_goal, up_mm=50.0, env_mm=ENV_MM, sample_mm=4.0):
         lo, hi = P0.min(0) - 200.0, P0.max(0) + 200.0
         keep = np.all((C > lo) & (C < hi), axis=1)
         C, H = C[keep], H[keep]
-        ids = [i for i, k in enumerate(ids) if keep[k]] if False else [x for x, k in zip(ids, keep) if k]
+        ids = [x for x, k in zip(ids, keep) if k]
 
     def dist(PP):
         if not len(C):
@@ -198,6 +198,10 @@ def post_plan(body: dict) -> tuple[int, dict]:
         return 400, {"status": "error", "detail": str(e)}
     env = float(body.get("env_mm") or ENV_MM)
     up = float(body.get("up_mm") or 50.0)
+    if not (0.5 <= env <= 200.0):
+        return 400, {"status": "error", "detail": "env_mm 必须在 0.5~200mm"}
+    if not (0.0 <= up <= 500.0):
+        return 400, {"status": "error", "detail": "up_mm 必须在 0~500mm"}
     t0 = time.time()
     P, radius, arc, metrics, (C, H, ids) = _corridor(s, g, up_mm=up, env_mm=env)
     dt_ms = (time.time() - t0) * 1000.0
@@ -240,6 +244,10 @@ def post_correct(body: dict) -> tuple[int, dict]:
     c = _COR.get(cor_id)
     if not c:
         return 404, {"status": "error", "detail": "Corridor not found: %s" % cor_id}
+    if _now() - c["t"] > CORRIDOR_TTL_S:
+        with _LOCK:
+            _COR.pop(cor_id, None)
+        return 404, {"status": "error", "detail": "Corridor expired (>%.0fs): %s" % (CORRIDOR_TTL_S, cor_id)}
     cfg = _CFG.get(c["config_id"]) or {"sigma_radial": 0.3, "sigma_axial": 6.0,
                                        "cost_weight": 1.0, "max_velocity": 300.0}
     try:
@@ -256,14 +264,15 @@ def post_correct(body: dict) -> tuple[int, dict]:
     # 1) 参考点 = 沿弧长**单调**推进的最近点 (只在前方窗口里找)
     #    这条管道在"下插→抬起"处自相靠近(两段 z 都 ~70), 全局最近点会来回跳,
     #    实测会两拍之间在两个分支间翻烧饼 ⇒ 必须按轨迹进度单调前进。
-    if body.get("reset_cursor"):
-        c["cursor"] = 0
-    cur = int(c.get("cursor") or 0)
-    lo = max(0, cur - 1)
-    hi = min(len(dense), cur + 5)          # 窗口只放 5 个点(4mm/点): 一拍最多前探 20mm
-    seg = np.linalg.norm(dense[lo:hi] - p[None, :], axis=1)
-    i0 = lo + int(np.argmin(seg))
-    c["cursor"] = i0
+    with _LOCK:
+        if body.get("reset_cursor"):
+            c["cursor"] = 0
+        cur = int(c.get("cursor") or 0)
+        lo = max(0, cur - 1)
+        hi = min(len(dense), cur + 5)      # 窗口只放 5 个点(4mm/点): 一拍最多前探 20mm
+        seg = np.linalg.norm(dense[lo:hi] - p[None, :], axis=1)
+        i0 = lo + int(np.argmin(seg))
+        c["cursor"] = i0
     # 预瞄默认 0: 修正量只负责把机器人压回管道, 沿轨迹推进是轨迹发生器的活。
     # (预瞄 12mm 会让稳态误差恒等于 12mm —— 那是"追着跑", 不是修正)
     look = max(0.0, min(30.0, float(body.get("lookahead_mm") or 0.0)))
@@ -344,6 +353,7 @@ def post_correct(body: dict) -> tuple[int, dict]:
 
 def get_status() -> tuple[int, dict]:
     with _LOCK:
+        _gc()
         cors = [{"corridor_id": k, "config_id": v["config_id"], "age_s": round(_now() - v["t"], 1),
                  "calls": v["calls"], "current_index": v["current_index"],
                  "length_mm": v["metrics"]["length_mm"], "min_clearance_mm": v["metrics"]["min_clearance_mm"],
@@ -394,6 +404,7 @@ def dispatch(method: str, path: str, body: dict | None = None) -> tuple[int, dic
         return debug_state(int((q.get("i", ["1184"])[0]) or 1184), (q.get("side", ["R"])[0] or "R").upper())
     if p.endswith("/corridors") and method == "GET":
         with _LOCK:
+            _gc()
             return 200, {"status": "success", "n": len(_COR), "corridors": [
                 {"corridor_id": k, "length_mm": v["metrics"]["length_mm"],
                  "min_clearance_mm": v["metrics"]["min_clearance_mm"],
@@ -404,7 +415,7 @@ def dispatch(method: str, path: str, body: dict | None = None) -> tuple[int, dic
 
 # ----------------------------------------------------------------------------- 页面
 PAGE = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<title>流形引擎 · 安全管道与每拍纠偏（说人话版）</title>
+<title>流形引擎 · 安全管道与每拍纠偏</title>
 <style>
 body{margin:0;background:#0a0e13;color:#dbe4ee;font:13px/1.6 "Noto Sans CJK SC",system-ui,sans-serif}
 #w{max-width:1180px;margin:0 auto;padding:18px}
@@ -426,14 +437,14 @@ td,th{border-bottom:1px solid #17212d;padding:3px 6px;text-align:left;color:#c7d
 th{color:#6b7c8f;font-weight:500}
 a{color:#22d3ee;text-decoration:none}
 </style></head><body><div id="w">
-<h1>流形引擎 · <b>安全管道 + 每拍纠偏</b>（说人话版）</h1>
+<h1>流形引擎 · <b>安全管道 + 每拍纠偏</b></h1>
 <div class="sub">一句话：先给机械臂规划一条不撞东西的安全通道，之后每 0.1 秒看它偏了多少、碰到多大力，只回 3 个毫米级修正量。单位 mm / N · 包络 20mm · 单拍最多修 2mm · 力栅栏 18N</div>
 
 <div class="card" id="what"><h2>一、这是什么？为什么要有它？</h2>
 <div style="font-size:12px;line-height:1.85;color:#c7d4e2">
-<p><b>要解决的问题</b>：摆盘工位在一张桌上摆着 432 个光模块盒、6 盘料盘、两台小车、两台顶视相机。只是告诉机械臂“从 A 点走到 B 点”会有三个毛病：① 两点拉直线会撞到东西；② 机械臂执行总有毫米级偏差；③ 插装时顶住工件，硬顶会坏。所以需要“先规划一条不撞的路，走的时候再实时微调”。</p>
+<p><b>要解决的问题</b>：摆盘工位在一张桌上摆着 432 个光模块（装在 36 只方盘里）、2 座 6 层料盘塔、2 台箱体小车、2 台顶视相机。只是告诉机械臂“从 A 点走到 B 点”会有三个毛病：① 两点拉直线会撞到东西；② 机械臂执行总有毫米级偏差；③ 插装时顶住工件，硬顶会坏。所以需要“先规划一条不撞的路，走的时候再实时微调”。</p>
 <p><b>这个服务做的三件事</b>：<br>
-① <b>规划安全管道（低频，一次）</b>：给起点和终点，生成一条“先抬高 50mm → 走到目标上方 → 插下去 → 再抬起”的通道，途中用 432 个模块盒做斥力，把通道推到离每个盒面至少 20mm，存成一条“管道”（corridor）。<br>
+① <b>规划安全管道（低频，一次）</b>：给起点和终点，生成一条“先抬高 50mm → 走到目标上方 → 插下去 → 再抬起”的通道，途中用其余 431 个模块盒（排除起点处正在搬的那一件）做斥力，把通道推到离每个盒面至少 20mm，存成一条“管道”（corridor）。<br>
 ② <b>每拍纠偏（高频，每 0.1 秒）</b>：把机器人当前位姿和测到的接触力送进来，服务算出它相对管道参考点偏了多少、按“哪个方向更要紧”分配修正量，只回 <code>Δx, Δy, Δz</code> 三个数（mm），执行侧把这三个数加到当前位姿上就行。<br>
 ③ <b>安全判定</b>：力超过 18N 或离障碍太近会报警（warning）；力超门限时 <code>is_injected=false</code>，外围应停下 / 退让，不要硬走。</p>
 <p><b>“流形 / 度规 / 自然梯度”到底指什么？</b>（不用数学基础）<br>
@@ -451,7 +462,7 @@ a{color:#22d3ee;text-decoration:none}
 <table>
 <tr><th style="width:96px">能力</th><th style="width:300px">接口（前缀 /space/manifold/api/v1/manifold）</th><th>干什么</th></tr>
 <tr><td>设精度要求</td><td>POST /constraints</td><td>设 XY 容差 σr / Z 容差 σa（0.01~50mm）、cost_weight、max_velocity（1~2000，仅用来估 duration），回 config_id。σ 只在接口里传一次，之后由管道绑定。</td></tr>
-<tr><td>规划安全管道</td><td>POST /plan</td><td>起终点 → 六航点折线按 4mm 采样 → 用 432 个模块盒做斥力 + 平滑松弛推到净空 ≥20mm；回 corridor_id、逐点 trajectory、metrics（pass / 最小净空 / 迭代数）、solve_ms。服务端缓存 30 分钟、最多 64 条。</td></tr>
+<tr><td>规划安全管道</td><td>POST /plan</td><td>起终点 → 六航点折线按 4mm 采样 → 用模块盒（432 个中排除起点那件）做斥力 + 平滑松弛推到净空 ≥20mm；回 corridor_id、逐点 trajectory、metrics（pass / 最小净空 / 迭代数）、solve_ms。服务端缓存 30 分钟、最多 64 条。</td></tr>
 <tr><td>每拍纠偏</td><td>POST /correct</td><td>输 corridor_id + 当前位姿 + 6 维力/力矩；回 Δx/Δy/Δz、误差、能量、warning；两种修正律 natural_gradient（默认）/ proportional；支持 lookahead_mm、reset_cursor。</td></tr>
 <tr><td>看引擎状态</td><td>GET /status</td><td>引擎默认参数、计数、最近一次 correct、最近 12 条管道、最近 8 条配置。</td></tr>
 <tr><td>看管道列表</td><td>GET /corridors</td><td>当前缓存里还有哪些管道。</td></tr>
@@ -483,14 +494,14 @@ curl -s "$BASE/debug/state?i=1184"      # 第 i 点 11 维状态（i=t*5）
 curl -s $BASE/status                    # 引擎参数 / 计数 / 最近结果</pre>
 <div class="sub" style="margin-top:6px">本页下方 1 / 2 / 3 号卡片的输入框就是上面第 1/2/3 步，点「发一次」是真调；页面打开会自动按默认输入跑一遍（同一个 plan → 同一个参考点 → 数字与下面手算一致）。</div></div>
 
-<div class="card" id="math"><h2>四、每一拍怎么算（公式 + 人话）</h2>
+<div class="card" id="math"><h2>四、每一拍怎么算（公式与含义）</h2>
 <pre style="max-height:none">① 找参考点 : 沿管道弧长单调推进的游标（窗口 cur-1..cur+5，每点 4mm，一拍最多前探 20mm）
               target = 游标点 + lookahead_mm(默认 0)
-              人话: 沿进度往前走; 防止路径“下插→抬起”在同一 XY 折返时参考点来回跳
+              说明: 沿进度往前走; 防止路径“下插→抬起”在同一 XY 折返时参考点来回跳
 ② 误差     : e = target − current [mm]
 ③ 度规     : W = (1/σr², 1/σr², 1/σa²) = (11.111, 11.111, 0.0278)
               归一增益 = W/max(W) = (1, 1, 0.0025)
-              人话: XY 容差 0.3mm、Z 容差 6mm ⇒ XY 的偏差严重 400 倍
+              说明: XY 容差 0.3mm、Z 容差 6mm ⇒ XY 的偏差严重 400 倍
 ④ 修正律   : natural_gradient(默认): d = e ⊙ 归一增益   ← XY 满步, Z 只走 0.25%
              proportional(插装用):  d = 0.5·e            ← 各向同性, Z 也修
 ⑤ 力柔顺   : d += (−0.05·Fx, −0.05·Fy, 0)                ← 每 1N 在 XY 退 0.05mm; Z 不推
@@ -528,13 +539,13 @@ curl -s $BASE/status                    # 引擎参数 / 计数 / 最近结果</
 <tr><td>sigma_axial</td><td>6.0 mm</td><td>0.01~50</td><td>Z 容差 σa</td></tr>
 <tr><td>cost_weight</td><td>1.0</td><td>—</td><td>预留给代价函数，目前只存不参与计算</td></tr>
 <tr><td>max_velocity</td><td>300 mm/s</td><td>1~2000</td><td>只用来算 duration_s = 路径长 / vmax，服务不控速</td></tr>
-<tr><td>env_mm</td><td>20 mm</td><td>/plan 可选</td><td>管道离障碍盒面的目标净空（也用于封顶 radius / clearance 显示）</td></tr>
-<tr><td>up_mm</td><td>50 mm</td><td>/plan 可选</td><td>起点/终点上方抬升航点的高度</td></tr>
+<tr><td>env_mm</td><td>20 mm</td><td>/plan 可选</td><td>管道离障碍盒面的目标净空（0.5~200mm；也用于封顶 radius / clearance 显示）</td></tr>
+<tr><td>up_mm</td><td>50 mm</td><td>/plan 可选</td><td>起点/终点上方抬升航点的高度（0~500mm）</td></tr>
 <tr><td>rate_cap_mm</td><td>2.0</td><td>固定</td><td>每拍最大修正量 ‖δ‖</td></tr>
 <tr><td>force_gate_n</td><td>18 N</td><td>固定</td><td>力栅栏；‖F‖&gt;18 ⇒ force_over_gate 且 is_injected=false</td></tr>
 <tr><td>alpha</td><td>0.5</td><td>固定</td><td>proportional 修正律增益</td></tr>
 <tr><td>admittance</td><td>0.05 mm/N</td><td>固定</td><td>XY 力柔顺退让，Z 不推</td></tr>
-<tr><td>corridor 缓存</td><td>1800s / 最多 64 条</td><td>固定</td><td>纯内存，重启服务清空</td></tr>
+<tr><td>corridor 缓存</td><td>1800s / 最多 64 条</td><td>固定</td><td>纯内存；过期后 /correct 回 404，重启服务清空</td></tr>
 <tr><td>lookahead_mm</td><td>0</td><td>0~30</td><td>预瞄距离（/correct 可选）</td></tr>
 <tr><td>reset_cursor</td><td>false</td><td>bool</td><td>把弧长游标重置回管道起点</td></tr>
 </table>
