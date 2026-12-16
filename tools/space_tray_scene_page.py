@@ -758,7 +758,8 @@ SCENE_HTML = r"""<!DOCTYPE html>
  .b:hover{background:#eef6f8;border-color:#b9d8de}
  .b.on{background:#0b7f8b;color:#fff;border-color:#0b7f8b}
  #stat{position:absolute;left:12px;top:88px;z-index:6;font:12px ui-monospace,monospace;color:#0f172a;
-       background:rgba(255,255,255,.92);border:1px solid var(--ln);border-radius:6px;padding:3px 9px}
+       background:rgba(255,255,255,.92);border:1px solid var(--ln);border-radius:6px;padding:3px 9px;
+       max-width:min(560px,calc(100vw - 400px));white-space:normal;overflow-wrap:anywhere;line-height:1.45}
  #hint{position:absolute;left:12px;bottom:10px;z-index:6;font-size:11.5px;color:var(--dim);
        background:rgba(255,255,255,.9);padding:3px 8px;border-radius:6px}
  #card{position:absolute;right:12px;top:12px;z-index:6;width:330px;max-height:calc(100% - 26px);overflow:auto;
@@ -1867,7 +1868,7 @@ async function runTask(){
       seqBuild(PLAN_RUN); seqSub.textContent+=' · 按①视觉引导冻结的计划执行 (源=桌面方盘)';
       seqEl.style.display='block'; SEQON=true;
       const sp=(PLAN_RUN.round&&PLAN_RUN.round.steps_per_side)||{};
-      statEl.textContent='上料: 按①的计划执行 · R '+(sp.R||0)+' 步 / L '+(sp.L||0)+' 步 · 源=桌面方盘 (不上架子车)';
+      statEl.textContent='▶ 上料(①计划) R'+(sp.R||0)+'/L'+(sp.L||0);
       draw(true); playPlan(); return;
     }catch(e){ statEl.textContent='上料失败: '+e.message; return; }
   }
@@ -1881,7 +1882,7 @@ async function runTask(){
       seqBuild(ROUNDTASK); seqSub.textContent+=' · 按①视觉引导的计划上料';
       seqEl.style.display='block'; SEQON=true;
       const sp=(ROUNDTASK.round&&ROUNDTASK.round.steps_per_side)||{};
-      statEl.textContent='上料: 按①的计划执行 · R '+(sp.R||0)+' 步 / L '+(sp.L||0)+' 步 · 逐件 抬50 → 平移 → 对准 → 下降 → 放';
+      statEl.textContent='▶ 上料 R'+(sp.R||0)+'/L'+(sp.L||0)+' · 抬50→移→降→放';
       draw(true); playPlan(); return;
     }catch(e){ statEl.textContent='上料失败: '+e.message; return; }
   }
@@ -2957,8 +2958,7 @@ function runVision(){
     trays.forEach(t=>{ if(t.xyz[0]>x+2) return;
       VI_SHOWN.add(t.label);
       const sp=trayTagOf(t.label); if(sp && !sp.visible){ sp.visible=true; sp.scale.set(0.030,0.015,1); } });
-    statEl.textContent='视觉引导 · 扫描 x='+Math.round(x)+' mm · 已识别 方盘 '+seen+'/'+pans.length
-      +' · 料盘 '+VI_SHOWN.size+'/'+trays.length+' · 只读';
+    statEl.textContent='扫描 x='+Math.round(x)+'mm · 方盘 '+seen+'/'+pans.length+' · 料盘 '+VI_SHOWN.size+'/'+trays.length;
     draw(true);
     if(k<1){ requestAnimationFrame(frame); return; }
     beam.visible=false;
@@ -2982,8 +2982,7 @@ function runVision(){
         if(list.length>4) rows.push('<li data-vis="1">  · … 其余 '+(list.length-4)+' 件 (window.__VISION_LAST)</li>');
       });
       seqList.innerHTML=rows.join('');
-      statEl.textContent='视觉引导完成 (YOLO 真实推理): 检出 '+st.nBox+' 个 3D box · R '
-        +VR.src.R.length+' 件 / L '+VR.src.L.length+' 件 → 正在按检测位姿规划 …';
+      statEl.textContent='YOLO: '+st.nBox+' 框 · 归槽 R'+VR.src.R.length+'/L'+VR.src.L.length+' → 规划中…';
       layoutLeft(); draw(true);
       planRound().then(function(rd){
         if(!rd){ statEl.textContent+=' | 规划失败(看服务是否在线)'; return; }
@@ -3012,24 +3011,22 @@ function runVision(){
           });
         });
         seqList.innerHTML=rows.join('');
-        statEl.textContent='视觉引导完成 (YOLO): 本轮 R '+rd.steps.R+' 步 / L '+rd.steps.L+' 步 ('+n+' 件, 逐件见下) · 路径 '
-          +(rd.travel_mm/1000).toFixed(2)+' m · 预计 '+rd.t_s.toFixed(1)+'s → 点 ② 上料 直接执行';
+        statEl.textContent='✓ YOLO 引导 R'+rd.steps.R+'/L'+rd.steps.L+' ('+n+'件) · '+rd.t_s.toFixed(1)+'s → 点 ② 上料';
         layoutLeft(); draw(true);
         const _sp=(ROUNDTASK&&ROUNDTASK.round&&ROUNDTASK.round.steps_per_side)||{};
         if(ROUNDTASK && ROUNDIKS && ((_sp.R||0)+(_sp.L||0))>0){
           PLAN_RUN=ROUNDTASK; PLAN_RUN_IK=ROUNDIKS;
           const sp=(ROUNDTASK.round&&ROUNDTASK.round.steps_per_side)||{};
-          statEl.textContent='视觉引导完成 (YOLO) · 计划已冻结: R '+(sp.R||0)+' 步 / L '+(sp.L||0)+' 步 · 共 '
-            +((ROUNDTASK.round&&ROUNDTASK.round.n_mod)||0)+' 件 · 源=YOLO检测的桌面方盘 目标=T1/T2 空槽 → 点 ② 上料 按此执行';
+          statEl.textContent='✓ 视觉引导(YOLO) · 计划冻结 R'+(sp.R||0)+'/L'+(sp.L||0)+' ('+((ROUNDTASK.round&&ROUNDTASK.round.n_mod)||0)+'件) → 点 ② 上料';
           draw(true);
         } else if(!ROUNDTASK || !ROUNDIKS){ statEl.textContent+=' | 计划不可用 (服务端 plan/IK 缺失)'; }
         else { PLAN_RUN=null; PLAN_RUN_IK=null;
-               statEl.textContent='视觉引导完成 (YOLO): 桌面方盘已空 · 本轮 0 件可取 → 先 ③ 换盘 再来'; }
-      }).catch(function(e2){ statEl.textContent='视觉引导规划失败: '+e2.message; });
+               statEl.textContent='YOLO: 方盘已空 · 0 件可取 → 先 ③ 换盘'; }
+      }).catch(function(e2){ statEl.textContent='规划失败: '+e2.message; });
     }).catch(function(e){
       const msg=(e&&e.message)||String(e);
       seqList.innerHTML='<li data-vis="1">❌ YOLO 推理失败: '+msg+'</li>';
-      statEl.textContent='① 视觉引导失败: YOLO 推理出错 — '+msg;
+      statEl.textContent='① 失败: YOLO — '+msg;
       layoutLeft();
     });
   }
