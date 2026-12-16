@@ -1912,6 +1912,7 @@ function liveLoadPlan(){
 }
 async function runTask(){
   _MIRROR_HOLD=performance.now();
+  try{ healOverlaps(); }catch(e){}
   try{ unparentDeskTrays(); }catch(e){}
   if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动'; return; }
   if(ESTOP){ statEl.textContent='⛔ 处于碰撞急停状态 — 先点 ↺ 复位场景 解除, 再重来'; return; }
@@ -2166,6 +2167,7 @@ function fetchT(url, ms){
 }
 /* 本轮计划 = 页面按实时状态算的一份定稿 (① 视觉引导 出, ② 上料 原样执行, 不许临时改) */
 let PLAN_RUN=null, PLAN_RUN_IK=null;
+let PLAY_TOK=0;   // 播放/规划代次: 停止/复位/重新点开始都会 +1, 正在等计划的旧点击自动作废
 async function solvePlanIk(LP){
   for(let i=0;i<(LP.sides||[]).length;i++){
     const sp=LP.sides[i];
@@ -2276,7 +2278,7 @@ const COL={n:0, first:null};
 function modOBB(g){
   const v=g.getWorldPosition(g.position.clone());
   const e=g.matrixWorld.elements;
-  return {x:v.x, y:v.y, z:v.z, th:Math.atan2(e[1], e[0]), hx:74.85, hy:11.29, hz:5.0};
+  return {x:v.x, y:v.y, z:v.z, th:Math.atan2(e[1], e[0]), hx:74.85, hy:11.29, hz:5.0, g:g};
 }
 function obbHit(a,b){
   const TOL=0.6;
@@ -2295,11 +2297,21 @@ function obbHit(a,b){
 /* 正在被吸盘搬的件 (空中掠过别的件不算碰撞: 夹爪本身不在碰撞模型内, 只有自由件才参与) */
 const CARRY=new Set();
 const HOVT=new Map();      // 件悬空不动计时 (只给"停在空中"的件加锚, 别抢正在搬的件)
-function checkCollisions(){
+const MOVE_WATCH=new WeakMap();
+function movingNow(g){
+  const p=wpos(g), now=performance.now();
+  const e=MOVE_WATCH.get(g);
+  if(!e){ MOVE_WATCH.set(g,{x:p[0],y:p[1],z:p[2],t:now}); return true; }
+  const d=Math.abs(e.x-p[0])+Math.abs(e.y-p[1])+Math.abs(e.z-p[2]);
+  if(d>0.15){ MOVE_WATCH.set(g,{x:p[0],y:p[1],z:p[2],t:now}); return true; }
+  return (now-e.t)<250;
+}
+function checkCollisions(forceAll){
   const list=[];
   MODALL.forEach(function(g){
     if(!g || g.visible===false) return;
     if(CARRY.has(g)) return;                       // 在吸盘上 ⇒ 不参与自由件碰撞
+    if(!forceAll && movingNow(g)) return;          // 正在搬运/下落的件扫过邻件不算碰撞; 落稳后才判
     g.updateMatrixWorld();
     list.push(modOBB(g));
   });
@@ -2308,13 +2320,13 @@ function checkCollisions(){
     const m=list[i], k=Math.floor(m.x/cell)+'_'+Math.floor(m.y/cell)+'_'+Math.floor(m.z/cell);
     let a=map.get(k); if(!a){ a=[]; map.set(k,a); } a.push(m);
   }
-  const hits=[];
+  const hits=[], hitObjs=[];
   map.forEach(function(a){
     for(let i=0;i<a.length;i++) for(let j=i+1;j<a.length;j++){
-      if(obbHit(a[i],a[j])) hits.push([a[i],a[j]]);
+      if(obbHit(a[i],a[j])){ hits.push([a[i],a[j]]); hitObjs.push([a[i],a[j]]); }
     }
   });
-  COL.n=hits.length;
+  COL.n=hits.length; COL.pairObjs=hitObjs;
   COL.first=hits.length? {a:[+hits[0][0].x.toFixed(1),+hits[0][0].y.toFixed(1),+hits[0][0].z.toFixed(1)],
                           b:[+hits[0][1].x.toFixed(1),+hits[0][1].y.toFixed(1),+hits[0][1].z.toFixed(1)]} : null;
   /* 急停不该变成"死锁": 重叠如果已经被重力/穿模修复解决掉了, 每 250ms 的这次检查就自动解除,
@@ -2360,9 +2372,47 @@ function dropCarried(){
     CARRY.clear();
   }catch(e){}
 }
+/* 把重叠的件退回其原件位 (userData.home) 直到无重叠: 点击开始/上料前先自愈,
+   防止上一次中途停机留下的两个件叠在同一槽位 ⇒ 一开跑就碰撞急停/再次卡住 */
+function healOverlaps(){
+  let n=0;
+  try{
+    for(let pass=0; pass<16; pass++){
+      const c=checkCollisions(true); if(!c) break;
+      const pr=(COL.pairObjs&&COL.pairObjs[0])||null; if(!pr) break;
+      const a=pr[0], b=pr[1];
+      const m=(a&&a.g&&b&&b.g&&a.g!==b.g)?a.g:(b&&b.g?b.g:null);
+      if(!m) break;
+      const h=(m.userData&&m.userData.home)?m.userData.home:null;
+      if(!h) break;
+      if(m.userData) delete m.userData._rel;
+      try{ setWorldPos(m, h); m.visible=true; n++; }catch(e){ break; }
+    }
+    if(!checkCollisions(true) && ESTOP){
+      ESTOP=false;
+      const el=document.getElementById('alarm');
+      if(el){ el.style.display='none'; el.textContent=''; el.onclick=null; }
+    }
+    if(n) try{ refreshCnt(); draw(true); }catch(e){}
+  }catch(e){}
+  return n;
+}
+/* 停机时不要把手里的件竖直丢下 (会正好砸在已占槽位上叠成碰撞): 退回原件位 */
+function parkCarried(){
+  try{
+    CARRY.forEach(function(m){
+      if(!m) return;
+      if(m.userData) delete m.userData._rel;
+      const h=(m.userData&&m.userData.home)?m.userData.home:null;
+      if(h){ try{ setWorldPos(m, h); m.visible=true; }catch(e){} }
+    });
+    CARRY.clear();
+    HOVT.clear();
+  }catch(e){}
+}
 function emergencyStop(reason){
   if(!PLAY.on && !ESTOP) return;
-  dropCarried();
+  parkCarried();
   PLAY.on=false; ESTOP=true;
   draw(true);
   const el=document.getElementById('alarm');
@@ -2684,22 +2734,26 @@ function advance(dt){
   return allDone;
 }
 /* 播放看门狗: 帧不再前进 (异常/隐藏标签页/断线) 就自动停播, 否则 PLAY.on=true 会把按钮锁死 → 看起来"卡住" */
+/* 播放看门狗: 前台 6s 没有新帧 (标签页被遮挡/浏览器节流/长卡顿) 就重启动画循环;
+   后台标签页不判卡死. 用代数 gen 保证重启后旧 rAF 链自动失效, 不会双循环 */
+function scheduleTick(){
+  const g=PLAY.gen||0;
+  requestAnimationFrame(function(ts){ if((PLAY.gen||0)!==g) return; tick(ts); });
+}
+function startTick(){
+  PLAY.gen=(PLAY.gen||0)+1; PLAY.loop=true; PLAY.lastT=0;
+  scheduleTick();
+}
 setInterval(function(){
   try{
     if(!PLAY.on) return;
-    if(document.hidden) return;                    // 后台标签页 rAF 暂停不是卡死: 不自动停播
+    if(document.hidden) return;
     const t=performance.now();
-    if(PLAY.lastT && (t-PLAY.lastT)>6000 && !PLAY.loop){
-      /* 前台长时间无帧: 重启动画循环, 不把播放永久停掉 */
-      PLAY.lastT=0; requestAnimationFrame(tick);
-    }
+    if(PLAY.lastT && (t-PLAY.lastT)>6000) startTick();
   }catch(e){}
 }, 1500);
 document.addEventListener('visibilitychange',()=>{
-  if(!document.hidden && PLAY.on){
-    PLAY.lastT=0;
-    if(!PLAY.loop) requestAnimationFrame(tick);
-  }
+  if(!document.hidden && PLAY.on) startTick();
 });
 function tick(now){
   if(!PLAY.on){ PLAY.loop=false; return; }
@@ -2725,7 +2779,7 @@ function tick(now){
         +' 个回空方盘 (空盘取自架子车, 满盘回存货位) · 全程无漂浮';
     draw(); return;
   }
-  requestAnimationFrame(tick);
+  scheduleTick();
 }
 function resetItems(){
   SIDES.forEach(sd=>{
@@ -2772,7 +2826,7 @@ function playPlan(){
   resetItems();
   PLAY.lastT=0; PLAY.on=true;
   statEl.textContent='▶ ×'+PLAY.speed+' 双臂同时播放 ('+PLAN.n+' 步)';
-  requestAnimationFrame(tick);
+  startTick();
 }
 if(QS.get('lite')==='1'){ statEl.textContent='只读画面 (lite) · 未加载 plan/ik'; }   // HMI 侧窗: 只要静态几何
 else loadPlan();
@@ -2781,10 +2835,16 @@ else loadPlan();
    看起来像「多出来一个件」+ 碰撞急停), 不再让它跑。 */
 document.getElementById('bPlay').onclick=async()=>{
   if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动'; return; }
+  if(ESTOP){ healOverlaps(); }
   if(ESTOP){ statEl.textContent='⛔ 处于碰撞急停状态 — 先点 ↺ 复位场景 解除, 再重来'; return; }
+  /* 全流程 = 重新看一遍再规划: 必须清掉上一轮冻结计划, 否则下面的等待会被旧 PLAN_RUN 立即放行,
+     带着旧计划抢跑新一轮扫描 ⇒ 把件叠到已占槽位上触发碰撞急停 */
+  PLAN_RUN=null; PLAN_RUN_IK=null;
+  const tok=++PLAY_TOK;
   await runVision();
   /* runVision 里的 await/setTimeout 不一定等得到 PLAN_RUN 落定 ⇒ 显式等计划真的冻结 (最多 12s) */
   for(let i=0;i<40 && !PLAN_RUN;i++) await new Promise(r=>setTimeout(r,300));
+  if(tok!==PLAY_TOK) return;                  // 等待期间按过停止/复位/重新开始 ⇒ 本次作废, 不抢跑
   if(!PLAN_RUN){ statEl.textContent='① 没生成计划 (槽位/取件都不满足): '+(document.getElementById('stat').textContent||''); return; }
   await runTask();
 };
@@ -2809,6 +2869,8 @@ function trayTagOf(lb){ return TAGS.find(z=>z.userData.kind==='tray'&&String(z.u
 function runVision(){
   _MIRROR_HOLD=performance.now();
   if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动'; return; }
+  const _healed=healOverlaps();
+  const _hmsg=_healed? (' · 已自动归位 '+_healed+' 个重叠件'):'';
   // 只读: 不动任何件 (resetItems 会把全流程 432 件的 unload 项摆到 tray 位上 → 桌面被"多出来"的模块盖住)
   setView('iso');
   const nums=panNumWraps(); nums.forEach(o=>o.wrap.scale.setScalar(0.001));
@@ -3639,7 +3701,7 @@ async function corridorStep(k){
   }catch(e){ corrInfo('取通道失败: '+e, false); }
 }
 function on(id, fn){ const el=document.getElementById(id); if(el) el.onclick=fn; else console.warn('[scene] 按钮不存在:', id); }
-document.getElementById('bStop').onclick=()=>{ dropCarried(); PLAY.on=false; PLAY.loop=false;
+document.getElementById('bStop').onclick=()=>{ PLAY_TOK++; _MIRROR_HOLD=performance.now(); parkCarried(); PLAY.on=false; PLAY.loop=false;
   ['R','L'].forEach(k=>{ const a=ARMS[k]; if(a){ a.q=a.q0.slice(); updateArm(a); } }); draw();
   statEl.textContent='已停止 (复位到当前真机姿态)'; };
 
@@ -3752,7 +3814,7 @@ document.getElementById('bReset').onclick=()=>{ setViewRaw('iso'); };
     setTimeout(()=>{ b.textContent=txt; b.disabled=false; }, 2500);
   });
 /* 复位场景 (原地, 不刷新页面/不动视角): 件全部回各自方盘(重新挂回盘内), 料盘回桌面, 车回原位 */
-function resetScene(){ _MIRROR_HOLD=performance.now(); PLAN_RUN=null;
+function resetScene(){ PLAY_TOK++; _MIRROR_HOLD=performance.now(); PLAN_RUN=null;
   try{
     PLAY.on=false; ESTOP=false;
     /* 1) 432 个件: 回各自的方盘 + 盘内原位, 全部可见 */
