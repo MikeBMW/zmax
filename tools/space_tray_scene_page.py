@@ -3241,6 +3241,30 @@ document.getElementById('bSpd').onclick=()=>{
   PLAY.speed=seq[(i+1)%seq.length]; document.getElementById('bSpd').textContent='速度 ×'+PLAY.speed;
 };
 // ───────── 🛡 安全通道 (共享场 + 多吸引子): 只叠加显示, 不改相机/不刷新场景 ─────────
+/* ◎ 引力坑 (当前步落点/吸引子): HMI 父页按当前步经 __S.setAttractor(x,y,z) 推送, 三个视口同步 */
+let ATTRA = null, ATTRA_POS = null;
+function _attraMark(){
+  if(ATTRA) return ATTRA;
+  const g = new THREE.Group(); g.name='attractor'; g.userData={noFit:true};
+  const mkMat = (op)=> new THREE.MeshBasicMaterial({color:0xef4444, transparent:true, opacity:op,
+                                   side:THREE.DoubleSide, depthWrite:false, depthTest:false});
+  const add = (geo, op)=>{ const m=new THREE.Mesh(geo, mkMat(op)); /* 世界坐标 z 向上, XY 平面即水平面 */
+                           m.renderOrder=999; m.userData={noFit:true}; g.add(m); return m; };
+  add(new THREE.CircleGeometry(8, 24), 0.95);
+  add(new THREE.RingGeometry(24, 30, 48), 0.95);
+  add(new THREE.RingGeometry(58, 63, 64), 0.90);
+  add(new THREE.RingGeometry(94, 98, 72), 0.80);
+  g.visible = false; scene.add(g); ATTRA = g; return g;
+}
+function _setAttractor(x, y, z){
+  if(x==null || y==null || z==null){
+    if(ATTRA && ATTRA.visible){ ATTRA.visible=false; ATTRA_POS=null; draw(); }
+    return;
+  }
+  const p=[+x, +y, +z];
+  if(ATTRA_POS && Math.abs(ATTRA_POS[0]-p[0])<0.05 && Math.abs(ATTRA_POS[1]-p[1])<0.05 && Math.abs(ATTRA_POS[2]-p[2])<0.05) return;
+  const m=_attraMark(); m.position.set(p[0],p[1],p[2]); m.visible=true; ATTRA_POS=p; draw();
+}
 const CORR = new THREE.Group(); CORR.name='corridor'; CORR.userData={noFit:true}; scene.add(CORR);
 let CORR_I = 0, CORR_LAST = null;
 function corrClear(){
@@ -3631,6 +3655,7 @@ window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN
               const st=sd.plan.steps[cur.step-1]||{}; return {k:sd.k, n:kf.length, step:cur.step, nstep:sd.plan.n,
               kind:st.kind, phase:st.phase, what:st.what||cur.wp, done:!!sd.done, on:PLAY.on, speed:PLAY.speed}; },
   frameAge(){ return PLAY&&PLAY.lastDraw? (performance.now()-PLAY.lastDraw)/1000 : null; },
+  setAttractor(x,y,z){ _setAttractor(x,y,z); return (ATTRA&&ATTRA.visible)? ATTRA.position.toArray() : null; },
   seekStep(step){ let n=0; SIDES.forEach(sd=>{ const kf=sd.kf; if(!kf) return; let i=0;
                     while(i<kf.length-1 && kf[i].step<step) i++;
                     sd.k=i; sd.t=0; sd.done=false; setMods(sd,i,0,null); n++; });

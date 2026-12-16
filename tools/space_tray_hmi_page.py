@@ -401,11 +401,11 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
             </div>
           </div>
           <div class="vw small" data-v="topcam">
-            <div class="vh"><b>② 顶视相机</b><span class="cid">立柱侧 俯 48° · FOV 58°</span><span class="zoom">⛶ 放大</span></div>
+            <div class="vh"><b>② 顶视相机</b><span class="cid">立柱侧 俯 48° · FOV 58° · ◎ 红圈=本步引力坑</span><span class="zoom">⛶ 放大</span></div>
             <div class="vb"><iframe data-src="/space/tray/scene?hmi=1&lite=1&cam=topcam"></iframe><div class="catcher"></div></div>
           </div>
           <div class="vw small" data-v="top">
-            <div class="vh"><b>③ 俯视</b><span class="cid">正上方 88° 俯视</span><span class="zoom">⛶ 放大</span></div>
+            <div class="vh"><b>③ 俯视</b><span class="cid">正上方 88° 俯视 · ◎ 红圈=本步引力坑</span><span class="zoom">⛶ 放大</span></div>
             <div class="vb"><iframe data-src="/space/tray/scene?hmi=1&lite=1&cam=top"></iframe><div class="catcher"></div></div>
           </div>
         </div>
@@ -1111,12 +1111,30 @@ function paintLive(info){
   $('#kCtSub').textContent  = ct? ('上料峰值可达 '+t.toFixed(0)+' s / '+p+' 件') : '实测 = 机器时间 ÷ 完成件数';
 }
 
+/* ── 引力坑 (当前步落点): 动作源头=① /space/tray/scene 的面板步号, 按步把吸引子推送给 3 个视口 (① 3D / ② 顶视相机 / ③ 俯视) ── */
+function attractorOfStep(step){
+  try{
+    const sd=PLAN&&PLAN.sides&&PLAN.sides[0]; const sts=sd&&sd.steps; if(!sts||!sts.length) return null;
+    const k=Math.max(0, Math.min(sts.length-1, (step|0)-1));
+    const st=sts[k], wp=st&&st.wps; if(!wp||!wp.length) return null;
+    const w=(st.kind==='mod'&&wp.length>4)?wp[4]:wp[wp.length-1];
+    return (w&&w.xyz)?w.xyz:null;
+  }catch(e){ return null; }
+}
+function pushAttractor(step){
+  const xyz=attractorOfStep(step);
+  const x=xyz?xyz[0]:null, y=xyz?xyz[1]:null, z=xyz?xyz[2]:null;
+  document.querySelectorAll('#views iframe').forEach(f=>{
+    try{ const w=f.contentWindow; if(w&&w.__S&&typeof w.__S.setAttractor==='function') w.__S.setAttractor(x,y,z); }catch(e){}
+  });
+}
 /* ── 轮询 ── */
 let tLast=Date.now(), NOTREADY=0;
 function poll(){
   const info=stepInfo();
   const s=S();
   if(info&&s){
+    pushAttractor(info.step);
     NOTREADY=0;
     const pr=procOf(info), dn=(info.phase==='unload');
     for(let i=0;i<5;i++){
@@ -1145,6 +1163,7 @@ function poll(){
     $('#oAge').textContent=age!=null? age.toFixed(2) : '—';
     refreshArms();
   } else {
+    pushAttractor(null);
     $('#oWhat').textContent='场景未就绪 (等 plan/ik)';
     let age=null; try{ age=(typeof s.frameAge==='function')? s.frameAge():null; }catch(e){}
     $('#oAge').textContent=age!=null? age.toFixed(2) : '—';
