@@ -952,6 +952,9 @@ canvas 不能右键复制，必须叠一层真 `<img>`:
   ```
   状态推进仍在 rAF 里按 dt 走(动画时长不受影响), 只把**绘制**限到 30fps; `draw(true)` 留给切视图/导出 PNG 这类必须立刻出图的地方。`PLAY.lastDraw` 继续喂给 `frameAge()`, 所以帧龄读数还是真的(30fps ⇒ ~0.03s)。
 - 改完这类"顺手重写一大段"的补丁, 先看服务吐的字节里有没有新代码: `curl -s '…/scene?v=N' | grep -c '_RL'` 为 0 就是没重启服务, 别在旧代码上查为什么没生效。
+ - 🔴 **`?cam=topcam|top` 固定机位会被首帧 `setViewRaw('iso')` 覆盖**: HMI 的小窗 iframe 用 `?cam=` 指顶视/俯视, 但 ResizeObserver 首次 clientWidth>400 时无条件 `setViewRaw('iso')` ⇒ 实测 `__S.camPreset==='topcam'` 而 `__S.V` 是 iso(-52°/26°/4703), 两个小窗全变轴测。修法 `if(!_fitOnce && !_userTouched && host.clientWidth>400 && !QS.get('cam'))`; 验收读 `__S.V`(yaw≈π, pitch 48°, dist 943), 且改完必须用带 `?v=N` 的新 URL 重开(同 URL 会吃缓存旧 JS)。
+ - 🔴 **体素页真 GPU 走全采样会把页面卡死**: 224×224×9=451,584 实例 ×4 视口 ×dpr2 下 `?ds=1` 实测 60s 打不开(正常/真 GPU 路径就是 DS=1) ⇒ 默认 `T*C*W*H>150000` 用 DS=2(112,896 块), meta 写明「采样 1/2」; rAF 限帧 15~20fps + `document.hidden` 跳过; patch/tokens/layer/projector 同族一并限帧。
+ - 🔴 **`space_*_page.py` 被清掉后的恢复**: 未进 git 的页面模块丢了, `/home/ubuntu/.hermes/state.db` 的 `messages.tool_calls` 保存历次 `write_file/patch/execute_code/terminal heredoc` 原文, 按 id 时序回放可原样复原(execute_code 要 stub `hermes_tools.patch/read_file/terminal`, terminal 取 `python3 - <<'EOF'` 的 heredoc 体; 路径 `/home/ubuntu/zmax/tools` 映射到临时 build 目录); 恢复后 `curl /space/list.json` 逐页 200 查漏并立刻 `git add` 防再丢。
 
 ## 「给我一个能双击打开的 HTML」= 单文件离线导出
 
