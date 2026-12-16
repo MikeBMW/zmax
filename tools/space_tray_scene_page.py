@@ -1911,6 +1911,7 @@ function liveLoadPlan(){
           round:{steps_per_side:{R:(sides[0]||{}).n||0, L:(sides[1]||{}).n||0}}};
 }
 async function runTask(){
+  _MIRROR_HOLD=performance.now();
   try{ unparentDeskTrays(); }catch(e){}
   if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动'; return; }
   if(ESTOP){ statEl.textContent='⛔ 处于碰撞急停状态 — 先点 ↺ 复位场景 解除, 再重来'; return; }
@@ -2798,6 +2799,7 @@ function panNumWraps(){
 }
 function trayTagOf(lb){ return TAGS.find(z=>z.userData.kind==='tray'&&String(z.userData.label||'').indexOf(lb)>=0); }
 function runVision(){
+  _MIRROR_HOLD=performance.now();
   if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动'; return; }
   // 只读: 不动任何件 (resetItems 会把全流程 432 件的 unload 项摆到 tray 位上 → 桌面被"多出来"的模块盖住)
   setView('iso');
@@ -3409,6 +3411,7 @@ function _pushAnimState(){
 setInterval(_pushAnimState, 55);
 /* 轮询服务端动画中继 (不同浏览器/不同进程: 镜像动作源头当前 k/f, 手臂/模块同步动) */
 /* 跨计划镜像所需计划缓存: psig(kf长度拼接) → {PL, IKS} (全流程 plan/ik 与任务 task/task_ik 两套) */
+let _MIRROR_HOLD=0;    // 本窗自己点了开始/复位后 6s 内不吃外部镜像, 防止两路计划互相打架
 let _MPLANS=null;
 async function _ensureMirrorPlans(psig){
   if(!_MPLANS){
@@ -3443,7 +3446,8 @@ setInterval(()=>{
   if(PLAY && PLAY.on) return;
   if(!SIDES.length || !SIDES[0].kf) return;
   fetch('/space/tray/scene/anim_state.json',{cache:'no-store'}).then(r=>r.json()).then(async d=>{
-    if(!d || !d.ok || !d.sides || d.age_s==null || d.age_s>300) return;
+    if(!d || !d.ok || !d.sides || d.age_s==null || d.age_s>2.5) return;
+    if(_MIRROR_HOLD && performance.now()-_MIRROR_HOLD<6000) return;
     if(PLAY && PLAY.on) return;
     const psig=String(d.psig||'');
     const cur=SIDES.map(sd=>sd.kf?sd.kf.length:0).join(',');
@@ -3740,7 +3744,7 @@ document.getElementById('bReset').onclick=()=>{ setViewRaw('iso'); };
     setTimeout(()=>{ b.textContent=txt; b.disabled=false; }, 2500);
   });
 /* 复位场景 (原地, 不刷新页面/不动视角): 件全部回各自方盘(重新挂回盘内), 料盘回桌面, 车回原位 */
-function resetScene(){ PLAN_RUN=null;
+function resetScene(){ _MIRROR_HOLD=performance.now(); PLAN_RUN=null;
   try{
     PLAY.on=false; ESTOP=false;
     /* 1) 432 个件: 回各自的方盘 + 盘内原位, 全部可见 */
