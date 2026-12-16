@@ -2,6 +2,15 @@
   "version": "0.2.0",
   "configurations": [
     {
+      "name": "🎯 流形引擎 /correct 纠偏调试 (manifold_correct_debug)",
+      "type": "python",
+      "request": "launch",
+      "program": "${workspaceFolder}/tools/manifold_correct_debug.py",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
       "name": "🧭 流形引擎 /plan 规划调试 (manifold_plan_debug)",
       "type": "python",
       "request": "launch",
