@@ -2077,9 +2077,11 @@ function panSources(){
   return out;
 }
 let ROUNDQ=null, ROUNDTASK=null, ROUNDIKS=null;
+let VISION_RESULT=null;   // ① 真 YOLO 推理结果 (src/occ/dets/stats)
 /* 当前状态 → 本轮查询串 (occ 占位掩码 / n 件数 / src 视觉实测源件) */
 function roundQuery(){
-  const occ=trayOccupancy(), src=panSources();
+  const occ=VISION_RESULT?VISION_RESULT.occ:trayOccupancy();
+  const src=VISION_RESULT?VISION_RESULT.src:panSources();
   const t1=occ.R||{mask:0,free:30}, t2=occ.L||{mask:0,free:30};
   const nR=Math.max(0,Math.min(t1.free,src.R.length)), nL=Math.max(0,Math.min(t2.free,src.L.length));
   return {t1:t1, t2:t2, nR:nR, nL:nL, src:src,
@@ -2728,6 +2730,7 @@ function tick(now){
   scheduleTick();
 }
 function resetItems(){
+  VISION_RESULT=null;
   SIDES.forEach(sd=>{
     sd.k=0; sd.t=0; sd.done=false;
     sd.items.forEach(o=>{ if(!o.mesh) return;
@@ -2812,6 +2815,107 @@ function panNumWraps(){
   return out;
 }
 function trayTagOf(lb){ return TAGS.find(z=>z.userData.kind==='tray'&&String(z.userData.label||'').indexOf(lb)>=0); }
+/* 🧠 ① 真实 YOLO 视觉引导: 用页面自己的 3D 场景离屏渲 2 帧 (近/远顶视) → 服务端跑
+   models/yolo_tray_mod3d_pose.pt (YOLO11n-Pose 4 角点 + PnP/水平面约束) → 3D center/yaw.
+   注意: 位姿/占用/取件清单全部来自检测结果, 不再读场景 truth; truth 只用于把检测
+   center 对齐到已知槽位编号 (14mm 内) 以及相机几何。 */
+function visionFromYolo(j){
+  const psp=D.pan.spec, N=12, pt=psp.modW+2.0;
+  const pans=(D.pan&&D.pan.stack_pos?D.pan.stack_pos:[]).filter(s=>s.on==='table');
+  const pSlots=[], tSlots=[];
+  pans.forEach(st=>{ for(let k=0;k<N;k++){
+    const lx=-N*pt/2+psp.modW/2+k*pt;
+    const x=st.xyz[0], y=st.xyz[1]+lx, z=st.xyz[2]+psp.H/2-psp.modH/2-4.0;
+    pSlots.push({id:st.id,k:k,x:x,y:y,z:z,side:(st.xyz[1]<250?'R':'L')});
+  }});
+  const tsp=D.tray.spec;
+  ['R_tray1','L_tray1'].forEach(tid=>{ if(!TRAYBY_ID[tid]) return;
+    for(let rr=0;rr<tsp.nX;rr++) for(let cc=0;cc<tsp.nY;cc++){
+      const p=traySlotWorld(tid,[rr,cc]);
+      if(p) tSlots.push({tid:tid,r:rr,c:cc,x:p[0],y:p[1],z:p[2],bit:(1<<(rr*tsp.nY+cc))});
+    }});
+  const occ={R:{tid:'R_tray1',mask:0,busy:0,free:tsp.nX*tsp.nY},
+             L:{tid:'L_tray1',mask:0,busy:0,free:tsp.nX*tsp.nY}};
+  const src={R:[],L:[]}, dets=[], seenPan={}, seenTray={}, perSide={R:0,L:0};
+  let confSum=0, nBox=0, nPan=0, nTray=0, nUnmapped=0;
+  (j.frames||[]).forEach(fr=>{
+    (fr.boxes_3d||[]).forEach(b=>{
+      nBox++; confSum+=(b.conf||0);
+      const c=b.center_mm||[0,0,0], fside=String(fr.side||'');
+      if(b.class_id===0){
+        let best=null,bd=1e9;
+        pSlots.forEach(q=>{ const dd=(c[0]-q.x)*(c[0]-q.x)+(c[1]-q.y)*(c[1]-q.y); if(dd<bd){bd=dd;best=q;} });
+        if(best && bd<=196 && Math.abs(c[2]-best.z)<=8){
+          nPan++;
+          const key=best.id+':'+best.k;
+          if(!seenPan[key]){ seenPan[key]=1;
+            const id='y_'+best.id.replace(/[^A-Za-z0-9_]/g,'_')+'_'+best.k+'_'+dets.length;
+            src[best.side].push(id+'@'+best.id+':'+best.k+'@'
+              +[c[0],c[1],c[2]].map(v=>Math.round(v*10)/10).join(','));
+            dets.push({side:best.side,kind:'pan',slot:key,xyz:c,yaw:b.yaw_deg,conf:b.conf,cls:b.class_name,frame:fside});
+            perSide[best.side]=(perSide[best.side]||0)+1;
+          }
+        } else nUnmapped++;
+      } else {
+        let best=null,bd=1e9;
+        tSlots.forEach(q=>{ const dd=(c[0]-q.x)*(c[0]-q.x)+(c[1]-q.y)*(c[1]-q.y); if(dd<bd){bd=dd;best=q;} });
+        if(best && bd<=196 && Math.abs(c[2]-best.z)<=7){
+          nTray++;
+          const key=best.tid+':'+best.r+':'+best.c;
+          if(!seenTray[key]){ seenTray[key]=1;
+            const sd=best.tid.indexOf('R')===0?'R':'L', o=occ[sd];
+            if(!(o.mask&best.bit)){ o.mask|=best.bit; o.busy++; o.free=tsp.nX*tsp.nY-o.busy; }
+            dets.push({side:sd,kind:'tray',slot:key,xyz:c,yaw:b.yaw_deg,conf:b.conf,cls:b.class_name,frame:fside});
+            perSide[sd]=(perSide[sd]||0)+1;
+          }
+        } else nUnmapped++;
+      }
+    });
+  });
+  return {src:src, occ:occ, dets:dets, stats:{nBox:nBox,nPan:nPan,nTray:nTray,nUnmapped:nUnmapped,
+    conf:nBox?confSum/nBox:0, perSide:perSide, ms:j.ms, server_ms:j.server_ms, client_ms:j.client_ms,
+    frames:(j.frames||[]).map(f=>({side:f.side,n:f.n})), weights:j.weights}};
+}
+async function visionYoloScan(){
+  const t0=performance.now(), FW=960, FH=720;
+  const cvs=renderer.domElement;
+  const wasV=VIS_MARKS.visible, wasC=CORR.visible;
+  VIS_MARKS.visible=false; CORR.visible=false;
+  const _oldPR=renderer.getPixelRatio();
+  renderer.setPixelRatio(1);
+  renderer.setSize(FW,FH,false);
+  const c2=cam.clone(), frames=[];
+  const views=[{side:'R',t:[650,-95,10],az:0.5},{side:'L',t:[650,675,10],az:2.4}];
+  const el=1.15, dist=1020;
+  for(const v of views){
+    c2.fov=50; c2.aspect=FW/FH; c2.near=10; c2.far=8000;
+    c2.up.set(-Math.sin(v.az), Math.cos(v.az), 0);
+    c2.position.set(v.t[0]+dist*Math.cos(el)*Math.cos(v.az),
+                    v.t[1]+dist*Math.cos(el)*Math.sin(v.az),
+                    v.t[2]+dist*Math.sin(el));
+    c2.lookAt(v.t[0],v.t[1],v.t[2]);
+    c2.updateProjectionMatrix(); c2.updateMatrixWorld(true);
+    renderer.render(scene,c2);
+    const f=(FH/2)/Math.tan(50*Math.PI/360);
+    frames.push({side:v.side, img:cvs.toDataURL('image/jpeg',0.92),
+      cam:{K:[f,0,FW/2,0,f,FH/2,0,0,1], mat:Array.from(c2.matrixWorld.elements),
+           pos:[c2.position.x,c2.position.y,c2.position.z], fov:50, w:FW, h:FH}});
+  }
+  renderer.setPixelRatio(_oldPR);
+  VIS_MARKS.visible=wasV; CORR.visible=wasC;
+  try{ resize(); }catch(e){}
+  draw(true);
+  const r=await fetch('/space/tray/scene/yolo_vision',{method:'POST',
+    headers:{'content-type':'application/json'}, body:JSON.stringify({frames:frames})});
+  const j=await r.json();
+  if(!r.ok || !j.ok) throw new Error((j&&(j.err||j.detail))||('HTTP '+r.status));
+  j.client_ms=Math.round(performance.now()-t0);
+  VISION_RESULT=visionFromYolo(j);
+  window.__VISION_LAST=VISION_RESULT;
+  window.__VISION_LAST_RAW=j;
+  ROUNDQ=null; ROUNDTASK=null; ROUNDIKS=null;
+  return j;
+}
 function runVision(){
   _MIRROR_HOLD=performance.now();
   if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动'; return; }
@@ -2821,6 +2925,8 @@ function runVision(){
   setView('iso');
   const nums=panNumWraps(); nums.forEach(o=>o.wrap.scale.setScalar(0.001));
   TAGS.forEach(s=>{ if(s.userData.kind==='tray') s.visible=false; });
+  /* 真实调用 YOLO: 先同步离屏渲 2 帧并 POST 推理, 光束扫描动画同时跑 */
+  const _yoloP=visionYoloScan();
   const beam=mkBeam(); beam.visible=true;
   seqEl.style.display='block'; SEQON=true; layoutLeft();
   if(!seqList.dataset.bound){ seqList.dataset.bound='1';
@@ -2829,8 +2935,8 @@ function runVision(){
       showStepPath(li.dataset.side||'R', +li.dataset.step, li);
     });
   }
-  seqSub.textContent='· 只读感知: 顶视相机扫描, 不动机械臂 · 输出位姿给摆盘用';
-  seqList.innerHTML='<li data-vis="1">顶视相机 (0,250,328) 俯 35° FOV 87°×58° · 扫描中 …</li>';
+  seqSub.textContent='· 只读感知: 渲染近/远 2 帧 → YOLO 3D bbox 检测, 不动机械臂 · 输出位姿给摆盘用';
+  seqList.innerHTML='<li data-vis="1">真实 YOLO 视觉引导: 渲染 2 帧顶视图像 → POST /space/tray/scene/yolo_vision → 3D bounding box …</li>';
   // 数据源用场景里真实的盘对象 (不依赖 TASK 载荷的键名)
   const pans=[]; Object.keys(PANBY_ID).forEach(k=>{ const g=PANBY_ID[k], p=g.position;
     if(p.y>-600 && p.y<1000 && Math.abs(p.z)<120 && Math.abs(g.rotation.z)<3.2) pans.push({k, g, p}); });
@@ -2853,62 +2959,74 @@ function runVision(){
     draw(true);
     if(k<1){ requestAnimationFrame(frame); return; }
     beam.visible=false;
-    // 结果清单: 方盘位姿 + 料盘位姿 + 模块数
-    const rows=[];
-    pans.forEach((o,i)=>{ const rz=Math.round(o.g.rotation.z*180/Math.PI);
-      rows.push('<li data-vis="1">'+String(i+1).padStart(2,'0')+' 方盘 <b>'+(i+1)+'</b> · 中心 ('
-        +Math.round(o.p.x*10)/10+', '+Math.round(o.p.y*10)/10+') · Rz '+rz+'° · 12 件</li>'); });
-    trays.forEach((t,i)=>{ rows.push('<li data-vis="1">'+String(pans.length+i+1).padStart(2,'0')
-        +' 料盘 <b>'+t.label+'</b> · 中心 ('+Math.round(t.xyz[0]*10)/10+', '+Math.round(t.xyz[1]*10)/10+') · '+t.n+' 槽</li>'); });
-    const nMod=pans.reduce((a,o)=>a+(o.g.children.some(c=>c.userData&&c.userData.numWrap)?12:12),0);
-    rows.push('<li data-vis="1">'+String(pans.length+trays.length+1).padStart(2,'0')
-      +' 光模块 <b>'+nMod+'</b> 个 · 位姿已写入 (方盘内 12/盘, 含拉环朝向)</li>');
-    seqList.innerHTML=rows.join('');
-    statEl.textContent='视觉引导完成: 方盘 '+pans.length+' 只 + 料盘 '+trays.length+' 只 + 模块 '+nMod
-      +' 个位姿 → 正在按当前状态规划本轮路径 …';
-    layoutLeft(); draw(true);
-    planRound().then(function(rd){
-      if(!rd){ statEl.textContent+=' | 规划失败(看服务是否在线)'; return; }
-      rows.push('<li data-vis="1" class="sep">—— 本轮计划 ——</li>');
-      rows.push('<li data-vis="1">步数 <b>R '+rd.steps.R+' 步 / L '+rd.steps.L+' 步</b> · 取件 '
-        +rd.n_mod+' 件 · 空槽 R'+roundQuery().t1.free+'/L'+roundQuery().t2.free+'</li>');
-      rows.push('<li data-vis="1">路径 合计 '+(rd.travel_mm/1000).toFixed(2)+' m · 预计播放 '
-        +rd.t_s.toFixed(1)+' s (300mm/s + 每点 240ms 口径)</li>');
-      rows.push('<li data-vis="1">定位来源 实测 '+rd.n_measured+' 件 / 盘中推算 '+rd.n_assumed+' 件</li>');
-      /* 每件一条: 起点(盘/槽/坐标) → 终点(料盘/行列/坐标), 这就是本轮要执行的动作清单 */
-      const T=ROUNDTASK||{}, ss=(T.sides||[]);
-      rows.push('<li data-vis="1" class="sep">—— 每件动作 (起点 → 终点) ——</li>');
-      let n=0;
-      ss.forEach(function(sp){
-        (sp.steps||[]).forEach(function(st){
-          n++;
-          const m=(st.mod&&st.mod.xyz)||[0,0,0], sl=(st.slot&&st.slot.xyz)||[0,0,0];
-          const rc=(st.slot&&st.slot.rc)||[0,0];
-          const tag = st.mod_measured ? ' ✓实测'
-            : (st.mod_delta ? ' Δ'+st.mod_delta.map(function(v){return v.toFixed(1);}).join('/') : '');
-          rows.push('<li data-vis="1" data-side="'+sp.side+'" data-step="'+st.i+'"'
-            +' data-from="'+m.join(',')+'" data-to="'+sl.join(',')+'">'+String(n).padStart(2,'0')+' '+sp.side+' · '
-            +(st.pan_label||'D?')+' 槽'+((st.k||0)+1)+' ('+m.map(Math.round).join(',')+')'
-            +' → '+(st.tray_label||'T?')+' [r'+((rc[0]||0)+1)+'c'+((rc[1]||0)+1)+'] ('
-            +sl.map(Math.round).join(',')+')'+tag+'</li>');
+    _yoloP.then(function(yj){
+      const VR=VISION_RESULT, st=VR.stats;
+      const rows=[];
+      rows.push('<li data-vis="1" class="sep">—— 真实 YOLO 检测 (2 帧顶视图像 → 3D bounding box) ——</li>');
+      rows.push('<li data-vis="1">模型 <b>'+String(st.weights||'yolo_tray_mod3d_pose.pt')+'</b> · 帧 '
+        +st.frames.map(function(f){return f.side+' '+f.n;}).join(' / ')+' → 检出 <b>'+st.nBox+'</b> 个 3D box (pan '
+        +st.nPan+' / tray '+st.nTray+' / 未归槽 '+st.nUnmapped+') · conf 均值 '+st.conf.toFixed(3)+'</li>');
+      rows.push('<li data-vis="1">耗时 模型 '+Math.round(st.ms||0)+' ms · 服务端 '+Math.round(st.server_ms||0)
+        +' ms · 页面 '+Math.round(st.client_ms||0)+' ms · 算法 = 4 角点 PnP + 已知水平面约束 Z</li>');
+      ['R','L'].forEach(function(sd){
+        const list=VR.dets.filter(function(d){return d.side===sd;});
+        rows.push('<li data-vis="1"><b>'+sd+' 侧</b> 检出 '+list.length+' 件 · 方盘可取 '+VR.src[sd].length
+          +' 件 · 料盘已占 '+VR.occ[sd].busy+'/30</li>');
+        list.slice(0,4).forEach(function(d){
+          rows.push('<li data-vis="1">  · '+d.kind+' '+d.slot+' ('
+            +d.xyz.map(function(v){return Math.round(v*10)/10;}).join(', ')+') yaw '+d.yaw.toFixed(1)+'° conf '+d.conf+'</li>');
         });
+        if(list.length>4) rows.push('<li data-vis="1">  · … 其余 '+(list.length-4)+' 件 (window.__VISION_LAST)</li>');
       });
       seqList.innerHTML=rows.join('');
-      statEl.textContent='视觉引导完成: 本轮 R '+rd.steps.R+' 步 / L '+rd.steps.L+' 步 ('+n+' 件, 逐件见下) · 路径 '
-        +(rd.travel_mm/1000).toFixed(2)+' m · 预计 '+rd.t_s.toFixed(1)+'s → 点 ② 上料 直接执行';
+      statEl.textContent='视觉引导完成 (YOLO 真实推理): 检出 '+st.nBox+' 个 3D box · R '
+        +VR.src.R.length+' 件 / L '+VR.src.L.length+' 件 → 正在按检测位姿规划 …';
       layoutLeft(); draw(true);
-      /* 视觉引导 = 本轮计划的唯一来源: 冻结服务端按实时状态排定的计划 (含 IK), ② 上料 原样执行。
-         服务端的计划只从桌面方盘取件 (架子车上的盘不参与), 不做临时改方案。 */
-      const _sp=(ROUNDTASK&&ROUNDTASK.round&&ROUNDTASK.round.steps_per_side)||{};
-      if(ROUNDTASK && ROUNDIKS && ((_sp.R||0)+(_sp.L||0))>0){
-        PLAN_RUN=ROUNDTASK; PLAN_RUN_IK=ROUNDIKS;
-        const sp=(ROUNDTASK.round&&ROUNDTASK.round.steps_per_side)||{};
-        statEl.textContent='视觉引导完成 · 计划已冻结: R '+(sp.R||0)+' 步 / L '+(sp.L||0)+' 步 · 共 '
-          +((ROUNDTASK.round&&ROUNDTASK.round.n_mod)||0)+' 件 · 源=桌面方盘 目标=T1/T2 空槽 → 点 ② 上料 按此执行';
-        draw(true);
-      } else if(!ROUNDTASK || !ROUNDIKS){ statEl.textContent+=' | 计划不可用 (服务端 plan/IK 缺失)'; }
-      else { PLAN_RUN=null; PLAN_RUN_IK=null;
-             statEl.textContent='视觉引导完成: 桌面方盘已空 · 本轮 0 件可取 (不会去架子车取) → 先 ③ 换盘 再来'; }
+      planRound().then(function(rd){
+        if(!rd){ statEl.textContent+=' | 规划失败(看服务是否在线)'; return; }
+        const rq=roundQuery();
+        rows.push('<li data-vis="1" class="sep">—— 本轮计划 (按 YOLO 检测位姿) ——</li>');
+        rows.push('<li data-vis="1">步数 <b>R '+rd.steps.R+' 步 / L '+rd.steps.L+' 步</b> · 取件 '
+          +rd.n_mod+' 件 · 空槽 R'+rq.t1.free+'/L'+rq.t2.free+'</li>');
+        rows.push('<li data-vis="1">路径 合计 '+(rd.travel_mm/1000).toFixed(2)+' m · 预计播放 '
+          +rd.t_s.toFixed(1)+' s (300mm/s + 每点 240ms 口径)</li>');
+        rows.push('<li data-vis="1">定位来源 实测 '+rd.n_measured+' 件 / 盘中推算 '+rd.n_assumed+' 件</li>');
+        const T=ROUNDTASK||{}, ss=(T.sides||[]);
+        rows.push('<li data-vis="1" class="sep">—— 每件动作 (起点 → 终点) ——</li>');
+        let n=0;
+        ss.forEach(function(sp){
+          (sp.steps||[]).forEach(function(st){
+            n++;
+            const m=(st.mod&&st.mod.xyz)||[0,0,0], sl=(st.slot&&st.slot.xyz)||[0,0,0];
+            const rc=(st.slot&&st.slot.rc)||[0,0];
+            const tag = st.mod_measured ? ' ✓实测'
+              : (st.mod_delta ? ' Δ'+st.mod_delta.map(function(v){return v.toFixed(1);}).join('/') : '');
+            rows.push('<li data-vis="1" data-side="'+sp.side+'" data-step="'+st.i+'" data-from="'+m.join(',')
+              +'" data-to="'+sl.join(',')+'">'+String(n).padStart(2,'0')+' '+sp.side+' · '
+              +(st.pan_label||'D?')+' 槽'+((st.k||0)+1)+' ('+m.map(Math.round).join(',')+') → '
+              +(st.tray_label||'T?')+' [r'+((rc[0]||0)+1)+'c'+((rc[1]||0)+1)+'] ('+sl.map(Math.round).join(',')+')'+tag+'</li>');
+          });
+        });
+        seqList.innerHTML=rows.join('');
+        statEl.textContent='视觉引导完成 (YOLO): 本轮 R '+rd.steps.R+' 步 / L '+rd.steps.L+' 步 ('+n+' 件, 逐件见下) · 路径 '
+          +(rd.travel_mm/1000).toFixed(2)+' m · 预计 '+rd.t_s.toFixed(1)+'s → 点 ② 上料 直接执行';
+        layoutLeft(); draw(true);
+        const _sp=(ROUNDTASK&&ROUNDTASK.round&&ROUNDTASK.round.steps_per_side)||{};
+        if(ROUNDTASK && ROUNDIKS && ((_sp.R||0)+(_sp.L||0))>0){
+          PLAN_RUN=ROUNDTASK; PLAN_RUN_IK=ROUNDIKS;
+          const sp=(ROUNDTASK.round&&ROUNDTASK.round.steps_per_side)||{};
+          statEl.textContent='视觉引导完成 (YOLO) · 计划已冻结: R '+(sp.R||0)+' 步 / L '+(sp.L||0)+' 步 · 共 '
+            +((ROUNDTASK.round&&ROUNDTASK.round.n_mod)||0)+' 件 · 源=YOLO检测的桌面方盘 目标=T1/T2 空槽 → 点 ② 上料 按此执行';
+          draw(true);
+        } else if(!ROUNDTASK || !ROUNDIKS){ statEl.textContent+=' | 计划不可用 (服务端 plan/IK 缺失)'; }
+        else { PLAN_RUN=null; PLAN_RUN_IK=null;
+               statEl.textContent='视觉引导完成 (YOLO): 桌面方盘已空 · 本轮 0 件可取 → 先 ③ 换盘 再来'; }
+      }).catch(function(e2){ statEl.textContent='视觉引导规划失败: '+e2.message; });
+    }).catch(function(e){
+      const msg=(e&&e.message)||String(e);
+      seqList.innerHTML='<li data-vis="1">❌ YOLO 推理失败: '+msg+'</li>';
+      statEl.textContent='① 视觉引导失败: YOLO 推理出错 — '+msg;
+      layoutLeft();
     });
   }
   requestAnimationFrame(frame);

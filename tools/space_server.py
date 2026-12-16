@@ -543,6 +543,49 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                             # noqa: BLE001
                 code, out = 500, {"status": "error", "detail": "manifold: %s" % e}
             return self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
+        # 🧠 场景页 ① 视觉引导: 真 YOLO 推理 (models/yolo_tray_mod3d_pose.pt)
+        #    页面渲染 2 帧顶视图像 → 这里落到 gui-venv311 子进程跑 YOLO11n-Pose → 4 角点+标定平面反投影 → 3D box
+        if u == "/space/tray/scene/yolo_vision":
+            try:
+                import subprocess as _sp, tempfile as _tf
+                n = int(self.headers.get("Content-Length") or 0)
+                if n <= 0 or n > 8 * 1024 * 1024:
+                    return self._send(413, json.dumps({"ok": False, "err": "body size %d" % n}), "application/json")
+                body = json.loads(self.rfile.read(n).decode("utf-8"))
+                frames = body.get("frames") or []
+                if not frames or len(frames) > 4:
+                    return self._send(400, json.dumps({"ok": False, "err": "frames 1~4"}), "application/json")
+                _tag = "%d_%d" % (os.getpid(), int(time.time() * 1000) % 100000000)
+                _rp = os.path.join("/dev/shm", "zmax_yolo3d_req_%s.json" % _tag)
+                _op = os.path.join("/dev/shm", "zmax_yolo3d_out_%s.json" % _tag)
+                with open(_rp, "w") as _f:
+                    json.dump({"frames": frames}, _f)
+                _py = os.path.join(REPO, "gui-venv311", "bin", "python")
+                _scr = os.path.join(REPO, "tools", "tray_yolo_3d_batch.py")
+                _t0 = time.time()
+                _pr = _sp.run([_py, _scr, "--req", _rp, "--out", _op], cwd=REPO,
+                              capture_output=True, text=True, timeout=35)
+                _ms = round((time.time() - _t0) * 1000, 1)
+                if _pr.returncode != 0 or not os.path.isfile(_op):
+                    _err = ((_pr.stderr or "") + "\n" + (_pr.stdout or ""))[-1200:]
+                    return self._send(500, json.dumps({"ok": False, "err": "yolo batch rc=%s" % _pr.returncode,
+                                                       "detail": _err, "ms": _ms}, ensure_ascii=False),
+                                      "application/json; charset=utf-8")
+                _out = json.load(open(_op))
+                _out["server_ms"] = _ms
+                try:
+                    os.unlink(_rp)
+                except OSError:
+                    pass
+                try:
+                    os.unlink(_op)
+                except OSError:
+                    pass
+                return self._send(200, json.dumps(_out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "yolo_vision: %s: %s" % (type(e).__name__, e)},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
         if u == "/space/tray/scene/step_state":
             try:
                 import time as _t
