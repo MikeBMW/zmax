@@ -984,24 +984,37 @@ add(box(fw, fd, 6, M.floor), FL.pos_mm[0], FL.pos_mm[1], fz-3).userData={noFit:t
 }
 
 /* ---------- 桌子 (space/table SPEC + place_cells 落位) ---------- */
-/**/
-let TABLE=null;
-
-{
-  const s=D.table.spec, pos=D.table.pos_mm||[650,250,-15], siz=D.table.size_mm||[s.Dd,s.L,s.T];
+let TABLE=null, TABLE_GRAY=null;
+function buildTableAt(pos, matSet){
+  const s=D.table.spec, siz=D.table.size_mm||[s.Dd,s.L,s.T];
   const L=Math.max(siz[0],siz[1]), Dd=Math.min(siz[0],siz[1]), T=siz[2]; // 长边在 Y
   const topZ = pos[2]+T/2;                    // 台面顶 z=0
   const H=s.H;                                 // 台高 750
   const g0 = new THREE.Group(); g0.position.set(pos[0],pos[1],0); scene.add(g0);
-  const top=box(Dd+0, L, T, M.top); top.position.set(0,0,topZ-T/2); g0.add(top);
+  const top=box(Dd, L, T, matSet.top); top.position.set(0,0,topZ-T/2); g0.add(top);
   const legS=s.leg, ins=s.inset, legH=H-T;
   [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([sx,sy])=>{
-    const lg=box(legS,legS,legH,M.leg);
+    const lg=box(legS,legS,legH,matSet.leg);
     lg.position.set(sx*(Dd/2-ins-legS/2), sy*(L/2-ins-legS/2), topZ-T-legH/2); g0.add(lg);
   });
-  [-1,1].forEach(sx=>{ const br=box(s.brace, L-2*ins, s.brace, M.brace);
+  [-1,1].forEach(sx=>{ const br=box(s.brace, L-2*ins, s.brace, matSet.brace);
     br.position.set(sx*(Dd/2-ins-s.brace/2), 0, fz+120); g0.add(br); });
-  TABLE={group:g0, topZ};
+  return {group:g0, topZ, pos:pos.slice()};
+}
+{
+  const pos=D.table.pos_mm||[650,250,-15], siz=D.table.size_mm||[s.Dd,s.L,s.T];
+  TABLE=buildTableAt(pos, {top:M.top, leg:M.leg, brace:M.brace});
+  /* 黑色机器人 (小车) 后面的灰色桌子: 与前端桌子同规格同尺寸 (space/table SPEC), 仅换灰色材质;
+     落位 = 小车后方留 60mm 缝: x = 车心 − 车X半宽 − 60 − 桌X半宽 (与前端桌 y 相同) */
+  const GM={
+    top  : new THREE.MeshStandardMaterial({color:0x9aa3ad, roughness:.85}),
+    leg  : new THREE.MeshStandardMaterial({color:0x5f6b78, roughness:.8}),
+    brace: new THREE.MeshStandardMaterial({color:0x74808d, roughness:.85})
+  };
+  const cpos=D.cart.pos_mm||[0,250];
+  const dlo=Math.min(siz[0],siz[1]);
+  const backX=cpos[0]-Math.min(D.cart.spec.L,D.cart.spec.W)/2-60-dlo/2;
+  TABLE_GRAY=buildTableAt([backX, pos[1], pos[2]], GM);
 }
 
 /* ---------- 移动箱体 (space/cart SPEC + place_cells 落位) —— 可多台 ----------
@@ -1072,7 +1085,27 @@ function buildCart(pos, yawDeg, withCam, pal, opts){
     ir.position.set(T.bodyD/2+1.2,T.bodyW/2-5,T.bodyH*0.2); cg.add(ir);
     q.add(cg);
     q.visible = QS.get('cam')!=='0';
-    g.add(q); cam=q; q.userData.spec=T;
+    if(OV.rearCam){
+      /* 后视摄像头: 装在立柱另一侧 (机器人后方), 镜头朝局部 −X, 同样下俯 35° (与前顶视相机同规格外形) */
+      const cg2=new THREE.Group(); cg2.name='rearcam';
+      cg2.position.set(-T.bodyD*1.2, CL, T.colH+T.gap);
+      cg2.rotation.y=Math.PI-T.tilt*Math.PI/180;
+      const bd2=new THREE.Mesh(new THREE.BoxGeometry(T.bodyD,T.bodyW,T.bodyH),
+        new THREE.MeshStandardMaterial({color:0x46586e,roughness:.55,metalness:.2}));
+      bd2.position.set(0,0,T.bodyH/2); cg2.add(bd2);
+      const pf2=new THREE.Mesh(new THREE.BoxGeometry(1.6,T.bodyW-6,T.bodyH-6),
+        new THREE.MeshStandardMaterial({color:0x111a24,roughness:.9}));
+      pf2.position.set(T.bodyD/2+0.4,0,T.bodyH/2); cg2.add(pf2);
+      [[-T.bodyW/2+14,0x0b0f14],[0,0x1d4ed8],[T.bodyW/2-14,0x0b0f14]].forEach(([yy,cc])=>{
+        const l=new THREE.Mesh(new THREE.CylinderGeometry(6,6,3,14),
+          new THREE.MeshStandardMaterial({color:cc,roughness:.4}));
+        l.rotation.z=Math.PI/2; l.position.set(T.bodyD/2+1.2,yy,T.bodyH/2); cg2.add(l);
+      });
+      q.add(cg2);
+      g.add(q); cam=q; q.userData.spec=T; q.userData.rearcam=cg2;
+    } else {
+      g.add(q); cam=q; q.userData.spec=T;
+    }
   }
   // 前脸 HMI (+X 面)
   const hmi=box(4,190,110,new THREE.MeshStandardMaterial({color:0x38bdf8,roughness:.4}));
@@ -1085,7 +1118,7 @@ function buildCart(pos, yawDeg, withCam, pal, opts){
 {
   const s=D.cart.spec;
   const p1=D.cart.pos_mm||[0,250,-375];
-  const a=buildCart(p1,0,true);
+  const a=buildCart(p1,0,true,undefined,{rearCam:true});
   CART={group:a.group, topZ:0, pos:[p1[0],p1[1]]}; TOPCAM=a.cam;
   // 桌子对面: 同规格箱体 + 顶视相机, 绕 Z 180° 与本体对向; x = 桌子另一侧边 + 50 缝 + 半个箱体长
   const tb=D.table.pos_mm||[650,250,-15], ts=D.table.size_mm||[600,1600,30];
@@ -3711,6 +3744,9 @@ function renderCard(){
   const t=D.table, c=D.cart;
   rows.push(['桌子','<b>'+t.size_mm[0]+'×'+t.size_mm[1]+'×'+t.size_mm[2]+'</b> 台面, 台高 '+t.spec.H,
              'place_cells cell.structure.table @['+t.pos_mm.join(', ')+']']);
+  if(TABLE_GRAY) rows.push(['灰桌 (黑色机器人后面)',
+             '<b>'+t.size_mm[0]+'×'+t.size_mm[1]+'×'+t.size_mm[2]+'</b> 台面, 台高 '+t.spec.H+' <span style="color:#9aa3ad">(灰色)</span>',
+             '同 space_table_page.SPEC · @['+TABLE_GRAY.pos.map(v=>+v.toFixed(1)).join(', ')+'] · 小车后方 60mm 缝']);
   rows.push(['小车','<b>'+c.size_mm[0]+'×'+c.size_mm[1]+'×'+c.size_mm[2]+'</b>, 本体 '+c.spec.HB+'+板 '+c.spec.plateT+
              ', 轮 φ'+c.spec.wheelD+'×4','space_cart_page.SPEC (CHS) @['+c.pos_mm.join(', ')+']']);
   rows.push(['箱体小车 (桌子对面)','<b>'+c.size_mm[0]+'×1000×'+c.size_mm[2]+'</b> <span style="color:#93c5fd">(蓝色)</span>, 本体 '+c.spec.HB+'+板 '+c.spec.plateT+
@@ -3726,6 +3762,9 @@ function renderCard(){
   rows.push(['顶视相机 (具身智能第三视角)',
              '<b>立柱 φ140 × h328</b> (=1轴高) 立两臂原心中线 y=+250 · 法兰 φ189×12 · 相机 <b>90×25×25</b> 俯角 35° 朝 +X · FOV 87°×58°',
              'space/topcam SPEC (=8797 tcp-ar.html TCAM + axis1H) · 装在箱体顶板 z=0 · 「📷 顶视相机」按钮可关']);
+  rows.push(['后视摄像头 (黑色机器人后方)',
+             '<b>立柱同顶视相机 · 相机 90×25×25 俯角 35° 朝 −X</b> · 看机器人后面的灰色桌子',
+             '同 space/topcam SPEC · 装在黑色机器人顶板/立柱后侧 · HMI ⑥ 后视窗 = ?cam=rearcam']);
   { const t=D.tray, ts=t.spec, tr=TRAYS[0]||{rot:0}, npos=(t.pos_mm||[]).length;
     rows.push(['料盘 (space/tray) ×'+npos,
              '<b>'+ts.Lx+'×'+ts.Ly+'×'+ts.T+'</b> · '+ts.nX+' 排 × '+ts.nY+' 槽 = '+(ts.nX*ts.nY)+
@@ -3756,7 +3795,7 @@ function renderCard(){
       'plan.json (服务端按真源几何编排; IK 残差 ≤2.6mm; 播完 180/180 落槽误差 ≤0.05mm, 6 只 tray 叠满) 点「② 上料」']);
   }
   const tot=TRAYS.reduce((a,x)=>a+x.n,0);
-  rows.push(['合计','桌子 1 · 小车 '+((CART?1:0)+(CART2?1:0)+(CART3?1:0))+' · 单臂 '+Object.keys((D.arms&&D.arms.arms)||{}).length+
+  rows.push(['合计','桌子 2 · 小车 '+((CART?1:0)+(CART2?1:0)+(CART3?1:0))+' · 单臂 '+Object.keys((D.arms&&D.arms.arms)||{}).length+
              ' · 顶视相机 '+[TOPCAM,TOPCAM2,CART3&&CART3.cam].filter(o=>o&&o.visible).length+' · 料盘 '+(TRAYS.length+14)+' (桌上 '+TRAYS.length+' + 蓝车 2 + 红车 12: 6+6 层堆叠) · 槽 '+tot+' · 方盘 '+PANS.length+' (桌面 '+((D.pan.pos_mm||[]).length)+' + 架顶 '+((D.rack&&D.rack.n_pans)||0)+') · 架子车 2 · 光模块 '+((D.pan&&D.pan.mods||[]).length), '—']);
   listEl.innerHTML = '<table>'+rows.map(r=>'<tr><td class="k">'+r[0]+'</td><td>'+
     r[1]+'<div class="mono" style="color:#8b95a1">'+r[2]+'</div></td></tr>').join('')+'</table>';
@@ -3764,7 +3803,7 @@ function renderCard(){
 renderCard();
 
 /* ---------- 自查句柄 ---------- */
-window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN, SIZE, FIT, TOPCAM, TOPCAM2, CART2, CART3, PARK,
+window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN, SIZE, FIT, TOPCAM, TOPCAM2, CART2, CART3, PARK, TABLE_GRAY,
   anim:PLAY, modList:()=>MODMESH, keyframes:()=>KF, planData:()=>PLAN,
   get sides(){return SIDES;}, setMods, get ik(){return IKSIDES;},
   setView:(t,y,p,d)=>{ TARGET.set(t[0],t[1],t[2]); V.yaw=y*Math.PI/180; V.pitch=p*Math.PI/180; V.dist=d; place(); draw(); },
@@ -3821,6 +3860,13 @@ try{ const h=document.getElementById('hint'); if(h && !h.dataset.b) { h.dataset.
     /* 机位在立柱一侧 (x≈18, y=250)、抬高取景: 俯 48° 看 tray/方盘工作区
        (实机镜头高 ~350mm、俯 35°, 那样看是贴桌面的极掠视, 演示窗取 700mm 更可读) */
     TARGET.set(650,250,0); V.yaw=Math.PI; V.pitch=48*Math.PI/180; V.dist=943; place(); draw();
+  }
+  else if(c==='rearcam'){
+    document.body.classList.add('embed');
+    cam.fov=58; cam.updateProjectionMatrix();
+    /* 后视摄像头 (黑色机器人后方, 看灰桌): 与顶视相机同口径抬高 48° 取景, 镜头朝 −X */
+    const gx=(TABLE_GRAY&&TABLE_GRAY.pos)?TABLE_GRAY.pos[0]:-660;
+    TARGET.set(gx,250,0); V.yaw=0; V.pitch=48*Math.PI/180; V.dist=943; place(); draw();
   }
   window.__S.camPreset=c;
   /* iframe 尺寸变化后重新取景 (fitView 用的是初始宽高比, 小窗里会缩得很小) */

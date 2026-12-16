@@ -81,8 +81,8 @@ main{min-width:0;min-height:0;position:relative;overflow:hidden}
 h3.sec{margin:0 0 8px;font-size:12px;color:#7f8fa0;font-weight:600;letter-spacing:.6px}
 
 /* 总览 */
-#views{flex:1;min-height:0;display:grid;gap:8px;grid-template-columns:repeat(4,1fr);grid-template-rows:1fr 148px}
-.vw.big{grid-column:1/5;grid-row:1}
+#views{flex:1;min-height:0;display:grid;gap:8px;grid-template-columns:repeat(5,1fr);grid-template-rows:1fr 148px}
+.vw.big{grid-column:1/6;grid-row:1}
 .vw.small{grid-row:2}
 .vw{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;
   border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#080c11}
@@ -418,6 +418,10 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
           <div class="vw small" data-v="wristR">
             <div class="vh" title="右手腕相机 (仿真 eye-in-hand 视角, 跟随右臂腕部)"><b>⑤ 右腕</b><span class="cid">腕部相机</span><span class="zoom">⛶</span></div>
             <div class="vb"><img class="wristImg" data-side="R" alt="右手腕相机"><div class="catcher"></div></div>
+          </div>
+          <div class="vw small" data-v="rearcam">
+            <div class="vh" title="后视摄像头 (黑色机器人后方, 看灰色桌子)"><b>⑥ 后视</b><span class="cid">后视 · 灰桌</span><span class="zoom">⛶</span></div>
+            <div class="vb"><iframe data-src="/space/tray/scene?hmi=1&lite=1&cam=rearcam"></iframe><div class="catcher"></div></div>
           </div>
         </div>
       </section>
@@ -1063,7 +1067,7 @@ function procOf(info){
     const f=v.querySelector('iframe[data-src]');
     if(f){
       const dv=v.dataset.v;
-      const d=(dv==='scene')?120:(dv==='topcam'?900:(dv==='top'?1700:(dv==='wristL'?2600:3600)));
+      const d=(dv==='scene')?120:(dv==='topcam'?900:((dv==='top'||dv==='rearcam')?1700:(dv==='wristL'?2600:3600)));
       const go=()=>{
         if(f.src) return;
         f.src=f.dataset.src;
