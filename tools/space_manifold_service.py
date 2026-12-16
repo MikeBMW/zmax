@@ -436,8 +436,8 @@ def get_status() -> tuple[int, dict]:
             "layer": "safety_corridor_only",
             "layer_note": "本服务 11D 轴向/径向(σr=0.3mm,σa=6mm)约束只用于安全通道/避障纠偏, 不用于落槽精度; 落槽走独立精准层 SE(3)+yaw",
             "precision_layer": {
-                "endpoint": "/space/plan/precision",
-                "page": "/space/plan",
+                "endpoint": "/space/skill/precision",
+                "page": "/space/skill",
                 "model": "SE3_xyzyaw",
                 "gate": {"xy_mm": 0.8, "z_mm": 0.4, "yaw_deg": 0.5},
                 "rate_cap": {"xy_mm": 0.3, "z_mm": 0.3, "yaw_deg": 0.5},

@@ -13,11 +13,16 @@ import json
 import os
 import threading
 import time
+import urllib.error
+import urllib.request
 from urllib.parse import urlparse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FLOW_PATH = os.path.join(ROOT, "data", "database", "zmax", "sources", "canvas", "state_space_obs.json")
 HOOK_PATH = os.path.join(ROOT, "zmax_data", "state_space_hooks.json")
+STATE_DIR = os.path.join(ROOT, "zmax_data", "state_space")
+FRAMES_PATH = os.path.join(STATE_DIR, "scene_vision_frames.json")
+RUN_PATH = os.path.join(STATE_DIR, "last_run.json")
 LOCK = threading.RLock()
 
 DEFAULT_HOOK = {
@@ -237,6 +242,10 @@ def status_payload():
                 "suspend_all": "POST /space/state-space/suspend_all",
                 "layout": "POST /space/state-space/layout",
                 "layout_reset": "POST /space/state-space/layout/reset",
+                "vision_frames": "POST /space/state-space/vision_frames",
+                "frames": "GET /space/state-space/frames.json",
+                "run": "POST /space/state-space/run {stage: vision|load|all}",
+                "run_last": "GET /space/state-space/run/last.json",
             },
         }
 
@@ -373,6 +382,387 @@ def reset_layout():
         return {"ok": True, "layout": "source"}
 
 
+def save_frames(payload):
+    """保存场景页渲染的顶视相机帧 (供状态空间执行器跑 ① 视觉引导)。"""
+    if not isinstance(payload, dict):
+        raise ValueError("body 必须是 JSON 对象")
+    frames = payload.get("frames") or []
+    if not isinstance(frames, list) or not frames or len(frames) > 4:
+        raise ValueError("frames 需要 1~4 帧")
+    for f in frames:
+        if not isinstance(f, dict) or not f.get("img") or not f.get("side"):
+            raise ValueError("每帧需要 side 和 img")
+    with LOCK:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        obj = {"ok": True, "updated_at": _now_iso(), "n_frames": len(frames),
+               "frames": frames}
+        _atomic_write(FRAMES_PATH, obj)
+        return {"ok": True, "n_frames": len(frames),
+                "sides": [f.get("side") for f in frames],
+                "bytes": os.path.getsize(FRAMES_PATH), "path": os.path.relpath(FRAMES_PATH, ROOT)}
+
+
+def frames_status():
+    if not os.path.isfile(FRAMES_PATH):
+        return {"ok": True, "have_frames": False, "n_frames": 0}
+    try:
+        j = json.load(open(FRAMES_PATH, encoding="utf-8"))
+    except Exception as e:                                         # noqa: BLE001
+        return {"ok": False, "err": str(e), "have_frames": False}
+    return {"ok": True, "have_frames": True,
+            "updated_at": j.get("updated_at"), "n_frames": j.get("n_frames"),
+            "sides": [f.get("side") for f in (j.get("frames") or [])],
+            "bytes": os.path.getsize(FRAMES_PATH)}
+
+
+# ───────────────────────── 数据流执行器 (① 视觉引导 / ② 上料主链) ─────────────────────────
+SPACE_BASE = os.environ.get("ZMAX_SPACE_BASE", "http://127.0.0.1:8888")
+RUN_NODES = {
+    "scene":  {"id": "VEH.5.501", "name": "数据源 AR场景⇄仿真⇄真机", "service": "/space/tray/scene"},
+    "yolo":   {"id": "VEH.5.252", "name": "YOLO 目标检测", "service": "/space/model/yolo",
+               "adapter_note": "hook 服务页 /space/model/yolo 是 2D peg 检测器(对场景顶视帧 0 检出); 场景①真实 3D YOLO 模型在 /space/tray/scene/yolo_vision (models/yolo_tray_mod3d_pose.pt)"},
+    "plan":   {"id": "VEH.5.261", "name": "测地线规划引导", "service": "/space/plan"},
+    "ik":     {"id": "VEH.5.267", "name": "运动规划", "service": "/space/plan/ik"},
+    "manifold": {"id": "VEH.5.435", "name": "流形引擎", "service": "/space/manifold"},
+    "place":  {"id": "VEH.5.270", "name": "放置", "service": "/space/skill/precision"},
+}
+
+
+def _svc_req(method, path, body=None, timeout=120):
+    url = SPACE_BASE + path
+    data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method=method,
+                                 headers={"Content-Type": "application/json"})
+    t0 = time.time()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read().decode("utf-8", "replace")
+            try:
+                j = json.loads(raw)
+            except Exception:                                      # noqa: BLE001
+                j = {"raw": raw[:300]}
+            return r.status, j, round((time.time() - t0) * 1000, 1)
+    except urllib.error.HTTPError as e:
+        try:
+            j = json.loads(e.read().decode("utf-8", "replace"))
+        except Exception:                                          # noqa: BLE001
+            j = {"err": str(e)}
+        return e.code, j, round((time.time() - t0) * 1000, 1)
+
+
+def _need_hook(reg, key):
+    spec = RUN_NODES[key]
+    nid = spec["id"]
+    entry = reg.get(nid)
+    if not isinstance(entry, dict):
+        raise RuntimeError("节点未注册: %s" % nid)
+    if entry.get("state") not in ("enabled", "hooked"):
+        raise RuntimeError("节点 %s (%s) 当前是 %s，未启用" % (nid, spec["name"], entry.get("state")))
+    svc = str(entry.get("service") or "").rstrip("/")
+    want = spec["service"].rstrip("/")
+    if svc != want:
+        raise RuntimeError("节点 %s hook 指向 %s，不是 %s" % (nid, svc or "(空)", want))
+    return nid, entry
+
+
+def _vision_map(raw, frames):
+    """复刻场景页 visionFromYolo(): YOLO 3D boxes → src / occ / dets (只做检测结果到槽位的 14mm 对齐)."""
+    import space_tray_scene_page as SP
+    d = SP.scene_payload()
+    ps = d["pan"]["spec"]
+    N = 12
+    pt = float(ps["modW"]) + 2.0
+    pans = [st for st in (d["pan"].get("stack_pos") or []) if st.get("on") == "table"]
+    pslots = []
+    for st in pans:
+        x0, y0, z0 = st["xyz"]
+        side = "R" if y0 < 250 else "L"
+        for k in range(N):
+            lx = -N * pt / 2.0 + float(ps["modW"]) / 2.0 + k * pt
+            pslots.append({"id": st["id"], "k": k, "x": x0, "y": y0 + lx,
+                           "z": z0 + float(ps["H"]) / 2.0 - float(ps["modH"]) / 2.0 - 4.0,
+                           "side": side})
+    ts = d["tray"]["spec"]
+    nX, nY = int(ts["nX"]), int(ts["nY"])
+    mX, mY, gap = float(ts["mX"]), float(ts["mY"]), float(ts["gap"])
+    T = float(ts.get("T") or 10.0)
+    mH = float((d.get("module") or {}).get("H") or 10.0)
+    spanX = nX * mX + (nX - 1) * gap
+    spanY = nY * mY + (nY - 1) * gap
+    tslots = []
+    for st in (d["tray"].get("stacks") or []):
+        tid = (st.get("ids") or [None])[0]
+        if not tid:
+            continue
+        wx, wy, wz = st["pos"]
+        for r in range(nX):
+            for c in range(nY):
+                lx = -spanX / 2.0 + mX / 2.0 + r * (mX + gap)
+                ly = -spanY / 2.0 + mY / 2.0 + c * (mY + gap)
+                tslots.append({"tid": tid, "r": r, "c": c, "x": wx + lx, "y": wy + ly,
+                               "z": wz + T / 2.0 - mH / 2.0, "bit": (1 << (r * nY + c))})
+    side_of_tid = {"R_tray1": "R", "L_tray1": "L"}
+    occ = {sd: {"tid": tid, "mask": 0, "busy": 0, "free": nX * nY}
+           for sd, tid in (("R", "R_tray1"), ("L", "L_tray1"))}
+    src = {"R": [], "L": []}
+    dets, seen_pan, seen_tray = [], {}, {}
+    per_side = {"R": 0, "L": 0}
+    conf_sum, n_box, n_pan, n_tray, n_unmapped = 0.0, 0, 0, 0, 0
+    for fr in (raw.get("frames") or []):
+        fside = str(fr.get("side") or "")
+        for b in (fr.get("boxes_3d") or []):
+            n_box += 1
+            conf_sum += float(b.get("conf") or 0.0)
+            c = b.get("center_mm") or [0, 0, 0]
+            if b.get("class_id") == 0:
+                best, bd = None, 1e18
+                for q in pslots:
+                    dd = (c[0] - q["x"]) ** 2 + (c[1] - q["y"]) ** 2
+                    if dd < bd:
+                        best, bd = q, dd
+                if best and bd <= 196 and abs(c[2] - best["z"]) <= 8:
+                    n_pan += 1
+                    key = "%s:%d" % (best["id"], best["k"])
+                    if key not in seen_pan:
+                        seen_pan[key] = 1
+                        sid = "y_%s_%d_%d" % (str(best["id"]).replace("-", "_"), best["k"], len(dets))
+                        src[best["side"]].append("%s@%s:%d@%s" % (
+                            sid, best["id"], best["k"],
+                            ",".join(str(round(float(v) * 10) / 10.0) for v in c)))
+                        dets.append({"side": best["side"], "kind": "pan", "slot": key,
+                                     "xyz": c, "yaw": b.get("yaw_deg"), "conf": b.get("conf"),
+                                     "cls": b.get("class_name"), "frame": fside})
+                        per_side[best["side"]] += 1
+                else:
+                    n_unmapped += 1
+            else:
+                best, bd = None, 1e18
+                for q in tslots:
+                    dd = (c[0] - q["x"]) ** 2 + (c[1] - q["y"]) ** 2
+                    if dd < bd:
+                        best, bd = q, dd
+                if best and bd <= 196 and abs(c[2] - best["z"]) <= 7:
+                    n_tray += 1
+                    key = "%s:%d:%d" % (best["tid"], best["r"], best["c"])
+                    if key not in seen_tray:
+                        seen_tray[key] = 1
+                        sd = side_of_tid.get(best["tid"], "R" if str(best["tid"]).startswith("R") else "L")
+                        o = occ[sd]
+                        if not (o["mask"] & best["bit"]):
+                            o["mask"] |= best["bit"]
+                            o["busy"] += 1
+                            o["free"] = nX * nY - o["busy"]
+                        dets.append({"side": sd, "kind": "tray", "slot": key,
+                                     "xyz": c, "yaw": b.get("yaw_deg"), "conf": b.get("conf"),
+                                     "cls": b.get("class_name"), "frame": fside})
+                        per_side[sd] += 1
+                else:
+                    n_unmapped += 1
+    stats = {"nBox": n_box, "nPan": n_pan, "nTray": n_tray, "nUnmapped": n_unmapped,
+             "conf": round(conf_sum / n_box, 4) if n_box else 0.0,
+             "perSide": per_side, "ms": raw.get("ms"), "server_ms": raw.get("server_ms"),
+             "weights": raw.get("weights"),
+             "frames": [{"side": f.get("side"), "n": f.get("n")} for f in (raw.get("frames") or [])]}
+    return {"src": src, "occ": occ, "dets": dets, "stats": stats,
+            "src_str": ";".join(src["R"] + src["L"]),
+            "occ_str": "R:%d,L:%d" % (occ["R"]["mask"], occ["L"]["mask"]),
+            "n_str": "%d,%d" % (min(occ["R"]["free"], len(src["R"])),
+                                min(occ["L"]["free"], len(src["L"])))}
+
+
+def _load_frames(payload):
+    frames = payload.get("frames")
+    if isinstance(frames, list) and frames:
+        return frames, "request"
+    if os.path.isfile(FRAMES_PATH):
+        j = json.load(open(FRAMES_PATH, encoding="utf-8"))
+        fr = j.get("frames") or []
+        if fr:
+            return fr, "saved(%s)" % (j.get("updated_at") or os.path.relpath(FRAMES_PATH, ROOT))
+    raise RuntimeError("没有场景顶视帧: 先在 /space/tray/scene 点 ① 视觉引导 或 POST /space/state-space/vision_frames")
+
+
+def _run_vision(payload, reg):
+    """① 视觉引导: 数据源(501) → YOLO(252)."""
+    nid_s, _ = _need_hook(reg, "scene")
+    nid_y, ent_y = _need_hook(reg, "yolo")
+    steps = []
+    t_all = time.time()
+    code, scene, ms = _svc_req("GET", "/space/tray/scene/scene.json", timeout=30)
+    if code != 200 or not isinstance(scene, dict):
+        raise RuntimeError("数据源服务 /space/tray/scene/scene.json 失败: HTTP %s %s" % (code, str(scene)[:200]))
+    steps.append({"node_id": nid_s, "name": RUN_NODES["scene"]["name"], "hook_service": "/space/tray/scene",
+                  "endpoint": "GET /space/tray/scene/scene.json", "ok": True, "ms": ms,
+                  "summary": {"sides": scene.get("sides"), "has_table": bool(scene.get("table")),
+                              "has_arms": bool(scene.get("arms"))}})
+    frames, frame_src = _load_frames(payload)
+    code, raw, ms = _svc_req("POST", "/space/tray/scene/yolo_vision", {"frames": frames}, timeout=180)
+    if code != 200 or not raw.get("ok"):
+        raise RuntimeError("YOLO 3D 服务失败: HTTP %s %s" % (code, str(raw)[:300]))
+    vis = _vision_map(raw, frames)
+    steps.append({"node_id": nid_y, "name": RUN_NODES["yolo"]["name"], "hook_service": ent_y.get("service"),
+                  "endpoint": "POST /space/tray/scene/yolo_vision", "ok": True, "ms": ms,
+                  "adapter_note": RUN_NODES["yolo"].get("adapter_note"),
+                  "summary": {"frames_from": frame_src, "frames": vis["stats"]["frames"],
+                              "nBox": vis["stats"]["nBox"], "nPan": vis["stats"]["nPan"],
+                              "nTray": vis["stats"]["nTray"], "nUnmapped": vis["stats"]["nUnmapped"],
+                              "perSide": vis["stats"]["perSide"], "conf": vis["stats"]["conf"],
+                              "weights": vis["stats"]["weights"], "occ": vis["occ_str"],
+                              "n": vis["n_str"], "src_n": len(vis["src"]["R"]) + len(vis["src"]["L"])}})
+    return steps, vis, round((time.time() - t_all) * 1000, 1)
+
+
+def _run_load(payload, reg, vis):
+    """② 上料主链: 规划(261) → IK(267) → 安全通道(435) → 放置技能(270)."""
+    nid_p, _ = _need_hook(reg, "plan")
+    nid_i, _ = _need_hook(reg, "ik")
+    nid_m, _ = _need_hook(reg, "manifold")
+    nid_pl, _ = _need_hook(reg, "place")
+    steps = []
+    t_all = time.time()
+    inp = {"occ": vis["occ_str"], "n": vis["n_str"], "src": vis["src_str"]}
+    # 261 规划
+    code, plan, ms = _svc_req("POST", "/space/plan/task_plan", inp, timeout=180)
+    if code != 200 or not plan.get("ok"):
+        raise RuntimeError("规划服务失败: HTTP %s %s" % (code, str(plan)[:300]))
+    sides = plan.get("sides") or []
+    steps.append({"node_id": nid_p, "name": RUN_NODES["plan"]["name"], "hook_service": "/space/plan",
+                  "endpoint": "POST /space/plan/task_plan", "ok": True, "ms": ms,
+                  "summary": {"n_mod": plan.get("n_mod"), "task": plan.get("task"),
+                              "safe_all": plan.get("safe_all"),
+                              "sides": [{"side": s.get("side"), "steps": len(s.get("steps") or []),
+                                         "travel_mm": s.get("travel_mm"), "t_s": s.get("t_s"),
+                                         "n_waypoints": s.get("n_waypoints")} for s in sides]}})
+    # 267 IK
+    code, ik, ms = _svc_req("POST", "/space/plan/task_ik", inp, timeout=180)
+    if code != 200 or not ik.get("ok"):
+        raise RuntimeError("IK 服务失败: HTTP %s %s" % (code, str(ik)[:300]))
+    ik_sides = ik.get("sides") or []
+    errs = []
+    for s in ik_sides:
+        for kf in (s.get("kf") or []):
+            try:
+                errs.append(float(kf.get("err")))
+            except Exception:                                      # noqa: BLE001
+                pass
+    steps.append({"node_id": nid_i, "name": RUN_NODES["ik"]["name"], "hook_service": "/space/plan/ik",
+                  "endpoint": "POST /space/plan/task_ik", "ok": True, "ms": ms,
+                  "summary": {"n": ik.get("n"), "kf_total": sum(len(s.get("kf") or []) for s in ik_sides),
+                              "errMax": max(errs) if errs else None,
+                              "sides": [{"side": s.get("side"), "kf": len(s.get("kf") or [])} for s in ik_sides]}})
+    # 435 流形安全通道 (取第一步 pick → place 作为真实起终点)
+    first_step = None
+    for s in sides:
+        if s.get("steps"):
+            first_step = s["steps"][0]
+            break
+    if not first_step:
+        raise RuntimeError("规划结果没有步骤, 无法跑安全通道")
+    wps = first_step.get("wps") or []
+    start_wp = next((w for w in wps if w.get("n") == "pick"), wps[0] if wps else None)
+    goal_wp = next((w for w in wps if w.get("n") == "place"), wps[-1] if wps else None)
+    if not start_wp or not goal_wp:
+        raise RuntimeError("规划步骤缺少 pick/place 航点")
+    code, cfg, ms1 = _svc_req("POST", "/space/manifold/api/v1/manifold/constraints",
+                             {"task_id": "state-space-run"}, timeout=30)
+    if code != 200:
+        raise RuntimeError("流形 constraints 失败: HTTP %s %s" % (code, str(cfg)[:200]))
+    code, cor, ms2 = _svc_req("POST", "/space/manifold/api/v1/manifold/plan", {
+        "config_id": cfg.get("config_id"),
+        "start_pose": {"x": start_wp["xyz"][0], "y": start_wp["xyz"][1], "z": start_wp["xyz"][2]},
+        "goal_pose": {"x": goal_wp["xyz"][0], "y": goal_wp["xyz"][1], "z": goal_wp["xyz"][2]},
+        "up_mm": 50.0, "env_mm": 20.0}, timeout=120)
+    if code != 200 or not cor.get("corridor_id"):
+        raise RuntimeError("流形 plan 失败: HTTP %s %s" % (code, str(cor)[:300]))
+    code, corr, ms3 = _svc_req("POST", "/space/manifold/api/v1/manifold/correct", {
+        "corridor_id": cor["corridor_id"],
+        "current_pose": {"x": start_wp["xyz"][0], "y": start_wp["xyz"][1], "z": start_wp["xyz"][2]},
+        "force_torque": [0, 0, 0, 0, 0, 0], "reset_cursor": True}, timeout=30)
+    if code != 200:
+        raise RuntimeError("流形 correct 失败: HTTP %s %s" % (code, str(corr)[:200]))
+    steps.append({"node_id": nid_m, "name": RUN_NODES["manifold"]["name"], "hook_service": "/space/manifold",
+                  "endpoint": "POST /space/manifold/api/v1/manifold/{constraints,plan,correct}",
+                  "ok": True, "ms": round(ms1 + ms2 + ms3, 1),
+                  "summary": {"config_id": cfg.get("config_id"), "corridor_id": cor.get("corridor_id"),
+                              "status": cor.get("status"), "length_mm": (cor.get("metrics") or {}).get("length_mm"),
+                              "min_clearance_mm": (cor.get("metrics") or {}).get("min_clearance_mm"),
+                              "pass": (cor.get("metrics") or {}).get("pass"),
+                              "solve_ms": cor.get("solve_ms"),
+                              "correct_delta": [corr.get("delta_x"), corr.get("delta_y"), corr.get("delta_z")],
+                              "correct_error_mm": corr.get("error_norm_mm"),
+                              "correct_warning": corr.get("warning")}})
+    # 270 精准放置技能 (目标 = 该步骤槽位)
+    slot_xyz = (first_step.get("slot") or {}).get("xyz")
+    if not slot_xyz and goal_wp:
+        slot_xyz = goal_wp.get("xyz")
+    code, prec, ms4 = _svc_req("POST", "/space/skill/precision", {
+        "target": {"xyz": slot_xyz, "yaw_deg": 0.0}, "simulate": "1", "max_ticks": 20}, timeout=30)
+    if code != 200 or not prec.get("ok"):
+        raise RuntimeError("精准放置技能失败: HTTP %s %s" % (code, str(prec)[:300]))
+    res = prec.get("result") or {}
+    steps.append({"node_id": nid_pl, "name": RUN_NODES["place"]["name"], "hook_service": "/space/skill/precision",
+                  "endpoint": "POST /space/skill/precision", "ok": True, "ms": ms4,
+                  "summary": {"target_xyz": slot_xyz, "converged": prec.get("converged"),
+                              "ticks": res.get("ticks"), "veto": res.get("veto"),
+                              "final_err": res.get("final_err") or res.get("err")}})
+    return steps, {"plan": {"n_mod": plan.get("n_mod"), "n": plan.get("n"), "safe_all": plan.get("safe_all"),
+                            "sides": [{"side": s.get("side"), "n": len(s.get("steps") or []),
+                                       "travel_mm": s.get("travel_mm"), "t_s": s.get("t_s")} for s in sides]},
+                   "ik": {"n": ik.get("n"), "errMax": max(errs) if errs else None,
+                          "kf_total": sum(len(s.get("kf") or []) for s in ik_sides)},
+                   "manifold": {"corridor_id": cor.get("corridor_id"),
+                                "length_mm": (cor.get("metrics") or {}).get("length_mm"),
+                                "min_clearance_mm": (cor.get("metrics") or {}).get("min_clearance_mm"),
+                                "pass": (cor.get("metrics") or {}).get("pass"),
+                                "delta": corr.get("delta"), "warning": corr.get("warning")},
+                   "precision": {"converged": prec.get("converged"), "ticks": res.get("ticks"),
+                                 "veto": res.get("veto"), "target_xyz": slot_xyz}}, round((time.time() - t_all) * 1000, 1)
+
+
+def run_pipeline(payload):
+    """POST /space/state-space/run {stage: vision|load|all} — 真正按 hook 调服务跑数据流。"""
+    payload = payload if isinstance(payload, dict) else {}
+    stage = str(payload.get("stage") or "all").lower()
+    if stage not in ("vision", "load", "all"):
+        raise ValueError("stage 只能是 vision / load / all")
+    with LOCK:
+        _, flow_nodes, _ = _load_flow()
+        reg = _ensure_registry(flow_nodes)
+    t0 = time.time()
+    out = {"ok": True, "service": "/space/state-space/run", "stage": stage,
+           "ran_at": _now_iso(), "nodes": [], "outputs": {}}
+    try:
+        vis = payload.get("vision") if isinstance(payload.get("vision"), dict) else None
+        if stage in ("vision", "all"):
+            steps, vis, ms = _run_vision(payload, reg)
+            out["nodes"].extend(steps)
+            out["outputs"]["vision"] = {"stats": vis["stats"], "occ": vis["occ_str"],
+                                        "n": vis["n_str"], "src_n": len(vis["src"]["R"]) + len(vis["src"]["L"]),
+                                        "dets_n": len(vis["dets"])}
+            out["vision_ms"] = ms
+        if stage in ("load", "all"):
+            if vis is None:
+                steps, vis, ms = _run_vision(payload, reg)
+                out["nodes"].extend(steps)
+                out["outputs"]["vision"] = {"stats": vis["stats"], "occ": vis["occ_str"],
+                                            "n": vis["n_str"],
+                                            "src_n": len(vis["src"]["R"]) + len(vis["src"]["L"])}
+                out["vision_ms"] = ms
+            steps2, out2, ms2 = _run_load(payload, reg, vis)
+            out["nodes"].extend(steps2)
+            out["outputs"].update(out2)
+            out["load_ms"] = ms2
+        out["ms"] = round((time.time() - t0) * 1000, 1)
+        out["ok"] = all(n.get("ok") for n in out["nodes"])
+    except Exception as e:                                         # noqa: BLE001
+        out["ok"] = False
+        out["err"] = str(e)
+        out["ms"] = round((time.time() - t0) * 1000, 1)
+    with LOCK:
+        _atomic_write(RUN_PATH, out)
+    return out
+
+
 # ───────────────────────── 页面 ─────────────────────────
 PAGE = r"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -426,6 +816,8 @@ svg{width:100%;height:100%;display:block;user-select:none}
 .row button{flex:1}
 .hint{font-size:11px;color:var(--dim);margin-top:6px;line-height:1.45}
 .hidden{display:none}
+#runOut{margin-top:10px;font:11px/1.5 ui-monospace,monospace;color:#334155;white-space:pre-wrap;word-break:break-word;max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:7px 8px;background:#f8fafc}
+#runOut:empty{display:none}
 @media (max-width:860px){#panel{width:270px;flex-basis:270px}.sub{display:none}}
 </style></head>
 <body>
@@ -443,6 +835,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
   <button id="bResetLayout">重置布局</button>
   <button id="bSuspendAll">全部挂起</button>
   <button id="bRefresh">刷新</button>
+  <button class="primary" id="bRunFlow" title="按已启用 hook 节点真调服务: ① 视觉引导 → ② 上料主链">▶ 跑 ①→② 数据流</button>
   <span id="msg"></span>
 </div>
 <div id="main">
@@ -470,7 +863,8 @@ svg{width:100%;height:100%;display:block;user-select:none}
       <button id="bUnhook">挂起</button>
     </div>
     <input id="inpNote" placeholder="备注 (可选)" style="margin-top:6px">
-    <div class="hint">所有节点默认挂起，不接入主体逻辑。挂钩只是把该节点绑到指定 /space 服务；不会自动执行动作。</div>
+    <div class="hint">所有节点默认挂起，不接入主体逻辑。挂钩把节点绑到指定 /space 服务；点顶部「跑 ①→② 数据流」按 hook 真调服务。</div>
+    <div id="runOut"></div>
   </aside>
 </div>
 <script>
@@ -747,6 +1141,28 @@ svg{width:100%;height:100%;display:block;user-select:none}
     } catch (e) { msg('挂起失败: ' + e.message, 5000); }
   };
 
+  $('bRunFlow').onclick = async () => {
+    const btn = $('bRunFlow'), out = $('runOut');
+    btn.disabled = true; out.textContent = '运行中: ① 视觉引导 → ② 上料主链 …'; msg('状态空间数据流运行中…');
+    try {
+      const j = await postJSON('/space/state-space/run', {stage: 'all'});
+      const lines = [];
+      lines.push((j.ok ? '✓' : '✗') + ' 数据流 ' + j.stage + ' · ' + j.ms + ' ms' + (j.err ? ' · ' + j.err : ''));
+      for (const n of (j.nodes || [])) {
+        lines.push((n.ok ? '✓' : '✗') + ' ' + n.node_id + ' ' + (n.name || '') + ' · ' + n.ms + ' ms → ' + n.endpoint);
+        const s = n.summary || {};
+        if (s.nBox != null) lines.push('   YOLO: boxes=' + s.nBox + ' pan=' + s.nPan + ' tray=' + s.nTray + ' perSide=' + JSON.stringify(s.perSide) + ' occ=' + s.occ + ' n=' + s.n);
+        if (s.n_mod != null) lines.push('   规划: n_mod=' + s.n_mod + ' safe_all=' + s.safe_all + ' sides=' + JSON.stringify(s.sides));
+        if (s.kf_total != null) lines.push('   IK: kf=' + s.kf_total + ' errMax=' + s.errMax + ' mm');
+        if (s.corridor_id) lines.push('   安全通道: ' + s.corridor_id + ' length=' + s.length_mm + 'mm clearance=' + s.min_clearance_mm + 'mm pass=' + s.pass + ' warn=' + s.correct_warning);
+        if (s.converged != null && s.ticks != null) lines.push('   精准放置: converged=' + s.converged + ' ticks=' + s.ticks + ' target=' + JSON.stringify(s.target_xyz));
+      }
+      out.textContent = lines.join('\n');
+      msg(j.ok ? '数据流跑通: 6 个节点全部返回' : '数据流失败: ' + (j.err || ''), 6000);
+    } catch (e) { out.textContent = '失败: ' + e.message; msg('数据流失败: ' + e.message, 8000); }
+    finally { btn.disabled = false; }
+  };
+
   async function loadServices() {
     try {
       const j = await getJSON('/space/state-space/services.json');
@@ -792,6 +1208,12 @@ def dispatch_get(sub):
         return 200, hooks_payload()
     if s in ("/services", "/services.json", "/api/services"):
         return 200, services_payload()
+    if s in ("/frames", "/frames.json", "/api/frames"):
+        return 200, frames_status()
+    if s in ("/run/last", "/run/last.json", "/last_run.json"):
+        if os.path.isfile(RUN_PATH):
+            return 200, json.load(open(RUN_PATH, encoding="utf-8"))
+        return 200, {"ok": True, "have_run": False}
     return 404, {"ok": False, "err": "state-space: unknown GET %s" % sub}
 
 
@@ -810,6 +1232,10 @@ def dispatch_post(sub, body):
         return 200, set_layout(body.get("node_id"), body.get("x"), body.get("y"))
     if s in ("/layout/reset", "/layout_reset", "/api/layout/reset"):
         return 200, reset_layout()
+    if s in ("/vision_frames", "/frames", "/api/vision_frames"):
+        return 200, save_frames(body)
+    if s in ("/run", "/api/run"):
+        return 200, run_pipeline(body)
     return 404, {"ok": False, "err": "state-space: unknown POST %s" % sub}
 
 
