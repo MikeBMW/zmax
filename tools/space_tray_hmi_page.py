@@ -81,8 +81,8 @@ main{min-width:0;min-height:0;position:relative;overflow:hidden}
 h3.sec{margin:0 0 8px;font-size:12px;color:#7f8fa0;font-weight:600;letter-spacing:.6px}
 
 /* 总览 */
-#views{flex:1;min-height:0;display:grid;gap:8px;grid-template-columns:1fr 1fr;grid-template-rows:1fr 148px}
-.vw.big{grid-column:1/3;grid-row:1}
+#views{flex:1;min-height:0;display:grid;gap:8px;grid-template-columns:repeat(4,1fr);grid-template-rows:1fr 148px}
+.vw.big{grid-column:1/5;grid-row:1}
 .vw.small{grid-row:2}
 .vw{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;
   border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#080c11}
@@ -94,9 +94,12 @@ h3.sec{margin:0 0 8px;font-size:12px;color:#7f8fa0;font-weight:600;letter-spacin
 .vw.big .vh{background:#0d1b24;border-bottom-color:#1d6b7f}
 .vw.big .vh b{color:#a5f3fc}
 .vw .vb{position:relative;flex:1;min-height:0;background:#05080c}
+.vw .vb img.wristImg{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#05080c}
+.attrTag{position:absolute;left:5px;bottom:4px;z-index:3;font-size:9.5px;color:#fca5a5;background:#000a;padding:1px 5px;border-radius:3px;white-space:nowrap;pointer-events:none;max-width:calc(100% - 10px);overflow:hidden;text-overflow:ellipsis}
 .vw iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
 .vw .catcher{position:absolute;inset:0;z-index:4;cursor:zoom-in}
 .vw.small #overlay{display:none}
+.vw.small .cid{display:none}
 .vw.small .legend{display:none}
 .vw.big .catcher{display:none}
 #frameWrap{position:relative;flex:1;min-height:0}
@@ -401,12 +404,20 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
             </div>
           </div>
           <div class="vw small" data-v="topcam">
-            <div class="vh"><b>② 顶视相机</b><span class="cid">立柱侧 俯 48° · FOV 58° · ◎ 红圈=本步引力坑</span><span class="zoom">⛶ 放大</span></div>
+            <div class="vh"><b>② 顶视</b><span class="cid">48° 顶视相机 · 红圈=引力坑</span><span class="zoom">⛶</span></div>
             <div class="vb"><iframe data-src="/space/tray/scene?hmi=1&lite=1&cam=topcam"></iframe><div class="catcher"></div></div>
           </div>
           <div class="vw small" data-v="top">
-            <div class="vh"><b>③ 俯视</b><span class="cid">正上方 88° 俯视 · ◎ 红圈=本步引力坑</span><span class="cid" id="attrNow" style="color:#fca5a5">引力坑 —</span><span class="zoom">⛶ 放大</span></div>
-            <div class="vb"><iframe data-src="/space/tray/scene?hmi=1&lite=1&cam=top"></iframe><div class="catcher"></div></div>
+            <div class="vh"><b>③ 俯视</b><span class="cid">88° 俯视 · 红圈=引力坑</span><span class="zoom">⛶</span></div>
+            <div class="vb"><iframe data-src="/space/tray/scene?hmi=1&lite=1&cam=top"></iframe><span id="attrNow" class="attrTag">引力坑 —</span><div class="catcher"></div></div>
+          </div>
+          <div class="vw small" data-v="wristL">
+            <div class="vh" title="左手腕相机 (仿真 eye-in-hand 视角, 跟随左臂腕部)"><b>④ 左腕</b><span class="cid">腕部相机</span><span class="zoom">⛶</span></div>
+            <div class="vb"><img class="wristImg" data-side="L" alt="左手腕相机"><div class="catcher"></div></div>
+          </div>
+          <div class="vw small" data-v="wristR">
+            <div class="vh" title="右手腕相机 (仿真 eye-in-hand 视角, 跟随右臂腕部)"><b>⑤ 右腕</b><span class="cid">腕部相机</span><span class="zoom">⛶</span></div>
+            <div class="vb"><img class="wristImg" data-side="R" alt="右手腕相机"><div class="catcher"></div></div>
           </div>
         </div>
       </section>
@@ -1034,13 +1045,14 @@ function procOf(info){
 /* ── 多画面: 点哪个窗口, 哪个放大居中 (grid 换位, iframe 不重载) ── */
 (function(){
   const VS=[...document.querySelectorAll('#views .vw')];
+  const NC=Math.max(1, VS.length-1);            // 小窗列数 = 总窗数-1 (当前 5 窗: 1 大 + 4 小)
   function focusView(el){
     let k=0;
     VS.forEach(v=>{
       const big=(v===el);
       v.classList.toggle('big',big); v.classList.toggle('small',!big);
-      if(big) v.style.gridArea='1 / 1 / 2 / 3';
-      else { k++; v.style.gridArea=(k===1?'2 / 1 / 3 / 2':'2 / 2 / 3 / 3'); }
+      if(big) v.style.gridArea='1 / 1 / 2 / '+(NC+1);
+      else { k++; v.style.gridArea='2 / '+k+' / 3 / '+(k+1); }
     });
   }
   VS.forEach(v=>{
@@ -1050,7 +1062,8 @@ function procOf(info){
     if(c) c.onclick=hit;
     const f=v.querySelector('iframe[data-src]');
     if(f){
-      const d=(v.dataset.v==='scene')?120:(v.dataset.v==='topcam'?900:1700);
+      const dv=v.dataset.v;
+      const d=(dv==='scene')?120:(dv==='topcam'?900:(dv==='top'?1700:(dv==='wristL'?2600:3600)));
       const go=()=>{
         if(f.src) return;
         f.src=f.dataset.src;
@@ -1134,12 +1147,23 @@ function pushAttractor(step){   /* 仅首次把当前步吸引子推给刚就绪
 const ATTR_INIT = new WeakSet();
 /* ③ 俯视标题栏: 显示服务端中继的当前步引力坑 (动作源头可能是别的标签页/浏览器) */
 let _AS_T=0;
+/* ④⑤ 手腕相机画面: 直接从 ① 窗 (动作源头) 的当前三维状态离屏渲染, 保证与播放/点步完全一致 */
+let _WF_T=0;
+function updateWristFeeds(){
+  const now=Date.now(); if(now-_WF_T<130) return; _WF_T=now;
+  const w=sceneWin(); if(!w||!w.__S||typeof w.__S.wristFrame!=='function') return;
+  document.querySelectorAll('#views img.wristImg').forEach(im=>{
+    try{ const u=w.__S.wristFrame(im.dataset.side, 400, 225); if(u) im.src=u; }catch(e){}
+  });
+}
 function pullStepState(){
   const now=Date.now(); if(now-_AS_T<450) return; _AS_T=now;
   fetch('/space/tray/scene/step_state.json',{cache:'no-store'}).then(r=>r.json()).then(d=>{
     const an=$('#attrNow'); if(!an) return;
-    if(d&&d.xyz&&d.age_s!=null&&d.age_s<20)
-      an.textContent='引力坑 步'+d.step+' @('+d.xyz.map(v=>Math.round(v)).join(',')+')';
+    if(d && d.xyz && d.xyz.length===3 && d.age_s!=null && d.age_s<20){
+      an.textContent='引力坑 步'+d.step+' ('+d.xyz.map(v=>Math.round(v)).join(',')+')';
+      an.title='引力坑 步'+d.step+' @ ('+d.xyz.map(v=>Math.round(v)).join(', ')+')';
+    }
   }).catch(()=>{});
 }
 /* ── 轮询 ── */
@@ -1161,7 +1185,7 @@ function poll(){
     $('#oWhat').textContent=info.what||'—';
     $('#oPhase').textContent=info.phase==='unload'?'下料(倒盘)':'上料';
     $('#oSpd').textContent='×'+info.speed;
-    pullStepState();
+    pullStepState(); updateWristFeeds();
     $('#fStep').textContent=info.step+' / '+info.nstep;
     $('#fWhat').textContent=info.what||'—';
     $('#fPhase').textContent=info.phase==='unload'?'下料(倒盘)':'上料';

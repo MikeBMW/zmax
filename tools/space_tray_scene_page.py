@@ -913,6 +913,8 @@ import * as THREE from '/space/tray/scene/three.module.js';
 const host = document.getElementById('stage');
 const QS = new URLSearchParams(location.search);
 if(QS.get('hmi')==='1' || QS.get('embed')==='1') document.body.classList.add('embed');
+const WRIST_SIDE = (QS.get('cam')==='wristL') ? 'L' : (QS.get('cam')==='wristR') ? 'R' : null;
+let WRIST_CAM_SIDE = null;
 const staleEl = document.getElementById('stale'), metaEl = document.getElementById('meta');
 const errEl = document.getElementById('err'), listEl = document.getElementById('list');
 const FAIL = m => { errEl.style.display='flex'; errEl.textContent = m; };
@@ -1346,6 +1348,7 @@ function updateArm(arm){
   });
   arm.balls.forEach((b,i)=> b.position.copy(pts[i+1]));
   const tcp=pts[pts.length-1];
+  arm.pts=pts;                                     // 腕部相机取姿用 (tool0/tool1)
   arm.tcpMesh.position.copy(tcp);
   const dir=new THREE.Vector3().subVectors(tcp, pts[pts.length-2]).normalize();
   arm.tcp=[tcp.x,tcp.y,tcp.z];
@@ -1418,6 +1421,44 @@ if(D.arms && D.arms.ok && D.arms.arms){
 }
 
 
+/* 手腕相机 (eye-in-hand 仿真视角): 随腕部姿态 (tool0→tool1) 计算相机位姿 */
+function wristPose(side, camObj){
+  const arm=ARMS[side]; if(!arm||!arm.pts||arm.pts.length<2) return false;
+  const pts=arm.pts, p6=pts[pts.length-2], tcp=pts[pts.length-1];
+  const axis=new THREE.Vector3().subVectors(tcp,p6); const L=axis.length()||1; axis.multiplyScalar(1/L);
+  /* 侧向 = 工具轴与世界里向的叉积; 相机离 flange 反向 28mm + 侧偏 52mm, 看吸嘴前方 170mm */
+  let lat=new THREE.Vector3().crossVectors(axis, new THREE.Vector3(0,1,0));
+  if(lat.lengthSq()<1e-6) lat.crossVectors(axis, new THREE.Vector3(1,0,0));
+  lat.normalize().multiplyScalar(side==='R'?52:-52);
+  const pos=p6.clone().addScaledVector(axis,-28).add(lat);
+  const tgt=tcp.clone().addScaledVector(axis,170);
+  camObj.position.copy(pos);
+  camObj.fov=58; camObj.updateProjectionMatrix();
+  const look=tgt.clone().sub(pos).normalize();
+  if(Math.abs(look.z)<0.92) camObj.up.set(0,0,1); else camObj.up.set(0,1,0);
+  camObj.lookAt(tgt);
+  return true;
+}
+function updateWristCam(){ if(WRIST_CAM_SIDE) wristPose(WRIST_CAM_SIDE, cam); }
+/* 总览手腕相机画面: HMI 父页调用 __S.wristFrame(side,w,h) 取 JPEG dataURL (独立小渲染器, 不动主相机) */
+const _WRCAM={L:null,R:null}; let _WR=null, _WR_SIZE=[0,0];
+function renderWristFrame(side, W, H){
+  side=(side==='L')?'L':'R'; W=Math.max(120, Math.min(800, W|0||400)); H=Math.max(68, Math.min(450, H|0||225));
+  if(!_WR){
+    _WR=new THREE.WebGLRenderer({antialias:true, alpha:false, preserveDrawingBuffer:true});
+    _WR.setPixelRatio(1); _WR.setClearColor(0x05080c,1);
+  }
+  if(_WR_SIZE[0]!==W || _WR_SIZE[1]!==H){
+    _WR.setSize(W,H,false); _WR_SIZE=[W,H];
+    if(!_WRCAM.L) _WRCAM.L=new THREE.PerspectiveCamera(58, W/H, 1, 6000);
+    if(!_WRCAM.R) _WRCAM.R=new THREE.PerspectiveCamera(58, W/H, 1, 6000);
+  }
+  if(!_WRCAM[side]) _WRCAM[side]=new THREE.PerspectiveCamera(58, W/H, 1, 6000);
+  const wc=_WRCAM[side]; wc.aspect=W/H; wc.updateProjectionMatrix();
+  if(!wristPose(side, wc)) return null;
+  _WR.render(scene, wc);
+  return _WR.domElement.toDataURL('image/jpeg', 0.72);
+}
 /* ---------- 上料动作 (24 步, 右臂): 规划数据 + IK + 播放 ---------- */
 const matMetal=new THREE.MeshStandardMaterial({color:0xcdd5dd, roughness:.35, metalness:.55});
 const matPlast=new THREE.MeshStandardMaterial({color:0x2b333d, roughness:.7});
@@ -2576,6 +2617,7 @@ function advance(dt){
     const dur=Math.max(240/PLAY.speed, (d/(300*PLAY.speed))*1000, (dj*57.2958/200)*1000/PLAY.speed);
     sd.t+=dt;
     const f=Math.min(1, sd.t/dur);
+    sd.f=f;
     const arm=ARMS[sd.arm];
     if(arm){ arm.q=a.q.map((v,i)=>v+(b.q[i]-v)*f); }
     const tcp=arm?updateArm(arm):null;
@@ -3285,14 +3327,59 @@ function _syncStepAttractor(step){
   _OWN_STEP_SEEN=step;
   const xyz=_stepAttractor(step);
   _setAttractor(xyz?xyz[0]:null, xyz?xyz[1]:null, xyz?xyz[2]:null);
-  if(first || QS.get('lite')==='1') return;           // 首次只本地显示, 不广播
+  if(first || QS.get('lite')==='1' || WRIST_SIDE) return;   // 首次/轻量/腕部跟随页 不广播
   try{ if(_ATTR_CH) _ATTR_CH.postMessage({step:step, xyz:xyz}); }catch(e){}
   /* 跨浏览器/跨设备兜底: 服务端中继当前步吸引子 */
   try{ fetch('/space/tray/scene/step_state', {method:'POST', headers:{'content-type':'application/json'},
         body: JSON.stringify({step:step, xyz:xyz, src:location.search}), keepalive:true}).catch(()=>{}); }catch(e){}
 }
-if(_ATTR_CH) _ATTR_CH.onmessage = (ev)=>{ const m=ev.data||{}; const p=m.xyz;
-  if(p && p.length>=3) _setAttractor(p[0],p[1],p[2]); else _setAttractor(null); };
+/* ── 动画状态跨窗镜像: 腕部相机 iframe (?cam=wristL|wristR) 逐帧跟随动作源头 ── */
+let _ANIM_INIT=null, _ANIM_LAST=null, _ANIM_T=0;
+function _animSnapshot(){
+  const out={type:'anim', on:!!PLAY.on, psig:SIDES.map(sd=>sd.kf?sd.kf.length:0).join(','), sides:{}};
+  SIDES.forEach(sd=>{ if(sd.kf&&sd.arm){
+    const cur=sd.kf[Math.max(0,Math.min(sd.kf.length-1, sd.k|0))]||{};
+    out.sides[sd.arm]={k:sd.k|0, f:+(sd.f||0).toFixed(4), step:cur.step||0, done:!!sd.done}; } });
+  return out;
+}
+function _pushAnimState(){
+  if(QS.get('lite')==='1' || WRIST_SIDE) return;
+  if(!SIDES.length || !SIDES[0].kf) return;
+  const now=performance.now(); if(now-_ANIM_T<55) return; _ANIM_T=now;
+  const st=_animSnapshot(); const sig=JSON.stringify(st);
+  if(_ANIM_INIT===null){ _ANIM_INIT=sig; _ANIM_LAST=sig; return; }  // 基线不广播
+  if(sig===_ANIM_LAST) return;
+  _ANIM_LAST=sig;
+  try{ if(_ATTR_CH) _ATTR_CH.postMessage(st); }catch(e){}
+}
+setInterval(_pushAnimState, 55);
+function _applyAnimState(m){
+  if(PLAY.on) return;
+  if(!m||!m.sides) return;
+  if((m.psig||'') !== SIDES.map(sd=>sd.kf?sd.kf.length:0).join(',')) return;   // 不同计划不同步
+  let any=false;
+  PLAY.frame=(PLAY.frame||0)+1;
+  SIDES.forEach(sd=>{
+    const t=m.sides[sd.arm]; if(!t||!sd.kf||!sd.kf.length) return;
+    const k=Math.max(0,Math.min(sd.kf.length-1, t.k|0));
+    const f=Math.max(0,Math.min(1, +t.f||0));
+    sd.k=k; sd.f=f; sd.done=!!t.done; any=true;
+    const kf=sd.kf, a=kf[k], b=kf[Math.min(k+1,kf.length-1)];
+    const arm=ARMS[sd.arm];
+    if(arm){ arm.q=a.q.map((v,i)=>v+(b.q[i]-v)*f); }
+    const tcp=arm?updateArm(arm):null;
+    setMods(sd, k, f, tcp);
+    if(sd.done) finishSide(sd);
+  });
+  if(any){
+    /* 镜像状态不要再广播出去 (避免两个窗互相回声) */
+    try{ const sig=JSON.stringify(_animSnapshot()); if(_ANIM_INIT===null) _ANIM_INIT=sig; _ANIM_LAST=sig; }catch(e){}
+    draw();
+  }
+}
+if(_ATTR_CH) _ATTR_CH.onmessage = (ev)=>{ const m=ev.data||{};
+  if(m.type==='anim'){ _applyAnimState(m); return; }
+  const p=m.xyz; if(p && p.length>=3) _setAttractor(p[0],p[1],p[2]); else _setAttractor(null); };
 /* 轮询服务端中继 (不同浏览器/不同标签被隔离时仍能跟随动作源头) */
 setInterval(()=>{
   if(PLAY && PLAY.on) return;                        // 本窗在播时以本窗为准
@@ -3472,6 +3559,7 @@ function draw(force){
   if(!force && document.hidden) return;
   if(!force && now-_RL.t < 1000/_RL.fps - 1) return;
   _RL.t=now;
+  if(WRIST_CAM_SIDE) updateWristCam();
   renderer.render(scene, cam); PLAY.lastDraw=now;
 }
 window.__FPS=(v)=>{ if(v) _RL.fps=Math.max(1,Math.min(60,v)); return _RL.fps; };
@@ -3696,6 +3784,7 @@ window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN
               kind:st.kind, phase:st.phase, what:st.what||cur.wp, done:!!sd.done, on:PLAY.on, speed:PLAY.speed}; },
   frameAge(){ return PLAY&&PLAY.lastDraw? (performance.now()-PLAY.lastDraw)/1000 : null; },
   setAttractor(x,y,z){ _setAttractor(x,y,z); return (ATTRA&&ATTRA.visible)? ATTRA.position.toArray() : null; },
+  wristFrame(side,w,h){ return renderWristFrame(side,w,h); },
   seekStep(step){ let n=0; SIDES.forEach(sd=>{ const kf=sd.kf; if(!kf) return; let i=0;
                     while(i<kf.length-1 && kf[i].step<step) i++;
                     sd.k=i; sd.t=0; sd.done=false; setMods(sd,i,0,null); n++; });
@@ -3720,6 +3809,12 @@ try{ const h=document.getElementById('hint'); if(h && !h.dataset.b) { h.dataset.
   const c=QS.get('cam'); if(!c) return;
   if(c==='top'){ /* 正上方俯视: 固定对准桌面工作区, 不做 fitView (全场景包围盒含远端架子车, fit 完会缩成一小团) */
     TARGET.set(650,250,0); V.yaw=-90*Math.PI/180; V.pitch=88*Math.PI/180; V.dist=2000; place(); draw(); }
+  else if(c==='wristL' || c==='wristR'){
+    document.body.classList.add('embed');
+    WRIST_CAM_SIDE = (c==='wristL') ? 'L' : 'R';
+    cam.fov=58; cam.updateProjectionMatrix();
+    updateWristCam(); draw();
+  }
   else if(c==='topcam'){
     document.body.classList.add('embed');
     cam.fov=58; cam.updateProjectionMatrix();
