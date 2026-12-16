@@ -152,7 +152,7 @@ def _hook_view(entry):
         "state": st,
         "mode": st,
         "enabled": on,
-        "connected_to_main": False,          # 默认不接主体逻辑
+        "connected_to_main": bool(on),       # 启用的节点才接入；挂起节点不接主体逻辑
         "label": "启用" if on else "挂起",
         "service": service,
         "method": entry.get("method") or "GET",
