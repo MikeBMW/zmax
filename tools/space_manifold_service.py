@@ -615,6 +615,7 @@ a{color:#22d3ee;text-decoration:none}
     <canvas id="ellWhyLevel"></canvas>
   </div>
 </div>
+<div class="m" style="margin-top:8px;padding:6px 9px;border:1px solid #1a2a3a;border-radius:6px;background:#0a1420"><b>那为什么不是卡拉比-丘那样的“曲面 + 孔洞”？</b>　因为两者不是同一类对象：本页 11D 是 <b>平坦状态空间 R¹¹ + 常值对角度规</b>，二维切面取二次型等值线，结果必是轴对齐椭圆；而卡拉比-丘是 <b>复 3 维（实 6 维）紧致 Ricci 平坦 Kähler 流形</b>，由非线性复代数/几何条件定义，具有非平凡曲率与拓扑循环（Hodge 数/Betti 数，俗称“孔洞”）。本页只借用 CY “高维整体取切面看”的方法，几何模型不冒充 CY：若要让度规弯曲或出现孔洞，需要随状态变化的非线性 g(s) 或额外的全局约束曲面，当前不是这种模型。</div>
 </div>
 
 <div class="card" id="sliceCard" style="border-color:#a78bfa55">
