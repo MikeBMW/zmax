@@ -2687,22 +2687,30 @@ function advance(dt){
 setInterval(function(){
   try{
     if(!PLAY.on) return;
+    if(document.hidden) return;                    // 后台标签页 rAF 暂停不是卡死: 不自动停播
     const t=performance.now();
-    if(PLAY.lastT && (t-PLAY.lastT)>6000){
-      PLAY.on=false;
-      if(typeof statEl!=='undefined'&&statEl) statEl.textContent='播放卡住已自动停止 (再点一次继续, 或点 ↺ 复位场景)';
+    if(PLAY.lastT && (t-PLAY.lastT)>6000 && !PLAY.loop){
+      /* 前台长时间无帧: 重启动画循环, 不把播放永久停掉 */
+      PLAY.lastT=0; requestAnimationFrame(tick);
     }
   }catch(e){}
 }, 1500);
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden && PLAY.on){
+    PLAY.lastT=0;
+    if(!PLAY.loop) requestAnimationFrame(tick);
+  }
+});
 function tick(now){
-  if(!PLAY.on) return;
+  if(!PLAY.on){ PLAY.loop=false; return; }
+  PLAY.loop=true;
   PLAY.frame=(PLAY.frame||0)+1;                 // 帧号: 每帧给 CARRY 一次"该清了"的信号
   if(!PLAY.lastT) PLAY.lastT=now;
   const dt=Math.min(90, now-PLAY.lastT); PLAY.lastT=now;
   const allDone=advance(dt);
   if(allDone){
     dropCarried();
-    PLAY.on=false;
+    PLAY.on=false; PLAY.loop=false;
     statEl.textContent = (PLAN.task==='下车')
       ? '完成: 空 tray 盘已回到桌面原位 (每侧 1 盘)'
       : (PLAN.task==='上车')
@@ -3631,7 +3639,7 @@ async function corridorStep(k){
   }catch(e){ corrInfo('取通道失败: '+e, false); }
 }
 function on(id, fn){ const el=document.getElementById(id); if(el) el.onclick=fn; else console.warn('[scene] 按钮不存在:', id); }
-document.getElementById('bStop').onclick=()=>{ dropCarried(); PLAY.on=false;
+document.getElementById('bStop').onclick=()=>{ dropCarried(); PLAY.on=false; PLAY.loop=false;
   ['R','L'].forEach(k=>{ const a=ARMS[k]; if(a){ a.q=a.q0.slice(); updateArm(a); } }); draw();
   statEl.textContent='已停止 (复位到当前真机姿态)'; };
 
@@ -3903,6 +3911,8 @@ window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN
   setAttractor(x,y,z){ _setAttractor(x,y,z); return (ATTRA&&ATTRA.visible)? ATTRA.position.toArray() : null; },
   wristFrame(side,w,h){ return renderViewFrame(side,w,h); },
   viewFrame(name,w,h){ return renderViewFrame(name,w,h); },
+  viewSig(){ return SIDES.map(sd=>((sd.k|0)+':'+((sd.f||0).toFixed(3))+':'+(sd.done?1:0))).join(',')+'|'
+                    +(ATTRA&&ATTRA.visible?ATTRA.position.x.toFixed(0)+','+ATTRA.position.y.toFixed(0):'-'); },
   seekStep(step){ let n=0; SIDES.forEach(sd=>{ const kf=sd.kf; if(!kf) return; let i=0;
                     while(i<kf.length-1 && kf[i].step<step) i++;
                     sd.k=i; sd.t=0; sd.done=false; setMods(sd,i,0,null); n++; });

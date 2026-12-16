@@ -1152,16 +1152,28 @@ const ATTR_INIT = new WeakSet();
 /* ③ 俯视标题栏: 显示服务端中继的当前步引力坑 (动作源头可能是别的标签页/浏览器) */
 let _AS_T=0;
 /* ④⑤ 手腕相机画面: 直接从 ① 窗 (动作源头) 的当前三维状态离屏渲染, 保证与播放/点步完全一致 */
-let _WF_T=0;
-function updateWristFeeds(){
-  const now=Date.now(); if(now-_WF_T<140) return; _WF_T=now;
+let _WF_T=0, _WF_SIG='', _WFCACHE={};
+function _bigViewName(){ const b=document.querySelector('#views .vw.big'); return b&&b.dataset?b.dataset.v:''; }
+function updateWristFeeds(force){
+  if(document.hidden) return;                     // 总览页在后台不渲染, 少占主线程
+  const now=Date.now(); if(!force && now-_WF_T<180) return; _WF_T=now;
   const w=sceneWin(); if(!w||!w.__S||typeof w.__S.viewFrame!=='function') return;
+  let sig=''; try{ sig=(typeof w.__S.viewSig==='function')?w.__S.viewSig():''; }catch(e){}
+  const bigv=_bigViewName();
+  const full=sig+'#'+bigv;
+  if(!force && full===_WF_SIG) return;           // 画面状态没变就不重画 5 路
+  _WF_SIG=full;
   document.querySelectorAll('#views img.wristImg, #views img.camImg').forEach(im=>{
-    try{ const key=im.dataset.side?('wrist'+im.dataset.side):im.dataset.cam;
-      const u=w.__S.viewFrame(key, 360, 203); if(u) im.src=u; }catch(e){}
+    try{
+      const key=im.dataset.side?('wrist'+im.dataset.side):im.dataset.cam;
+      const vw=im.closest('.vw'); const big=vw&&vw.classList.contains('big');
+      if(key==='rearcam' && !big && _WFCACHE.rearcam){ if(im.src!==_WFCACHE.rearcam) im.src=_WFCACHE.rearcam; return; }
+      const u=w.__S.viewFrame(key, big?640:240, big?360:135);
+      if(u){ im.src=u; if(key==='rearcam') _WFCACHE.rearcam=u; }
+    }catch(e){}
   });
 }
-setInterval(updateWristFeeds, 140);
+setInterval(updateWristFeeds, 180);
 function pullStepState(){
   const now=Date.now(); if(now-_AS_T<450) return; _AS_T=now;
   fetch('/space/tray/scene/step_state.json',{cache:'no-store'}).then(r=>r.json()).then(d=>{
