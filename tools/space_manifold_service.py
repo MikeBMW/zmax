@@ -416,7 +416,19 @@ def get_status() -> tuple[int, dict]:
                 for v in _CFG.values()][-8:]
         out = {
             "status": "success",
-            "engine": {"name": "11D manifold engine (HTTP)", "unit": "mm/N",
+            "layer": "safety_corridor_only",
+            "layer_note": "本服务 11D 轴向/径向(σr=0.3mm,σa=6mm)约束只用于安全通道/避障纠偏, 不用于落槽精度; 落槽走独立精准层 SE(3)+yaw",
+            "precision_layer": {
+                "endpoint": "/space/plan/precision",
+                "page": "/space/plan",
+                "model": "SE3_xyzyaw",
+                "gate": {"xy_mm": 0.8, "z_mm": 0.4, "yaw_deg": 0.5},
+                "rate_cap": {"xy_mm": 0.3, "z_mm": 0.3, "yaw_deg": 0.5},
+                "soft_repulsion": False,
+                "hard_veto_mm": 0.5,
+                "ik_page": "/space/plan/ik",
+            },
+            "engine": {"name": "11D manifold engine (HTTP · safety corridor layer)", "unit": "mm/N",
                        "env_mm": ENV_MM, "rate_cap_mm": RATE_CAP_MM, "force_gate_n": F_GATE_N,
                        "alpha": ALPHA, "admittance_mm_per_n": ADMITTANCE,
                        "uptime_s": round(_now() - _SEQ["t0"], 1)},
@@ -469,7 +481,7 @@ def dispatch(method: str, path: str, body: dict | None = None) -> tuple[int, dic
 
 # ----------------------------------------------------------------------------- 页面
 PAGE = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<title>流形引擎 · 安全管道与每拍纠偏</title>
+<title>流形引擎 · 安全管道(安全层)与每拍纠偏</title>
 <style>
 body{margin:0;background:#0a0e13;color:#dbe4ee;font:13px/1.6 "Noto Sans CJK SC",system-ui,sans-serif}
 #w{max-width:1180px;margin:0 auto;padding:18px}
@@ -491,8 +503,14 @@ td,th{border-bottom:1px solid #17212d;padding:3px 6px;text-align:left;color:#c7d
 th{color:#6b7c8f;font-weight:500}
 a{color:#22d3ee;text-decoration:none}
 </style></head><body><div id="w">
-<h1>流形引擎 · <b>安全管道 + 每拍纠偏</b></h1>
+<h1>流形引擎 · <b>安全管道（安全层）+ 每拍纠偏</b></h1>
 <div class="sub">一句话：先给机械臂规划一条不撞东西的安全通道，之后每 0.1 秒看它偏了多少、碰到多大力，只回 3 个毫米级修正量。单位 mm / N · 包络 20mm · 单拍最多修 2mm · 力栅栏 18N</div>
+<div class="card" id="layers" style="border-color:#2563eb55"><h2>层级分工（2026-12-16 更新）<span class="m">安全 vs 精准已解耦</span></h2>
+<div style="font-size:12px;line-height:1.8;color:#c7d4e2">
+<p style="margin:0 0 4px"><b>本服务（/space/manifold）现在明确只做安全通道层</b>：负责 approach / over / retreat 的避障规划（<code>solve_corridor</code>）与安全纠偏。这里的 <b>σr=0.3mm / σa=6mm 轴向、径向权重只服务于安全通道跟踪</b>，不能用它来判断或控制最终落槽精度。</p>
+<p style="margin:0 0 4px"><b>落槽精准放置层已独立</b>：<code>SE(3)+yaw</code>，公差 xy ±0.8mm / z ±0.4mm / yaw ±0.5°，限速 0.3mm/拍、yaw 0.5°/拍，<b>目标附近禁用软斥力</b>，只留硬 veto（&lt;0.5mm 或 &gt;5N）。</p>
+<p style="margin:0">入口：<a href="/space/plan/precision?simulate=1" target="_blank">/space/plan/precision</a> · <a href="/space/plan" target="_blank">/space/plan</a> · IK 服务页 <a href="/space/plan/ik" target="_blank">/space/plan/ik</a> · 场景页 <a href="/space/tray/scene" target="_blank">/space/tray/scene</a>。本服务算法与 <code>solve_corridor()</code> 的 11D 安全通道保持零改动。</p>
+</div></div>
 
 <div class="card" id="what"><h2>一、这是什么？为什么要有它？</h2>
 <div style="font-size:12px;line-height:1.85;color:#c7d4e2">
@@ -518,10 +536,12 @@ a{color:#22d3ee;text-decoration:none}
 <tr><td>设精度要求</td><td>POST /constraints</td><td>设 XY 容差 σr / Z 容差 σa（0.01~50mm）、cost_weight、max_velocity（1~2000，仅用来估 duration），回 config_id。σ 只在接口里传一次，之后由管道绑定。</td></tr>
 <tr><td>规划安全管道</td><td>POST /plan</td><td>起终点 → 六航点折线按 4mm 采样 → 用模块盒（432 个中排除起点那件）做斥力 + 平滑松弛推到净空 ≥20mm；回 corridor_id、逐点 trajectory、metrics（pass / 最小净空 / 迭代数）、solve_ms。服务端缓存 30 分钟、最多 64 条。</td></tr>
 <tr><td>每拍纠偏</td><td>POST /correct</td><td>输 corridor_id + 当前位姿 + 6 维力/力矩；回 Δx/Δy/Δz、误差、能量、warning；两种修正律 natural_gradient（默认）/ proportional；支持 lookahead_mm、reset_cursor。</td></tr>
+<tr><td colspan="3" style="color:#fbbf24">注意：/correct 的轴向/径向 σ（σa=6mm）是<b>安全管道跟踪口径</b>，不是落槽精度；最终落槽微调用 /space/plan/precision 的 SE(3)+yaw 精准层。</td></tr>
 <tr><td>看引擎状态</td><td>GET /status</td><td>引擎默认参数、计数、最近一次 correct、最近 12 条管道、最近 8 条配置。</td></tr>
 <tr><td>看管道列表</td><td>GET /corridors</td><td>当前缓存里还有哪些管道。</td></tr>
 <tr><td>拿场景契约</td><td>GET /scene<br>GET /scene/summary<br>POST /scene/rebuild</td><td>摆盘场景真数据：74 步 / 2468 点 @5Hz / 432 障碍盒 / 总时长 496.35s / UPH 435.2；含 meta + 地形 + 任务 + 轨迹；按源文件变化自动重建。</td></tr>
 <tr><td>单点体检</td><td>GET /debug/state?i=点序号&amp;side=R|L</td><td>第 i 点（i = t×5）的 11 维状态、度规/正定性、势场 Φ、梯度、自然梯度、限幅步长、容差带。</td></tr>
+<tr><td>落槽精准层<br>(独立服务)</td><td>/space/plan/precision<br>GET/POST</td><td><b>不是本服务</b>：SE(3)+yaw 精准放置，xy±0.8/z±0.4mm/yaw±0.5°，0.3mm/拍，禁软斥力，硬 veto+公差门；task_plan 每步带 precision 块与 fine_wps。</td></tr>
 <tr><td>可视化页面</td><td>/space/manifold（本页）<br>/space/tray/hmi/manifold（六窗 HMI）</td><td>看场景图、时间游标、点单步测试接口。</td></tr>
 </table></div>
 
