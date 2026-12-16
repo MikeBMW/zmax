@@ -2154,8 +2154,7 @@ async function loadPlan(){
     let e1='';
     if(IKSIDES){ IKSIDES.forEach(k=>{ const sd=SIDES.find(x=>x.arm===k.side); if(sd){ sd.kf=k.kf; e1+=' '+k.side+' IK '+k.errMax.toFixed(1)+'mm'; } }); }
     FULLPLAN=PL; FULLIKS=IKSIDES;
-    statEl.textContent='规划就绪: '+PL.n+' 步 (上料 '+PL.n_mod_load+' + 倒盘 '+PL.n_mod_back
-      +') · 双臂对称 ·'+(e1||' IK 未就绪')+' · 点「▶ 播放全流程」';
+    statEl.textContent='';
     if(typeof renderCard==='function') renderCard();
   }catch(e){ statEl.textContent='规划数据取不到: '+e.message; }
 }
