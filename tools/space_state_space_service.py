@@ -1,0 +1,819 @@
+"""状态空间整体工程服务 (/space/state-space)
+
+把 flows/state_space_obs.json 的整个状态空间工程作为 8888 /space 下的一个服务：
+- 页面: 可缩放/拖动/搜索画布节点，点节点看详情并挂钩
+- 每个画布节点带 hook 字段: state=suspended|hooked, service=/space/...
+- 当前所有节点默认 suspended (挂起，不接入主体逻辑)
+- 挂钩状态持久化到 zmax_data/state_space_hooks.json，不改核心画布 JSON / 连线
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import threading
+import time
+from urllib.parse import urlparse
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FLOW_PATH = os.path.join(ROOT, "data", "database", "zmax", "sources", "canvas", "state_space_obs.json")
+HOOK_PATH = os.path.join(ROOT, "zmax_data", "state_space_hooks.json")
+LOCK = threading.RLock()
+
+DEFAULT_HOOK = {
+    "state": "suspended",
+    "service": None,
+    "method": "GET",
+    "body": None,
+    "note": "",
+    "hooked_at": None,
+}
+
+
+def _now_iso():
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+def _load_flow():
+    with open(FLOW_PATH, encoding="utf-8") as f:
+        j = json.load(f)
+    nodes = [n for n in (j.get("nodes") or []) if isinstance(n, dict) and n.get("id")]
+    links = [l for l in (j.get("links") or []) if isinstance(l, dict)]
+    return j, nodes, links
+
+
+def _read_registry():
+    if not os.path.isfile(HOOK_PATH):
+        return {}
+    try:
+        with open(HOOK_PATH, encoding="utf-8") as f:
+            j = json.load(f)
+        nodes = j.get("nodes") if isinstance(j, dict) else {}
+        return nodes if isinstance(nodes, dict) else {}
+    except Exception:                                             # noqa: BLE001
+        return {}
+
+
+def _atomic_write(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp.%s" % os.getpid()
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+def _ensure_registry(flow_nodes=None):
+    """保证每个画布节点都有一条 hook 记录；默认 suspended。"""
+    with LOCK:
+        if flow_nodes is None:
+            _, flow_nodes, _ = _load_flow()
+        reg = _read_registry()
+        changed = False
+        for n in flow_nodes:
+            nid = str(n["id"])
+            entry = reg.get(nid)
+            if not isinstance(entry, dict):
+                entry = {}
+                changed = True
+            for k, v in DEFAULT_HOOK.items():
+                if k not in entry:
+                    entry[k] = v
+                    changed = True
+            # 节点名/类型变化时同步，hook 状态保留
+            if entry.get("name") != n.get("name"):
+                entry["name"] = n.get("name")
+                changed = True
+            if entry.get("type") != n.get("type"):
+                entry["type"] = n.get("type")
+                changed = True
+            if entry.get("state") not in ("suspended", "hooked"):
+                entry["state"] = "suspended"
+                changed = True
+            # 挂起的节点不允许保留已生效服务 (除非用户只是暂停? 这里统一要求默认挂起)
+            if entry.get("state") == "suspended" and entry.get("service"):
+                entry["service"] = None
+                entry["hooked_at"] = None
+                changed = True
+            reg[nid] = entry
+        # 只保留当前画布里存在的节点 (避免孤儿)
+        live = {str(n["id"]) for n in flow_nodes}
+        for k in list(reg.keys()):
+            if k not in live:
+                reg.pop(k, None)
+                changed = True
+        if changed or not os.path.isfile(HOOK_PATH):
+            _atomic_write(HOOK_PATH, {
+                "version": 1,
+                "service": "/space/state-space",
+                "default_state": "suspended",
+                "source": os.path.relpath(FLOW_PATH, ROOT),
+                "updated_at": _now_iso(),
+                "nodes": reg,
+            })
+        return reg
+
+
+def _save_registry(reg):
+    _atomic_write(HOOK_PATH, {
+        "version": 1,
+        "service": "/space/state-space",
+        "default_state": "suspended",
+        "source": os.path.relpath(FLOW_PATH, ROOT),
+        "updated_at": _now_iso(),
+        "nodes": reg,
+    })
+
+
+def _norm_service(service):
+    if not isinstance(service, str):
+        raise ValueError("service 必须是 /space/... 路径")
+    s = service.strip()
+    if not s:
+        raise ValueError("service 不能为空")
+    if s.startswith("http://") or s.startswith("https://"):
+        u = urlparse(s)
+        s = u.path + (("?" + u.query) if u.query else "")
+    if not s.startswith("/space"):
+        raise ValueError("只允许 hook 8888 的 /space 路径 (收到 %r)" % service)
+    if s == "/space":
+        s = "/space/"
+    return s
+
+
+def _hook_view(entry):
+    st = entry.get("state") or "suspended"
+    service = entry.get("service") if st == "hooked" else None
+    return {
+        "state": st,
+        "mode": st,
+        "enabled": st == "hooked",
+        "connected_to_main": False,          # 默认不接主体逻辑
+        "label": "已挂钩" if st == "hooked" else "挂起",
+        "service": service,
+        "method": entry.get("method") or "GET",
+        "body": entry.get("body"),
+        "note": entry.get("note") or "",
+        "hooked_at": entry.get("hooked_at") if st == "hooked" else None,
+    }
+
+
+def _node_payload(n, entry):
+    p = n.get("params") if isinstance(n.get("params"), dict) else {}
+    desc = str(p.get("desc") or p.get("role") or "")
+    if len(desc) > 360:
+        desc = desc[:360].rstrip() + " …"
+    layer = p.get("layer") or p.get("kind") or p.get("cap_level") or ""
+    if isinstance(p.get("state_space"), str) and p.get("state_space"):
+        layer = p.get("state_space")
+    if isinstance(layer, (dict, list, bool)):
+        layer = "" if isinstance(layer, bool) else json.dumps(layer, ensure_ascii=False)
+    pos = entry.get("pos") if isinstance(entry.get("pos"), dict) else {}
+    x = pos.get("x", n.get("x", 0))
+    y = pos.get("y", n.get("y", 0))
+    return {
+        "id": n["id"],
+        "name": n.get("name") or n["id"],
+        "type": n.get("type") or "model",
+        "icon": n.get("icon") or "",
+        "color": n.get("color") or "",
+        "x": x,
+        "y": y,
+        "w": n.get("w") or 280,
+        "h": n.get("h") or 110,
+        "layer": str(layer)[:120],
+        "desc": desc,
+        "source": str(p.get("source") or ""),
+        "source_symbol": str(p.get("source_symbol") or ""),
+        "hook": _hook_view(entry),
+    }
+
+
+def _counts(reg):
+    hooked = sum(1 for e in reg.values() if isinstance(e, dict) and e.get("state") == "hooked")
+    total = len(reg)
+    return {"total": total, "suspended": total - hooked, "hooked": hooked}
+
+
+def status_payload():
+    with LOCK:
+        j, flow_nodes, links = _load_flow()
+        reg = _ensure_registry(flow_nodes)
+        c = _counts(reg)
+        sha = hashlib.sha256(open(FLOW_PATH, "rb").read()).hexdigest()[:16]
+        return {
+            "ok": True,
+            "service": "/space/state-space",
+            "name": "状态空间整体工程服务",
+            "source": os.path.relpath(FLOW_PATH, ROOT),
+            "source_sha256_16": sha,
+            "flow_name": j.get("name"),
+            "flow_version": j.get("version"),
+            "sim": j.get("sim") or {},
+            "n_nodes": len(flow_nodes),
+            "n_links": len(links),
+            "node_types": {t: sum(1 for n in flow_nodes if n.get("type") == t)
+                           for t in sorted({n.get("type") or "model" for n in flow_nodes})},
+            "hooks": {
+                "default_state": "suspended",
+                "registry": os.path.relpath(HOOK_PATH, ROOT),
+                **c,
+            },
+            "updated_at": _now_iso(),
+            "endpoints": {
+                "page": "/space/state-space",
+                "status": "/space/state-space/status",
+                "nodes": "/space/state-space/nodes.json",
+                "hooks": "/space/state-space/hooks.json",
+                "services": "/space/state-space/services.json",
+                "hook": "POST /space/state-space/hook",
+                "unhook": "POST /space/state-space/unhook",
+                "suspend_all": "POST /space/state-space/suspend_all",
+                "layout": "POST /space/state-space/layout",
+                "layout_reset": "POST /space/state-space/layout/reset",
+            },
+        }
+
+
+def nodes_payload():
+    with LOCK:
+        j, flow_nodes, links = _load_flow()
+        reg = _ensure_registry(flow_nodes)
+        c = _counts(reg)
+        nodes = [_node_payload(n, reg[str(n["id"])]) for n in flow_nodes]
+        return {
+            "ok": True,
+            "service": "/space/state-space",
+            "name": "状态空间整体工程服务",
+            "n_nodes": len(nodes),
+            "n_links": len(links),
+            "hooks": {"default_state": "suspended", **c},
+            "sim": j.get("sim") or {},
+            "nodes": nodes,
+            "links": [{"id": l.get("id"), "f": l.get("f"), "t": l.get("t"),
+                       "f_port": l.get("f_port"), "t_port": l.get("t_port"),
+                       "label": l.get("label") or ""} for l in links],
+            "updated_at": _now_iso(),
+        }
+
+
+def hooks_payload():
+    with LOCK:
+        _, flow_nodes, _ = _load_flow()
+        reg = _ensure_registry(flow_nodes)
+        return {
+            "ok": True,
+            "default_state": "suspended",
+            "counts": _counts(reg),
+            "updated_at": _now_iso(),
+            "nodes": {k: _hook_view(v) for k, v in reg.items()},
+        }
+
+
+def services_payload():
+    """列出 /space 下可挂钩的服务页/接口 (供页面选择；也可直接输入 /space/... 路径)。"""
+    items = []
+    try:
+        import space_index_page as IX
+        for key, name, dim, struct, created in IX.ITEMS:
+            items.append({"key": key, "name": name, "page": "/space/" + key,
+                          "json": "/space/" + key + ".json"})
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "err": "读 space_index_page 失败: %s" % e, "services": []}
+    return {
+        "ok": True,
+        "base": "http://127.0.0.1:8888",
+        "note": "可 hook 任意 /space 路径；页面下拉仅列清单项，也可手动输入接口路径",
+        "n": len(items),
+        "services": items,
+    }
+
+
+def hook_node(node_id, service, method="GET", body=None, note=""):
+    with LOCK:
+        j, flow_nodes, _ = _load_flow()
+        reg = _ensure_registry(flow_nodes)
+        nid = str(node_id or "").strip()
+        if nid not in reg:
+            raise KeyError("节点不存在: %r" % node_id)
+        svc = _norm_service(service)
+        meth = str(method or "GET").upper()
+        if meth not in ("GET", "POST"):
+            raise ValueError("method 只能是 GET 或 POST")
+        entry = reg[nid]
+        entry["state"] = "hooked"
+        entry["service"] = svc
+        entry["method"] = meth
+        entry["body"] = body
+        entry["note"] = str(note or "")[:500]
+        entry["hooked_at"] = _now_iso()
+        _save_registry(reg)
+        return {"ok": True, "node_id": nid, "name": entry.get("name"), "hook": _hook_view(entry)}
+
+
+def unhook_node(node_id):
+    with LOCK:
+        _, flow_nodes, _ = _load_flow()
+        reg = _ensure_registry(flow_nodes)
+        nid = str(node_id or "").strip()
+        if nid not in reg:
+            raise KeyError("节点不存在: %r" % node_id)
+        entry = reg[nid]
+        for k, v in DEFAULT_HOOK.items():
+            entry[k] = v
+        _save_registry(reg)
+        return {"ok": True, "node_id": nid, "name": entry.get("name"), "hook": _hook_view(entry)}
+
+
+def suspend_all():
+    with LOCK:
+        _, flow_nodes, _ = _load_flow()
+        reg = _ensure_registry(flow_nodes)
+        for entry in reg.values():
+            if isinstance(entry, dict):
+                for k, v in DEFAULT_HOOK.items():
+                    entry[k] = v
+        _save_registry(reg)
+        return {"ok": True, "counts": _counts(reg), "hooks": {"default_state": "suspended", **_counts(reg)}}
+
+
+def set_layout(node_id, x, y):
+    with LOCK:
+        _, flow_nodes, _ = _load_flow()
+        reg = _ensure_registry(flow_nodes)
+        nid = str(node_id or "").strip()
+        if nid not in reg:
+            raise KeyError("节点不存在: %r" % node_id)
+        try:
+            x = float(x)
+            y = float(y)
+        except Exception:                                         # noqa: BLE001
+            raise ValueError("x/y 必须是数字")
+        if not (-1e6 < x < 1e6 and -1e6 < y < 1e6):
+            raise ValueError("x/y 超出范围")
+        reg[nid]["pos"] = {"x": round(x, 1), "y": round(y, 1)}
+        _save_registry(reg)
+        return {"ok": True, "node_id": nid, "pos": reg[nid]["pos"]}
+
+
+def reset_layout():
+    with LOCK:
+        _, flow_nodes, _ = _load_flow()
+        reg = _ensure_registry(flow_nodes)
+        for entry in reg.values():
+            if isinstance(entry, dict):
+                entry.pop("pos", None)
+        _save_registry(reg)
+        return {"ok": True, "layout": "source"}
+
+
+# ───────────────────────── 页面 ─────────────────────────
+PAGE = r"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>状态空间服务 · 整体工程</title>
+<style>
+:root{--bg:#f8fafc;--tx:#0f172a;--dim:#64748b;--line:#e2e8f0;--cy:#0b7f8b;--ok:#15803d;--warn:#b45309}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:13px/1.5 system-ui,"Noto Sans CJK SC",sans-serif;color:var(--tx);background:var(--bg);display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);background:#fff;flex:0 0 auto}
+h1{font-size:16px;margin:0;font-weight:600;white-space:nowrap}
+.sub{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chips{display:flex;gap:6px;margin-left:auto;flex-wrap:nowrap}
+.chip{font-size:12px;padding:3px 8px;border:1px solid var(--line);border-radius:999px;background:#f8fafc;white-space:nowrap}
+.chip.ok{color:var(--ok);border-color:#bbf7d0;background:#f0fdf4}
+#toolbar{display:flex;align-items:center;gap:6px;padding:7px 14px;border-bottom:1px solid var(--line);background:#fff;flex:0 0 auto}
+button{font:inherit;font-size:12px;padding:5px 9px;border:1px solid var(--line);background:#fff;border-radius:5px;cursor:pointer;color:var(--tx);white-space:nowrap}
+button:hover{border-color:var(--cy);color:var(--cy)}
+button.primary{background:var(--cy);border-color:var(--cy);color:#fff}
+button.primary:hover{opacity:.9;color:#fff}
+button:disabled{opacity:.45;cursor:default}
+#msg{font-size:12px;color:var(--dim);margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:45vw}
+#main{flex:1;min-height:0;display:flex}
+#view{flex:1;min-width:0;position:relative;overflow:hidden;background:#fbfdff;cursor:grab;touch-action:none}
+#view.grabbing{cursor:grabbing}
+svg{width:100%;height:100%;display:block;user-select:none}
+.bgbox{fill:rgba(148,163,184,.07);stroke:rgba(148,163,184,.28);stroke-width:2;pointer-events:none}
+.link{fill:none;stroke:#94a3b8;stroke-opacity:.32;stroke-width:3}
+.node{cursor:pointer}
+.node rect.box{fill:#fff;stroke:#94a3b8;stroke-width:2.5}
+.node:hover rect.box{stroke:#0b7f8b}
+.node.sel rect.box{stroke:#0b7f8b;stroke-width:5}
+.node text.name{font-size:30px;font-weight:600;fill:#0f172a;pointer-events:none;dominant-baseline:middle}
+.node text.meta{font-size:21px;fill:#64748b;pointer-events:none}
+.node .badge-bg{fill:#e2e8f0}
+.node.hooked .badge-bg{fill:#dcfce7}
+.node .badge-tx{font-size:20px;fill:#475569;font-weight:600;pointer-events:none}
+.node.hooked .badge-tx{fill:#15803d}
+#panel{width:320px;flex:0 0 320px;border-left:1px solid var(--line);background:#fff;overflow:auto;padding:12px}
+.panel-h{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.04em;margin:12px 0 5px}
+.panel-h:first-child{margin-top:0}
+#q,#nodeSel,#inpSvc,#selMethod,#inpNote{width:100%;font:inherit;font-size:12px;padding:6px 7px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--tx)}
+#nodeSel{margin-top:6px}
+#nodeInfo{font-size:12px;line-height:1.55;color:#334155;word-break:break-word}
+#nodeInfo .k{color:var(--dim)}
+#nodeInfo .nm{font-size:14px;font-weight:600;color:var(--tx);margin-bottom:4px}
+#nodeInfo .badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:#f1f5f9;color:#475569;border:1px solid var(--line);margin:2px 0}
+#nodeInfo .badge.hooked{background:#dcfce7;color:#15803d;border-color:#bbf7d0}
+.row{display:flex;gap:6px;margin-top:6px}
+.row button{flex:1}
+.hint{font-size:11px;color:var(--dim);margin-top:6px;line-height:1.45}
+.hidden{display:none}
+@media (max-width:860px){#panel{width:270px;flex-basis:270px}.sub{display:none}}
+</style></head>
+<body>
+<header>
+  <h1>状态空间服务</h1>
+  <div class="sub">整体工程服务 · flows/state_space_obs.json</div>
+  <div class="chips">
+    <span class="chip" id="cTotal">节点 —</span>
+    <span class="chip" id="cSusp">挂起 —</span>
+    <span class="chip ok" id="cHook">已挂钩 —</span>
+  </div>
+</header>
+<div id="toolbar">
+  <button id="bFit">适应画布</button>
+  <button id="bResetLayout">重置布局</button>
+  <button id="bSuspendAll">全部挂起</button>
+  <button id="bRefresh">刷新</button>
+  <span id="msg"></span>
+</div>
+<div id="main">
+  <div id="view">
+    <svg id="svg" xmlns="http://www.w3.org/2000/svg">
+      <g id="world">
+        <g id="bgs"></g>
+        <g id="links"></g>
+        <g id="nodes"></g>
+      </g>
+    </svg>
+  </div>
+  <aside id="panel">
+    <div class="panel-h">节点</div>
+    <input id="q" placeholder="搜索节点名 / id">
+    <select id="nodeSel" size="10" aria-label="节点列表"></select>
+    <div class="panel-h">当前节点</div>
+    <div id="nodeInfo"><span class="hint">在画布上点节点，或从列表选一个。</span></div>
+    <div class="panel-h">Hook 后台服务</div>
+    <input id="inpSvc" list="svcList" placeholder="/space/... (8888 space 路径)">
+    <datalist id="svcList"></datalist>
+    <div class="row">
+      <select id="selMethod" title="HTTP 方法"><option value="GET">GET</option><option value="POST">POST</option></select>
+      <button class="primary" id="bHook">挂钩服务</button>
+      <button id="bUnhook">挂起</button>
+    </div>
+    <input id="inpNote" placeholder="备注 (可选)" style="margin-top:6px">
+    <div class="hint">所有节点默认挂起，不接入主体逻辑。挂钩只是把该节点绑到指定 /space 服务；不会自动执行动作。</div>
+  </aside>
+</div>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const svg = $('svg'), view = $('view'), world = $('world'), gBgs = $('bgs'), gLinks = $('links'), gNodes = $('nodes');
+  let DATA = {nodes: [], links: []}, BY = {}, SEL = null, viewState = {tx: 0, ty: 0, scale: 1};
+  let drag = null, pan = null, moved = false, nodeEls = {};
+  let svcList = [];
+
+  function msg(s, t) { const el = $('msg'); el.textContent = s || ''; if (t) setTimeout(() => { if (el.textContent === s) el.textContent = ''; }, t); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  async function getJSON(u) { const r = await fetch(u, {cache: 'no-store'}); const j = await r.json(); if (!r.ok || j.ok === false) throw new Error(j.err || ('HTTP ' + r.status)); return j; }
+  async function postJSON(u, body) {
+    const r = await fetch(u, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok === false) throw new Error(j.err || j.detail || ('HTTP ' + r.status));
+    return j;
+  }
+
+  function applyView() {
+    world.setAttribute('transform', `translate(${viewState.tx},${viewState.ty}) scale(${viewState.scale})`);
+  }
+  function fit() {
+    const ns = DATA.nodes || [];
+    if (!ns.length) return;
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (const n of ns) {
+      const w = n.w || 280, h = n.h || 110;
+      x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y);
+      x1 = Math.max(x1, n.x + w); y1 = Math.max(y1, n.y + h);
+    }
+    const W = Math.max(100, view.clientWidth), H = Math.max(100, view.clientHeight);
+    const pad = 40;
+    const s = Math.min((W - pad * 2) / Math.max(1, x1 - x0), (H - pad * 2) / Math.max(1, y1 - y0));
+    viewState.scale = Math.max(0.02, Math.min(2, s));
+    viewState.tx = pad - x0 * viewState.scale + (W - pad * 2 - (x1 - x0) * viewState.scale) / 2;
+    viewState.ty = pad - y0 * viewState.scale + (H - pad * 2 - (y1 - y0) * viewState.scale) / 2;
+    applyView();
+  }
+  function centerNode(n) {
+    const w = view.clientWidth, h = view.clientHeight;
+    viewState.scale = Math.max(0.45, Math.min(1.1, 0.9));
+    viewState.tx = w / 2 - (n.x + (n.w || 280) / 2) * viewState.scale;
+    viewState.ty = h / 2 - (n.y + (n.h || 110) / 2) * viewState.scale;
+    applyView();
+  }
+
+  function linkPath(l) {
+    const a = BY[l.f], b = BY[l.t];
+    if (!a || !b) return '';
+    const ax = a.x + (a.w || 280) / 2, ay = a.y + (a.h || 110) / 2;
+    const bx = b.x + (b.w || 280) / 2, by = b.y + (b.h || 110) / 2;
+    const dx = bx - ax, dy = by - ay;
+    const c1x = ax + dx * 0.5, c1y = ay + dy * 0.1;
+    const c2x = bx - dx * 0.5, c2y = by - dy * 0.1;
+    return `M${ax.toFixed(1)},${ay.toFixed(1)} C${c1x.toFixed(1)},${c1y.toFixed(1)} ${c2x.toFixed(1)},${c2y.toFixed(1)} ${bx.toFixed(1)},${by.toFixed(1)}`;
+  }
+  function renderScene() {
+    BY = {}; for (const n of DATA.nodes) BY[n.id] = n;
+    gBgs.innerHTML = ''; gLinks.innerHTML = ''; gNodes.innerHTML = ''; nodeEls = {};
+    // 行背景
+    for (const n of DATA.nodes) {
+      if (n.type !== 'row_bg') continue;
+      const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      r.setAttribute('x', n.x); r.setAttribute('y', n.y);
+      r.setAttribute('width', n.w || 280); r.setAttribute('height', n.h || 110);
+      r.setAttribute('rx', 28); r.setAttribute('class', 'bgbox');
+      gBgs.appendChild(r);
+    }
+    // 连线
+    for (const l of DATA.links) {
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p.setAttribute('d', linkPath(l)); p.setAttribute('class', 'link');
+      gLinks.appendChild(p);
+    }
+    // 普通节点
+    for (const n of DATA.nodes) {
+      if (n.type === 'row_bg') continue;
+      const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      g.setAttribute('class', 'node' + (n.id === SEL ? ' sel' : '') + (n.hook && n.hook.state === 'hooked' ? ' hooked' : ''));
+      g.setAttribute('transform', `translate(${n.x},${n.y})`);
+      g.dataset.id = n.id;
+      const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      rect.setAttribute('class', 'box');
+      const w = n.w || 280, h = n.h || 110;
+      rect.setAttribute('width', w); rect.setAttribute('height', h); rect.setAttribute('rx', 14);
+      g.appendChild(rect);
+      const title = (n.icon && !String(n.name).includes(n.icon) ? n.icon + ' ' : '') + n.name;
+      const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      t.setAttribute('class', 'name'); t.setAttribute('x', 16); t.setAttribute('y', 38);
+      t.textContent = title.length > 22 ? title.slice(0, 21) + '…' : title;
+      g.appendChild(t);
+      const meta = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      meta.setAttribute('class', 'meta'); meta.setAttribute('x', 16); meta.setAttribute('y', 74);
+      meta.textContent = n.id + ' · ' + (n.hook && n.hook.state === 'hooked' ? '已挂钩' : '挂起');
+      g.appendChild(meta);
+      // badge
+      const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      bg.setAttribute('class', 'badge-bg'); bg.setAttribute('x', w - 86); bg.setAttribute('y', 10);
+      bg.setAttribute('width', 74); bg.setAttribute('height', 28); bg.setAttribute('rx', 14);
+      g.appendChild(bg);
+      const bt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      bt.setAttribute('class', 'badge-tx'); bt.setAttribute('x', w - 75); bt.setAttribute('y', 30);
+      bt.textContent = n.hook && n.hook.state === 'hooked' ? '已挂钩' : '挂起';
+      g.appendChild(bt);
+      gNodes.appendChild(g);
+      nodeEls[n.id] = g;
+    }
+    updateSummary();
+  }
+  function updateSummary() {
+    const ns = DATA.nodes || [];
+    const hooked = ns.filter(n => n.hook && n.hook.state === 'hooked').length;
+    $('cTotal').textContent = `节点 ${ns.length}`;
+    $('cSusp').textContent = `挂起 ${ns.length - hooked}`;
+    $('cHook').textContent = `已挂钩 ${hooked}`;
+  }
+
+  function renderList() {
+    const q = ($('q').value || '').trim().toLowerCase();
+    const sel = $('nodeSel');
+    const cur = SEL;
+    const rows = DATA.nodes.filter(n => n.type !== 'row_bg').filter(n => {
+      if (!q) return true;
+      return (n.id + ' ' + n.name + ' ' + (n.layer || '')).toLowerCase().includes(q);
+    });
+    sel.innerHTML = '';
+    for (const n of rows) {
+      const o = document.createElement('option');
+      o.value = n.id;
+      o.textContent = (n.hook && n.hook.state === 'hooked' ? '● ' : '○ ') + n.id + ' · ' + n.name;
+      if (n.id === cur) o.selected = true;
+      sel.appendChild(o);
+    }
+  }
+  function renderPanel() {
+    const box = $('nodeInfo');
+    if (!SEL || !BY[SEL]) {
+      box.innerHTML = '<span class="hint">在画布上点节点，或从列表选一个。</span>';
+      $('bHook').disabled = true; $('bUnhook').disabled = true;
+      return;
+    }
+    const n = BY[SEL], hk = n.hook || {};
+    const on = hk.state === 'hooked';
+    box.innerHTML = `
+      <div class="nm">${esc((n.icon && !String(n.name).includes(n.icon)) ? n.icon + ' ' + n.name : n.name)}</div>
+      <span class="badge ${on ? 'hooked' : ''}">${on ? '已挂钩' : '挂起'}</span>
+      <div><span class="k">ID</span> ${esc(n.id)}</div>
+      <div><span class="k">类型</span> ${esc(n.type)}${n.layer ? ' · <span class="k">层</span> ' + esc(n.layer) : ''}</div>
+      ${n.desc ? `<div style="margin-top:5px"><span class="k">说明</span> ${esc(n.desc)}</div>` : ''}
+      ${on ? `<div style="margin-top:5px"><span class="k">服务</span> ${esc(hk.service)} <span class="k">(${esc(hk.method || 'GET')})</span></div>
+              <div><span class="k">挂钩时间</span> ${esc(hk.hooked_at || '')}</div>
+              ${hk.note ? `<div><span class="k">备注</span> ${esc(hk.note)}</div>` : ''}` : ''}`;
+    $('inpSvc').value = on ? (hk.service || '') : ($('inpSvc').value || '');
+    $('selMethod').value = on ? (hk.method || 'GET') : 'GET';
+    $('inpNote').value = on ? (hk.note || '') : '';
+    $('bUnhook').disabled = !on;
+    $('bHook').disabled = false;
+  }
+  function selectNode(id, focus) {
+    if (!BY[id]) return;
+    SEL = id;
+    $('nodeSel').value = id;
+    document.querySelectorAll('.node.sel').forEach(el => el.classList.remove('sel'));
+    if (nodeEls[id]) nodeEls[id].classList.add('sel');
+    renderPanel();
+    if (focus) centerNode(BY[id]);
+  }
+
+  // 画布拖拽/缩放
+  function pt(ev) {
+    const r = svg.getBoundingClientRect();
+    return {x: ev.clientX - r.left, y: ev.clientY - r.top};
+  }
+  svg.addEventListener('pointerdown', ev => {
+    if (ev.target.closest && ev.target.closest('.node')) return;
+    const p = pt(ev);
+    pan = {sx: p.x, sy: p.y, tx: viewState.tx, ty: viewState.ty};
+    view.classList.add('grabbing');
+    svg.setPointerCapture && svg.setPointerCapture(ev.pointerId);
+  });
+  svg.addEventListener('pointermove', ev => {
+    if (pan) {
+      const p = pt(ev);
+      viewState.tx = pan.tx + (p.x - pan.sx);
+      viewState.ty = pan.ty + (p.y - pan.sy);
+      applyView();
+      return;
+    }
+    if (drag) {
+      const p = pt(ev);
+      const dx = (p.x - drag.sx) / viewState.scale, dy = (p.y - drag.sy) / viewState.scale;
+      if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+      const n = BY[drag.id];
+      const nx = drag.nx + dx, ny = drag.ny + dy;
+      if (nodeEls[drag.id]) nodeEls[drag.id].setAttribute('transform', `translate(${nx},${ny})`);
+      drag.cx = nx; drag.cy = ny;
+    }
+  });
+  svg.addEventListener('pointerup', ev => {
+    if (pan) { pan = null; view.classList.remove('grabbing'); return; }
+    if (drag) {
+      const d = drag; drag = null;
+      if (moved && d.cx != null) {
+        const n = BY[d.id];
+        n.x = Math.round(d.cx); n.y = Math.round(d.cy);
+        postJSON('/space/state-space/layout', {node_id: d.id, x: n.x, y: n.y}).catch(e => msg('布局保存失败: ' + e.message, 4000));
+        renderScene();
+        selectNode(d.id, false);
+      } else {
+        selectNode(d.id, false);
+      }
+      moved = false;
+    }
+  });
+  svg.addEventListener('pointercancel', () => { pan = null; drag = null; moved = false; view.classList.remove('grabbing'); });
+  gNodes.addEventListener('pointerdown', ev => {
+    const g = ev.target.closest && ev.target.closest('.node');
+    if (!g) return;
+    ev.stopPropagation();
+    const id = g.dataset.id, n = BY[id];
+    if (!n) return;
+    const p = pt(ev);
+    drag = {id, sx: p.x, sy: p.y, nx: n.x, ny: n.y, cx: n.x, cy: n.y};
+    moved = false;
+    selectNode(id, false);
+    svg.setPointerCapture && svg.setPointerCapture(ev.pointerId);
+  });
+  view.addEventListener('wheel', ev => {
+    ev.preventDefault();
+    const p = pt(ev);
+    const old = viewState.scale;
+    const z = ev.deltaY < 0 ? 1.15 : 1 / 1.15;
+    const ns = Math.max(0.02, Math.min(3, old * z));
+    const wx = (p.x - viewState.tx) / old, wy = (p.y - viewState.ty) / old;
+    viewState.scale = ns;
+    viewState.tx = p.x - wx * ns;
+    viewState.ty = p.y - wy * ns;
+    applyView();
+  }, {passive: false});
+
+  $('q').addEventListener('input', renderList);
+  $('nodeSel').addEventListener('change', () => { if ($('nodeSel').value) selectNode($('nodeSel').value, true); });
+  $('bFit').onclick = fit;
+  $('bResetLayout').onclick = async () => {
+    try { await postJSON('/space/state-space/layout/reset', {}); await load(); msg('布局已重置为画布真源', 2500); }
+    catch (e) { msg('重置布局失败: ' + e.message, 5000); }
+  };
+  $('bSuspendAll').onclick = async () => {
+    try { await postJSON('/space/state-space/suspend_all', {}); await load(); msg('全部节点已挂起', 2500); }
+    catch (e) { msg('全部挂起失败: ' + e.message, 5000); }
+  };
+  $('bRefresh').onclick = () => load().then(() => msg('已刷新', 1500)).catch(e => msg('刷新失败: ' + e.message, 5000));
+  $('bHook').onclick = async () => {
+    if (!SEL) return;
+    const service = ($('inpSvc').value || '').trim();
+    if (!service) return msg('先填 /space/... 服务路径', 3000);
+    try {
+      const r = await postJSON('/space/state-space/hook', {node_id: SEL, service, method: $('selMethod').value, note: $('inpNote').value});
+      BY[SEL].hook = r.hook;
+      renderScene(); selectNode(SEL, false);
+      msg('已挂钩: ' + SEL + ' → ' + service, 3000);
+    } catch (e) { msg('挂钩失败: ' + e.message, 6000); }
+  };
+  $('bUnhook').onclick = async () => {
+    if (!SEL) return;
+    try {
+      const r = await postJSON('/space/state-space/unhook', {node_id: SEL});
+      BY[SEL].hook = r.hook;
+      renderScene(); selectNode(SEL, false);
+      msg('已挂起: ' + SEL, 2500);
+    } catch (e) { msg('挂起失败: ' + e.message, 5000); }
+  };
+
+  async function loadServices() {
+    try {
+      const j = await getJSON('/space/state-space/services.json');
+      svcList = j.services || [];
+      const dl = $('svcList'); dl.innerHTML = '';
+      for (const s of svcList) {
+        const o = document.createElement('option');
+        o.value = s.page;
+        o.label = s.name.length > 28 ? s.name.slice(0, 27) + '…' : s.name;
+        dl.appendChild(o);
+      }
+    } catch (e) { msg('服务清单加载失败: ' + e.message, 5000); }
+  }
+  async function load() {
+    const j = await getJSON('/space/state-space/nodes.json');
+    DATA = {nodes: j.nodes || [], links: j.links || []};
+    const keepView = DATA.nodes.length && viewState.scale !== 1;
+    renderScene(); renderList(); renderPanel();
+    if (!keepView) fit();
+  }
+  loadServices().then(() => load()).catch(e => msg('加载失败: ' + e.message, 8000));
+  window.addEventListener('resize', () => { /* 保持当前视图 */ });
+})();
+</script>
+</body></html>
+"""
+
+
+def page_bytes():
+    return PAGE.encode("utf-8")
+
+
+def dispatch_get(sub):
+    """给 space_server 的 GET 分发。sub 形如 /status /nodes.json ..."""
+    s = (sub or "").split("?")[0].rstrip("/").lower()
+    if s in ("", "/", "/page", "/index.html"):
+        return 200, page_bytes(), "text/html; charset=utf-8"
+    if s in ("/status", "/status.json", "/health", "/api/status"):
+        return 200, status_payload()
+    if s in ("/nodes", "/nodes.json", "/api/nodes"):
+        return 200, nodes_payload()
+    if s in ("/hooks", "/hooks.json", "/api/hooks"):
+        return 200, hooks_payload()
+    if s in ("/services", "/services.json", "/api/services"):
+        return 200, services_payload()
+    return 404, {"ok": False, "err": "state-space: unknown GET %s" % sub}
+
+
+def dispatch_post(sub, body):
+    s = (sub or "").split("?")[0].rstrip("/").lower()
+    if not isinstance(body, dict):
+        body = {}
+    if s in ("/hook", "/api/hook"):
+        return 200, hook_node(body.get("node_id"), body.get("service"),
+                              body.get("method") or "GET", body.get("body"), body.get("note") or "")
+    if s in ("/unhook", "/api/unhook"):
+        return 200, unhook_node(body.get("node_id"))
+    if s in ("/suspend_all", "/suspend-all", "/api/suspend_all"):
+        return 200, suspend_all()
+    if s in ("/layout", "/api/layout"):
+        return 200, set_layout(body.get("node_id"), body.get("x"), body.get("y"))
+    if s in ("/layout/reset", "/layout_reset", "/api/layout/reset"):
+        return 200, reset_layout()
+    return 404, {"ok": False, "err": "state-space: unknown POST %s" % sub}
+
+
+if __name__ == "__main__":
+    import sys
+    cmd = (sys.argv[1] if len(sys.argv) > 1 else "status").lower()
+    if cmd == "status":
+        print(json.dumps(status_payload(), ensure_ascii=False, indent=1))
+    elif cmd == "nodes":
+        out = nodes_payload()
+        print(json.dumps({"ok": out["ok"], "n_nodes": out["n_nodes"], "hooks": out["hooks"]}, ensure_ascii=False, indent=1))
+    elif cmd == "hooks":
+        print(json.dumps(hooks_payload(), ensure_ascii=False, indent=1)[:4000])
+    else:
+        print("usage: space_state_space_service.py [status|nodes|hooks]")

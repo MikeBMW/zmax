@@ -18,6 +18,12 @@ def _cut(t, n=120):
 
 # (key, 名称, 关键尺寸, 几何结构(形状/构成 + 数据来源), 建立时间)
 ITEMS = [
+    ("state-space", "★ 状态空间整体工程服务 · 97 节点 / 251 连线 + 每节点 Hook",
+     "97 节点 (含 10 行背景) · 251 连线 · 10690×7358 画布 · 默认全部挂起 · 可随时挂钩 /space 服务",
+     "把状态空间工程作为整体服务: 页面 /space/state-space 可缩放/拖动/搜索节点, 每个节点带 hook 字段 (state=suspended|hooked, service=/space/...), "
+     "默认 suspended 不接入主体逻辑; GET status/nodes.json/hooks.json/services.json, POST hook/unhook/suspend_all/layout; "
+     "hook 状态持久化 zmax_data/state_space_hooks.json, 不改核心画布 JSON/连线 · 源 tools/space_state_space_service.py + flows/state_space_obs.json",
+     "2026-12-16 22:40"),
     ("model", "★ 模型总览 · 全系统 8 个模型台账 (INTACT 已服务化)",
      "625M 论文权重 · ckpt recovery_delta_full_cube_s3072 · 内部 unix socket · 不占端口 · 对外只有 8888",
      "把 external/INTACT-JEPA 包成常驻服务: 依赖(hydra/stable_worldmodel/paper_runtime)、显存、崩溃全隔离在那个进程; "

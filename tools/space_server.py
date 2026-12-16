@@ -665,6 +665,26 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": "plan post: %s" % e}, ensure_ascii=False),
                                   "application/json; charset=utf-8")
+        # 🧠 状态空间整体工程服务 POST: hook/unhook/suspend_all/layout
+        if u.startswith("/space/state-space/"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 1024 * 1024:
+                    return self._send(413, json.dumps({"ok": False, "err": "body too large"}, ensure_ascii=False),
+                                      "application/json; charset=utf-8")
+                body = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+                import space_state_space_service as _SS
+                try:
+                    code, out = _SS.dispatch_post(u[len("/space/state-space"):], body)
+                except KeyError as e:
+                    code, out = 404, {"ok": False, "err": str(e)}
+                except ValueError as e:
+                    code, out = 400, {"ok": False, "err": str(e)}
+                return self._send(code, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "state-space post: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
         # 🎯 摆盘执行链: 安全通道建立 + 每拍 correct 修正 (与 /space/plan 精准层分离)
         if u in ("/space/tray/scene/exec_corridor", "/space/tray/scene/exec_correct"):
             try:
@@ -1078,6 +1098,33 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _YI.three_js_bytes(), "text/javascript; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "three: %s" % e, "text/plain; charset=utf-8")
+
+        # 🧠 状态空间整体工程服务 (/space/state-space): 画布 + 每节点 hook
+        if p in ("/space/state-space", "/space/state-space.html", "/space/state-space/index.html"):
+            try:
+                import space_state_space_service as _SS
+                return self._send(200, _SS.page_bytes(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "state-space page: %s" % e, "text/plain; charset=utf-8")
+        if p == "/space/state-space.json":
+            try:
+                import space_state_space_service as _SS
+                return self._send(200, json.dumps(_SS.nodes_payload(), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": str(e)}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+        if p.startswith("/space/state-space/"):
+            try:
+                import space_state_space_service as _SS
+                code, out = _SS.dispatch_get(p[len("/space/state-space"):])
+                if isinstance(out, (bytes, bytearray)):
+                    return self._send(code, out, "text/html; charset=utf-8")
+                return self._send(code, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "state-space: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
 
         # 📐 task_plan 服务 (/space/plan): 独立规划服务页 + task_plan / task_ik 接口
         if p in ("/space/plan", "/space/plan/", "/space/plan/index.html"):
