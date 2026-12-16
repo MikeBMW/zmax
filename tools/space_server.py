@@ -543,6 +543,22 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                             # noqa: BLE001
                 code, out = 500, {"status": "error", "detail": "manifold: %s" % e}
             return self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
+        # 🎯 精准放置层 POST/GET: SE(3)+yaw 修正 / 收敛仿真
+        if u.rstrip("/") in ("/space/plan/precision", "/space/plan/precision.json",
+                             "/space/plan/api/precision", "/space/plan/api/precision.json"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 1024 * 1024:
+                    return self._send(413, json.dumps({"ok": False, "err": "body too large"}),
+                                      "application/json")
+                body = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+                import space_plan_service as _PL
+                out = _PL.precision_api(body)
+                return self._send(200, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "precision post: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
         # 📐 task_plan 服务 POST: JSON body {occ,n,src,limit}
         if u.rstrip("/") in ("/space/plan/task_plan", "/space/plan/task_plan.json",
                              "/space/plan/plan", "/space/plan/plan.json",
@@ -971,6 +987,16 @@ class H(BaseHTTPRequestHandler):
                                   "application/json; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": str(e)}), "application/json")
+        if p.rstrip("/") in ("/space/plan/precision", "/space/plan/precision.json",
+                             "/space/plan/api/precision", "/space/plan/api/precision.json"):
+            try:
+                import space_plan_service as _PL
+                out = _PL.precision_api(_PL.from_qs(qs))
+                return self._send(200, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "precision: %s" % e}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
         if p.rstrip("/") in ("/space/plan/task_plan", "/space/plan/task_plan.json",
                              "/space/plan/plan", "/space/plan/plan.json",
                              "/space/plan/api/task_plan", "/space/plan/api/plan",

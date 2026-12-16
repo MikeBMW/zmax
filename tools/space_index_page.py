@@ -34,7 +34,7 @@ ITEMS = [
  "每件 6 航点 · UP_MM=50 · TOOL_LEN=86.6 · 蛇形 30 槽 · 双臂并行 · 实测 48 件 45.3m 112s",
  "独立服务页 /space/plan: GET/POST /space/plan/task_plan + /space/plan/task_ik + /health; 复用 space_tray_scene_task.task_plan2/task_ik; "
  "输入 occ/n/src, 输出每件 approach/pick/lift/over/place/retreat 轨迹 + 6 轴关节关键帧 (按 occ|n|src 哈希缓存). "
- "场景页 ① 视觉引导: 真实 YOLO 检测 → /space/plan/task_plan → /space/plan/task_ik → ② 上料执行 · 源 tools/space_plan_service.py",
+ "场景页 ① 视觉引导: 真实 YOLO 检测 → /space/plan/task_plan → /space/plan/task_ik → ② 上料执行; 落槽精准层 SE(3)+yaw (xy±0.8/z±0.4mm/yaw±0.5°, 0.3mm 每拍, 禁软斥力) 与 11D 安全通道解耦 · 源 tools/space_plan_service.py + tools/space_place_precision.py",
  "2026-12-16 21:00"),
  ("model/yolo", "YOLO 模型服务 (peg/OPT_Gold 2D 在线 · 光模块 3D bbox 权重)",
  "YOLO11n-Pose 2.65M 参数 · 4 顶面角点+已知水平面约束 · 768 输入 · val 3D 中心均值 2.29mm · 真页 48/48 检出",

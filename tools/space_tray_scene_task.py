@@ -16,6 +16,7 @@ import json
 import os
 
 import space_tray_scene_page as _P
+import space_place_precision as _PREC
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE = os.path.join(ROOT, "zmax_data", "space_tray_scene_task_ik.json")
@@ -315,6 +316,11 @@ def task_plan2(occ="", n="", src="", limit=0, plabel="摆盘"):
                 "mod": {"pan": [src["pan"]["xyz"][0], src["pan"]["xyz"][1]], "k": src["k"], "xyz": src["xyz"]},
                 "slot": {"tray": 1, "id": tid, "rc": [rc[0], rc[1]], "xyz": sxyz},
                 "wps": wps,
+                # 精准放置层 (与安全通道解耦): 落槽目标附近的 SE(3)+yaw 误差/公差/限速/硬 veto
+                "precision": _PREC.precision_block(sxyz, target_yaw_deg=0.0),
+                "wp_layers": {"approach": "safety_corridor", "pick": "perception",
+                              "lift": "safety_corridor", "over": "safety_corridor",
+                              "place": "precision_place", "retreat": "safety_corridor"},
                 "what": "%s 槽%d → %s [r%dc%d] 吸住·抬50·移·降·摆" % (
                     lbl.get(src["pan"]["id"], "D?"), src["k"] + 1, label,
                     ts["nX"] - rc[0], rc[1] + 1),          # r1 = x 最大那排 (最靠观察者)
@@ -342,7 +348,16 @@ def task_plan2(occ="", n="", src="", limit=0, plabel="摆盘"):
                       "label": "T%d" % (1 if q["side"] == "R" else 2)})
     trays.sort(key=lambda q: 0 if q["side"] == "R" else 1)
     nmod = sum(sp["n"] for sp in sides)
+    _pc = _PREC.config_public()
     rnd = {"label": plabel, "limit": limit,
+           "precision_policy": {"layer": _pc["layer"], "model": _pc["model"],
+                                 "gate_xy_mm": _pc["gate_xy_mm"], "gate_z_mm": _pc["gate_z_mm"],
+                                 "gate_yaw_deg": _pc["gate_yaw_deg"],
+                                 "rate_cap_xy_mm": _pc["rate_cap_xy_mm"],
+                                 "rate_cap_z_mm": _pc["rate_cap_z_mm"],
+                                 "rate_cap_yaw_deg": _pc["rate_cap_yaw_deg"],
+                                 "soft_repulsion": False, "hard_veto_mm": _pc["hard_veto_mm"],
+                                 "band_mm": _pc["band_mm"]},
            "n_mod": nmod, "steps_per_side": {sp["side"]: sp["n"] for sp in sides},
            "travel_mm": round(sum(sp["travel_mm"] for sp in sides), 1),
            "t_s": max([sp["t_s"] for sp in sides] or [0]),

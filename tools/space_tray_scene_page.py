@@ -2994,6 +2994,8 @@ function runVision(){
           +rd.t_s.toFixed(1)+' s (300mm/s + 每点 240ms 口径)</li>');
         rows.push('<li data-vis="1">定位来源 实测 '+rd.n_measured+' 件 / 盘中推算 '+rd.n_assumed+' 件</li>');
         rows.push('<li data-vis="1">规划服务 <b>/space/plan/task_plan</b> (task_plan) · 轨迹 '+(ROUNDTASK&&ROUNDTASK.plan_ms!=null?ROUNDTASK.plan_ms+' ms':'?')+' · IK '+((window.__PLAN_LAST&&window.__PLAN_LAST.ik_ms!=null)?window.__PLAN_LAST.ik_ms+' ms':'?')+'</li>');
+        { const _pp=(ROUNDTASK&&ROUNDTASK.round&&ROUNDTASK.round.precision_policy)||null;
+          if(_pp) rows.push('<li data-vis="1">精准放置层 <b>'+String(_pp.model||'SE3_xyzyaw')+'</b> · xy±'+_pp.gate_xy_mm+' z±'+_pp.gate_z_mm+' yaw±'+_pp.gate_yaw_deg+'° · '+_pp.rate_cap_xy_mm+'mm/拍 · 禁软斥力 · 硬 veto '+_pp.hard_veto_mm+'mm</li>'); }
         const T=ROUNDTASK||{}, ss=(T.sides||[]);
         rows.push('<li data-vis="1" class="sep">—— 每件动作 (起点 → 终点) ——</li>');
         let n=0;

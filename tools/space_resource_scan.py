@@ -85,6 +85,7 @@ def main():
         ("plan_task_plan", "/space/plan/task_plan?occ=R:0,L:0&n=1,1&src=", "ok"),
         ("plan_task_ik", "/space/plan/task_ik?occ=R:0,L:0&n=1,1&src=", "ok"),
         ("plan_alias_json", "/space/plan.json", "ok"),
+        ("plan_precision", "/space/plan/precision?simulate=1", "ok"),
         ("yolo_page", "/space/model/yolo", None),
         ("yolo_status", "/space/model/api/yolo/status", "ok"),
         ("yolo_alias_json", "/space/model/yolo.json", "ok"),

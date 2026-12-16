@@ -42,7 +42,12 @@ def from_qs(qs):
         if isinstance(v, (list, tuple)):
             return v[0] if v else ""
         return v if v is not None else ""
-    return {"occ": g("occ"), "n": g("n"), "src": g("src"), "limit": g("limit")}
+    out = {"occ": g("occ"), "n": g("n"), "src": g("src"), "limit": g("limit")}
+    for k in ("simulate", "converge", "target_xyz", "target_yaw_deg", "max_ticks",
+              "current", "target", "force", "clearance_mm"):
+        if k in qs:
+            out[k] = g(k)
+    return out
 
 
 def health():
@@ -59,10 +64,69 @@ def health():
             "health": "/space/plan/health",
             "task_plan": "/space/plan/task_plan?occ=R:0,L:0&n=24,24&src=",
             "task_ik": "/space/plan/task_ik?occ=R:0,L:0&n=24,24&src=",
+            "precision": "/space/plan/precision?simulate=1",
         },
         "consumer": "http://127.0.0.1:8888/space/tray/scene ① 视觉引导",
         "note": "task_plan2() 生成 6 航点/件 (抬升 50mm) 并 +TOOL_LEN=86.6mm; task_ik() 解 6 轴关节关键帧并缓存",
     }
+
+
+def _as_dict(v):
+    if isinstance(v, dict):
+        return v
+    if isinstance(v, str) and v.strip():
+        try:
+            return json.loads(v)
+        except Exception:                                      # noqa: BLE001
+            return {}
+    return {}
+
+
+def precision_api(payload):
+    """精准放置层: SE(3)+yaw 误差/修正/收敛仿真 (与 11D 安全通道解耦)."""
+    import space_place_precision as _PP
+    payload = payload if isinstance(payload, dict) else {}
+    cur = _as_dict(payload.get("current"))
+    tgt = _as_dict(payload.get("target"))
+    if not tgt and payload.get("target_xyz"):
+        tgt = {"xyz": payload.get("target_xyz"),
+               "yaw_deg": payload.get("target_yaw_deg", 0.0)}
+    sim = str(payload.get("simulate") or payload.get("converge") or "").lower() in ("1", "true", "yes", "on")
+    if not tgt:
+        tgt = {"xyz": [650.0, 50.0, 5.0], "yaw_deg": 0.0}
+    out = {"ok": True, "service": "precision_place",
+           "service_path": "/space/plan/precision",
+           "config": _PP.config_public(),
+           "explain": "精准层: e=[dx,dy,dz,dyaw], V=0.5Σ(e/σ)^2, 各自 rate_cap, 无软斥力, 仅硬veto+公差门"}
+    if sim and not cur:
+        cur = {"xyz": [tgt["xyz"][0] + 2.0, tgt["xyz"][1] - 1.5, tgt["xyz"][2] + 1.2],
+               "yaw_deg": 3.0}
+    if not cur and not sim:
+        # 只查配置/给 target 生成 precision block + fine_wps
+        if payload.get("target_xyz") or payload.get("target"):
+            out["precision"] = _PP.precision_block(tgt["xyz"], tgt.get("yaw_deg", 0.0))
+        STATE["calls"] += 1
+        STATE["last_kind"] = "precision_config"
+        return out
+    t0 = time.time()
+    if sim:
+        res = _PP.converge(cur, tgt, max_ticks=payload.get("max_ticks"))
+        out["mode"] = "converge"
+    else:
+        res = _PP.correct(cur, tgt, force=payload.get("force"),
+                          clearance_mm=payload.get("clearance_mm"))
+        out["mode"] = "correct"
+    out["result"] = res
+    out["ms"] = round((time.time() - t0) * 1000, 2)
+    out["converged"] = bool(res.get("converged"))
+    out["target"] = tgt
+    out["current"] = cur
+    STATE["calls"] += 1
+    STATE["last_kind"] = "precision_" + out["mode"]
+    STATE["last"] = {"t": time.time(), "ms": out["ms"], "mode": out["mode"],
+                     "converged": out["converged"],
+                     "ticks": res.get("ticks"), "veto": res.get("veto")}
+    return out
 
 
 def task_plan(payload):
@@ -156,6 +220,7 @@ a{color:#7dd3fc} .ok{color:#86efac}.warn{color:#fbbf24}.mut{color:var(--mut)}
 <button class="btn p" id="bPlan">生成 task_plan</button>
 <button class="btn" id="bIk">生成 task_ik</button>
 <button class="btn" id="bBoth">task_plan + task_ik</button>
+<button class="btn" id="bPrec">精准放置层仿真 (2mm 偏置→落槽)</button>
 <button class="btn" id="bClear">清空输出</button>
 </div>
 <div id="sum" class="mut" style="margin:8px 0 4px">填写参数后点击按钮；全流程页面 ① 视觉引导 会自动走同一组接口。</div>
@@ -167,6 +232,25 @@ a{color:#7dd3fc} .ok{color:#86efac}.warn{color:#fbbf24}.mut{color:var(--mut)}
 curl -s 'http://127.0.0.1:8888/space/plan/task_plan?occ=R:0,L:0&amp;n=24,24&amp;src='
 curl -s 'http://127.0.0.1:8888/space/plan/task_ik?occ=R:0,L:0&amp;n=24,24&amp;src='
 curl -s -X POST 'http://127.0.0.1:8888/space/plan/task_plan' -H 'content-type: application/json' -d '{"occ":"R:0,L:0","n":"24,24","src":""}'</pre></div>
+
+<h2>精准放置层 (落槽) — 与 11D 安全通道解耦</h2>
+<div class="card">
+<p class="mut" style="margin:0 0 8px">安全层继续用 11D 斥力包络管 approach/over/retreat；落槽的 <code>place</code> 单独走 SE(3)+yaw 精准层，目标附近不做软斥力，只留硬 veto + 公差门。每件 task_plan 的 <code>steps[].precision</code> 带此策略与 5mm 细下探点 <code>fine_wps</code>。</p>
+<div class="grid">
+<div><b>公差门 / 限速</b><table>
+<tr><th>轴</th><th>公差 gate</th><th>σ 权重</th><th>每拍上限 rate_cap</th></tr>
+<tr><td>x/y</td><td>±0.8 mm</td><td>0.4 mm</td><td>0.3 mm/拍</td></tr>
+<tr><td>z</td><td>±0.4 mm</td><td>0.3 mm</td><td>0.3 mm/拍</td></tr>
+<tr><td>yaw</td><td>±0.5°</td><td>0.5°</td><td>0.5°/拍</td></tr>
+</table></div>
+<div><b>边界</b><ul class="mut" style="margin-top:4px;padding-left:18px">
+<li><code>soft_repulsion=false</code>：目标附近不用斥力，避免被推离槽心</li>
+<li>硬 veto：净空 &lt; <code>0.5mm</code> 或接触力 &gt; <code>5N</code> → 停手不压</li>
+<li>接口：<code>GET/POST /space/plan/precision</code>（POST current/target/force/clearance_mm/simulate）</li>
+<li>安全通道接口与算法不变：<code>solve_corridor()</code> 仍由 <code>/space/manifold</code> 共用</li>
+</ul></div>
+</div>
+</div>
 
 <h2>规划口径</h2>
 <div class="card grid">
@@ -216,6 +300,21 @@ $('bPlan').onclick=()=>call('/space/plan/task_plan',body());
 $('bIk').onclick=()=>call('/space/plan/task_ik',body());
 $('bBoth').onclick=async()=>{ await call('/space/plan/task_plan',body()); await call('/space/plan/task_ik',body()); };
 $('bClear').onclick=()=>{ $('out').textContent='// 输出将显示在这里'; $('sum').textContent='已清空'; };
+async function callPrec(){
+  $('sum').textContent='精准放置层收敛仿真 …'; $('out').textContent='…';
+  try{
+    const r=await fetch('/space/plan/precision?simulate=1',{cache:'no-store'}); const j=await r.json();
+    $('out').textContent=JSON.stringify(j,null,2);
+    const q=j.result||{};
+    $('sum').innerHTML='<span class="ok">✓ precision_place</span> · '+(j.converged?'收敛':'未收敛')
+      +' · 拍数 '+(q.ticks||'-')+' · 终点误差 '+JSON.stringify(q.final_error||{})
+      +' · 步长上限 xy '+((q.max_delta_xy_mm!=null)?q.max_delta_xy_mm:'-')+'mm/z '+((q.max_delta_z_mm!=null)?q.max_delta_z_mm:'-')
+      +'mm/yaw '+((q.max_delta_yaw_deg!=null)?q.max_delta_yaw_deg:'-')+'° · soft_repulsion='+(j.config&&j.config.soft_repulsion)
+      +' · 往返 '+j.ms+' ms';
+    getHealth();
+  }catch(e){ $('sum').innerHTML='<span class="warn">失败: '+e.message+'</span>'; }
+}
+$('bPrec').onclick=()=>callPrec();
 getHealth();
 </script></body></html>'''
 
