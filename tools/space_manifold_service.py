@@ -599,6 +599,25 @@ a{color:#22d3ee;text-decoration:none}
     <div class="m" style="margin-top:4px"><b>灰线怎么读</b>：每条灰线 = 契约轨迹在 1 个采样时刻的整条 11 维状态向量（约 70 条），不是维度之间的两两相关/因果连线；相邻两轴间的斜率只表示该时刻这两维的相对变化方向。范围：各维取契约轨迹 min~max（±5% 边距）；σr/σa 是配置常量；confidence 无真值 → null 断线，不编造。</div>
   </div>
 </div>
+<div id="causalBox" style="margin-top:10px;border-top:1px solid #1a2a3a;padding-top:8px">
+  <h2 style="font-size:14px;margin:0 0 6px">11 维因果关系（详细） <span class="m">连线只是把同一时刻的 11 个分量连起来；真正的因果关系是下面这些依赖，方向均由上游数值决定下游数值</span></h2>
+  <table style="width:100%;border-collapse:collapse;font-size:11.5px;line-height:1.55">
+    <thead><tr style="color:#7dd3fc;background:#0b1622"><th style="text-align:left;padding:4px 6px;width:24%">上游 → 下游</th><th style="text-align:left;padding:4px 6px">计算/机制（与本页数值一一对应）</th><th style="text-align:left;padding:4px 6px;width:17%">数据来源</th></tr></thead>
+    <tbody>
+      <tr><td style="padding:4px 6px;border-top:1px solid #14212e"><b>t → 工序段 step → 目标 attractor</b></td><td style="padding:4px 6px;border-top:1px solid #14212e">选点索引 i 对应时刻 t；由动态甘特表 `gantt` 查得当前 step（mod/pan/phase）；该段的 goal 即 `attractor`（mod 步取第 5 个路径点，其余取末点），并决定本段是否排除被搬件或整盘障碍。</td><td style="padding:4px 6px;border-top:1px solid #14212e">/scene 契约<br>series_payload<br>gantt</td></tr>
+      <tr><td style="padding:4px 6px;border-top:1px solid #14212e"><b>t/step + 路径点 (x,y,z)</b></td><td style="padding:4px 6px;border-top:1px solid #14212e">plan 轨迹按时间在相邻路径点间线性插值，得到每拍 x,y,z；x,y,z 不是被 11D 度规算出来的，而是规划轨迹/插值的实测输入（provenance=measured:plan）。</td><td style="padding:4px 6px;border-top:1px solid #14212e">/plan 轨迹<br>series_payload</td></tr>
+      <tr><td style="padding:4px 6px;border-top:1px solid #14212e"><b>(x,y,z) + step → d_min</b></td><td style="padding:4px 6px;border-top:1px solid #14212e">把 xyz 到 432 个模块盒面求距离并取最小；mod 步剔除正在搬的那件，盘步剔除整盘（否则自己撞自己）。d_min 是距离几何量，不是传感器。</td><td style="padding:4px 6px;border-top:1px solid #14212e">契约模块盒<br>series_payload 92–108 行</td></tr>
+      <tr><td style="padding:4px 6px;border-top:1px solid #14212e"><b>(x,y,z) + 最近盒 → Fx,Fy,Fz</b></td><td style="padding:4px 6px;border-top:1px solid #14212e">契约几何虚拟斥力：`d_min ≥ 5mm` 时 F=0；进入 5mm 接触包络后 `|F| = min(18, 18·(1−d_min/5))`（N），方向 = (xyz − 最近模块中心) 归一化。因此灰线上的 Fx/Fy/Fz 是几何派生量，不是力传感器读数；真机安全纠偏用实测 6 维 F/T（18N 力栅栏、0.05mm/N 柔顺）。</td><td style="padding:4px 6px;border-top:1px solid #14212e">series_payload 115–117 行<br>真机 /correct</td></tr>
+      <tr><td style="padding:4px 6px;border-top:1px solid #14212e"><b>(x,y,z) + attractor → Φ_attract</b></td><td style="padding:4px 6px;border-top:1px solid #14212e">`Φ_attract = 0.5·||xyz − attractor||² / L²`，本页 L=50mm；是吸引项，与 σ 容差无关。</td><td style="padding:4px 6px;border-top:1px solid #14212e">debug_state 1639–1644 行</td></tr>
+      <tr><td style="padding:4px 6px;border-top:1px solid #14212e"><b>d_min → Φ_repel</b></td><td style="padding:4px 6px;border-top:1px solid #14212e">`Φ_repel = Σ_boxes 0.5·(18·max(0, 1 − d_box/gate))²`，gate=5mm 接触包络；每条盒面在包络内贡献斥力势，距离越近势越高。</td><td style="padding:4px 6px;border-top:1px solid #14212e">debug_state 1643 行</td></tr>
+      <tr><td style="padding:4px 6px;border-top:1px solid #14212e"><b>d_min + |F| + step 旋转 → cost</b></td><td style="padding:4px 6px;border-top:1px solid #14212e">`V_r3 = max(0, 1−d_min/20)²`（20mm 设计包络）；`V_f = |F|/18`；`V_s3 = min(1, (rot_deg%360)/180)·0.35`（翻转姿态代价）；`cost = 0.5·V_r3 + 0.3·V_f + 0.15·V_s3`。注意：此 cost 是整轮序列的综合代价，和 debug 面板的势场 Φ 是**两个不同量**，不能混算。</td><td style="padding:4px 6px;border-top:1px solid #14212e">series_payload 119–125 行<br>v.total</td></tr>
+      <tr><td style="padding:4px 6px;border-top:1px solid #14212e"><b>σr, σa（配置）→ 度规 W → 增益/容差</b></td><td style="padding:4px 6px;border-top:1px solid #14212e">`σr=0.3mm`、`σa=6mm` 是 /constraints 配置常量，不随时间/轨迹变化。定义 `W=diag(1/σr², 1/σr², 1/σa², 1,…,1)`；`gain = W/max(W)` 得 XY=1、Z=0.0025；容差判据 `|e_x|≤σr, |e_y|≤σr, |e_z|≤σa`；`V_tube=0.5[(e_x/σr)²+(e_y/σr)²+(e_z/σa)²]`。σ 不反向产生 x,y,z，只决定判据与纠偏方向权重。</td><td style="padding:4px 6px;border-top:1px solid #14212e">constraints<br>debug_state 1656–1671 行</td></tr>
+      <tr><td style="padding:4px 6px;border-top:1px solid #14212e"><b>(x,y,z, Φ, σ) → 每拍纠偏 δ</b></td><td style="padding:4px 6px;border-top:1px solid #14212e">自然梯度 `δ = −g⁻¹∇Φ`；只取位置 3 维子块；下发前 `|δ|≤rate_cap=2mm/拍` 截断。真机 /correct 再叠加 `(−0.05·Fx, −0.05·Fy, 0)` 力柔顺并受 18N 力栅栏否决。δ 是输出动作，不在 11 维状态向量内，也不是灰线上的轴。</td><td style="padding:4px 6px;border-top:1px solid #14212e">manifold /correct<br>debug_state 1677–1716 行</td></tr>
+      <tr><td style="padding:4px 6px;border-top:1px solid #14212e"><b>confidence → 无</b></td><td style="padding:4px 6px;border-top:1px solid #14212e">采集只有 pose/joint，没有置信度真值，因此值为 `null`，平行坐标在该轴断线；度规给它中性权重 1.0，不参与判据与纠偏。</td><td style="padding:4px 6px;border-top:1px solid #14212e">debug_state 1669 行</td></tr>
+    </tbody>
+  </table>
+  <div class="m" style="margin-top:6px">一句话：一条灰线 = 同一时刻的一整行 11 维数据；上述箭头才是“谁算谁”——t/step 选段，x/y/z 定几何距离，距离生虚拟力与势，距离+力+姿态生成 cost，σ 只定度规与容差，δ 是最终动作输出，null 一律不参与。</div>
+</div>
 </div>
 
 <div class="card" id="what"><h2>一、这是什么？为什么要有它？</h2>
