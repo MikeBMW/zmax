@@ -1686,7 +1686,7 @@ setTimeout(()=>{ try{ window.dispatchEvent(new Event('resize')); }catch(e){} },3
 try{ const _ro=new ResizeObserver(()=>layoutLeft());
   ['btns','seqbtns','stat'].forEach(id=>{ const el=document.getElementById(id); if(el) _ro.observe(el); });
 }catch(e){}
-fetch('/space/tray/scene/task.json',{cache:'no-store'}).then(r=>r.json())
+fetch('/space/plan/task_plan',{cache:'no-store'}).then(r=>r.json())
   .then(t=>{ try{ paintPanNumbers(t.pans||[]); draw(true); }catch(e){} }).catch(()=>{});
 
 /* 点动作清单里的某一行 → 画那一行的轨迹 (臂通道 + 货物轨迹 + 起终点)
@@ -1919,10 +1919,10 @@ async function runTask(){
     const qNoT=q.replace(/&t=\d+$/,'');
     let r=null;
     if(ROUNDQ===qNoT && ROUNDTASK){ r={json:async()=>ROUNDTASK}; statEl.textContent+=' (复用视觉引导的本轮计划)'; }
-    else r=await fetch('/space/tray/scene/task.json'+q,{cache:'no-store'});
+    else r=await fetch('/space/plan/task_plan'+q,{cache:'no-store'});
     TASK=await r.json(); if(!TASK.ok) throw new Error(TASK.err||'task ok=false');
     ROUNDQ=qNoT; ROUNDTASK=TASK;
-    const ir=await fetch('/space/tray/scene/task_ik.json'+q,{cache:'no-store'});
+    const ir=await fetch('/space/plan/task_ik'+q,{cache:'no-store'});
     const ij=await ir.json(); if(!ij.ok) throw new Error(ij.err||'ik ok=false');
     TASKIKS=ij.sides;
     const e=ij.sides.map(k=>k.side+' IK '+k.errMax.toFixed(1)+'mm').join(' · ');
@@ -2146,13 +2146,16 @@ function planRows(LP){
 async function planRound(){
   const k=roundQuery();
   if(ROUNDQ===k.q && ROUNDTASK && ROUNDIKS) return roundOf(ROUNDTASK);
-  const r=await fetchT('/space/tray/scene/task.json'+k.q);
+  const r=await fetchT('/space/plan/task_plan'+k.q);
   if(!r.ok) return null;
   const j=await r.json(); if(!j.ok) return null;
-  let iks=null;
-  try{ const ir=await fetchT('/space/tray/scene/task_ik.json'+k.q);
-       if(ir.ok){ const ij=await ir.json(); if(ij.ok&&ij.sides) iks=ij.sides; } }catch(e){}
+  let iks=null, ikms=null;
+  try{ const ir=await fetchT('/space/plan/task_ik'+k.q);
+       if(ir.ok){ const ij=await ir.json(); if(ij.ok&&ij.sides){ iks=ij.sides; ikms=(ij.ik_ms!=null?ij.ik_ms:null); } } }catch(e){}
   ROUNDQ=k.q; ROUNDTASK=j; ROUNDIKS=iks;
+  window.__PLAN_LAST={service:(j&&j.service)||'', service_path:(j&&j.service_path)||'',
+    plan_ms:(j&&j.plan_ms)||null, ik_ms:ikms, q:k.q,
+    n_mod:(j&&j.n_mod)||0, steps_per_side:((j&&j.round)||{}).steps_per_side||{}};
   return roundOf(j);
 }
 /* 常驻件数看板: 画面里到底有几件、在哪 (方盘/料盘/被隐藏), 用来区分「数据没了」还是「画不出来」 */
@@ -2991,6 +2994,7 @@ function runVision(){
         rows.push('<li data-vis="1">路径 合计 '+(rd.travel_mm/1000).toFixed(2)+' m · 预计播放 '
           +rd.t_s.toFixed(1)+' s (300mm/s + 每点 240ms 口径)</li>');
         rows.push('<li data-vis="1">定位来源 实测 '+rd.n_measured+' 件 / 盘中推算 '+rd.n_assumed+' 件</li>');
+        rows.push('<li data-vis="1">规划服务 <b>/space/plan/task_plan</b> (task_plan) · 轨迹 '+(ROUNDTASK&&ROUNDTASK.plan_ms!=null?ROUNDTASK.plan_ms+' ms':'?')+' · IK '+((window.__PLAN_LAST&&window.__PLAN_LAST.ik_ms!=null)?window.__PLAN_LAST.ik_ms+' ms':'?')+'</li>');
         const T=ROUNDTASK||{}, ss=(T.sides||[]);
         rows.push('<li data-vis="1" class="sep">—— 每件动作 (起点 → 终点) ——</li>');
         let n=0;
@@ -3566,8 +3570,8 @@ async function _ensureMirrorPlans(psig){
       const [p1,i1,p2,i2]=await Promise.all([
         fetch('/space/tray/scene/plan.json',{cache:'no-store'}).then(r=>r.json()),
         fetch('/space/tray/scene/ik.json',{cache:'no-store'}).then(r=>r.json()),
-        fetch('/space/tray/scene/task.json',{cache:'no-store'}).then(r=>r.json()),
-        fetch('/space/tray/scene/task_ik.json',{cache:'no-store'}).then(r=>r.json())]);
+        fetch('/space/plan/task_plan',{cache:'no-store'}).then(r=>r.json()),
+        fetch('/space/plan/task_ik',{cache:'no-store'}).then(r=>r.json())]);
       const mk=(p,i)=>({PL:p, IKS:i.sides||[], psig:(i.sides||[]).map(x=>(x.kf||[]).length).join(',')});
       [mk(p1,i1),mk(p2,i2)].forEach(e=>{ if(e.psig && e.PL) _MPLANS[e.psig]=e; });
     }catch(e){}
@@ -3579,8 +3583,8 @@ async function _ensureMirrorQ(q, psig){
   if(!q || q.charAt(0)!=='?') return null;
   try{
     const [p,i]=await Promise.all([
-      fetch('/space/tray/scene/task.json'+q,{cache:'no-store'}).then(r=>r.json()),
-      fetch('/space/tray/scene/task_ik.json'+q,{cache:'no-store'}).then(r=>r.json())]);
+      fetch('/space/plan/task_plan'+q,{cache:'no-store'}).then(r=>r.json()),
+      fetch('/space/plan/task_ik'+q,{cache:'no-store'}).then(r=>r.json())]);
     if(!p||!p.ok||!i||!i.ok) return null;
     const e={PL:p, IKS:i.sides||[], psig:(i.sides||[]).map(x=>(x.kf||[]).length).join(',')};
     if(e.psig!==psig) return null;

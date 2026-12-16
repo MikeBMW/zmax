@@ -543,6 +543,31 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                             # noqa: BLE001
                 code, out = 500, {"status": "error", "detail": "manifold: %s" % e}
             return self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
+        # 📐 task_plan 服务 POST: JSON body {occ,n,src,limit}
+        if u.rstrip("/") in ("/space/plan/task_plan", "/space/plan/task_plan.json",
+                             "/space/plan/plan", "/space/plan/plan.json",
+                             "/space/plan/api/task_plan", "/space/plan/api/plan",
+                             "/space/plan/api/task_plan.json",
+                             "/space/plan/task_ik", "/space/plan/task_ik.json",
+                             "/space/plan/ik", "/space/plan/ik.json",
+                             "/space/plan/api/task_ik", "/space/plan/api/ik",
+                             "/space/plan/api/task_ik.json"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 2 * 1024 * 1024:
+                    return self._send(413, json.dumps({"ok": False, "err": "body too large"}),
+                                      "application/json")
+                body = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+                import space_plan_service as _PL
+                if "ik" in u:
+                    out = _PL.task_ik(body)
+                else:
+                    out = _PL.task_plan(body)
+                return self._send(200, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "plan post: %s" % e}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
         # 🧠 场景页 ① 视觉引导: 真 YOLO 推理 (models/yolo_tray_mod3d_pose.pt)
         #    页面渲染 2 帧顶视图像 → 这里落到 gui-venv311 子进程跑 YOLO11n-Pose → 4 角点+标定平面反投影 → 3D box
         if u == "/space/tray/scene/yolo_vision":
@@ -931,6 +956,45 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _YI.three_js_bytes(), "text/javascript; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "three: %s" % e, "text/plain; charset=utf-8")
+
+        # 📐 task_plan 服务 (/space/plan): 独立规划服务页 + task_plan / task_ik 接口
+        if p in ("/space/plan", "/space/plan/", "/space/plan/index.html"):
+            try:
+                import space_plan_service as _PL
+                return self._send(200, _PL.page_bytes(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "plan page: %s" % e, "text/plain; charset=utf-8")
+        if p.rstrip("/") in ("/space/plan/health", "/space/plan/api/health"):
+            try:
+                import space_plan_service as _PL
+                return self._send(200, json.dumps(_PL.health(), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": str(e)}), "application/json")
+        if p.rstrip("/") in ("/space/plan/task_plan", "/space/plan/task_plan.json",
+                             "/space/plan/plan", "/space/plan/plan.json",
+                             "/space/plan/api/task_plan", "/space/plan/api/plan",
+                             "/space/plan/api/task_plan.json"):
+            try:
+                import space_plan_service as _PL
+                out = _PL.task_plan(_PL.from_qs(qs))
+                return self._send(200, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "task_plan: %s" % e}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+        if p.rstrip("/") in ("/space/plan/task_ik", "/space/plan/task_ik.json",
+                             "/space/plan/ik", "/space/plan/ik.json",
+                             "/space/plan/api/task_ik", "/space/plan/api/ik",
+                             "/space/plan/api/task_ik.json"):
+            try:
+                import space_plan_service as _PL
+                out = _PL.task_ik(_PL.from_qs(qs))
+                return self._send(200, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "task_ik: %s" % e}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
 
         # 🏭 工位场景 (桌子 + 桌上料盘 + 移动箱体 + 两个单臂) — tools/space_tray_scene_page.py
         if p in ("/space/tray/scene", "/space/tray/scene.html"):
