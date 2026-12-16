@@ -1473,25 +1473,39 @@ function wristPose(side, camObj){
   return true;
 }
 function updateWristCam(){ if(WRIST_CAM_SIDE) wristPose(WRIST_CAM_SIDE, cam); }
-/* 总览手腕相机画面: HMI 父页调用 __S.wristFrame(side,w,h) 取 JPEG dataURL (独立小渲染器, 不动主相机) */
-const _WRCAM={L:null,R:null}; let _WR=null, _WR_SIZE=[0,0];
-function renderWristFrame(side, W, H){
-  side=(side==='L')?'L':'R'; W=Math.max(120, Math.min(800, W|0||400)); H=Math.max(68, Math.min(450, H|0||225));
+/* 总览各视角画面: HMI 父页调用 __S.viewFrame(name,w,h) 取 JPEG dataURL (独立小渲染器, 不动主相机)
+   name = wristL|wristR|topcam|top|rearcam (固定机位与 ?cam= 完全同口径) */
+const _VCAM={L:null,R:null,topcam:null,top:null,rearcam:null}; let _WR=null, _WR_SIZE=[0,0];
+function camPresetPose(name, c){
+  const orbit=(tx,ty,tz,yawRad,pitchRad,dist,fov)=>{
+    const cp=Math.cos(pitchRad), sp=Math.sin(pitchRad);
+    c.position.set(tx+dist*cp*Math.cos(yawRad), ty+dist*cp*Math.sin(yawRad), tz+dist*sp);
+    c.up.set(0,0,1); c.lookAt(tx,ty,tz); c.fov=fov; c.updateProjectionMatrix();
+  };
+  if(name==='topcam'){ orbit(650,250,0, Math.PI, 48*Math.PI/180, 943, 58); return true; }
+  if(name==='top'){ orbit(650,250,0, -Math.PI/2, 88*Math.PI/180, 2000, 38); return true; }
+  if(name==='rearcam'){ const gx=(TABLE_GRAY&&TABLE_GRAY.pos)?TABLE_GRAY.pos[0]:-660;
+    orbit(gx,250,0, 0, 48*Math.PI/180, 943, 58); return true; }
+  return false;
+}
+function renderViewFrame(name, W, H){
+  let key=String(name||'');
+  if(key==='wristL') key='L'; else if(key==='wristR') key='R';
+  if(!Object.prototype.hasOwnProperty.call(_VCAM,key)) return null;
+  W=Math.max(120, Math.min(800, W|0||360)); H=Math.max(68, Math.min(450, H|0||203));
   if(!_WR){
     _WR=new THREE.WebGLRenderer({antialias:true, alpha:false, preserveDrawingBuffer:true});
     _WR.setPixelRatio(1); _WR.setClearColor(0x05080c,1);
   }
-  if(_WR_SIZE[0]!==W || _WR_SIZE[1]!==H){
-    _WR.setSize(W,H,false); _WR_SIZE=[W,H];
-    if(!_WRCAM.L) _WRCAM.L=new THREE.PerspectiveCamera(58, W/H, 1, 6000);
-    if(!_WRCAM.R) _WRCAM.R=new THREE.PerspectiveCamera(58, W/H, 1, 6000);
-  }
-  if(!_WRCAM[side]) _WRCAM[side]=new THREE.PerspectiveCamera(58, W/H, 1, 6000);
-  const wc=_WRCAM[side]; wc.aspect=W/H; wc.updateProjectionMatrix();
-  if(!wristPose(side, wc)) return null;
+  if(_WR_SIZE[0]!==W || _WR_SIZE[1]!==H){ _WR.setSize(W,H,false); _WR_SIZE=[W,H]; }
+  if(!_VCAM[key]) _VCAM[key]=new THREE.PerspectiveCamera(58, W/H, 1, 30000);
+  const wc=_VCAM[key]; wc.aspect=W/H; wc.updateProjectionMatrix();
+  const ok=(key==='L'||key==='R')?wristPose(key,wc):camPresetPose(key,wc);
+  if(!ok) return null;
   _WR.render(scene, wc);
   return _WR.domElement.toDataURL('image/jpeg', 0.72);
 }
+function renderWristFrame(side, W, H){ return renderViewFrame(side, W, H); }
 /* ---------- 上料动作 (24 步, 右臂): 规划数据 + IK + 播放 ---------- */
 const matMetal=new THREE.MeshStandardMaterial({color:0xcdd5dd, roughness:.35, metalness:.55});
 const matPlast=new THREE.MeshStandardMaterial({color:0x2b333d, roughness:.7});
@@ -3367,9 +3381,10 @@ function _syncStepAttractor(step){
         body: JSON.stringify({step:step, xyz:xyz, src:location.search}), keepalive:true}).catch(()=>{}); }catch(e){}
 }
 /* ── 动画状态跨窗镜像: 腕部相机 iframe (?cam=wristL|wristR) 逐帧跟随动作源头 ── */
-let _ANIM_INIT=null, _ANIM_LAST=null, _ANIM_T=0;
+let _ANIM_INIT=null, _ANIM_LAST=null, _ANIM_T=0, _ANIM_SRV_T=0, _ANIM_SRV_SIG='';
 function _animSnapshot(){
-  const out={type:'anim', on:!!PLAY.on, psig:SIDES.map(sd=>sd.kf?sd.kf.length:0).join(','), sides:{}};
+  const out={type:'anim', on:!!PLAY.on, psig:SIDES.map(sd=>sd.kf?sd.kf.length:0).join(','),
+             q:(typeof ROUNDQ==='string'?ROUNDQ:((ROUNDQ&&ROUNDQ.q)||'')), sides:{}};
   SIDES.forEach(sd=>{ if(sd.kf&&sd.arm){
     const cur=sd.kf[Math.max(0,Math.min(sd.kf.length-1, sd.k|0))]||{};
     out.sides[sd.arm]={k:sd.k|0, f:+(sd.f||0).toFixed(4), step:cur.step||0, done:!!sd.done}; } });
@@ -3384,12 +3399,71 @@ function _pushAnimState(){
   if(sig===_ANIM_LAST) return;
   _ANIM_LAST=sig;
   try{ if(_ATTR_CH) _ATTR_CH.postMessage(st); }catch(e){}
+  /* 跨浏览器兜底: 服务端中继动画状态 (≤10Hz, 停/端点必发) */
+  if((now-_ANIM_SRV_T>=90 || !st.on) && sig!==_ANIM_SRV_SIG){
+    _ANIM_SRV_T=now; _ANIM_SRV_SIG=sig;
+    try{ fetch('/space/tray/scene/anim_state',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify(Object.assign({src:location.search}, st)), keepalive:true}).catch(()=>{}); }catch(e){}
+  }
 }
 setInterval(_pushAnimState, 55);
+/* 轮询服务端动画中继 (不同浏览器/不同进程: 镜像动作源头当前 k/f, 手臂/模块同步动) */
+/* 跨计划镜像所需计划缓存: psig(kf长度拼接) → {PL, IKS} (全流程 plan/ik 与任务 task/task_ik 两套) */
+let _MPLANS=null;
+async function _ensureMirrorPlans(psig){
+  if(!_MPLANS){
+    _MPLANS={};
+    try{
+      const [p1,i1,p2,i2]=await Promise.all([
+        fetch('/space/tray/scene/plan.json',{cache:'no-store'}).then(r=>r.json()),
+        fetch('/space/tray/scene/ik.json',{cache:'no-store'}).then(r=>r.json()),
+        fetch('/space/tray/scene/task.json',{cache:'no-store'}).then(r=>r.json()),
+        fetch('/space/tray/scene/task_ik.json',{cache:'no-store'}).then(r=>r.json())]);
+      const mk=(p,i)=>({PL:p, IKS:i.sides||[], psig:(i.sides||[]).map(x=>(x.kf||[]).length).join(',')});
+      [mk(p1,i1),mk(p2,i2)].forEach(e=>{ if(e.psig && e.PL) _MPLANS[e.psig]=e; });
+    }catch(e){}
+  }
+  return _MPLANS[psig]||null;
+}
+/* 源头是「视觉引导动态计划」(psig 随本轮占位变化, 如 138,138): 用源头广播的 q 拉同一份 task/task_ik */
+async function _ensureMirrorQ(q, psig){
+  if(!q || q.charAt(0)!=='?') return null;
+  try{
+    const [p,i]=await Promise.all([
+      fetch('/space/tray/scene/task.json'+q,{cache:'no-store'}).then(r=>r.json()),
+      fetch('/space/tray/scene/task_ik.json'+q,{cache:'no-store'}).then(r=>r.json())]);
+    if(!p||!p.ok||!i||!i.ok) return null;
+    const e={PL:p, IKS:i.sides||[], psig:(i.sides||[]).map(x=>(x.kf||[]).length).join(',')};
+    if(e.psig!==psig) return null;
+    if(!_MPLANS) _MPLANS={}; _MPLANS[psig]=e; return e;
+  }catch(e){ return null; }
+}
+setInterval(()=>{
+  if(QS.get('lite')==='1' || WRIST_SIDE) return;
+  if(PLAY && PLAY.on) return;
+  if(!SIDES.length || !SIDES[0].kf) return;
+  fetch('/space/tray/scene/anim_state.json',{cache:'no-store'}).then(r=>r.json()).then(async d=>{
+    if(!d || !d.ok || !d.sides || d.age_s==null || d.age_s>300) return;
+    if(PLAY && PLAY.on) return;
+    const psig=String(d.psig||'');
+    const cur=SIDES.map(sd=>sd.kf?sd.kf.length:0).join(',');
+    if(psig!==cur){
+      /* 动作源头可能在全流程(2676) 或 任务流程(144): 切到对应计划再镜像 */
+      const ent=(await _ensureMirrorPlans(psig)) || (await _ensureMirrorQ(String(d.q||''), psig));
+      if(!ent) return;
+      if(PLAY && PLAY.on) return;
+      if(SIDES.map(sd=>sd.kf?sd.kf.length:0).join(',')!==psig) applyPlan(ent.PL, ent.IKS);
+    }
+    if(PLAY && PLAY.on) return;
+    try{ if(JSON.stringify(d.sides)===JSON.stringify(_animSnapshot().sides)) return; }catch(e){}
+    _applyAnimState({type:'anim', on:!!d.on, psig:psig, sides:d.sides});
+  }).catch(()=>{});
+}, 110);
 function _applyAnimState(m){
   if(PLAY.on) return;
   if(!m||!m.sides) return;
   if((m.psig||'') !== SIDES.map(sd=>sd.kf?sd.kf.length:0).join(',')) return;   // 不同计划不同步
+  try{ if(JSON.stringify(m.sides)===JSON.stringify(_animSnapshot().sides)) return; }catch(e){}
   let any=false;
   PLAY.frame=(PLAY.frame||0)+1;
   SIDES.forEach(sd=>{
@@ -3823,7 +3897,8 @@ window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN
               kind:st.kind, phase:st.phase, what:st.what||cur.wp, done:!!sd.done, on:PLAY.on, speed:PLAY.speed}; },
   frameAge(){ return PLAY&&PLAY.lastDraw? (performance.now()-PLAY.lastDraw)/1000 : null; },
   setAttractor(x,y,z){ _setAttractor(x,y,z); return (ATTRA&&ATTRA.visible)? ATTRA.position.toArray() : null; },
-  wristFrame(side,w,h){ return renderWristFrame(side,w,h); },
+  wristFrame(side,w,h){ return renderViewFrame(side,w,h); },
+  viewFrame(name,w,h){ return renderViewFrame(name,w,h); },
   seekStep(step){ let n=0; SIDES.forEach(sd=>{ const kf=sd.kf; if(!kf) return; let i=0;
                     while(i<kf.length-1 && kf[i].step<step) i++;
                     sd.k=i; sd.t=0; sd.done=false; setMods(sd,i,0,null); n++; });

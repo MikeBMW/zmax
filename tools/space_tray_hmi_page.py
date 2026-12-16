@@ -94,7 +94,7 @@ h3.sec{margin:0 0 8px;font-size:12px;color:#7f8fa0;font-weight:600;letter-spacin
 .vw.big .vh{background:#0d1b24;border-bottom-color:#1d6b7f}
 .vw.big .vh b{color:#a5f3fc}
 .vw .vb{position:relative;flex:1;min-height:0;background:#05080c}
-.vw .vb img.wristImg{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#05080c}
+.vw .vb img.wristImg,.vw .vb img.camImg{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#05080c}
 .attrTag{position:absolute;left:5px;bottom:4px;z-index:3;font-size:9.5px;color:#fca5a5;background:#000a;padding:1px 5px;border-radius:3px;white-space:nowrap;pointer-events:none;max-width:calc(100% - 10px);overflow:hidden;text-overflow:ellipsis}
 .vw iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
 .vw .catcher{position:absolute;inset:0;z-index:4;cursor:zoom-in}
@@ -405,11 +405,11 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
           </div>
           <div class="vw small" data-v="topcam">
             <div class="vh"><b>② 顶视</b><span class="cid">48° 顶视相机 · 红圈=引力坑</span><span class="zoom">⛶</span></div>
-            <div class="vb"><iframe data-src="/space/tray/scene?hmi=1&lite=1&cam=topcam"></iframe><div class="catcher"></div></div>
+            <div class="vb"><img class="camImg" data-cam="topcam" alt="顶视相机"><div class="catcher"></div></div>
           </div>
           <div class="vw small" data-v="top">
             <div class="vh"><b>③ 俯视</b><span class="cid">88° 俯视 · 红圈=引力坑</span><span class="zoom">⛶</span></div>
-            <div class="vb"><iframe data-src="/space/tray/scene?hmi=1&lite=1&cam=top"></iframe><span id="attrNow" class="attrTag">引力坑 —</span><div class="catcher"></div></div>
+            <div class="vb"><img class="camImg" data-cam="top" alt="俯视"><span id="attrNow" class="attrTag">引力坑 —</span><div class="catcher"></div></div>
           </div>
           <div class="vw small" data-v="wristL">
             <div class="vh" title="左手腕相机 (仿真 eye-in-hand 视角, 跟随左臂腕部)"><b>④ 左腕</b><span class="cid">腕部相机</span><span class="zoom">⛶</span></div>
@@ -421,7 +421,7 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
           </div>
           <div class="vw small" data-v="rearcam">
             <div class="vh" title="后视摄像头 (黑色机器人后方, 看灰色桌子)"><b>⑥ 后视</b><span class="cid">后视 · 灰桌</span><span class="zoom">⛶</span></div>
-            <div class="vb"><iframe data-src="/space/tray/scene?hmi=1&lite=1&cam=rearcam"></iframe><div class="catcher"></div></div>
+            <div class="vb"><img class="camImg" data-cam="rearcam" alt="后视摄像头"><div class="catcher"></div></div>
           </div>
         </div>
       </section>
@@ -1154,12 +1154,14 @@ let _AS_T=0;
 /* ④⑤ 手腕相机画面: 直接从 ① 窗 (动作源头) 的当前三维状态离屏渲染, 保证与播放/点步完全一致 */
 let _WF_T=0;
 function updateWristFeeds(){
-  const now=Date.now(); if(now-_WF_T<130) return; _WF_T=now;
-  const w=sceneWin(); if(!w||!w.__S||typeof w.__S.wristFrame!=='function') return;
-  document.querySelectorAll('#views img.wristImg').forEach(im=>{
-    try{ const u=w.__S.wristFrame(im.dataset.side, 400, 225); if(u) im.src=u; }catch(e){}
+  const now=Date.now(); if(now-_WF_T<140) return; _WF_T=now;
+  const w=sceneWin(); if(!w||!w.__S||typeof w.__S.viewFrame!=='function') return;
+  document.querySelectorAll('#views img.wristImg, #views img.camImg').forEach(im=>{
+    try{ const key=im.dataset.side?('wrist'+im.dataset.side):im.dataset.cam;
+      const u=w.__S.viewFrame(key, 360, 203); if(u) im.src=u; }catch(e){}
   });
 }
+setInterval(updateWristFeeds, 140);
 function pullStepState(){
   const now=Date.now(); if(now-_AS_T<450) return; _AS_T=now;
   fetch('/space/tray/scene/step_state.json',{cache:'no-store'}).then(r=>r.json()).then(d=>{

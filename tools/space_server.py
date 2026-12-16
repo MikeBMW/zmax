@@ -445,6 +445,8 @@ _BEATS = []
 _BEAT = {}
 # 当前步吸引子 (跨窗/跨浏览器同步: 动作源头场景页 POST, HMI lite 窗轮询)
 _STEP_STATE = {"step": None, "xyz": None, "t": 0.0, "src": ""}
+# 动画状态中继 (跨浏览器: 动作源头场景页 POST 当前 k/f, HMI/其它窗轮询镜像动作)
+_ANIM_STATE = {"psig": "", "on": False, "q": "", "sides": {}, "t": 0.0, "src": ""}
 
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"      # 长连接: 流形引擎 correct 高频调用不能每拍重建 TCP
@@ -556,6 +558,19 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(400, json.dumps({"ok": False, "err": str(e)}), "application/json")
             return self._send(200, '{"ok":true}', "application/json")
+        if u == "/space/tray/scene/anim_state":
+            try:
+                import time as _t
+                n = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(max(0, min(n, 65536)))
+                j = json.loads(raw.decode("utf-8")) if raw else {}
+                sides = j.get("sides") if isinstance(j.get("sides"), dict) else {}
+                _ANIM_STATE.update({"psig": str(j.get("psig") or ""), "on": bool(j.get("on")),
+                                    "q": str(j.get("q") or ""),
+                                    "sides": sides, "t": _t.time(), "src": str(j.get("src") or "")})
+            except Exception as e:                              # noqa: BLE001
+                return self._send(400, json.dumps({"ok": False, "err": str(e)}), "application/json")
+            return self._send(200, '{"ok":true}', "application/json")
         if u != "/space/tray/scene/shot":
             return self._send(404, "404", "text/plain")
         try:
@@ -616,6 +631,12 @@ class H(BaseHTTPRequestHandler):
         if p in ("/space/tray/scene/step_state.json", "/space/tray/scene/step_state"):
             import time as _t
             r = dict(_STEP_STATE)
+            r["ok"] = True
+            r["age_s"] = round(_t.time() - float(r.get("t") or 0.0), 3) if r.get("t") else None
+            return self._send(200, json.dumps(r, ensure_ascii=False), "application/json; charset=utf-8")
+        if p in ("/space/tray/scene/anim_state.json", "/space/tray/scene/anim_state"):
+            import time as _t
+            r = dict(_ANIM_STATE)
             r["ok"] = True
             r["age_s"] = round(_t.time() - float(r.get("t") or 0.0), 3) if r.get("t") else None
             return self._send(200, json.dumps(r, ensure_ascii=False), "application/json; charset=utf-8")
