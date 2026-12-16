@@ -2002,14 +2002,14 @@ function traySlotWorld(trayId, rc){
   const spanX=nX*mX+(nX-1)*gap, spanY=nY*mY+(nY-1)*gap;
   const lx=-spanX/2+mX/2+rc[0]*(mX+gap), ly=-spanY/2+mY/2+rc[1]*(mY+gap);
   const rz=g.rotation.z||0, c=Math.cos(rz), s=Math.sin(rz);
-  // 2026-12-12: 原来 +1.0 是把件埋进 10mm 厚料盘底板里(件只露出 1mm) ⇒ 画面上「摆进去的件看不见」
-  // 现在: 料盘顶面 (=z+T/2) + 半模块高 = 件坐在盘面上, 一眼能看到
+  // 2026-12-16: 槽位高度与 server _slot_xyz 统一为「盘内落位」: 模块中心 = 盘心 + T/2 - mH/2
+  // (盘心 z=5, T=10, mH=10 ⇒ z=5, 顶面齐盘沿; 旧 +mH/2 会整体高 10mm 悬空)
   const T=(sp.T||10), mH=(D.module&&D.module.H)||10;
   /* 必须用世界位姿: 盘被挂到车上之后 g.position 是局部坐标, 直接加会算出错误的高度 */
   const W=g.getWorldPosition(g.position.clone());
   const rz2=(function(){ try{ const e=new THREE.Euler().setFromQuaternion(g.getWorldQuaternion(new THREE.Quaternion())); return e.z; }catch(x){ return rz; } })();
   const c2=Math.cos(rz2), s2=Math.sin(rz2);
-  return [W.x+lx*c2-ly*s2, W.y+lx*s2+ly*c2, W.z + T/2 + mH/2];
+  return [W.x+lx*c2-ly*s2, W.y+lx*s2+ly*c2, W.z + T/2 - mH/2];
 }
 /* ── 视觉检查: 数当前 tray 槽位谁有件 / 桌面方盘还剩几件 (只读, 不动件) ── */
 const VIS_MARKS=new THREE.Group(); VIS_MARKS.name='visMarks'; scene.add(VIS_MARKS);
