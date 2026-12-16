@@ -1132,6 +1132,16 @@ function pushAttractor(step){   /* 仅首次把当前步吸引子推给刚就绪
   });
 }
 const ATTR_INIT = new WeakSet();
+/* ③ 俯视标题栏: 显示服务端中继的当前步引力坑 (动作源头可能是别的标签页/浏览器) */
+let _AS_T=0;
+function pullStepState(){
+  const now=Date.now(); if(now-_AS_T<450) return; _AS_T=now;
+  fetch('/space/tray/scene/step_state.json',{cache:'no-store'}).then(r=>r.json()).then(d=>{
+    const an=$('#attrNow'); if(!an) return;
+    if(d&&d.xyz&&d.age_s!=null&&d.age_s<20)
+      an.textContent='引力坑 步'+d.step+' @('+d.xyz.map(v=>Math.round(v)).join(',')+')';
+  }).catch(()=>{});
+}
 /* ── 轮询 ── */
 let tLast=Date.now(), NOTREADY=0;
 function poll(){
@@ -1151,8 +1161,7 @@ function poll(){
     $('#oWhat').textContent=info.what||'—';
     $('#oPhase').textContent=info.phase==='unload'?'下料(倒盘)':'上料';
     $('#oSpd').textContent='×'+info.speed;
-    { const an=$('#attrNow'); if(an){ const ax=attractorOfStep(info.step);
-        an.textContent = ax? ('引力坑 步'+info.step+' @('+ax.map(v=>Math.round(v)).join(',')+')') : '引力坑 —'; } }
+    pullStepState();
     $('#fStep').textContent=info.step+' / '+info.nstep;
     $('#fWhat').textContent=info.what||'—';
     $('#fPhase').textContent=info.phase==='unload'?'下料(倒盘)':'上料';
