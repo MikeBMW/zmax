@@ -822,16 +822,10 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" data-v="front">主视 +X</button>
     <button class="b" data-v="side">左视 +Y</button>
     <button class="b" data-v="top">俯视 +Z</button>
-    <button class="b" id="bReset">复位</button>
-    <button class="b" id="bCam" title="顶视相机(具身智能第三视角): 立柱 φ140 h328 (=1轴高) @ 两臂中线 y=+250 + 法兰 φ189×12 + D435 模板相机 90×25×25 俯角 35° 朝 +X">📷 顶视相机 开</button>
     <button class="b" id="bPng">导出 PNG</button>
     <button class="b" id="bCopy">复制图片</button>
     <button class="b" id="bShot" title="把当前画面(含件数看板)上传到服务端 zmax_data/screenshots/, 便于远端逐像素排查" style="border-color:#8a2be2;color:#8a2be2">📤 上报画面</button>
     <button class="b" id="bXls" title="导出节拍/UPH Excel (含甘特图)" style="border-color:#2e7d32;color:#2e7d32">⬇ 导出 Excel</button>
-    <button class="b" id="bPlay" style="border-color:#0b7f8b;color:#0b7f8b">▶ 播放全流程</button>
-    <button class="b" id="bStop">■ 停止</button>
-    <button class="b" id="bResetScene" title="复位场景: 所有件回到方盘、料盘回桌面、车回原位 (等于重新打开页面)" style="border-color:#b45309;color:#b45309">↺ 复位场景</button>
-    <button class="b" id="bFull" title="切回全流程规划 (上料 180 + 倒盘 180)">↺ 全流程</button>
     <button class="b" id="bCorr" title="安全通道: 用 manifold 流形服务算一条搬运步的可行通道并渲染 (紫色=臂通道, 橙色=模块轨迹, 红框=膨胀障碍); 再点一次收起; 点左侧动作行可切到那一步" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
   </div>
   <div id="stat">—</div>
@@ -3012,7 +3006,7 @@ else loadPlan();
 /* ▶ 播放全流程 = ① 视觉引导(冻结计划) + ② 上料(原样执行) —— 同一条验证过的链路。
    旧的 432 步演示规划是早期生成的, 槽位与净空都已过期 (会在第 101 步冲进已满的方盘 →
    看起来像「多出来一个件」+ 碰撞急停), 不再让它跑。 */
-document.getElementById('bPlay').onclick=async()=>{
+const _bPlay=document.getElementById('bPlay'); if(_bPlay) _bPlay.onclick=async()=>{
   if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动'; return; }
   if(ESTOP){ healOverlaps(); }
   if(ESTOP){ statEl.textContent='⛔ 处于碰撞急停状态 — 先点 ↺ 复位场景 解除, 再重来'; return; }
@@ -3689,7 +3683,7 @@ async function runFill(){
     setView('iso'); layoutLeft(); draw(true); playPlan();
   }catch(e){ statEl.textContent='补盘失败: '+e.message; }
 }
-document.getElementById('bFull').onclick=()=>restoreFull();
+{ const _b=document.getElementById('bFull'); if(_b) _b.onclick=()=>restoreFull(); }
 // ───────── 🛡 安全通道 (共享场 + 多吸引子): 只叠加显示, 不改相机/不刷新场景 ─────────
 /* ◎ 引力坑 (当前步落点/吸引子): HMI 父页按当前步经 __S.setAttractor(x,y,z) 推送, 三个视口同步 */
 let ATTRA = null, ATTRA_POS = null;
@@ -4064,9 +4058,9 @@ on('bCorr', async ()=>{
   }
   await showCorrTarget(t, tok);       // 打开: 当前步的通道; 播放中会自动跟着步号切换
 });
-document.getElementById('bStop').onclick=()=>{ PLAY_TOK++; _MIRROR_HOLD=performance.now(); parkCarried(); PLAY.on=false; PLAY.loop=false;
+{ const _b=document.getElementById('bStop'); if(_b) _b.onclick=()=>{ PLAY_TOK++; _MIRROR_HOLD=performance.now(); parkCarried(); PLAY.on=false; PLAY.loop=false;
   ['R','L'].forEach(k=>{ const a=ARMS[k]; if(a){ a.q=a.q0.slice(); updateArm(a); } }); draw();
-  statEl.textContent='已停止 (复位到当前真机姿态)'; };
+  statEl.textContent='已停止 (复位到当前真机姿态)'; }; }
 
 /* ---------- 取景: 由整体包围盒决定 ---------- */
 const boxAll = new THREE.Box3();
@@ -4157,7 +4151,7 @@ function setViewRaw(v){ const a=VIEWS[v]||VIEWS.iso; V.yaw=a[0]*Math.PI/180; V.p
   if(v==='iso' && !QS.get('cam') && QS.get('hmi')!=='1'){ V.dist*=0.72; place(); draw(); }
 }
 document.querySelectorAll('#btns .b[data-v]').forEach(b=>b.onclick=()=>setViewRaw(b.dataset.v));
-document.getElementById('bReset').onclick=()=>{ setViewRaw('iso'); };
+{ const _b=document.getElementById('bReset'); if(_b) _b.onclick=()=>{ setViewRaw('iso'); }; }
 { const b=document.getElementById('bCam');
   if(b){
     const cams=()=>[TOPCAM,TOPCAM2].filter(Boolean);
@@ -4216,7 +4210,7 @@ function resetScene(){ PLAY_TOK++; _MIRROR_HOLD=performance.now(); PLAN_RUN=null
     statEl.textContent='已复位: 方盘 R24/L24 (432 件全部回盘) · 桌面料盘空 · 蓝车站台/红车备位 · 视角未变';
   }catch(e){ statEl.textContent='复位失败: '+e.message; }
 }
-document.getElementById('bResetScene').onclick=()=>resetScene();
+{ const _b=document.getElementById('bResetScene'); if(_b) _b.onclick=()=>resetScene(); }
 document.getElementById('bPng').onclick=()=>{
   const a=document.createElement('a'); a.href=renderer.domElement.toDataURL('image/png');
   a.download='tray_scene.png'; a.click(); };
