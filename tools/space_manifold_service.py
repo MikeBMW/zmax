@@ -268,10 +268,17 @@ def post_correct(body: dict) -> tuple[int, dict]:
         if body.get("reset_cursor"):
             c["cursor"] = 0
         cur = int(c.get("cursor") or 0)
-        lo = max(0, cur - 1)
-        hi = min(len(dense), cur + 5)      # 窗口只放 5 个点(4mm/点): 一拍最多前探 20mm
-        seg = np.linalg.norm(dense[lo:hi] - p[None, :], axis=1)
-        i0 = lo + int(np.argmin(seg))
+        # 从当前游标只向前扫, 遇到第一个局部最近点就停:
+        # 六航点路径在"下插→抬起"处同一 XY 折返, 两支上的点位置重合;
+        # 用大窗口全局 argmin 会跳到折返另一支(实测读到终点/回到起点), 局部极小则跟着进度走。
+        prev = float("inf")
+        i0 = cur
+        for k in range(cur, min(len(dense), cur + 61)):
+            d = float(np.linalg.norm(dense[k] - p))
+            if k > cur and d > prev:
+                break
+            prev = d
+            i0 = k
         c["cursor"] = i0
     # 预瞄默认 0: 修正量只负责把机器人压回管道, 沿轨迹推进是轨迹发生器的活。
     # (预瞄 12mm 会让稳态误差恒等于 12mm —— 那是"追着跑", 不是修正)
@@ -495,7 +502,7 @@ curl -s $BASE/status                    # 引擎参数 / 计数 / 最近结果</
 <div class="sub" style="margin-top:6px">本页下方 1 / 2 / 3 号卡片的输入框就是上面第 1/2/3 步，点「发一次」是真调；页面打开会自动按默认输入跑一遍（同一个 plan → 同一个参考点 → 数字与下面手算一致）。</div></div>
 
 <div class="card" id="math"><h2>四、每一拍怎么算（公式与含义）</h2>
-<pre style="max-height:none">① 找参考点 : 沿管道弧长单调推进的游标（窗口 cur-1..cur+5，每点 4mm，一拍最多前探 20mm）
+<pre style="max-height:none">① 找参考点 : 沿管道弧长单调推进的游标（从当前游标只向前扫，遇到第一个局部最近点就停，不后退）
               target = 游标点 + lookahead_mm(默认 0)
               说明: 沿进度往前走; 防止路径“下插→抬起”在同一 XY 折返时参考点来回跳
 ② 误差     : e = target − current [mm]
@@ -572,7 +579,7 @@ curl -s $BASE/status                    # 引擎参数 / 计数 / 最近结果</
 · <b>障碍只有 432 个光模块盒</b>（来自摆盘场景），桌面、料盘、机械臂本体不作为障碍。<br>
 · <b>confidence 无真值</b>（null，provenance 标 absent）；cost_weight 仅记录。<br>
 · <b>两套轨迹口径</b>：场景契约 /scene（74 步 5Hz，几何虚拟力）≠ /plan 管道（现算六航点）；/debug/state?i= 查的是前者，而且它的 dmin 会把正在搬的那件模块也当障碍（契约轨迹则排除了它）。<br>
-· <b>游标单调前进</b>：/correct 需要沿轨迹持续喂连续位姿（每拍位移远小于 4mm）；跳着喂未来点会让游标卡住或退回。<br>
+· <b>游标只前进不后退</b>：/correct 需要沿轨迹持续喂连续位姿（单拍最多前探 60 个采样点 ≈240mm）；路径有“下插→抬起”折返，跳着喂未来点可能停在折返另一支。<br>
 · 同一场景的六窗 HMI 在 <code>/space/tray/hmi/manifold</code>。</p>
 </div></div>
 
