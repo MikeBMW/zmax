@@ -987,6 +987,12 @@ class H(BaseHTTPRequestHandler):
                                   "application/json; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": str(e)}), "application/json")
+        if p in ("/space/plan/ik", "/space/plan/ik.html"):
+            try:
+                import space_plan_service as _PL
+                return self._send(200, _PL.ik_page_bytes(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "ik page: %s" % e, "text/plain; charset=utf-8")
         if p.rstrip("/") in ("/space/plan/precision", "/space/plan/precision.json",
                              "/space/plan/api/precision", "/space/plan/api/precision.json"):
             try:
@@ -1010,7 +1016,7 @@ class H(BaseHTTPRequestHandler):
                 return self._send(500, json.dumps({"ok": False, "err": "task_plan: %s" % e}, ensure_ascii=False),
                                   "application/json; charset=utf-8")
         if p.rstrip("/") in ("/space/plan/task_ik", "/space/plan/task_ik.json",
-                             "/space/plan/ik", "/space/plan/ik.json",
+                             "/space/plan/ik.json",
                              "/space/plan/api/task_ik", "/space/plan/api/ik",
                              "/space/plan/api/task_ik.json"):
             try:

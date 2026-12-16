@@ -36,6 +36,12 @@ ITEMS = [
  "输入 occ/n/src, 输出每件 approach/pick/lift/over/place/retreat 轨迹 + 6 轴关节关键帧 (按 occ|n|src 哈希缓存). "
  "场景页 ① 视觉引导: 真实 YOLO 检测 → /space/plan/task_plan → /space/plan/task_ik → ② 上料执行; 落槽精准层 SE(3)+yaw (xy±0.8/z±0.4mm/yaw±0.5°, 0.3mm 每拍, 禁软斥力) 与 11D 安全通道解耦 · 源 tools/space_plan_service.py + tools/space_place_precision.py",
  "2026-12-16 21:00"),
+ ("plan/ik", "★ task_ik 关节关键帧求解服务 (task_plan 下游 · 6 轴 IK)",
+ "每件 6 航点 → 144 关键帧/侧 (24 件) · errMax 实测 0.4mm · 按 occ|n|src 哈希缓存 · 冷解约 6s",
+ "属于 /space/plan 服务的独立接口页 /space/plan/ik: GET/POST /space/plan/task_ik + /space/plan/ik.json; "
+ "输入 occ/n/src, 先算 task_plan2 再调 space_tray_scene_ik.build() 解 6 轴关节角 q (含 err/tilt/clear); "
+ "场景页 ① 视觉引导 → task_plan → task_ik → ② 上料播放 · 源 tools/space_plan_service.py + space_tray_scene_task.task_ik",
+ "2026-12-16 21:20"),
  ("model/yolo", "YOLO 模型服务 (peg/OPT_Gold 2D 在线 · 光模块 3D bbox 权重)",
  "YOLO11n-Pose 2.65M 参数 · 4 顶面角点+已知水平面约束 · 768 输入 · val 3D 中心均值 2.29mm · 真页 48/48 检出",
  "在线推理服务 tools/yolo_model_service.py (zmax-yolo-model.service), 页面 API 前缀 /space/model/api/yolo/{status,infer} · 权重 yolo_peg_live.pt; "

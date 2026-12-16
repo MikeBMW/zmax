@@ -195,7 +195,7 @@ a{color:#7dd3fc} .ok{color:#86efac}.warn{color:#fbbf24}.mut{color:var(--mut)}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:860px){.grid{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
 <h1>space/plan · task_plan 摆盘轨迹规划服务</h1>
-<p class="sub">输入 = 视觉引导给的 <code>occ</code> 占位掩码 / <code>n</code> 件数 / <code>src</code> 实测源件；输出 = 每件 6 航点任务轨迹与 6 轴关节关键帧。全流程页面：<a href="/space/tray/scene" target="_blank">/space/tray/scene</a> · YOLO 模型页：<a href="/space/model/yolo" target="_blank">/space/model/yolo</a></p>
+<p class="sub">输入 = 视觉引导给的 <code>occ</code> 占位掩码 / <code>n</code> 件数 / <code>src</code> 实测源件；输出 = 每件 6 航点任务轨迹与 6 轴关节关键帧。全流程页面：<a href="/space/tray/scene" target="_blank">/space/tray/scene</a> · IK 服务页：<a href="/space/plan/ik" target="_blank">/space/plan/ik</a> · YOLO 模型页：<a href="/space/model/yolo" target="_blank">/space/model/yolo</a></p>
 <div class="bar"><span id="health" class="pill">检查中…</span><span class="pill">服务模块: space_tray_scene_task.task_plan2 / task_ik</span><span class="pill">端口: 8888</span></div>
 
 <h2>接口</h2>
@@ -205,6 +205,8 @@ a{color:#7dd3fc} .ok{color:#86efac}.warn{color:#fbbf24}.mut{color:var(--mut)}
 <tr><td>GET / POST</td><td><code>/space/plan/task_plan?occ=..&amp;n=..&amp;src=..</code></td><td>任务轨迹规划：每件 6 航点（approach/pick/lift/over/place/retreat）+ 蛇形目标槽 + 最近源件</td></tr>
 <tr><td>GET / POST</td><td><code>/space/plan/task_ik?occ=..&amp;n=..&amp;src=..</code></td><td>对同一份规划解 6 轴关节关键帧（按 occ|n|src 缓存）</td></tr>
 <tr><td>GET</td><td><code>/space/plan</code></td><td>本页面</td></tr>
+<tr><td>GET / POST</td><td><code>/space/plan/precision</code></td><td>精准放置层 SE(3)+yaw 单拍修正/收敛仿真（与 11D 安全通道解耦）</td></tr>
+<tr><td>GET</td><td><code>/space/plan/ik</code></td><td>task_ik 关节关键帧独立服务页</td></tr>
 </table></div>
 
 <h2>在线试算</h2>
@@ -318,6 +320,72 @@ $('bPrec').onclick=()=>callPrec();
 getHealth();
 </script></body></html>'''
 
+
+def ik_page_html():
+    return r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<title>space/plan/ik · task_ik 关节关键帧服务</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#0a111a;--card:#111b28;--line:#243447;--fg:#e8f1fb;--mut:#8ea6bf;--ok:#22c55e;--warn:#f59e0b}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(180deg,#08101a,#0d1724 60%,#0a111a);color:var(--fg);
+font:14px/1.65 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:24px 22px 60px}
+h1{font-size:22px;margin:0 0 6px}h2{font-size:15px;margin:22px 0 10px;color:#cfe6ff}.sub,.mut{color:var(--mut)}
+a{color:#7dd3fc}code{background:#0a1420;border:1px solid #1d2f43;border-radius:5px;padding:1px 5px;color:#9fe3ff;word-break:break-all}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0}
+.bar{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 16px}.pill{padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:#0d1825;color:var(--mut);font-size:12px}
+.pill.on{color:#b7f7cd;border-color:#1f6f43;background:#0b2418}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>label{flex:1 1 220px;color:var(--mut);font-size:12px}
+input,textarea{width:100%;margin-top:4px;background:#0a1420;color:#e6f3ff;border:1px solid #263a50;border-radius:7px;padding:8px 10px;font:12px ui-monospace,Menlo,Consolas,monospace}
+textarea{min-height:64px}button{border:1px solid #2a4a66;background:#12304a;color:#dff2ff;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:13px;margin:8px 8px 0 0}
+button.p{background:#0f5132;border-color:#1f7a4a}button:hover{opacity:.9}
+pre{background:#07101a;border:1px solid #1e3044;border-radius:9px;padding:12px;overflow:auto;font:12px/1.55 ui-monospace,Menlo,Consolas,monospace;color:#cfe9ff;max-height:380px}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{border-bottom:1px solid #1c2a3a;padding:7px 8px;text-align:left}th{color:#a9c6e0}
+</style></head><body><div class="wrap">
+<h1>space/plan/ik · task_ik 关节关键帧求解服务</h1>
+<p class="sub">属于 task_plan 规划服务；把 task_plan 的每件 6 航点 → 6 轴关节关键帧 q。页面：<a href="/space/plan" target="_blank">/space/plan</a> · 场景全流程：<a href="/space/tray/scene" target="_blank">/space/tray/scene</a></p>
+<div class="bar"><span class="pill on">● task_ik 接口在线</span><span class="pill">GET/POST /space/plan/task_ik</span><span class="pill">缓存键 occ|n|src</span></div>
+<div class="card" style="padding:0"><table>
+<tr><th>接口</th><th>说明</th></tr>
+<tr><td><code>GET /space/plan/task_ik?occ=..&amp;n=..&amp;src=..</code></td><td>返回 sides[].kf 关节关键帧（step, wp, grip, xyz, q, err, tilt_deg, clear）</td></tr>
+<tr><td><code>POST /space/plan/task_ik</code></td><td>JSON body <code>{"occ":"R:0,L:0","n":"24,24","src":""}</code></td></tr>
+<tr><td><code>GET /space/plan/ik.json?...</code></td><td>与 task_ik 等价的 JSON 别名</td></tr>
+<tr><td><code>GET /space/plan/health</code></td><td>服务状态 / 最近一次 ik 调用摘要</td></tr>
+</table></div>
+<h2>在线试算</h2>
+<div class="card">
+<div class="row">
+<label>occ（占位掩码）<input id="occ" value="R:0,L:0"></label>
+<label>n（R件数,L件数）<input id="n" value="1,1"></label>
+</div>
+<label class="mut">src（实测源件，留空用名义槽位）</label><textarea id="src" placeholder="id@panId:k@x,y,z;..."></textarea>
+<div><button class="p" id="bIk">生成 task_ik</button><button id="bClear">清空</button></div>
+<div id="sum" class="mut" style="margin-top:8px">填写参数 → 点「生成 task_ik」；首次解算约 6s（冷缓存），之后按 occ|n|src 秒回。</div>
+<pre id="out">// 输出将显示在这里</pre>
+</div>
+<h2>curl 示例</h2>
+<div class="card"><pre id="curl">curl -s 'http://127.0.0.1:8888/space/plan/task_ik?occ=R:0,L:0&amp;n=1,1&amp;src='
+curl -s -X POST 'http://127.0.0.1:8888/space/plan/task_ik' -H 'content-type: application/json' -d '{"occ":"R:0,L:0","n":"1,1","src":""}'</pre></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+function q(){return '?occ='+encodeURIComponent($('occ').value.trim())+'&n='+encodeURIComponent($('n').value.trim())+'&src='+encodeURIComponent($('src').value.trim());}
+$('bIk').onclick=async()=>{
+  const t0=performance.now(); $('sum').textContent='task_ik 求解中…'; $('out').textContent='…';
+  try{
+    const r=await fetch('/space/plan/task_ik'+q(),{cache:'no-store'}); const j=await r.json(); const ms=Math.round(performance.now()-t0);
+    $('out').textContent=JSON.stringify(j,null,2);
+    if(!j.ok) throw new Error(j.err||'ik ok=false');
+    const sides=(j.sides||[]).map(s=>s.side+' 关键帧 '+(s.kf||[]).length+' · errMax '+s.errMax+'mm · tiltMax '+s.tiltMax+'°').join(' / ');
+    $('sum').innerHTML='<span class="ok" style="color:#86efac">✓ task_ik</span> · 关键帧 '+(j.n||0)+' · '+sides+' · 往返 '+ms+' ms（服务端 ik_ms '+j.ik_ms+' ms）';
+  }catch(e){ $('sum').innerHTML='<span style="color:#fbbf24">失败: '+e.message+'</span>'; }
+};
+$('bClear').onclick=()=>{ $('out').textContent='// 输出将显示在这里'; $('sum').textContent='已清空'; };
+</script></body></html>"""
+
+
+def ik_page_bytes():
+    return ik_page_html().encode("utf-8")
 
 def page_bytes():
     return page_html().encode("utf-8")
