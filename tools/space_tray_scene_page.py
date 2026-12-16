@@ -2685,7 +2685,17 @@ setInterval(function(){
     if(!PLAY.on) return;
     if(document.hidden) return;
     const t=performance.now();
-    if(PLAY.lastT && (t-PLAY.lastT)>6000) startTick();
+    /* ⚠ 2026-12-16: 旧判据 `if(PLAY.lastT && t-PLAY.lastT>6000) startTick()` 有死锁:
+       被遮挡/切标签时 startTick() 把 PLAY.lastT 置 0; 若当时 rAF 回调被浏览器丢弃,
+       lastT 永远为 0 → 条件永久为假 → PLAY.on=true 一直挂着, 画面冻住(用户「又卡住了」).
+       现在改用 draw() 真正刷新时写的 PLAY.lastDraw 判卡, 且强制直接推一帧(dt=60ms)+ 重挂 rAF,
+       不依赖上一次 startTick 是否真被调度到. */
+    const last=PLAY.lastDraw||0;
+    if(!last) return;
+    if((t-last)>6000){
+      PLAY.lastT=t-60;
+      try{ tick(t); }catch(e){ window.__ERR&&window.__ERR.push('watchdog tick: '+(e&&e.message||e)); }
+    }
   }catch(e){}
 }, 1500);
 document.addEventListener('visibilitychange',()=>{
