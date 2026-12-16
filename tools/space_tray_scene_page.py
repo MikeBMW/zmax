@@ -1152,7 +1152,7 @@ const TROT=(+QS.get('rot')||0)*Math.PI/180;
   const seg=[];
   for(let i=0;i<nx;i++) for(let j=0;j<ny;j++){
     const cx=-spanX/2+mx/2+i*(mx+gap), cy=-spanY/2+my/2+j*(my+gap);
-    const a=mx/2, b=my/2, zt=T+1;
+    const a=mx/2, b=my/2, zt=T/2+1;
     seg.push(cx-a,cy-b,zt, cx+a,cy-b,zt,  cx+a,cy-b,zt, cx+a,cy+b,zt,
              cx+a,cy+b,zt, cx-a,cy+b,zt,  cx-a,cy+b,zt, cx-a,cy-b,zt);
   }
@@ -2241,7 +2241,7 @@ function modCounts(){
     for(const t of tw){
       if(!t.p) continue;
       if(Math.abs(v.x-t.p.x)<=282 && Math.abs(v.y-t.p.y)<=198 &&
-         v.z>t.p.z+2 && v.z<t.p.z+30){
+         v.z>t.p.z-8 && v.z<t.p.z+30){
         (t.k==='R'?out.trayR++:out.trayL++); return; }
     }
     out.other++;                      // 不在方盘也不在料盘: 显式报出来, 不要静默吞掉

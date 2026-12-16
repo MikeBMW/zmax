@@ -187,7 +187,7 @@ def _slot_xyz(txyz, rc, ts, mH=10.0):
     lx = -spanX / 2 + mX / 2 + rc[0] * (mX + gap)
     ly = -spanY / 2 + mY / 2 + rc[1] * (mY + gap)
     T = float(ts.get("T", 10) or 10)
-    return [round(txyz[0] + lx, 2), round(txyz[1] + ly, 2), round(txyz[2] + T / 2.0 + mH / 2.0, 2)]
+    return [round(txyz[0] + lx, 2), round(txyz[1] + ly, 2), round(txyz[2] + T / 2.0 - mH / 2.0, 2)]
 
 
 def _pan_mod_xyz(pxyz, k, ps):
