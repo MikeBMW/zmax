@@ -315,17 +315,34 @@ def post_correct(body: dict) -> tuple[int, dict]:
         if body.get("reset_cursor"):
             c["cursor"] = 0
         cur = int(c.get("cursor") or 0)
-        # 从当前游标只向前扫, 遇到第一个局部最近点就停:
-        # 六航点路径在"下插→抬起"处同一 XY 折返, 两支上的点位置重合;
-        # 用大窗口全局 argmin 会跳到折返另一支(实测读到终点/回到起点), 局部极小则跟着进度走。
-        prev = float("inf")
-        i0 = cur
-        for k in range(cur, min(len(dense), cur + 61)):
-            d = float(np.linalg.norm(dense[k] - p))
-            if k > cur and d > prev:
-                break
-            prev = d
-            i0 = k
+        # 执行链可选传 cursor_s_mm (上位规划器知道自己走到弧长哪了): 在 hint ±10 采样点窗口内
+        # 选离当前位姿最近点, 避免"跳拍跨过折返"被局部极小卡在旧分支, 也避免大窗口跳到终点分支。
+        hint_s = body.get("cursor_s_mm")
+        i0 = None
+        if hint_s is not None:
+            try:
+                hs = float(hint_s)
+                hs = max(0.0, min(float(ds[-1]), hs))
+                j0 = int(np.searchsorted(ds, hs))
+                j0 = max(0, min(len(dense) - 1, j0))
+                lo = max(0, j0 - 10); hi = min(len(dense), j0 + 11)
+                if hi > lo:
+                    dd = np.linalg.norm(dense[lo:hi] - p, axis=1)
+                    i0 = lo + int(np.argmin(dd))
+            except Exception:                                  # noqa: BLE001
+                i0 = None
+        if i0 is None:
+            # 从当前游标只向前扫, 遇到第一个局部最近点就停:
+            # 六航点路径在"下插→抬起"处同一 XY 折返, 两支上的点位置重合;
+            # 用大窗口全局 argmin 会跳到折返另一支(实测读到终点/回到起点), 局部极小则跟着进度走。
+            prev = float("inf")
+            i0 = cur
+            for k in range(cur, min(len(dense), cur + 61)):
+                d = float(np.linalg.norm(dense[k] - p))
+                if k > cur and d > prev:
+                    break
+                prev = d
+                i0 = k
         c["cursor"] = i0
     # 预瞄默认 0: 修正量只负责把机器人压回管道, 沿轨迹推进是轨迹发生器的活。
     # (预瞄 12mm 会让稳态误差恒等于 12mm —— 那是"追着跑", 不是修正)

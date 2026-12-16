@@ -448,6 +448,87 @@ _STEP_STATE = {"step": None, "xyz": None, "t": 0.0, "src": ""}
 # 动画状态中继 (跨浏览器: 动作源头场景页 POST 当前 k/f, HMI/其它窗轮询镜像动作)
 _ANIM_STATE = {"psig": "", "on": False, "q": "", "sides": {}, "t": 0.0, "src": ""}
 
+# ----------------------------------------------------------------------------- 摆盘执行链: manifold /plan + /correct
+_EXEC_ST = {"t0": time.time(), "corridor_calls": 0, "correct_calls": 0,
+            "last_corridor": None, "last_correct": None, "sides": {}}
+
+
+def _exec_corridor_api(body):
+    """执行链用: 用 manifold post_constraints + post_plan 为一步生成安全通道 (同进程调用, 不走自 HTTP)。"""
+    import space_manifold_service as _MF
+    body = body if isinstance(body, dict) else {}
+    task_id = str(body.get("task_id") or "TRAY_SCENE_EXEC")
+    cfg_req = {"task_id": task_id,
+               "sigma_radial": float(body.get("sigma_radial", 0.3)),
+               "sigma_axial": float(body.get("sigma_axial", 6.0)),
+               "cost_weight": float(body.get("cost_weight", 1.0)),
+               "max_velocity": float(body.get("max_velocity", 300.0))}
+    code, cfg = _MF.post_constraints(cfg_req)
+    if code != 200:
+        return code, {"ok": False, "stage": "constraints", "detail": cfg}
+    cid = cfg.get("config_id")
+    plan_req = {"config_id": cid,
+                "start_pose": body.get("start_pose") or {},
+                "goal_pose": body.get("goal_pose") or {}}
+    for k in ("env_mm", "up_mm"):
+        if body.get(k) is not None:
+            plan_req[k] = body.get(k)
+    code, pl = _MF.post_plan(plan_req)
+    if code != 200:
+        return code, {"ok": False, "stage": "plan", "detail": pl}
+    out = {"ok": True, "engine": "space_manifold_service.post_plan",
+           "engine_layer": "safety_corridor",
+           "service_path": "/space/tray/scene/exec_corridor",
+           "config_id": cid, "corridor_id": pl.get("corridor_id"),
+           "status": pl.get("status"), "metrics": pl.get("metrics"),
+           "n_points": len(pl.get("trajectory") or []),
+           "how": pl.get("how"), "trajectory": pl.get("trajectory") or [],
+           "solve_ms": pl.get("solve_ms")}
+    _EXEC_ST["corridor_calls"] += 1
+    _EXEC_ST["last_corridor"] = {"t": time.time(), "side": body.get("side"),
+                                 "step": body.get("step"), "corridor_id": out["corridor_id"],
+                                 "pass": (out.get("metrics") or {}).get("pass"),
+                                 "min_clearance_mm": (out.get("metrics") or {}).get("min_clearance_mm"),
+                                 "n_points": out["n_points"]}
+    _EXEC_ST["sides"][str(body.get("side") or "?")] = {
+        "step": body.get("step"), "corridor_id": out["corridor_id"],
+        "t": time.time(), "correct_calls": 0}
+    return 200, out
+
+
+def _exec_correct_api(body):
+    """执行链用: 每拍调 manifold post_correct, 返回 delta_x/y/z + warning。"""
+    import space_manifold_service as _MF
+    body = body if isinstance(body, dict) else {}
+    code, out = _MF.post_correct(body)
+    if code == 200:
+        out = dict(out)
+        out["ok"] = True
+        out["engine"] = "space_manifold_service.post_correct"
+        out["engine_layer"] = "safety_corridor"
+        out["service_path"] = "/space/tray/scene/exec_correct"
+        _EXEC_ST["correct_calls"] += 1
+        _EXEC_ST["last_correct"] = {"t": time.time(), "corridor_id": body.get("corridor_id"),
+                                    "delta": [out.get("delta_x"), out.get("delta_y"), out.get("delta_z")],
+                                    "error_norm_mm": out.get("error_norm_mm"),
+                                    "warning": out.get("warning"), "s_mm": out.get("s_mm"),
+                                    "index": out.get("index")}
+        sd = body.get("side")
+        if sd in _EXEC_ST["sides"]:
+            _EXEC_ST["sides"][sd]["correct_calls"] = _EXEC_ST["sides"][sd].get("correct_calls", 0) + 1
+    else:
+        out = {"ok": False, "engine": "space_manifold_service.post_correct",
+               "detail": out, "corridor_id": body.get("corridor_id")}
+    return code, out
+
+
+def _exec_state_api():
+    out = dict(_EXEC_ST)
+    out["ok"] = True
+    out["age_s"] = round(time.time() - out["t0"], 2)
+    return 200, out
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"      # 长连接: 流形引擎 correct 高频调用不能每拍重建 TCP
     disable_nagle_algorithm = True     # 关 Nagle: 否则和小包延迟 ACK 撞出 40ms (实测 p50 41ms → 1ms)
@@ -584,6 +665,23 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": "plan post: %s" % e}, ensure_ascii=False),
                                   "application/json; charset=utf-8")
+        # 🎯 摆盘执行链: 安全通道建立 + 每拍 correct 修正 (与 /space/plan 精准层分离)
+        if u in ("/space/tray/scene/exec_corridor", "/space/tray/scene/exec_correct"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 1024 * 1024:
+                    return self._send(413, json.dumps({"ok": False, "err": "body too large"}),
+                                      "application/json; charset=utf-8")
+                body = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+                if u.endswith("/exec_corridor"):
+                    code, out = _exec_corridor_api(body)
+                else:
+                    code, out = _exec_correct_api(body)
+                return self._send(code, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "scene exec: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
         # 🧠 场景页 ① 视觉引导: 真 YOLO 推理 (models/yolo_tray_mod3d_pose.pt)
         #    页面渲染 2 帧顶视图像 → 这里落到 gui-venv311 子进程跑 YOLO11n-Pose → 4 角点+标定平面反投影 → 3D box
         if u == "/space/tray/scene/yolo_vision":
@@ -718,6 +816,14 @@ class H(BaseHTTPRequestHandler):
             r["ok"] = True
             r["age_s"] = round(_t.time() - float(r.get("t") or 0.0), 3) if r.get("t") else None
             return self._send(200, json.dumps(r, ensure_ascii=False), "application/json; charset=utf-8")
+        if p in ("/space/tray/scene/exec_state.json", "/space/tray/scene/exec_state"):
+            try:
+                code, out = _exec_state_api()
+                return self._send(code, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "exec state: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
         if p in ("/space/tray/scene/anim_state.json", "/space/tray/scene/anim_state"):
             import time as _t
             r = dict(_ANIM_STATE)

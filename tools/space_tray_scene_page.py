@@ -1451,6 +1451,138 @@ const statEl=document.getElementById('stat');
 let PLAN=null, MODMESH=[], KF=null, LOADGEN=0;
 const PLAY={on:false, k:0, t:0, speed:6, lastT:0, frame:0};
 
+/* ════════ 执行链: 每拍调用 manifold /correct (安全层真实生效) ════════
+   安全段 approach/pick/lift: 每 80ms 把当前 TCP 真值 + 力(现在 sim_zero) 送 /space/tray/scene/exec_correct
+   (内部同进程调用 space_manifold_service.post_correct) → 把 delta 转成关节偏置并入实际轨迹;
+   over/place/retreat 不施加安全修正, 落槽仍由精准层/精确 IK 目标负责。 */
+const EXEC={on:true, force_src:'sim_zero', force:{R:[0,0,0,0,0,0], L:[0,0,0,0,0,0]},
+            calls:0, lastT:0};
+EXEC.setForce=function(side, arr){ EXEC.force[side]=Array.isArray(arr)?arr.slice(0,6):[0,0,0,0,0,0]; };
+window.__EXEC=EXEC; window.__EXEC_LAST=null;
+function _execActiveWp(wp){ return wp==='approach'||wp==='pick'||wp==='lift'; }
+function execResetSide(sd, st){
+  const ex={step:(st&&st.i!=null)?st.i:null, corridor_id:null, ready:false, req:false, calls:0,
+            busy:false, lastT:0, cursorInit:false, qBias:[0,0,0,0,0,0],
+            delta:[0,0,0], corrOff:[0,0,0], error:null, metrics:null,
+            warning:null, error_mm:null, error_norm_mm:null, s_mm:null, index:null, V:null, force_n:null,
+            sHint:null, traj:null, wpIdx:null};
+  sd.exec=ex;
+  if(!EXEC.on || !st || st.kind!=='mod' || !st.wps || st.wps.length<5) return;
+  if(!sd.corrMap) sd.corrMap={};
+  if(sd.corrMap[st.i]){
+    execBindCorr(sd, ex, sd.corrMap[st.i], st);
+    return;
+  }
+  ex.req=true;
+  if(!sd._pref) execPrefetchSide(sd);
+}
+/* 预取本条臂所有 mod 步的安全通道 (每条约 40ms; 播放期间随时可用, 避免迟到的第一拍跨过折返) */
+function execPrefetchSide(sd){
+  if(!EXEC.on || !sd || !sd.plan || sd._pref) return;
+  sd._pref=true; if(!sd.corrMap) sd.corrMap={};
+  (async function(){
+    const steps=sd.plan.steps||[];
+    for(const st of steps){
+      if(!EXEC.on) break;
+      if(!st || st.kind!=='mod' || !st.wps || st.wps.length<5) continue;
+      if(sd.corrMap[st.i]) continue;
+      const pick=st.wps[1]&&st.wps[1].xyz, place=st.wps[4]&&st.wps[4].xyz;
+      if(!pick||!place) continue;
+      try{
+        const r=await fetch('/space/tray/scene/exec_corridor',{method:'POST',headers:{'content-type':'application/json'},
+          body:JSON.stringify({side:sd.arm, step:st.i, task_id:'TRAY_SCENE_EXEC',
+            start_pose:{x:pick[0],y:pick[1],z:pick[2]},
+            goal_pose:{x:place[0],y:place[1],z:place[2]}})});
+        const j=await r.json();
+        if(j && j.ok && j.corridor_id){
+          sd.corrMap[st.i]={corridor_id:j.corridor_id, metrics:j.metrics, engine:j.engine, trajectory:j.trajectory||null};
+          if(sd.exec && sd.exec.step===st.i && !sd.exec.ready){
+            execBindCorr(sd, sd.exec, sd.corrMap[st.i], st);
+          }
+        }
+      }catch(e){ /* 单步预取失败: 该步 execResetSide 会再触发一轮预取 */ }
+    }
+    sd._pref=false;
+  })();
+}
+function execResetAll(){
+  EXEC.calls=0; window.__EXEC_LAST=null;
+  SIDES.forEach(function(sd){
+    sd.exec=null; sd.corrMap={}; sd._pref=false;
+    if(sd.plan && sd.plan.steps && sd.plan.steps[0]) execResetSide(sd, sd.plan.steps[0]);
+    execPrefetchSide(sd);
+  });
+}
+function execCorrectTick(sd, tcp, a){
+  const ex=sd.exec;
+  if(!EXEC.on || !ex || !ex.ready || !ex.corridor_id || !tcp) return;
+  if(!_execActiveWp(a.wp)) return;
+  const now=performance.now();
+  if(ex.busy || (now-(ex.lastT||0))<50) return;
+  ex.lastT=now; ex.busy=true;
+  const body={corridor_id:ex.corridor_id, side:sd.arm,
+    current_pose:{x:tcp.x,y:tcp.y,z:tcp.z},
+    force_torque:(EXEC.force[sd.arm]||[0,0,0,0,0,0]).slice(),
+    law:'natural_gradient', reset_cursor:!ex.cursorInit};
+  if(ex.sHint!=null) body.cursor_s_mm=+ex.sHint.toFixed(2);
+  ex.cursorInit=true;
+  const reqTcp=[tcp.x, tcp.y, tcp.z];
+  fetch('/space/tray/scene/exec_correct',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
+    .then(r=>r.json()).then(function(j){
+      if(sd.exec!==ex) return;
+      ex.busy=false;
+      if(!PLAY.on) return;                 // 已停止/复位: 迟到的响应不再改执行目标
+      if(j && j.ok){
+        const d=[+j.delta_x||0, +j.delta_y||0, +j.delta_z||0];
+        ex.delta=d; ex.error_mm=j.error_mm; ex.error_norm_mm=j.error_norm_mm;
+        ex.warning=j.warning; ex.s_mm=j.s_mm; ex.index=j.index; ex.V=j.V; ex.force_n=j.force_n;
+        ex.calls++; EXEC.calls++;
+        const arm=ARMS[sd.arm];
+        if(j.error_norm_mm!=null && j.error_norm_mm>60){
+          /* 安全闸: 参考点与当前位姿差 >60mm (游标/坐标错位) 不施加修正, 防止把臂解飞 */
+          ex.warning=String(j.warning||'')+',out_of_sync_hold';
+          ex.qBias=[0,0,0,0,0,0];
+          ex.error_norm_mm=j.error_norm_mm; ex.error_mm=j.error_mm;
+          ex.delta=[0,0,0];
+          window.__EXEC_LAST={kind:'correct',side:sd.arm,step:ex.step,corridor_id:ex.corridor_id,
+            calls:ex.calls,delta:[0,0,0],hold:true,error_norm_mm:j.error_norm_mm,warning:ex.warning,t:performance.now()};
+          return;
+        }
+        if(arm){
+          /* ikSolve 的 target 是基座相对坐标 (urdfFK 不含 base 偏移); reqTcp 是世界坐标,
+             所以先减 base 再解, 否则 L 臂会偏 500mm 把关节解飞.
+             tol=0.05mm: 默认 ikSolve 早停 2.5mm 会把 1~2mm 的 correct 增量直接吞掉 (qBias 恒 0). */
+          const bx=(arm.base&&arm.base[0])||0, by=(arm.base&&arm.base[1])||0, bz=(arm.base&&arm.base[2])||0;
+          /* 关键: 响应可能比请求晚几十 ms, 臂已沿关键帧前进 (实测 FK(arm.q) 与 reqTcp 差 35~57mm);
+             所以 IK 必须从**当前** arm.q 解到 **当前** arm.tcp + delta, 不能拿旧 reqTcp 当目标,
+             否则每次解出 0.05~0.2rad 的大偏差, 高速时位姿跑飞并被 >60mm 安全闸拦成 hold. */
+          const cur=arm.tcp||reqTcp;
+          const tgt=[cur[0]+d[0]-bx, cur[1]+d[1]-by, cur[2]+d[2]-bz];
+          const mfk=urdfFK(arm.q)['tool1'].t;
+          const fkt=[mfk[0]*1000+bx, mfk[1]*1000+by, mfk[2]*1000+bz];
+          const qNew=ikSolveLocal(arm.q.slice(), tgt, 8);
+          const oldBias=ex.qBias||[0,0,0,0,0,0];
+          const baseQ=arm.q.map((v,i)=>v-oldBias[i]);
+          ex.qBias=qNew.map((v,i)=>Math.max(-0.6, Math.min(0.6, v-baseQ[i])));
+          ex.last_qd=+Math.max.apply(null, ex.qBias.map((v,i)=>Math.abs(v-oldBias[i]))).toFixed(5);
+          ex.last_tcp=[cur[0],cur[1],cur[2]]; ex.last_tgt=tgt.slice();
+          ex.last_hint=body.cursor_s_mm; ex.last_target=j.target||null;
+          ex.last_fk=+Math.hypot(fkt[0]-cur[0],fkt[1]-cur[1],fkt[2]-cur[2]).toFixed(3);
+          const mn=urdfFK(qNew)['tool1'].t;
+          ex.last_ikres=+Math.hypot(tgt[0]-(mn[0]*1000),tgt[1]-(mn[1]*1000),tgt[2]-(mn[2]*1000)).toFixed(3);
+          ex.corrOff[0]+=d[0]; ex.corrOff[1]+=d[1]; ex.corrOff[2]+=d[2];
+          for(let k=0;k<3;k++) ex.corrOff[k]=Math.max(-30, Math.min(30, ex.corrOff[k]));
+        }
+        window.__EXEC_LAST={kind:'correct',side:sd.arm,step:ex.step,corridor_id:ex.corridor_id,
+          calls:ex.calls,delta:d,corr_off:ex.corrOff.slice(),error_mm:ex.error_mm,
+          error_norm_mm:ex.error_norm_mm,warning:ex.warning,s_mm:ex.s_mm,index:ex.index,
+          force_n:ex.force_n,force_src:EXEC.force_src,t:performance.now()};
+      } else {
+        ex.error=(j&&(j.err||(j.detail&&j.detail.detail)||'exec_correct failed'))||'exec_correct failed';
+      }
+    }).catch(function(e){ ex.busy=false; ex.error=String(e); });
+}
+
 function makeModule(md, xyz){
   const g=new THREE.Group(), L=md.L, W=md.W, H=md.H, rh=md.ring_h;
   const xA=-L/2, xB=xA+L*md.fMetal, xC=xA+L*md.fPlast, xD=L/2;
@@ -1485,11 +1617,12 @@ if(D.pan && (D.pan.mods||[]).length){
 }
 const JV=(URDF.joints||[]).filter(j=>j.type==='revolute'||j.type==='continuous');
 const r3=a=>new THREE.Matrix3().set(a[0][0],a[0][1],a[0][2],a[1][0],a[1][1],a[1][2],a[2][0],a[2][1],a[2][2]);
-function ikSolve(q0, target, iters){
+function ikSolve(q0, target, iters, tol){
   const q=q0.slice(), T=new THREE.Vector3(target[0],target[1],target[2]);
+  const tolMm=(tol==null)?2.5:tol;
   for(let it=0; it<(iters||45); it++){
     const M0=urdfFK(q), t0=M0['tool1'].t;
-    if(Math.hypot(t0[0]*1000-T.x, t0[1]*1000-T.y, t0[2]*1000-T.z)<2.5) break;
+    if(Math.hypot(t0[0]*1000-T.x, t0[1]*1000-T.y, t0[2]*1000-T.z)<tolMm) break;
     for(let j=JV.length-1;j>=0;j--){
       const Mx=urdfFK(q), tp=Mx['tool1'].t;
       const tcp=new THREE.Vector3(tp[0]*1000, tp[1]*1000, tp[2]*1000);
@@ -1506,6 +1639,61 @@ function ikSolve(q0, target, iters){
     }
   }
   return q;
+}
+/* 执行链增量 IK: 小位移 (correct 每拍 ≤2mm) 用阻尼最小二乘/最小范数, 只动必要的关节;
+   ikSolve (CCD) 会把 1mm 增量解成 0.14rad 的腕/肘空转 (实测 qBias=0.14). */
+function ikSolveLocal(q0, target, iters){
+  const q=q0.slice(), T=[target[0],target[1],target[2]];
+  const eps=1e-4, lam=100.0;
+  const inv3=function(A){
+    const a=A[0][0],b=A[0][1],c=A[0][2],d=A[1][0],e=A[1][1],f=A[1][2],g=A[2][0],h=A[2][1],i=A[2][2];
+    const det=a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g);
+    if(Math.abs(det)<1e-12) return null;
+    return [[(e*i-f*h)/det,(c*h-b*i)/det,(b*f-c*e)/det],
+            [(f*g-d*i)/det,(a*i-c*g)/det,(c*d-a*f)/det],
+            [(d*h-e*g)/det,(b*g-a*h)/det,(a*e-b*d)/det]];
+  };
+  for(let it=0; it<(iters||8); it++){
+    const t0=urdfFK(q)['tool1'].t;
+    const p0=[t0[0]*1000,t0[1]*1000,t0[2]*1000];
+    const e=[T[0]-p0[0],T[1]-p0[1],T[2]-p0[2]];
+    if(Math.hypot(e[0],e[1],e[2])<0.02) break;
+    const J=[];
+    for(let j=0;j<6;j++){
+      const qp=q.slice(); qp[j]+=eps;
+      const t1=urdfFK(qp)['tool1'].t;
+      J.push([(t1[0]*1000-p0[0])/eps,(t1[1]*1000-p0[1])/eps,(t1[2]*1000-p0[2])/eps]);
+    }
+    const A=[[0,0,0],[0,0,0],[0,0,0]];
+    for(let j=0;j<6;j++){ const c=J[j]; for(let r0=0;r0<3;r0++) for(let c0=0;c0<3;c0++) A[r0][c0]+=c[r0]*c[c0]; }
+    A[0][0]+=lam; A[1][1]+=lam; A[2][2]+=lam;
+    const inv=inv3(A); if(!inv) break;
+    const y=[inv[0][0]*e[0]+inv[0][1]*e[1]+inv[0][2]*e[2],
+             inv[1][0]*e[0]+inv[1][1]*e[1]+inv[1][2]*e[2],
+             inv[2][0]*e[0]+inv[2][1]*e[1]+inv[2][2]*e[2]];
+    const dq=[]; let mx=0;
+    for(let j=0;j<6;j++){ const d=J[j][0]*y[0]+J[j][1]*y[1]+J[j][2]*y[2]; dq.push(d); mx=Math.max(mx,Math.abs(d)); }
+    if(mx<1e-6) break;
+    const sc=mx>0.03?0.03/mx:1;
+    for(let j=0;j<6;j++) q[j]=Math.max(-3,Math.min(3,q[j]+dq[j]*sc));
+  }
+  return q;
+}
+function execBindCorr(sd, ex, en, st){
+  if(!ex || !en) return;
+  ex.corridor_id=en.corridor_id; ex.ready=true; ex.metrics=en.metrics||null; ex.engine=en.engine; ex.traj=en.trajectory||null;
+  if(ex.traj && st && st.wps && st.wps.length>=2){
+    const tr=ex.traj, idxs=[]; let from=0;
+    for(const w of st.wps){
+      let best=from, be=1e18;
+      for(let q=from;q<tr.length;q++){
+        const t=tr[q], l=Math.hypot(t.x-w.xyz[0],t.y-w.xyz[1],t.z-w.xyz[2]);
+        if(l<be){ be=l; best=q; }
+      }
+      idxs.push(best); from=best;
+    }
+    ex.wpIdx=idxs;
+  }
 }
 function tcpOf(q, base){
   const Mx=urdfFK(q), t=Mx['tool1'].t;
@@ -2659,8 +2847,45 @@ function advance(dt){
     const f=Math.min(1, sd.t/dur);
     sd.f=f;
     const arm=ARMS[sd.arm];
-    if(arm){ arm.q=a.q.map((v,i)=>v+(b.q[i]-v)*f); }
+    const stExec=sd.plan.steps[a.step-1]||null;
+    if(!sd.exec || sd.exec.step!==a.step){ execResetSide(sd, stExec); }
+    let activeExec=false;
+    if(arm){
+      const baseQ=a.q.map((v,i)=>v+(b.q[i]-v)*f);
+      activeExec=_execActiveWp(a.wp) && !!(sd.exec && sd.exec.ready);
+      if(activeExec && sd.exec && sd.exec.qBias && sd.exec.qBias.some(x=>Math.abs(x)>1e-7)){
+        arm.q=baseQ.map((v,i)=>Math.max(-3.0, Math.min(3.0, v+sd.exec.qBias[i])));
+      } else {
+        if(sd.exec && !activeExec) sd.exec.qBias=[0,0,0,0,0,0];
+        arm.q=baseQ;
+      }
+    }
+    if(sd.exec && stExec && stExec.wps && stExec.wps.length>=5 && arm){
+      const _wpn=['approach','pick','lift','over','place','retreat'];
+      const _i=_wpn.indexOf(a.wp);
+      if(_i>=0){
+        let _tot=0, _cum=0, _seg=0;
+        for(let _q=0;_q<stExec.wps.length-1;_q++){
+          const _p=stExec.wps[_q].xyz, _r=stExec.wps[_q+1].xyz;
+          const _l=Math.hypot(_p[0]-_r[0],_p[1]-_r[1],_p[2]-_r[2]);
+          _tot+=_l;
+          if(_q<_i) _cum+=_l;
+          if(_q===_i) _seg=_l;
+        }
+        if(sd.exec.traj && sd.exec.wpIdx && sd.exec.wpIdx[_i]!=null && sd.exec.wpIdx[_i+1]!=null){
+          const _tr=sd.exec.traj, _i0=sd.exec.wpIdx[_i], _i1=sd.exec.wpIdx[_i+1];
+          const _pp=[a.xyz[0]+(b.xyz[0]-a.xyz[0])*f, a.xyz[1]+(b.xyz[1]-a.xyz[1])*f, a.xyz[2]+(b.xyz[2]-a.xyz[2])*f];
+          let _bi=_i0, _be=1e18;
+          for(let _q=_i0;_q<=_i1;_q++){ const _t=_tr[_q], _l=Math.hypot(_t.x-_pp[0],_t.y-_pp[1],_t.z-_pp[2]); if(_l<_be){_be=_l;_bi=_q;} }
+          sd.exec.sHint=_tr[_bi]?_tr[_bi].s:null;
+        } else {
+          const _cLen=(sd.exec.metrics&&sd.exec.metrics.length_mm)||_tot;
+          sd.exec.sHint = _tot>0 ? ((_cum + f*_seg) * (_cLen/_tot)) : null;
+        }
+      }
+    }
     const tcp=arm?updateArm(arm):null;
+    if(arm && tcp && activeExec){ execCorrectTick(sd, tcp, a); }
     setMods(sd, sd.k, f, tcp);
     const st=sd.plan.steps[a.step-1]||{};
     txt.push(sd.arm+' 步'+a.step+'/'+sd.plan.n+' '+((st.kind==='mod')?((st.phase==='unload')?'倒盘':'上料'):(st.what||a.wp)));
@@ -2670,7 +2895,8 @@ function advance(dt){
     }
     if(!sd.done) allDone=false;
   });
-  statEl.textContent='▶ ×'+PLAY.speed+' · '+txt.slice(0,2).join('  |  ');
+  statEl.textContent='▶ ×'+PLAY.speed+' · '+txt.slice(0,2).join('  |  ')
+    + (EXEC.on ? ' · 🛡correct '+EXEC.calls+' 拍' : '');
   if(SEQON) seqSync();
   draw();
   return allDone;
@@ -2736,7 +2962,7 @@ function tick(now){
 function resetItems(){
   VISION_RESULT=null;
   SIDES.forEach(sd=>{
-    sd.k=0; sd.t=0; sd.done=false;
+    sd.k=0; sd.t=0; sd.done=false; sd.exec=null; sd.corrMap=null; sd._pref=false;
     sd.items.forEach(o=>{ if(!o.mesh) return;
       if(o.kind==='mod') return;               // 模块由 placeMods 按状态摆回源盘
       o.mesh.position.set(...o.from);        // 盘的起点 = 这次规划里的真实起点 (不要回 home: 盘被搬过之后 home 就过时了)
@@ -2777,8 +3003,9 @@ function playPlan(){
   if(!SIDES.length){ statEl.textContent='没有可播的规划'; return; }
   if(SIDES.some(s=>!s.kf)){ statEl.textContent='IK 未就绪 (ik.json): 刷新一下, 服务端正在解'; return; }
   resetItems();
+  execResetAll();
   PLAY.lastT=0; PLAY.on=true;
-  statEl.textContent='▶ ×'+PLAY.speed+' 双臂同时播放 ('+PLAN.n+' 步)';
+  statEl.textContent='▶ ×'+PLAY.speed+' 双臂同时播放 ('+PLAN.n+' 步 · 🛡correct 每拍生效)';
   startTick();
 }
 if(QS.get('lite')==='1'){ statEl.textContent='只读画面 (lite) · 未加载 plan/ik'; }   // HMI 侧窗: 只要静态几何
@@ -4107,6 +4334,11 @@ window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN
   armQ(side){ return ARMS[side]? ARMS[side].q.slice():null; },
   armBase(side){ return ARMS[side]? ARMS[side].base.slice():null; },
   armTcp(side){ return ARMS[side]&&ARMS[side].tcp? ARMS[side].tcp.slice():null; },
+  exec(){ return {on:EXEC.on, force_src:EXEC.force_src, calls:EXEC.calls, last:window.__EXEC_LAST,
+    sides:SIDES.map(function(sd){ const e=sd.exec||{}; return {arm:sd.arm, step:e.step, ready:!!e.ready,
+      corridor_id:e.corridor_id||null, calls:e.calls||0, delta:e.delta||null, corr_off:e.corr_off||null,
+      q_bias:e.qBias||null, last_tcp:e.last_tcp||null, last_tgt:e.last_tgt||null, s_hint:e.sHint, last_qd:e.last_qd||null, last_fk:e.last_fk, last_ikres:e.last_ikres, last_hint:e.last_hint, last_target:e.last_target, engine:e.engine||null, error_norm_mm:e.error_norm_mm, error_mm:e.error_mm, warning:e.warning,
+      s_mm:e.s_mm, index:e.index, error:e.error||null}; })}; },
   stepInfo(){ const sd=SIDES[0]; if(!sd||!sd.kf) return null; const kf=sd.kf, cur=kf[sd.k];
               const st=sd.plan.steps[cur.step-1]||{}; return {k:sd.k, n:kf.length, step:cur.step, nstep:sd.plan.n,
               kind:st.kind, phase:st.phase, what:st.what||cur.wp, done:!!sd.done, on:PLAY.on, speed:PLAY.speed}; },
