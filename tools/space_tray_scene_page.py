@@ -3265,6 +3265,31 @@ function _setAttractor(x, y, z){
   if(ATTRA_POS && Math.abs(ATTRA_POS[0]-p[0])<0.05 && Math.abs(ATTRA_POS[1]-p[1])<0.05 && Math.abs(ATTRA_POS[2]-p[2])<0.05) return;
   const m=_attraMark(); m.position.set(p[0],p[1],p[2]); m.visible=true; ATTRA_POS=p; draw();
 }
+/* 跨窗同步 (BroadcastChannel): 动作源头(全量场景页, 非 lite)在自己步号变化时广播当前步吸引子;
+   轻量/其它场景页收到即更新。收到外部消息只更新显示, 不回播。 */
+const _ATTR_CH = (typeof BroadcastChannel!=='undefined') ? new BroadcastChannel('zmax_tray_scene_step') : null;
+let _OWN_STEP_SEEN = null;
+function _stepAttractor(step){
+  try{
+    const sd=SIDES&&SIDES[0]; const ps=sd&&sd.plan&&sd.plan.steps;
+    if(!ps||!ps.length) return null;
+    const k=Math.max(0, Math.min(ps.length-1, (step|0)-1));
+    const st=ps[k], wp=st&&st.wps; if(!wp||!wp.length) return null;
+    const w=(st.kind==='mod'&&wp.length>4)?wp[4]:wp[wp.length-1];
+    return (w&&w.xyz)?w.xyz:null;
+  }catch(e){ return null; }
+}
+function _syncStepAttractor(step){
+  if(step===_OWN_STEP_SEEN) return;
+  const first=(_OWN_STEP_SEEN===null);
+  _OWN_STEP_SEEN=step;
+  const xyz=_stepAttractor(step);
+  _setAttractor(xyz?xyz[0]:null, xyz?xyz[1]:null, xyz?xyz[2]:null);
+  if(first || QS.get('lite')==='1') return;           // 首次只本地显示, 不广播
+  try{ if(_ATTR_CH) _ATTR_CH.postMessage({step:step, xyz:xyz}); }catch(e){}
+}
+if(_ATTR_CH) _ATTR_CH.onmessage = (ev)=>{ const m=ev.data||{}; const p=m.xyz;
+  if(p && p.length>=3) _setAttractor(p[0],p[1],p[2]); else _setAttractor(null); };
 const CORR = new THREE.Group(); CORR.name='corridor'; CORR.userData={noFit:true}; scene.add(CORR);
 let CORR_I = 0, CORR_LAST = null;
 function corrClear(){
@@ -3428,6 +3453,9 @@ function resize(){
 /* 渲染节流: 最长 30fps + 页面不可见时不画 (省 CPU/风扇) */
 const _RL={t:0, fps:30};
 function draw(force){
+  try{ const sd=SIDES&&SIDES[0]; const kf=sd&&sd.kf;
+       if(kf&&kf.length){ const cur=kf[Math.max(0,Math.min(kf.length-1, sd.k|0))];
+         if(cur&&cur.step!=null) _syncStepAttractor(cur.step); } }catch(e){}
   const now=performance.now();
   if(!force && document.hidden) return;
   if(!force && now-_RL.t < 1000/_RL.fps - 1) return;

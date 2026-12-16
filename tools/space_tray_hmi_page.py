@@ -1121,13 +1121,17 @@ function attractorOfStep(step){
     return (w&&w.xyz)?w.xyz:null;
   }catch(e){ return null; }
 }
-function pushAttractor(step){
-  const xyz=attractorOfStep(step);
-  const x=xyz?xyz[0]:null, y=xyz?xyz[1]:null, z=xyz?xyz[2]:null;
+function pushAttractor(step){   /* 仅首次把当前步吸引子推给刚就绪的 iframe; 之后跨窗同步由场景页 BroadcastChannel 负责 */
+  const xyz=attractorOfStep(step); if(!xyz) return;
   document.querySelectorAll('#views iframe').forEach(f=>{
-    try{ const w=f.contentWindow; if(w&&w.__S&&typeof w.__S.setAttractor==='function') w.__S.setAttractor(x,y,z); }catch(e){}
+    if(ATTR_INIT.has(f)) return;
+    try{ const w=f.contentWindow;
+         if(w&&w.__S&&typeof w.__S.setAttractor==='function'){
+           w.__S.setAttractor(xyz[0],xyz[1],xyz[2]); ATTR_INIT.add(f); }
+    }catch(e){}
   });
 }
+const ATTR_INIT = new WeakSet();
 /* ── 轮询 ── */
 let tLast=Date.now(), NOTREADY=0;
 function poll(){
@@ -1163,7 +1167,6 @@ function poll(){
     $('#oAge').textContent=age!=null? age.toFixed(2) : '—';
     refreshArms();
   } else {
-    pushAttractor(null);
     $('#oWhat').textContent='场景未就绪 (等 plan/ik)';
     let age=null; try{ age=(typeof s.frameAge==='function')? s.frameAge():null; }catch(e){}
     $('#oAge').textContent=age!=null? age.toFixed(2) : '—';
