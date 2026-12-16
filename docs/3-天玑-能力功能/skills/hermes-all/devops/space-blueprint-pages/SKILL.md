@@ -14,6 +14,17 @@ description: Use when 在 8888 space 加/改三视图页、拼工位场景页，
 
 一个 stdlib HTTP 服务承载所有 `/space/*` 三视图页，每页一个页面模块，几何数值集中在 `SPEC`。
 
+## 场景页播放不变量 (必读)
+
+改 `space_tray_scene_page.py` 的播放/停止/碰撞/同步前，先读 `references/scene-playback-runtime.md`。四条硬规则：
+
+- 「▶ 播放全流程」在调用 `runVision()` 前清空旧 `PLAN_RUN/PLAN_RUN_IK` 并递增 `PLAY_TOK`，异步等待后核对代次；否则旧计划会抢跑新扫描，把件叠到已占槽位触发碰撞急停。
+- 「■ 停止」/急停把 `CARRY` 中的件退回 `mesh.userData.home`，禁止竖直丢掉（会砸在已摆件上叠件）。
+- 碰撞判据只判已落稳的件（跳过 `CARRY` 与最近 250ms 仍在移动的件）；修复重叠用 `checkCollisions(true)` 自愈并把件退回 home。
+- 播放看门狗重启 rAF 用代次 `PLAY.gen`/`scheduleTick()`，防止遮挡标签页暂停后停播或双循环。
+- 料盘/方盘/模块的落位 z 按「盘心 z + T/2 - mH/2」算，槽格线贴盘沿；服务端 `_slot_xyz`、页面 `_side_plan`、页面运行时 `traySlotWorld()` 三处必须同步，改 z 后同步改 `modCounts()`/`reindexMods()` 的判件高度范围（详见 `references/scene-playback-runtime.md`）。
+- 「🛡 安全通道」按钮/逐步骤叠加渲染、统一求解器、按需 `draw(true)`、slot_xyz 三处公式、视觉引导位姿口径与验证手法见 `references/scene-playback-runtime.md` 的「安全通道叠加渲染」「视觉引导位姿口径」节。
+
 ## 结构
 
 - 入口: `tools/space_server.py` (路由 + `/space/<name>.json`) —— 原名 `space_tray_server.py`, 2026-12-08 老倪要求改名；旧名保留一个**兼容壳**
@@ -769,8 +780,24 @@ canvas 不能右键复制，必须叠一层真 `<img>`:
 
 1. **iframe 里的 canvas 会变成扁带**: 场景页 `#stage{height:calc(100vh-46px)}` 优先于 embed 的 `inset:0`, 内嵌后 canvas 只剩 76px (aspect 5) → 画面缩成一小团。修: `body.embed #stage{inset:0;height:auto!important;width:auto!important}`, 并在 iframe load 后再补两次 `contentWindow.dispatchEvent(new Event('resize'))`。
 2. **重场景别在 HTML 里直接写 src**: 3 个场景 iframe 会把宿主页 load 事件拖住 (工具导航直接超时)。改成 `data-src` + `window.addEventListener('load', ...)` 后再错峰挂载 (120/900/1700ms)。
-3. **侧窗用 `?lite=1`**: 场景页 `lite=1` 跳过 plan.json/ik.json (1.3MB), 只进静态几何; 主窗仍拉全量。
+3. 🔴 **侧窗不要再靠 `?lite=1` 独立 iframe 做实时画面**: `lite=1` 跳过 plan.json/ik.json，只进静态几何 ⇒ 没有 `SIDES/kf`，永远无法镜像动作（红圈能同步但机械臂/模块不动，用户会说「HMI 还是没有同步动作」）。现行做法是 ②③④⑤⑥ 全部由 ① 窗的当前三维状态离屏渲染（见第 7 条）。
 4. **点哪个放大只能改 grid-area, 不要搬 DOM**: 移动 iframe 节点会重载页面。`click → .big 加 grid-area:1/1/2/3, 其余按顺序落 2/1/3/2 与 2/2/3/3`; 小窗上盖一层 `.catcher` 拦点击 (iframe 吃不到外层事件), 大窗去掉该层保留拖拽。
+5. **引力坑(当前步落点)要同步进 ③ 俯视/② 顶视: 父页推送, 不让 lite iframe 自己拉 plan** (`lite=1` 跳过 plan/ik)。场景页加 `window.__S.setAttractor(x,y,z)` (创建一次 group `name='attractor'`, 4 个同心 Circle/Ring `depthTest:false, renderOrder:999`, XY 平面**不要 rotation.x=-π/2** —— 本场景 z-up, 环应水平朝向俯视相机); HMI `poll()` 从 `PLAN.sides[0].steps[step-1].wps[4]` (kind=mod) 取 attractor xyz 推送给 `#views iframe`（现在 HMI 只剩 ① 这一个场景 iframe，②③④⑤⑥ 全由 ① 离屏渲染，见第 7 条）; 场景页对相同 xyz 幂等 return, 避免 300ms 轮询反复 draw。验收: `scene.getObjectByName('attractor').position` 跟 `seekStep(4)` 变到该步 place 点; 判红环是否真渲染要用 canvas `drawImage` + 计数红像素 (只查 pos 不够 —— 朝向错了只出 1 个像素)。
+6. **用户另开一个 `/space/tray/scene` 标签页在跑、HMI 里不动 ⇒ 每个页面/iframe 各跑一份 JS 状态, 不跨窗共享**: 用 `BroadcastChannel('zmax_tray_scene_step')` 跨窗同步吸引子 —— 全量场景页 (`lite!=1`) 在自己步号变化 (`draw()` 顶部检测 `sd.kf[sd.k].step`, 首次 baseline 不广播) 时 `postMessage({step, xyz})`, 所有场景页 `onmessage` 直接 `_setAttractor`; 收到消息不回播 (否则 HMI ① iframe 停在 step1 会把外部广播打回去); HMI 父页不再 300ms `pushAttractor` (会持续覆盖成 ① 窗的旧步), 只在 iframe 新就绪时推一次 (`WeakSet` 标记)。实测: 外部 `bc.postMessage({step:6,xyz:[485.3,-6.37,15]})` 后 HMI 三个 iframe marker 全变到该点。不同浏览器/不同 origin (127.0.0.1 vs 同机 IP) 不互通, 只能在同浏览器同源两个标签页之间同步; 再加服务端 `/space/tray/scene/step_state` 中继(场景页步变 POST, 各窗 400ms GET)兜底跨浏览器。
+7. **HMI 加左右手腕相机 (④左腕/⑤右腕) + ⑥后视 + 所有副窗真的跟着动作动**: 不要给 ②③④⑤⑥ 各建一个 iframe（多份 plan+ik+432 件、不同步、CPU 翻倍），也从 `?lite=1` iframe 换成统一离屏渲染。
+   - 场景页提供统一出口 `__S.viewFrame(name,w,h)` → `renderViewFrame(name,W,H)`：一个独立小 `WebGLRenderer({preserveDrawingBuffer:true})` + `_VCAM={L,R,topcam,top,rearcam}`，每次按当前场景状态渲染并 `toDataURL('image/jpeg',0.72)`，不动主相机。`name` 口径与 `?cam=` 完全一致：`wristL|wristR` 走 `wristPose(side,camObj)`（`ARMS[side].pts` 的 tool0→tool1 工具轴：相机 = p6 −axis·28 + 侧偏 52 (R/L 反号), lookAt tcp + axis·170, fov 58, 轴接近竖直时 up=(0,1,0) 否则 (0,0,1)）；`topcam` = target(650,250,0) yaw π pitch 48° dist 943 fov58；`top` = target(650,250,0) yaw −π/2 pitch 88° dist 2000 fov38；`rearcam` = target(灰桌中心 x,250,0) yaw 0 pitch 48° dist 943 fov58。
+   - HMI 只挂一个场景 iframe (①)；②③④⑤⑥ 都是 `.vb` 里的 `<img class="camImg" data-cam="topcam|top|rearcam">` / `<img class="wristImg" data-side="L|R">`；`updateWristFeeds()` 每 ~140ms 调 ① 窗 `__S.viewFrame(key,360,203)` 写 `img.src`。grid：`#views{grid-template-columns:repeat(5,1fr);grid-template-rows:1fr 148px}`、`.vw.big{grid-column:1/6}`，`focusView` 用 `NC=VS.length-1` 动态算 gridArea（窗口数增删不用改列号）。小窗隐藏 `.cid` 防标题截断；引力坑读数放 ③ 窗底部 `.attrTag` 浮标。
+   - 🔴 **HMI「还是没同步动作」的真因 = 副窗用的是 lite iframe 没有 SIDES/kf**：只同步红圈不会让机械臂/模块动。只要 ②③④⑤⑥ 是从 ① 的当前场景离屏渲染，① 怎么动它们就怎么动（同源零延迟）。
+   - 🔴 **跨浏览器/跨标签页动作镜像不能只靠 BroadcastChannel，且不能拿 psig 直接拒绝**: 场景页的 `_animSnapshot()` 发 `{type:'anim', on, psig:kf长度串, q:ROUNDQ, sides:{R:{k,f,step,done},L:{...}}}`；本窗 55ms 检查状态变化才广播/上报，初始 baseline 不报防互相覆盖；`_applyAnimState` 只在 `!PLAY.on` 时应用、按 `JSON.stringify(m.sides)` 与当前 sides 去重防回声。**psig 会因计划不同而不匹配**：全流程 `ik.json` 每侧 2676 帧、`task_ik.json` 144 帧、视觉引导动态计划随占用变化（如 138/144）—— 跟随方不能见 psig 不匹配就 return；维护 `_MPLANS` 缓存 (`psig → {PL, IKS}`)，按需拉 `/plan.json`+`/ik.json`、`/task.json`+`/task_ik.json`，psig 不在缓存且源头带了 `q` 时再拉 `task.json+q` 与 `task_ik.json+q`（`ROUNDQ` 是**字符串**不是对象，写 `typeof ROUNDQ==='string'?ROUNDQ:''`），核对 kf 长度串一致后 `applyPlan(ent.PL, ent.IKS)` 再镜像 k/f。
+   - 服务端中继：`/space/tray/scene/anim_state` GET/POST 存 `{psig,on,q,sides,t,src}`（GET 加 `ok/age_s`）；源头 ≤10Hz POST（`on=false` 端点必发）。🔴 **跟随窗只吃 `age_s <= 2.5` 的实时状态**，不能用 300s 这类长窗口：陈旧的中途状态会把新开/空闲页劫持到半截 k/f，用户随后点「▶ 播放全流程」时场面已不是初始态，会中途停/报重叠（表现为「怎么停下来了，碰撞了么」）。本窗调用 `runVision/runTask/resetScene` 时设 `_MIRROR_HOLD=performance.now()`，6s 内不吃外部镜像，防两路计划打架。实测：跟随窗初始 2676 帧会自动切到源头的 144 帧并逐帧跟随（k 差 ≤1 帧），四个动态副窗 0.7s 内 hash 全变；跨窗口只靠服务器中继也成立。
+   - 🔴 **回答「怎么停下来了，碰撞了么」先取证再下结论**：`anim_state.json` 的 `on:false` 只说明停在某个 k/f（常见是半步），不等于碰撞；碰撞急停会写 `#alarm` 红条并带「解除急停」按钮（重叠被重力修掉后会自动清掉，`#stat` 可能被后续文案覆盖）。定式：① 读 `anim_state.json` 的 psig/k/f 与 `step_state.json` 的最后步；② 在干净页面按该状态重放（镜像会自动到位）读 `#alarm`/`#stat`/`cnt` 是否有碰撞对；③ 再点 `↺ 复位场景` + 全流程倍速跑到结束，核对「完成 N 件」且全程无碰撞——这几步都通过就不是碰撞，别凭停在中间步就报碰撞。
+   - 🔴 **停半步且无报警的第二个真因 = 场景页自带「播放看门狗」把后台标签页误判成卡死**: 旧逻辑 `PLAY.lastT` 超过 6s 就 `PLAY.on=false` + `#stat` 写「播放卡住已自动停止」；切成后台标签页时 rAF 暂停就会触发，用户来回切 scene/HMI 看同步时必现，现象和碰撞急停极像。修法：看门狗里 `if(document.hidden) return;`；前台真的 6s 无帧时只 `PLAY.lastT=0; requestAnimationFrame(tick)` 重启动画循环，不把 `PLAY.on` 置 false；`tick` 维护 `PLAY.loop`（首行 `if(!PLAY.on){PLAY.loop=false; return;}`、运行中置 true），stop/allDone 清 `PLAY.loop`；`visibilitychange` 回前台时 `PLAY.lastT=0` 且只有 `!PLAY.loop` 才补一次 rAF。注意：后台标签页 rAF 仍会暂停（这是浏览器行为，返回后从原步续播），要让 HMI 总览持续看到动作应直接在 HMI 里点「▶ 开始」让 ① 窗当源头，别把唯一源头藏在后台标签页。
+   - 🔴 **HMI 副窗离屏渲染必须减负，否则会拖慢同进程的 ① 窗**: ① 窗暴露 `__S.viewSig()`（`sides` 的 `k:f:done` + 吸引子 xy）供父页判断画面是否变化；HMI `updateWristFeeds()` 满足三条件才重画：`!document.hidden`、`viewSig + 当前放大窗名` 与上次不同、距上次 ≥180ms。小窗渲染 240×135、放大窗 640×360；⑥ 后视是静态灰桌无需逐帧重算（小窗直接用缓存 src，只在放大时重渲）。每 180ms 无条件渲染 5 路 1700-draw-call 场景（尤其与 30fps 主画布同进程）会把主线程压到 >6s 无帧，正好触发上面的看门狗/卡顿。
+   - 固定机位画面里 ⑥ 后视只看灰桌，桌子本身不动所以那一格静态是正常的；别拿它没变化当同步失败。
+
+8. **机器人后方加同尺寸灰桌 + 后视摄像头**: 把原来的桌子构建块抽成 `buildTableAt(pos, matSet)`（同一份 size/spec/腿/横撑，只换材质色），前桌 `TABLE=buildTableAt(pos,{top:M.top,leg:M.leg,brace:M.brace})`；灰桌放 `backX = cart.pos[0] − cartX半宽 − 60 − 桌Dd/2`（`Dd=min(size[0],size[1])` 才是桌的 X 向；本场景 600×1600 ⇒ x=−660），材质灰 `top 0x9aa3ad / leg 0x5f6b78 / brace 0x74808d`，并把它写进 `__S.TABLE_GRAY` 与对象卡片/合计「桌子 2」。
+   - 后视摄像头做成 `topcam` 立柱组里的子 Group `name='rearcam'`（`cg2.position.set(-T.bodyD*1.2, CL, T.colH+T.gap)`，`cg2.rotation.y=Math.PI − T.tilt*Math.PI/180` 让镜头朝局部 −X 并下俯 35°），这样 `?cam=0` 的 `q.visible=false` 一并关掉前/后两台相机；`buildCart(...,{rearCam:true})` 控制。场景页 `?cam=rearcam` 与 `__S.viewFrame('rearcam')` 用同一套 target/yaw/pitch/dist，避免两处取景漂。
+   - 新增灰桌会扩大 `boxAll()` 包围盒 ⇒ 默认 iso 取景会整体缩一点、后方桌子才进画面；这是预期，不是取景坏了。验证：`__S.TABLE_GRAY.pos` 与 `scene.getObjectByName('rearcam')` 存在；`renderer.render(); toDataURL()` POST `/shot` 后用 `vision_analyze` 目检灰桌在后视画面里（headless 页面截图对 WebGL 不可靠）。
 
 ## HMI 实时生产指标 (UPH/节拍) 的两个坑
 
