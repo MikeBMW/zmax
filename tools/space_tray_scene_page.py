@@ -833,7 +833,6 @@ SCENE_HTML = r"""<!DOCTYPE html>
   <div id="alarm" style="display:none;font:bold 12px ui-monospace,monospace;color:#fecaca;background:#7f1d1d;border:1px solid #ef4444;border-radius:4px;margin:0 10px 6px;padding:3px 8px"></div>
   <div id="seq"><h4>动作序列 <span id="seqSub" style="color:#5b6673;font-weight:400"></span></h4><ol id="seqList"></ol></div>
   <div id="hint">拖动=旋转 · 滚轮=缩放 · 单击空白处无操作(场景只读)</div>
-  <div id="card"><h3>场景对象 (尺寸取真源)</h3><div id="list">—</div></div>
   <div id="err"></div>
 </div>
 <script type="module">
@@ -4302,8 +4301,10 @@ function renderCard(){
   const tot=TRAYS.reduce((a,x)=>a+x.n,0);
   rows.push(['合计','桌子 2 · 小车 '+((CART?1:0)+(CART2?1:0)+(CART3?1:0))+' · 单臂 '+Object.keys((D.arms&&D.arms.arms)||{}).length+
              ' · 顶视相机 '+[TOPCAM,TOPCAM2,CART3&&CART3.cam].filter(o=>o&&o.visible).length+' · 料盘 '+(TRAYS.length+14)+' (桌上 '+TRAYS.length+' + 蓝车 2 + 红车 12: 6+6 层堆叠) · 槽 '+tot+' · 方盘 '+PANS.length+' (桌面 '+((D.pan.pos_mm||[]).length)+' + 架顶 '+((D.rack&&D.rack.n_pans)||0)+') · 架子车 2 · 光模块 '+((D.pan&&D.pan.mods||[]).length), '—']);
-  listEl.innerHTML = '<table>'+rows.map(r=>'<tr><td class="k">'+r[0]+'</td><td>'+
-    r[1]+'<div class="mono" style="color:#8b95a1">'+r[2]+'</div></td></tr>').join('')+'</table>';
+  if(listEl){
+    listEl.innerHTML = '<table>'+rows.map(r=>'<tr><td class="k">'+r[0]+'</td><td>'+
+      r[1]+'<div class="mono" style="color:#8b95a1">'+r[2]+'</div></td></tr>').join('')+'</table>';
+  }
 }
 renderCard();
 
