@@ -624,7 +624,23 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                             # noqa: BLE001
                 code, out = 500, {"status": "error", "detail": "manifold: %s" % e}
             return self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
-        # 🎯 精准放置层 POST/GET: SE(3)+yaw 修正 / 收敛仿真
+        # 🧩 Skill 技能服务 POST: precision 落槽精准层 (与 task_plan 解耦)
+        if u.rstrip("/") in ("/space/skill/precision", "/space/skill/precision.json",
+                             "/space/skill/api/precision", "/space/skill/api/precision.json"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 1024 * 1024:
+                    return self._send(413, json.dumps({"ok": False, "err": "body too large"}),
+                                      "application/json")
+                body = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+                import space_skill_service as _SK
+                out = _SK.precision_api(body)
+                return self._send(200, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "skill precision post: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
+        # 🎯 精准放置层 POST/GET: SE(3)+yaw 修正 / 收敛仿真 (旧路径兼容, 真源已归 skill 层)
         if u.rstrip("/") in ("/space/plan/precision", "/space/plan/precision.json",
                              "/space/plan/api/precision", "/space/plan/api/precision.json"):
             try:
@@ -1124,6 +1140,40 @@ class H(BaseHTTPRequestHandler):
                                   "application/json; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": "state-space: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
+
+        # 🧩 Skill 技能服务 (/space/skill): 原子能力独立服务 (precision 落槽精准层)
+        if p in ("/space/skill", "/space/skill/", "/space/skill/index.html"):
+            try:
+                import space_skill_service as _SK
+                return self._send(200, _SK.page_bytes(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "skill page: %s" % e, "text/plain; charset=utf-8")
+        if p.rstrip("/") in ("/space/skill.json", "/space/skill/list.json", "/space/skill/api/list"):
+            try:
+                import space_skill_service as _SK
+                return self._send(200, json.dumps(_SK.skills_payload(), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": str(e)}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+        if p.rstrip("/") == "/space/skill/health":
+            try:
+                import space_skill_service as _SK
+                return self._send(200, json.dumps(_SK.health(), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": str(e)}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+        if p.rstrip("/") in ("/space/skill/precision", "/space/skill/precision.json",
+                             "/space/skill/api/precision", "/space/skill/api/precision.json"):
+            try:
+                import space_skill_service as _SK
+                out = _SK.precision_api(_SK.from_qs(qs))
+                return self._send(200, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "skill precision: %s" % e},
                                                   ensure_ascii=False), "application/json; charset=utf-8")
 
         # 📐 task_plan 服务 (/space/plan): 独立规划服务页 + task_plan / task_ik 接口

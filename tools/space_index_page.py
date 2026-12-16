@@ -36,6 +36,12 @@ ITEMS = [
      "低频规划+高频微调: plan 把 6 航点(approach/pick/lift/over/place/retreat)沿 4mm 采样对 432 个模块盒做斥力松弛, "
      "每点带真实 radius; correct 用 e=target-current + 力柔顺 0.05mm/N, 只回 3 个数, rate_cap 2mm/拍, 力栅栏 ±18N; "
      "状态给 V 能量/是否注入/每管道调用数 · 源 tools/space_manifold_service.py (系统 python3 + numpy, 不占端口)", "2026-12-13 22:40"),
+    ("skill", "★ Skill 技能服务 · 精准放置 precision (SE(3)+yaw · 与 11D 安全通道解耦)",
+     "1 技能 · 落槽公差 xy±0.8 / z±0.4mm / yaw±0.5° · σ xy0.4/z0.3/yaw0.5° · 每拍 0.3mm · 无软斥力",
+     "独立服务页 /space/skill + GET/POST /space/skill/precision (SE(3)+yaw 单拍修正/收敛仿真) + /space/skill.json + /health; "
+     "精度层语义归 skill 层, task_plan 每步仅引用该技能策略; 旧 /space/plan/precision 保留为兼容别名; "
+     "真源 tools/space_skill_service.py + tools/space_place_precision.py",
+     "2026-12-16 22:30"),
  ("plan", "★ task_plan 摆盘轨迹规划服务 (task_plan / task_ik · YOLO 下游)",
  "每件 6 航点 · UP_MM=50 · TOOL_LEN=86.6 · 蛇形 30 槽 · 双臂并行 · 实测 48 件 45.3m 112s",
  "独立服务页 /space/plan: GET/POST /space/plan/task_plan + /space/plan/task_ik + /health; 复用 space_tray_scene_task.task_plan2/task_ik; "

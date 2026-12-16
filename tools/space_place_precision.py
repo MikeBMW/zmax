@@ -204,6 +204,8 @@ def precision_block(target_xyz, target_yaw_deg=0.0, cfg=None):
         "force_cap_n": c["force_cap_n"],
         "band_mm": c["band_mm"],
         "fine_wps": fine_waypoints(target_xyz, target_yaw_deg, cfg=c),
+        "skill": "precision",
+        "service_path": "/space/skill/precision",
     }
 
 

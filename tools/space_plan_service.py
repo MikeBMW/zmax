@@ -65,6 +65,7 @@ def health():
             "task_plan": "/space/plan/task_plan?occ=R:0,L:0&n=24,24&src=",
             "task_ik": "/space/plan/task_ik?occ=R:0,L:0&n=24,24&src=",
             "precision": "/space/plan/precision?simulate=1",
+            "skill_precision": "/space/skill/precision?simulate=1",
         },
         "consumer": "http://127.0.0.1:8888/space/tray/scene ① 视觉引导",
         "note": "task_plan2() 生成 6 航点/件 (抬升 50mm) 并 +TOOL_LEN=86.6mm; task_ik() 解 6 轴关节关键帧并缓存",
