@@ -101,10 +101,10 @@ pre{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;backgr
   <text class="t" x="46" y="98">pixels</text><text class="ts" x="46" y="115">1×3×3×224×224</text>
 
   <rect class="b" x="278" y="76" width="188" height="50" rx="8" stroke="#4a9eff" stroke-width="1.6"/>
-  <text class="t" x="290" y="98">ViT encoder</text><text class="ts" x="290" y="115">12 层 · patch16 · cls</text>
+  <text class="t" x="290" y="98">ViT encoder</text><text class="ts" x="290" y="115">12 层 · patch14 · 192d · cls（输出 257×192 tokens，取 CLS）</text>
 
   <rect class="b" x="512" y="76" width="176" height="50" rx="8" stroke="#8b7cf6" stroke-width="1.6"/>
-  <text class="t" x="524" y="98">Projector</text><text class="ts" x="524" y="115">MLP 768→192</text>
+  <text class="t" x="524" y="98">Projector</text><text class="ts" x="524" y="115">MLP 192→2048→192</text>
 
   <rect class="b" x="734" y="76" width="196" height="50" rx="8"/>
   <text class="t" x="746" y="98">emb</text><text class="ts" x="746" y="115">1×3×192</text>
@@ -188,6 +188,7 @@ pre{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;backgr
 </svg>
 
 <div class="h">潜变量 t-SNE（192 维 → 2D / 3D，真数据）</div>
+<div class="sub" style="margin-bottom:8px">口径：224×224×3 帧 → ViT-tiny(patch14, 192d) 输出 [257,192] token 序列 → 只取 CLS [:,0] 得 192d → Projector MLP(192→2048→192) → z/emb (192d)；t-SNE 画的是这个 projector 后的 192d 潜向量，不是裸 ViT 257 个 token；t-SNE 是可视化嵌入，不是流形坐标本身。</div>
 <div class="sub" style="margin:0 0 8px">
   只看<b>类间是否分开 / 类内是否致密</b>；t-SNE 的绝对坐标没有意义。rank = 中心化后特征协方差谱熵指数（越低越塌）。
   点图可放大。数据源与帧数标在每张图标题行。
