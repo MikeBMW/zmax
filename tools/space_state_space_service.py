@@ -2,7 +2,7 @@
 
 把 flows/state_space_obs.json 的整个状态空间工程作为 8888 /space 下的一个服务：
 - 页面: 可缩放/拖动/搜索画布节点，点节点看详情并挂钩
-- 每个画布节点带 hook 字段: state=suspended|hooked, service=/space/...
+- 每个画布节点带 hook 字段: state=suspended|enabled, service=/space/...
 - 当前所有节点默认 suspended (挂起，不接入主体逻辑)
 - 挂钩状态持久化到 zmax_data/state_space_hooks.json，不改核心画布 JSON / 连线
 """
@@ -86,8 +86,11 @@ def _ensure_registry(flow_nodes=None):
             if entry.get("type") != n.get("type"):
                 entry["type"] = n.get("type")
                 changed = True
-            if entry.get("state") not in ("suspended", "hooked"):
+            if entry.get("state") not in ("suspended", "enabled", "hooked"):
                 entry["state"] = "suspended"
+                changed = True
+            if entry.get("state") == "hooked":
+                entry["state"] = "enabled"
                 changed = True
             # 挂起的节点不允许保留已生效服务 (除非用户只是暂停? 这里统一要求默认挂起)
             if entry.get("state") == "suspended" and entry.get("service"):
@@ -142,18 +145,20 @@ def _norm_service(service):
 
 def _hook_view(entry):
     st = entry.get("state") or "suspended"
-    service = entry.get("service") if st == "hooked" else None
+    on = st in ("enabled", "hooked")
+    st = "enabled" if on else "suspended"
+    service = entry.get("service") if on else None
     return {
         "state": st,
         "mode": st,
-        "enabled": st == "hooked",
+        "enabled": on,
         "connected_to_main": False,          # 默认不接主体逻辑
-        "label": "已挂钩" if st == "hooked" else "挂起",
+        "label": "启用" if on else "挂起",
         "service": service,
         "method": entry.get("method") or "GET",
         "body": entry.get("body"),
         "note": entry.get("note") or "",
-        "hooked_at": entry.get("hooked_at") if st == "hooked" else None,
+        "hooked_at": entry.get("hooked_at") if on else None,
     }
 
 
@@ -189,9 +194,9 @@ def _node_payload(n, entry):
 
 
 def _counts(reg):
-    hooked = sum(1 for e in reg.values() if isinstance(e, dict) and e.get("state") == "hooked")
+    hooked = sum(1 for e in reg.values() if isinstance(e, dict) and e.get("state") in ("enabled", "hooked"))
     total = len(reg)
-    return {"total": total, "suspended": total - hooked, "hooked": hooked}
+    return {"total": total, "suspended": total - hooked, "hooked": hooked, "enabled": hooked}
 
 
 def status_payload():
@@ -300,7 +305,7 @@ def hook_node(node_id, service, method="GET", body=None, note=""):
         if meth not in ("GET", "POST"):
             raise ValueError("method 只能是 GET 或 POST")
         entry = reg[nid]
-        entry["state"] = "hooked"
+        entry["state"] = "enabled"
         entry["service"] = svc
         entry["method"] = meth
         entry["body"] = body
@@ -428,7 +433,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
   <div class="chips">
     <span class="chip" id="cTotal">节点 —</span>
     <span class="chip" id="cSusp">挂起 —</span>
-    <span class="chip ok" id="cHook">已挂钩 —</span>
+    <span class="chip ok" id="cHook">启用 —</span>
   </div>
 </header>
 <div id="toolbar">
@@ -544,7 +549,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
     for (const n of DATA.nodes) {
       if (n.type === 'row_bg') continue;
       const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-      g.setAttribute('class', 'node' + (n.id === SEL ? ' sel' : '') + (n.hook && n.hook.state === 'hooked' ? ' hooked' : ''));
+      g.setAttribute('class', 'node' + (n.id === SEL ? ' sel' : '') + (n.hook && (n.hook.state === 'enabled' || n.hook.state === 'hooked') ? ' hooked' : ''));
       g.setAttribute('transform', `translate(${n.x},${n.y})`);
       g.dataset.id = n.id;
       const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
@@ -559,7 +564,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
       g.appendChild(t);
       const meta = document.createElementNS('http://www.w3.org/2000/svg', 'text');
       meta.setAttribute('class', 'meta'); meta.setAttribute('x', 16); meta.setAttribute('y', 74);
-      meta.textContent = n.id + ' · ' + (n.hook && n.hook.state === 'hooked' ? '已挂钩' : '挂起');
+      meta.textContent = n.id + ' · ' + (n.hook && (n.hook.state === 'enabled' || n.hook.state === 'hooked') ? '启用' : '挂起');
       g.appendChild(meta);
       // badge
       const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
@@ -568,7 +573,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
       g.appendChild(bg);
       const bt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
       bt.setAttribute('class', 'badge-tx'); bt.setAttribute('x', w - 75); bt.setAttribute('y', 30);
-      bt.textContent = n.hook && n.hook.state === 'hooked' ? '已挂钩' : '挂起';
+      bt.textContent = n.hook && (n.hook.state === 'enabled' || n.hook.state === 'hooked') ? '启用' : '挂起';
       g.appendChild(bt);
       gNodes.appendChild(g);
       nodeEls[n.id] = g;
@@ -577,10 +582,10 @@ svg{width:100%;height:100%;display:block;user-select:none}
   }
   function updateSummary() {
     const ns = DATA.nodes || [];
-    const hooked = ns.filter(n => n.hook && n.hook.state === 'hooked').length;
+    const hooked = ns.filter(n => n.hook && (n.hook.state === 'enabled' || n.hook.state === 'hooked')).length;
     $('cTotal').textContent = `节点 ${ns.length}`;
     $('cSusp').textContent = `挂起 ${ns.length - hooked}`;
-    $('cHook').textContent = `已挂钩 ${hooked}`;
+    $('cHook').textContent = `启用 ${hooked}`;
   }
 
   function renderList() {
@@ -595,7 +600,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
     for (const n of rows) {
       const o = document.createElement('option');
       o.value = n.id;
-      o.textContent = (n.hook && n.hook.state === 'hooked' ? '● ' : '○ ') + n.id + ' · ' + n.name;
+      o.textContent = (n.hook && (n.hook.state === 'enabled' || n.hook.state === 'hooked') ? '● ' : '○ ') + n.id + ' · ' + n.name;
       if (n.id === cur) o.selected = true;
       sel.appendChild(o);
     }
@@ -608,10 +613,10 @@ svg{width:100%;height:100%;display:block;user-select:none}
       return;
     }
     const n = BY[SEL], hk = n.hook || {};
-    const on = hk.state === 'hooked';
+    const on = (hk.state === 'enabled' || hk.state === 'hooked');
     box.innerHTML = `
       <div class="nm">${esc((n.icon && !String(n.name).includes(n.icon)) ? n.icon + ' ' + n.name : n.name)}</div>
-      <span class="badge ${on ? 'hooked' : ''}">${on ? '已挂钩' : '挂起'}</span>
+      <span class="badge ${on ? 'hooked' : ''}">${on ? '启用' : '挂起'}</span>
       <div><span class="k">ID</span> ${esc(n.id)}</div>
       <div><span class="k">类型</span> ${esc(n.type)}${n.layer ? ' · <span class="k">层</span> ' + esc(n.layer) : ''}</div>
       ${n.desc ? `<div style="margin-top:5px"><span class="k">说明</span> ${esc(n.desc)}</div>` : ''}
@@ -726,7 +731,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
       const r = await postJSON('/space/state-space/hook', {node_id: SEL, service, method: $('selMethod').value, note: $('inpNote').value});
       BY[SEL].hook = r.hook;
       renderScene(); selectNode(SEL, false);
-      msg('已挂钩: ' + SEL + ' → ' + service, 3000);
+      msg('启用: ' + SEL + ' → ' + service, 3000);
     } catch (e) { msg('挂钩失败: ' + e.message, 6000); }
   };
   $('bUnhook').onclick = async () => {
