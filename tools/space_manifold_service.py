@@ -519,6 +519,24 @@ table{border-collapse:collapse;width:100%;font-size:11.5px}
 td,th{border-bottom:1px solid #17212d;padding:3px 6px;text-align:left;color:#c7d4e2}
 th{color:#6b7c8f;font-weight:500}
 a{color:#22d3ee;text-decoration:none}
+.mf-wrap{display:flex;gap:12px;flex-wrap:wrap}
+.mf-left{flex:1 1 640px;min-width:320px}
+.mf-right{flex:0 1 380px;min-width:300px}
+#mf3d{width:100%;height:470px;display:block;background:#070d13;border:1px solid #1a2a3a;border-radius:8px}
+#mEll{width:100%;height:196px;display:block;background:#070d13;border:1px solid #1a2a3a;border-radius:8px;margin-top:8px}
+#mMetric{width:100%;height:138px;display:block;background:#070d13;border:1px solid #1a2a3a;border-radius:8px;margin-top:8px}
+.mf-tools{display:flex;align-items:center;gap:8px;margin:6px 0}
+.mf-tools input[type=range]{flex:1;width:auto}
+#mfInfo{font:11px/1.65 ui-monospace,monospace;color:#8fa2b5;margin-top:6px}
+#m11{font:11px/1.45 ui-monospace,monospace;width:100%;border-collapse:collapse}
+#m11 td{padding:2px 3px;border-bottom:1px solid #152131;color:#c7d4e2}
+#m11 .dim{color:#8fa2b5;width:23%}
+#m11 .val{width:20%;text-align:right;color:#e2e8f0}
+#m11 .bar{width:27%}
+#m11 .bar i{display:block;height:6px;border-radius:3px;background:#22d3ee}
+#m11 .pv{color:#64748b;font-size:10px}
+.mf-legend{font:10.5px/1.6 ui-monospace,monospace;color:#6b7c8f;margin-top:6px}
+.mf-legend b{color:#a5f3fc;font-weight:500}
 </style></head><body><div id="w">
 <h1>流形引擎 · <b>安全管道（安全层）+ 每拍纠偏</b></h1>
 <div class="sub">一句话：先给机械臂规划一条不撞东西的安全通道，之后每 0.1 秒看它偏了多少、碰到多大力，只回 3 个毫米级修正量。单位 mm / N · 包络 20mm · 单拍最多修 2mm · 力栅栏 18N</div>
@@ -528,6 +546,30 @@ a{color:#22d3ee;text-decoration:none}
 <p style="margin:0 0 4px"><b>落槽精准放置层已独立</b>：<code>SE(3)+yaw</code>，公差 xy ±0.8mm / z ±0.4mm / yaw ±0.5°，限速 0.3mm/拍、yaw 0.5°/拍，<b>目标附近禁用软斥力</b>，只留硬 veto（&lt;0.5mm 或 &gt;5N）。</p>
 <p style="margin:0">入口：<a href="/space/plan/precision?simulate=1" target="_blank">/space/plan/precision</a> · <a href="/space/plan" target="_blank">/space/plan</a> · IK 服务页 <a href="/space/plan/ik" target="_blank">/space/plan/ik</a> · 场景页 <a href="/space/tray/scene" target="_blank">/space/tray/scene</a>。本服务算法与 <code>solve_corridor()</code> 的 11D 安全通道保持零改动。</p>
 </div></div>
+
+<div class="card" id="mfCard" style="border-color:#22d3ee55">
+<h2>流形几何主体 · 安全管道 + 11D 结构 <span class="m">真数据：solve_corridor() + Unified Manifold Scene Contract + debug/state</span></h2>
+<div class="mf-wrap">
+  <div class="mf-left">
+    <canvas id="mf3d"></canvas>
+    <div class="mf-tools">
+      <span class="m">沿管道选点</span>
+      <input id="mfRange" type="range" min="0" max="0" value="0">
+      <span class="m" id="mfPt">—</span>
+    </div>
+    <div class="mf-legend"><b>青色管体</b>=安全管道（solve_corridor，包络 20mm，按真实净空绘制） · <b>蓝色盒</b>=管道附近模块障碍盒 · <b>白点</b>=当前选点 · 拖滑块：管道位置 + 右侧 11D 状态同步更新</div>
+    <div id="mfInfo">加载真实场景契约与安全管道…</div>
+  </div>
+  <div class="mf-right">
+    <div class="m" style="margin-bottom:4px">① 3 维物理子流形：各向异性容差椭球（不是 11 维同尺度球）</div>
+    <canvas id="mEll"></canvas>
+    <div class="m" style="margin:8px 0 4px">② 11 维对角度规 g = diag(1/σ²…)：只有 x/y/z 有物理权重</div>
+    <canvas id="mMetric"></canvas>
+    <div class="m" style="margin:8px 0 4px">③ 当前点 11 维状态（值 · 权重 · provenance）</div>
+    <table id="m11"><tbody id="m11body"></tbody></table>
+  </div>
+</div>
+</div>
 
 <div class="card" id="what"><h2>一、这是什么？为什么要有它？</h2>
 <div style="font-size:12px;line-height:1.85;color:#c7d4e2">
@@ -910,6 +952,295 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
 (async()=>{await $('b1').onclick(); if(CFG) await $('b2').onclick();
   if(COR){$('o3').dataset.cor=COR; await $('b3').onclick();}
   await $('b4').onclick();})();
+</script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id), API = '/space/manifold/api/v1/manifold';
+  const ST = {scene: null, plan: null, traj: [], hmi: [], sel: 0, hits: [], obsN: 0, ready: false};
+  const YAW = 0.58, ELEV = 0.47;
+
+  async function jget(u) { const r = await fetch(u, {cache: 'no-store'}); return await r.json(); }
+  async function jpost(u, b) {
+    const r = await fetch(API + u, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(b)});
+    return await r.json();
+  }
+  function rawProj(p) {
+    const c = Math.cos(YAW), s = Math.sin(YAW), se = Math.sin(ELEV), ce = Math.cos(ELEV);
+    const u = p[0] * c - p[1] * s;
+    const v = p[0] * s + p[1] * c;
+    return [u, -(v * se + p[2] * ce)];
+  }
+  function setupCanvas(cv) {
+    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth || 600, h = cv.clientHeight || 300;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    }
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    return {g, w, h};
+  }
+  function projFactory(pts, pad) {
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (const p of pts) {
+      const q = rawProj(p);
+      x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]);
+      y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]);
+    }
+    if (!isFinite(x0)) { x0 = 0; x1 = 1; y0 = 0; y1 = 1; }
+    const bw = Math.max(1, x1 - x0), bh = Math.max(1, y1 - y0);
+    return {x0, y0, bw, bh, pad, W: 0, H: 0, scale: 1,
+      fit(W, H) {
+        this.W = W; this.H = H;
+        this.scale = Math.min((W - 2 * this.pad) / this.bw, (H - 2 * this.pad) / this.bh);
+        this.ox = (W - this.bw * this.scale) / 2 - this.x0 * this.scale;
+        this.oy = (H - this.bh * this.scale) / 2 - this.y0 * this.scale;
+      },
+      p(p) { const q = rawProj(p); return [q[0] * this.scale + this.ox, q[1] * this.scale + this.oy]; }
+    };
+  }
+  function boxEdges(cx, cy, hx, hy, z0, z1) {
+    const c = [[cx - hx, cy - hy], [cx + hx, cy - hy], [cx + hx, cy + hy], [cx - hx, cy + hy]];
+    const lo = c.map(p => [p[0], p[1], z0]), hi = c.map(p => [p[0], p[1], z1]);
+    const E = [];
+    for (let i = 0; i < 4; i++) {
+      E.push([lo[i], lo[(i + 1) % 4]]); E.push([hi[i], hi[(i + 1) % 4]]); E.push([lo[i], hi[i]]);
+    }
+    return E;
+  }
+  function drawScene() {
+    if (!ST.ready) return;
+    const cv = $('mf3d'), {g, w, h} = setupCanvas(cv);
+    g.fillStyle = '#070d13'; g.fillRect(0, 0, w, h);
+    const traj = ST.traj.map(q => [q.x, q.y, q.z]);
+    // 附近障碍盒（按管道 bbox 外扩 170mm）
+    let bx0 = 1e9, bx1 = -1e9, by0 = 1e9, by1 = -1e9;
+    for (const p of traj) { bx0 = Math.min(bx0, p[0]); bx1 = Math.max(bx1, p[0]); by0 = Math.min(by0, p[1]); by1 = Math.max(by1, p[1]); }
+    const near = [];
+    const obs = (ST.scene.static_terrain && ST.scene.static_terrain.obstacles) || [];
+    for (const o of obs) {
+      const [cx, cy] = o.center, [hx, hy] = o.half_size;
+      if (cx + hx < bx0 - 170 || cx - hx > bx1 + 170 || cy + hy < by0 - 170 || cy - hy > by1 + 170) continue;
+      near.push(o);
+    }
+    ST.obsN = near.length;
+    const fitPts = traj.slice();
+    for (const o of near) {
+      const [cx, cy] = o.center, [hx, hy] = o.half_size;
+      fitPts.push([cx - hx, cy - hy, 20], [cx + hx, cy + hy, 38]);
+    }
+    const P = projFactory(fitPts, 24); P.fit(w, h);
+    // 地面网格
+    g.strokeStyle = 'rgba(90,120,150,.13)'; g.lineWidth = 1;
+    const gy0 = Math.floor((by0 - 120) / 100) * 100, gy1 = Math.ceil((by1 + 120) / 100) * 100;
+    const gx0 = Math.floor((bx0 - 120) / 100) * 100, gx1 = Math.ceil((bx1 + 120) / 100) * 100;
+    for (let y = gy0; y <= gy1; y += 100) {
+      const a = P.p([gx0, y, 20]), b = P.p([gx1, y, 20]);
+      g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    }
+    for (let x = gx0; x <= gx1; x += 100) {
+      const a = P.p([x, gy0, 20]), b = P.p([x, gy1, 20]);
+      g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    }
+    // 障碍盒
+    for (const o of near) {
+      const [cx, cy] = o.center, [hx, hy] = o.half_size;
+      const E = boxEdges(cx, cy, hx, hy, 20, 36);
+      g.strokeStyle = 'rgba(56,132,255,.34)'; g.lineWidth = 0.8;
+      for (const e of E) {
+        const a = P.p(e[0]), b = P.p(e[1]);
+        g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+      }
+    }
+    // 安全管道（管体宽度 = 包络 20mm，真实比例）
+    const env = 20.0, wpx = Math.max(5, Math.min(34, 2 * env * P.scale));
+    const pts = traj.map(p => P.p(p));
+    function strokePath(style, lw, dash) {
+      g.save(); g.strokeStyle = style; g.lineWidth = lw; g.lineJoin = 'round'; g.lineCap = 'round';
+      if (dash) g.setLineDash(dash);
+      g.beginPath(); pts.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.stroke(); g.restore();
+    }
+    strokePath('rgba(34,211,238,.12)', wpx * 1.9);
+    strokePath('rgba(34,211,238,.20)', wpx * 1.35);
+    strokePath('rgba(34,211,238,.34)', wpx * 0.9);
+    strokePath('rgba(165,243,252,.95)', 1.4, [5, 5]);
+    // 管道包络环（每 8 个采样点画一个真实 20mm 环）
+    for (let k = 0; k < traj.length; k += Math.max(1, Math.floor(traj.length / 7))) {
+      const p = traj[k];
+      g.strokeStyle = 'rgba(103,232,249,.45)'; g.lineWidth = 1;
+      g.beginPath();
+      for (let a = 0; a <= 24; a++) {
+        const th = a * Math.PI * 2 / 24;
+        const q = P.p([p[0] + env * Math.cos(th), p[1] + env * Math.sin(th), p[2]]);
+        a ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]);
+      }
+      g.stroke();
+    }
+    // 起点 / 终点
+    const s0 = pts[0], s1 = pts[pts.length - 1];
+    g.fillStyle = '#34d399'; g.beginPath(); g.arc(s0[0], s0[1], 4.5, 0, 7); g.fill();
+    g.fillStyle = '#f472b6'; g.beginPath(); g.arc(s1[0], s1[1], 4.5, 0, 7); g.fill();
+    g.font = '10px ui-monospace,monospace';
+    g.fillStyle = '#6ee7b7'; g.fillText('起点', s0[0] + 7, s0[1] - 4);
+    g.fillStyle = '#f9a8d4'; g.fillText('终点', s1[0] + 7, s1[1] - 4);
+    // 当前选点
+    const cur = ST.traj[ST.sel] || ST.traj[0];
+    if (cur) {
+      const q = P.p([cur.x, cur.y, cur.z]);
+      g.strokeStyle = '#eef2f7'; g.lineWidth = 1.2;
+      g.beginPath(); g.arc(q[0], q[1], 6, 0, 7); g.stroke();
+      g.fillStyle = '#eef2f7'; g.beginPath(); g.arc(q[0], q[1], 2.6, 0, 7); g.fill();
+      g.fillStyle = '#e2e8f0'; g.font = '10px ui-monospace,monospace';
+      g.fillText('选点 s=' + cur.s.toFixed(1) + 'mm  (' + cur.x.toFixed(1) + ', ' + cur.y.toFixed(1) + ', ' + cur.z.toFixed(1) + ')', q[0] + 8, q[1] - 8);
+    }
+    // 坐标轴
+    const ax = 42, ay = h - 34;
+    [[70, 0, '#f87171', 'X'], [0, 44, '#34d399', 'Y'], [-18, -18, '#60a5fa', 'Z']].forEach(a => {
+      g.strokeStyle = a[2]; g.lineWidth = 1.4; g.beginPath(); g.moveTo(ax, ay); g.lineTo(ax + a[0], ay + a[1]); g.stroke();
+      g.fillStyle = a[2]; g.font = '9px ui-monospace,monospace'; g.fillText(a[3], ax + a[0] * 1.12, ay + a[1] * 1.12 + 3);
+    });
+    // 标题
+    g.fillStyle = '#7dd3fc'; g.font = '11px ui-monospace,monospace';
+    g.fillText('安全管道 solve_corridor() · ' + ST.traj.length + ' 个采样点 · 包络 20mm · 附近障碍盒 ' + near.length + ' / ' + obs.length, 10, 16);
+    g.fillStyle = '#64748b'; g.font = '10px ui-monospace,monospace';
+    g.fillText('投影：等轴测 · 青色管体宽度按真实 mm 比例绘制（不是示意图）', 10, 30);
+  }
+
+  function drawEllipsoid(sr, sa, gains) {
+    const cv = $('mEll'), {g, w, h} = setupCanvas(cv);
+    g.fillStyle = '#070d13'; g.fillRect(0, 0, w, h);
+    const cx = w * 0.5, cy = h * 0.52, R = Math.min(w, h) * 0.31;
+    const ratio = Math.min(3.2, Math.max(1.2, Math.log2(sa / sr) * 0.7));   // 6/0.3=20 ⇒ 视觉压缩显示
+    g.strokeStyle = 'rgba(125,211,252,.18)'; g.lineWidth = 1;
+    // 经纬线
+    for (let lat = -2; lat <= 2; lat++) {
+      const yy = lat / 3 * R * ratio;
+      const rx = R * Math.sqrt(Math.max(0.05, 1 - (lat / 3) ** 2));
+      g.beginPath(); g.ellipse(cx, cy - yy, rx, rx * 0.32, 0, 0, Math.PI * 2); g.stroke();
+    }
+    for (let lon = 0; lon < 6; lon++) {
+      g.beginPath(); g.ellipse(cx + (lon - 2.5) * R * 0.28, cy, R * 0.28, R * ratio, 0, 0, Math.PI * 2); g.stroke();
+    }
+    // 主轴
+    g.strokeStyle = '#38bdf8'; g.lineWidth = 1.4;
+    g.beginPath(); g.moveTo(cx - R, cy); g.lineTo(cx + R, cy); g.stroke();
+    g.strokeStyle = '#fbbf24';
+    g.beginPath(); g.moveTo(cx, cy - R * ratio); g.lineTo(cx, cy + R * ratio); g.stroke();
+    g.fillStyle = '#7dd3fc'; g.font = '10px ui-monospace,monospace';
+    g.textAlign = 'left';
+    g.fillText('XY σr=' + Number(sr).toFixed(2) + 'mm', 10, 22);
+    g.fillStyle = '#fbbf24'; g.fillText('Z σa=' + Number(sa).toFixed(2) + 'mm', 10, 37);
+    g.fillStyle = '#94a3b8'; g.font = '10px ui-monospace,monospace';
+    g.fillText('11 维度量只有 3 个位置维有物理容差；椭球为视觉压缩示意（Z 轴压缩显示）', 10, h - 10);
+    // 增益条
+    const bx = w - 112, by = 24;
+    g.fillStyle = '#64748b'; g.font = '9px ui-monospace,monospace';
+    g.fillText('自然梯度增益', bx, by - 8);
+    const labels = ['XY', 'Z'];
+    [gains[0], gains[2]].forEach((v, i) => {
+      const bw = 70, yy = by + i * 22;
+      g.fillStyle = '#1e293b'; g.fillRect(bx, yy, bw, 8);
+      g.fillStyle = i ? '#fbbf24' : '#22d3ee'; g.fillRect(bx, yy, Math.max(1.5, bw * Math.min(1, v)), 8);
+      g.fillStyle = '#cbd5e1'; g.fillText(labels[i] + ' ' + (+v).toFixed(4), bx + bw + 5, yy + 7);
+    });
+  }
+
+  function drawMetric(m) {
+    const cv = $('mMetric'), {g, w, h} = setupCanvas(cv);
+    g.fillStyle = '#070d13'; g.fillRect(0, 0, w, h);
+    const n = 11, padL = 34, padT = 16, cell = Math.min((w - padL - 12) / n, (h - padT - 18) / n);
+    const ws = m.raw_weights || [], gd = m.ginv_diag || [];
+    const maxW = Math.max.apply(null, ws.concat([1]));
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const x = padL + j * cell, y = padT + i * cell;
+      if (i === j) {
+        const v = ws[i] || 0, a = 0.15 + 0.85 * (v / maxW);
+        g.fillStyle = i < 3 ? 'rgba(34,211,238,' + a.toFixed(2) + ')' : 'rgba(100,116,139,' + (0.2 + a * 0.5).toFixed(2) + ')';
+      } else g.fillStyle = 'rgba(30,41,59,.35)';
+      g.fillRect(x, y, cell - 1, cell - 1);
+    }
+    g.font = '8px ui-monospace,monospace'; g.fillStyle = '#64748b';
+    ['x','y','z','t','fx','fy','fz','σr','σa','cf','c'].forEach((s, i) => {
+      g.fillText(s, padL + i * cell + cell / 2 - 5, padT + n * cell + 10);
+    });
+    g.fillStyle = '#7dd3fc'; g.font = '9px ui-monospace,monospace';
+    g.fillText('对角 g：x/y/z 物理权重，其余中性 1.0 · cond=' + m.cond + ' · PD=' + m.positive_definite, padL, 11);
+    g.fillStyle = '#64748b';
+    g.fillText('max=' + maxW.toFixed(1), w - 60, h - 5);
+  }
+
+  function render11(d) {
+    const labels = d.state_11d.labels, vals = d.state_11d.values, prov = d.state_11d.provenance;
+    const w = d.metric.raw_weights || [], maxW = Math.max.apply(null, w.concat([1]));
+    let html = '';
+    for (let k = 0; k < labels.length; k++) {
+      const v = vals[k], pv = prov[k] || '';
+      const col = pv.indexOf('absent') === 0 ? '#ef4444' : (pv.indexOf('configured') === 0 ? '#fbbf24' : (k < 3 ? '#22d3ee' : '#64748b'));
+      const active = k < 3;
+      const bw = Math.max(2, 100 * (w[k] || 0) / maxW);
+      html += '<tr style="' + (active ? '' : 'opacity:.72') + '"><td class="dim">' + k + ' · ' + labels[k] + '</td>' +
+        '<td class="val">' + (v === null ? '<span style="color:#ef4444">null</span>' : v) + '</td>' +
+        '<td class="bar"><i style="width:' + bw.toFixed(1) + '%;background:' + col + '"></i></td>' +
+        '<td class="pv">' + pv.replace('measured:', '实测·').replace('derived:', '派生·').replace('configured:', '配置·').replace('absent:', '缺省·') + '</td></tr>';
+    }
+    $('m11body').innerHTML = html;
+    const p = d.potential, tb = d.tolerance_band;
+    $('mfInfo').innerHTML = '选点 → 最近契约点 i=' + d.point_index + ' · t=' + d.t_s + 's · 第' + (d.step_id + 1) + '步 ' + (d.kind || '') + ' · ' +
+      'Φ=' + p.phi.toFixed(3) + '（吸引 ' + p.phi_attract.toFixed(3) + ' + 斥力 ' + p.phi_repel.toFixed(3) + '） · 最近障碍 ' + p.nearest_box.id +
+      ' d=' + p.nearest_box.d_mm + 'mm F=' + p.nearest_box.force_n + 'N · 误差 [' + tb.err_mm.join(', ') + ']mm · in_tolerance=' + tb.in_tolerance +
+      '<br>自然梯度方向 δ=[' + p.descent_xyz.map(x => (+x).toFixed(3)).join(', ') + '] → 限幅后 ' + p.step_clipped_mm + ' mm/拍';
+    drawEllipsoid(d.metric.raw_weights[0] ? Math.sqrt(1 / d.metric.raw_weights[0]) : 0.3,
+                  d.metric.raw_weights[2] ? Math.sqrt(1 / d.metric.raw_weights[2]) : 6.0,
+                  w.map(v => v / maxW));
+    drawMetric(d.metric);
+  }
+
+  async function findNearestHmi(xyz) {
+    if (!ST.hmi.length) return 0;
+    let bi = 0, bd = 1e18;
+    for (let i = 0; i < ST.hmi.length; i += 2) {
+      const p = ST.hmi[i].pos;
+      const d = (p[0] - xyz[0]) ** 2 + (p[1] - xyz[1]) ** 2 + (p[2] - xyz[2]) ** 2;
+      if (d < bd) { bd = d; bi = ST.hmi[i].i; }
+    }
+    return bi;
+  }
+  async function selectPoint() {
+    const cur = ST.traj[ST.sel]; if (!cur) return;
+    $('mfPt').textContent = '#' + ST.sel + ' s=' + cur.s.toFixed(1) + 'mm';
+    drawScene();
+    try {
+      const idx = await findNearestHmi([cur.x, cur.y, cur.z]);
+      const d = await jget(API + '/debug/state?i=' + idx + '&side=' + ((ST.scene.meta && ST.scene.meta.side) || 'R'));
+      if (d && d.state_11d) render11(d);
+    } catch (e) { $('mfInfo').textContent = 'debug/state 失败: ' + e.message; }
+  }
+
+  async function initMf() {
+    try {
+      $('mfInfo').textContent = '加载 /scene 与 /plan…';
+      ST.scene = await jget(API + '/scene');
+      ST.hmi = (ST.scene.trajectory_stream && ST.scene.trajectory_stream.points) || [];
+      const cfg = await jpost('/constraints', {task_id: 'MANIFOLD-VIS', sigma_radial: 0.3, sigma_axial: 6.0, cost_weight: 1.0, max_velocity: 300});
+      const pl = await jpost('/plan', {config_id: cfg.config_id,
+        start_pose: {x: 765, y: -163.31, z: 117.6, qw: 1, qx: 0, qy: 0, qz: 0},
+        goal_pose: {x: 814.7, y: -119.11, z: 91.6, qw: 1, qx: 0, qy: 0, qz: 0},
+        up_mm: 50, env_mm: 20});
+      ST.plan = pl; ST.traj = (pl.trajectory || []).filter(p => p.x !== undefined);
+      if (!ST.traj.length) throw new Error('plan 没有 trajectory');
+      ST.ready = true;
+      const rg = $('mfRange'); rg.max = ST.traj.length - 1; rg.value = Math.floor(ST.traj.length * 0.35);
+      ST.sel = +rg.value;
+      rg.oninput = () => { ST.sel = +rg.value; selectPoint(); };
+      drawScene(); await selectPoint();
+      $('mfInfo').innerHTML = '安全管道 <b>' + pl.corridor_id + '</b> · status=' + pl.status + ' · 长度 ' + (pl.metrics ? pl.metrics.length_mm : '—') + 'mm · 最小净空 ' + (pl.metrics ? pl.metrics.min_clearance_mm : '—') + 'mm · 包络 20mm<br>' + $('mfInfo').innerHTML;
+    } catch (e) {
+      $('mfInfo').innerHTML = '<span style="color:#f87171">流形几何可视化加载失败: ' + e.message + '</span>';
+    }
+  }
+  window.addEventListener('resize', () => { if (ST.ready) { drawScene(); } });
+  setTimeout(initMf, 450);
+})();
 </script></div></body></html>"""
 
 
