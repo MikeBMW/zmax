@@ -1,0 +1,17 @@
+[Unit]
+Description=Z-MAX YOLO 3D resident worker (tray vision, /space/tray/scene/yolo_vision)
+After=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/zmax
+Environment=YOLO_DEVICE=cuda:0
+Environment=PYTHONPATH=/home/ubuntu/zmax/src:/home/ubuntu/zmax/tools
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/ubuntu/zmax/gui-venv311/bin/python -u /home/ubuntu/zmax/tools/yolo_tray_3d_worker.py --host 127.0.0.1 --port 8899 --device cuda:0
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

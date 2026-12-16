@@ -730,6 +730,22 @@ class H(BaseHTTPRequestHandler):
                 frames = body.get("frames") or []
                 if not frames or len(frames) > 4:
                     return self._send(400, json.dumps({"ok": False, "err": "frames 1~4"}), "application/json")
+                # 优先走常驻 YOLO 3D worker (模型只加载一次; 冷启动 ~4s → ~0.1s)
+                _t0w = time.time()
+                try:
+                    import urllib.request as _ur
+                    _wb = json.dumps({"frames": frames}, ensure_ascii=False).encode("utf-8")
+                    _wreq = _ur.Request("http://127.0.0.1:8899/infer", data=_wb,
+                                        headers={"Content-Type": "application/json"}, method="POST")
+                    with _ur.urlopen(_wreq, timeout=30) as _wr:
+                        _wout = json.loads(_wr.read().decode("utf-8"))
+                    if _wout.get("ok"):
+                        _wout["server_ms"] = round((time.time() - _t0w) * 1000, 1)
+                        _wout["engine"] = "resident-worker"
+                        return self._send(200, json.dumps(_wout, ensure_ascii=False),
+                                          "application/json; charset=utf-8")
+                except Exception:
+                    pass                                                    # noqa: BLE001
                 _tag = "%d_%d" % (os.getpid(), int(time.time() * 1000) % 100000000)
                 _rp = os.path.join("/dev/shm", "zmax_yolo3d_req_%s.json" % _tag)
                 _op = os.path.join("/dev/shm", "zmax_yolo3d_out_%s.json" % _tag)
