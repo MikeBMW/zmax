@@ -31,6 +31,12 @@ ITEMS = [
      "页面 4 个按钮点了必出结果 (原文 JSON), 权重路径/时间/大小/显存/调用计数/最近错误全可查 · "
      "源 tools/space_model_page.py + tools/intact_model_service.py",
      "2026-12-13 10:20"),
+    ("model/intact", "★ INTACT 模型服务 (L4 · 论文策略 JEPA + recovery_delta)",
+     "权重 weights_epoch_5.pt 80.9 MB · action_dim=25 · 内部 unix socket · 不占端口 · 当前未加载",
+     "页面 /space/model/intact · API /space/model/api/intact/{status,warmup,selftest,infer,reset}; "
+     "真源 /home/ubuntu/zmax/zmax_data/stable-wm-cache/checkpoints/recovery_delta_full_cube_s3072/weights_epoch_5.pt "
+     "(含 config.json/config.yaml/multitask_metadata_epoch_5.json); 源 tools/space_model_page.py + tools/intact_model_service.py",
+     "2026-12-17 07:50"),
     ("manifold", "★ 11D 流形引擎 · HTTP 微服务 (constraints / plan / correct / status)",
      "安全管道 203.8mm / 66 点 / 最小间隙 20.0mm / 解算 15~70ms · 修正 5.7mm 偏差 7 拍收敛到 0.1mm",
      "低频规划+高频微调: plan 把 6 航点(approach/pick/lift/over/place/retreat)沿 4mm 采样对 432 个模块盒做斥力松弛, "
