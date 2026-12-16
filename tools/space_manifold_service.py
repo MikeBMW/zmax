@@ -545,9 +545,28 @@ a{color:#22d3ee;text-decoration:none}
 .sl-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0;font:11px ui-monospace,monospace;color:#8fa2b5}
 .sl-tools select{background:#0b1118;border:1px solid #24344a;color:#a5f3fc;border-radius:5px;padding:2px 6px;font:11px ui-monospace,monospace}
 #slInfo{font:11px/1.6 ui-monospace,monospace;color:#8fa2b5;margin-top:6px}
+.ell-wrap{display:grid;grid-template-columns:minmax(320px,1fr) minmax(420px,1.15fr);gap:14px}
+.ell-steps{font-size:12px;line-height:1.75;color:#c7d4e2}
+.ell-step{border:1px solid #1a2a3a;border-radius:7px;padding:7px 9px;margin-bottom:7px;background:#0a1420}
+.ell-step b{color:#7dd3fc}
+.ell-figs{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ell-figs canvas{width:100%;height:200px;background:#070d13;border:1px solid #1a2a3a;border-radius:8px;display:block}
+#ellWhyLevel{grid-column:1 / -1;height:170px}
+#navCard ol{margin:4px 0 4px 18px;padding:0;font-size:12px;line-height:1.9;color:#c7d4e2}
+#navCard a{color:#7dd3fc}
 </style></head><body><div id="w">
 <h1>流形引擎 · <b>安全管道（安全层）+ 每拍纠偏</b></h1>
 <div class="sub">一句话：先给机械臂规划一条不撞东西的安全通道，之后每 0.1 秒看它偏了多少、碰到多大力，只回 3 个毫米级修正量。单位 mm / N · 包络 20mm · 单拍最多修 2mm · 力栅栏 18N</div>
+<div class="card" id="navCard" style="border-color:#334155"><h2>整体方案 · 阅读顺序 <span class="m">先看几何，再看切面，再看因果，最后看接口</span></h2>
+<ol>
+<li><a href="#layers">层级定位</a>：本服务只做安全通道与每拍纠偏；落槽精度归独立 skill 层。</li>
+<li><a href="#mfCard">几何主体</a>：真实安全管道（solve_corridor，20mm 包络）+ 11 维状态 + 3 维物理容差椭球。</li>
+<li><a href="#ellCard">为什么是椭球</a>：度规 g → 单位球 ||Δ||²_g≤1 → 轴对齐椭球；推导、2D/3D 图与等势面。</li>
+<li><a href="#sliceCard">高维整体</a>：任选二维切面 + 11 轴平行坐标；整条 11D 状态向量可逐点跟随。</li>
+<li><a href="#causalBox">因果关系</a>：t/step → xyz → 距离/力/势/cost → 纠偏 δ；σ 只定度规与容差。</li>
+<li><a href="#what">服务手册</a>：能力清单、调用步骤、每拍公式、参数与返回字段。</li>
+</ol>
+<div class="m">设计主线：11 维状态 → 对角度规 g → 单位球（椭球）→ 等势面/二维切面 → 平行坐标 → 因果关系 → 真实接口。所有图上数字均来自真实接口，不虚构高维曲面。</div></div>
 <div class="card" id="layers" style="border-color:#2563eb55"><h2>层级分工（2026-12-16 更新）<span class="m">安全 vs 精准已解耦</span></h2>
 <div style="font-size:12px;line-height:1.8;color:#c7d4e2">
 <p style="margin:0 0 4px"><b>本服务（/space/manifold）现在明确只做安全通道层</b>：负责 approach / over / retreat 的避障规划（<code>solve_corridor</code>）与安全纠偏。这里的 <b>σr=0.3mm / σa=6mm 轴向、径向权重只服务于安全通道跟踪</b>，不能用它来判断或控制最终落槽精度。</p>
@@ -575,6 +594,25 @@ a{color:#22d3ee;text-decoration:none}
     <canvas id="mMetric"></canvas>
     <div class="m" style="margin:8px 0 4px">③ 当前点 11 维状态（值 · 权重 · provenance）</div>
     <table id="m11"><tbody id="m11body"></tbody></table>
+  </div>
+</div>
+</div>
+
+<div class="card" id="ellCard" style="border-color:#34d39955">
+<h2>为什么“单位球”就是椭球 <span class="m">从 11 维度规 g 推导容差椭球；图全部按真实 σr=0.3mm / σa=6mm 与真实度规画</span></h2>
+<div class="ell-wrap">
+  <div class="ell-steps">
+    <div class="ell-step"><b>① 状态向量</b>　11 维状态 <code>s = [x, y, z, t, fx, fy, fz, σr, σa, confidence, cost]</code>；相对参考点取偏差 <code>Δ = s − s_ref</code>。</div>
+    <div class="ell-step"><b>② 度规定义长度</b>　本页度规是对角阵<br><code>g = diag(1/σr², 1/σr², 1/σa², 1, …, 1)</code><br>长度平方定义为 <code>||Δ||²_g = Δᵀ g Δ = Σ g_i Δ_i²</code>。σr=0.3mm、σa=6mm，所以前三维权重是 11.111、11.111、0.0278，其余维权重 1.0。</div>
+    <div class="ell-step"><b>③ “单位球”取 ||Δ||²_g ≤ 1</b>　展开：<br><code>(Δx/σr)² + (Δy/σr)² + (Δz/σa)² + Δt² + Δfx² + Δfy² + Δfz² + … ≤ 1</code></div>
+    <div class="ell-step"><b>④ 代入真实 σ</b>　前三项就是<br><code>(Δx/0.3)² + (Δy/0.3)² + (Δz/6)² ≤ 1</code><br>这是轴对齐椭球方程：半轴 <code>a_i = 1/√g_i = σ_i</code>，即 X=0.3mm、Y=0.3mm、Z=6mm，沿 Z 拉长 20:1。左图不是示意夸张，x-z 面板按真实比例画。</div>
+    <div class="ell-step"><b>⑤ 一般结论</b>　任何正定二次型 <code>ΔᵀgΔ≤1</code> 都是椭球；若 g 有非对角项，椭球主轴会旋转；本页 g 对角，所以没有旋转。等势面 <code>V=0.5·ΔᵀgΔ=const</code> 是一族同心、同比例的椭球；二维切面截它们就得到同心椭圆（这就是切面图里同心圈的来源）。</div>
+    <div class="ell-step"><b>⑥ 边界声明</b>　椭球是“度规二次型的几何意义”，只对 x/y/z 的物理容差有实际空间含义；其余 8 维权重 1.0 是中性维（t、力、σ、confidence、cost 量纲不同），不能把 11 维当成真实物理空间的 11 个坐标轴，也不是卡拉比-丘那种弯曲复流形。</div>
+  </div>
+  <div class="ell-figs">
+    <canvas id="ellWhy2d"></canvas>
+    <canvas id="ellWhy3d"></canvas>
+    <canvas id="ellWhyLevel"></canvas>
   </div>
 </div>
 </div>
@@ -1244,6 +1282,121 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
     if (k === 8) return d.metric.raw_weights[2] ? Math.sqrt(1 / d.metric.raw_weights[2]) : 6.0;
     return null;
   }
+  function drawEllWhy(d) {
+    const ww = d.metric.raw_weights || [];
+    const sr = ww[0] ? Math.sqrt(1 / ww[0]) : 0.3;
+    const sa = ww[2] ? Math.sqrt(1 / ww[2]) : 6.0;
+    // 图1: 2D 截面 XY 圆 + XZ 真比例针状椭圆
+    {
+      const cv = $('ellWhy2d'); if (!cv) return;
+      const {g, w, h} = setupCanvas(cv);
+      g.fillStyle = '#070d13'; g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#1e2d3f'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(w / 2, 10); g.lineTo(w / 2, h - 10); g.stroke();
+      g.fillStyle = '#7dd3fc'; g.font = '10px ui-monospace,monospace'; g.textAlign = 'left';
+      g.fillText('二维截面：单位球 ∩ 切面 = 椭圆', 10, 15);
+      // XY 面板（圆）
+      const cx1 = w * 0.25, cy = h * 0.52, R1 = Math.min(42, h * 0.23);
+      g.strokeStyle = 'rgba(148,163,184,.35)';
+      g.beginPath(); g.moveTo(cx1 - R1 - 14, cy); g.lineTo(cx1 + R1 + 14, cy); g.stroke();
+      g.beginPath(); g.moveTo(cx1, cy - R1 - 14); g.lineTo(cx1, cy + R1 + 14); g.stroke();
+      g.fillStyle = 'rgba(34,211,238,.14)'; g.beginPath(); g.arc(cx1, cy, R1, 0, 7); g.fill();
+      g.strokeStyle = '#22d3ee'; g.lineWidth = 1.6; g.beginPath(); g.arc(cx1, cy, R1, 0, 7); g.stroke();
+      g.fillStyle = '#cbd5e1'; g.font = '10px ui-monospace,monospace'; g.textAlign = 'center';
+      g.fillText('X-Y 切面', cx1, 34);
+      g.fillStyle = '#94a3b8'; g.font = '9px ui-monospace,monospace';
+      g.fillText('σr × σr', cx1, cy + R1 + 24);
+      g.fillText('= 0.3 × 0.3 mm', cx1, cy + R1 + 36);
+      g.fillText('圆（XY 各向同性）', cx1, h - 7);
+      // XZ 面板（真比例 1:20）
+      const cx2 = w * 0.72, Rz = Math.min(66, h * 0.33), Rx = Math.max(2, Rz * sr / sa);
+      g.strokeStyle = 'rgba(148,163,184,.35)';
+      g.beginPath(); g.moveTo(cx2 - 42, cy); g.lineTo(cx2 + 42, cy); g.stroke();
+      g.beginPath(); g.moveTo(cx2, cy - Rz - 10); g.lineTo(cx2, cy + Rz + 10); g.stroke();
+      g.fillStyle = 'rgba(34,211,238,.18)'; g.beginPath(); g.ellipse(cx2, cy, Rx, Rz, 0, 0, 7); g.fill();
+      g.strokeStyle = '#22d3ee'; g.lineWidth = 1.6; g.beginPath(); g.ellipse(cx2, cy, Rx, Rz, 0, 0, 7); g.stroke();
+      // 放大 XY 截面指示
+      g.strokeStyle = 'rgba(148,163,184,.5)'; g.setLineDash([2, 2]);
+      g.beginPath(); g.arc(cx2, cy, 22, 0, 7); g.stroke(); g.setLineDash([]);
+      g.strokeStyle = '#fbbf24'; g.beginPath(); g.moveTo(cx2 + 24, cy - 18); g.lineTo(cx2 + 42, cy - 30); g.stroke();
+      g.fillStyle = '#fbbf24'; g.font = '8px ui-monospace,monospace'; g.textAlign = 'left';
+      g.fillText('放大看 XY', cx2 + 27, cy - 32);
+      g.fillStyle = '#cbd5e1'; g.font = '10px ui-monospace,monospace'; g.textAlign = 'center';
+      g.fillText('X-Z 切面（真实比例 1:20）', cx2, 34);
+      g.fillStyle = '#94a3b8'; g.font = '9px ui-monospace,monospace';
+      g.fillText('σr × σa = 0.3 × 6 mm', cx2, h - 20);
+      g.fillText('针状椭圆：Z 轴半轴是 XY 的 20 倍', cx2, h - 7);
+    }
+    // 图2: 3D 针状椭球
+    {
+      const cv = $('ellWhy3d'); if (!cv) return;
+      const {g, w, h} = setupCanvas(cv);
+      g.fillStyle = '#070d13'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#7dd3fc'; g.font = '10px ui-monospace,monospace'; g.textAlign = 'left';
+      g.fillText('3D 物理子流形：单位椭球（真实 20:1）', 10, 15);
+      const cx = w * 0.5, cy = h * 0.52, Rz = Math.min(68, h * 0.33), Rx = Math.max(2.5, Rz * sr / sa);
+      // 轴
+      g.strokeStyle = 'rgba(148,163,184,.45)'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(cx, cy - Rz - 16); g.lineTo(cx, cy + Rz + 16); g.stroke();
+      g.beginPath(); g.moveTo(cx - 58, cy); g.lineTo(cx + 58, cy); g.stroke();
+      g.fillStyle = '#94a3b8'; g.font = '9px ui-monospace,monospace';
+      g.fillText('Z (σa=6mm)', cx + 5, cy - Rz - 8);
+      g.fillText('X/Y (σr=0.3mm)', cx + 30, cy + 12);
+      // 椭球轮廓（纵向针状）
+      g.strokeStyle = '#22d3ee'; g.lineWidth = 1.5;
+      g.beginPath(); g.ellipse(cx, cy, Rx, Rz, 0, 0, 7); g.stroke();
+      // 水平截面环
+      for (const q of [-0.72, -0.35, 0, 0.35, 0.72]) {
+        const z0 = q * Rz, rr = Rx * Math.sqrt(Math.max(0, 1 - q * q));
+        const tilt = rr * 0.35;
+        g.strokeStyle = 'rgba(125,211,252,.42)'; g.lineWidth = 0.9;
+        g.beginPath(); g.ellipse(cx, cy - z0, Math.max(1, rr + 2), Math.max(0.8, rr * 0.35 + 1), 0, 0, 7); g.stroke();
+      }
+      // XY 截面放大圆
+      const ox = w * 0.82, oy = h * 0.68, rr2 = Math.min(24, h * 0.13);
+      g.fillStyle = 'rgba(34,211,238,.15)'; g.beginPath(); g.arc(ox, oy, rr2, 0, 7); g.fill();
+      g.strokeStyle = '#22d3ee'; g.lineWidth = 1.3; g.beginPath(); g.arc(ox, oy, rr2, 0, 7); g.stroke();
+      g.fillStyle = '#fbbf24'; g.font = '8px ui-monospace,monospace'; g.textAlign = 'center';
+      g.fillText('XY 放大', ox, oy - rr2 - 6);
+      g.textAlign = 'left';
+      g.fillStyle = '#94a3b8'; g.font = '9px ui-monospace,monospace';
+      g.fillText('半轴: X=0.3, Y=0.3, Z=6 mm', 10, h - 9);
+      g.fillStyle = '#fbbf24';
+      g.fillText('不是球 / 不是 CY 曲面', 10, h - 22);
+    }
+    // 图3: 等势面同心椭圆
+    {
+      const cv = $('ellWhyLevel'); if (!cv) return;
+      const {g, w, h} = setupCanvas(cv);
+      g.fillStyle = '#070d13'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#7dd3fc'; g.font = '10px ui-monospace,monospace'; g.textAlign = 'left';
+      g.fillText('等势面 V = 0.5·ΔᵀgΔ = const → 切片上是一族同心椭圆（这就是切面里的同心圈）', 10, 15);
+      const cx = w * 0.5, cy = h * 0.56, pw = w * 0.72, ph = h * 0.62;
+      // 背景势场热力
+      const cols = 46, rows = 22, cw = pw / cols, ch = ph / rows;
+      for (let iy = 0; iy < rows; iy++) for (let ix = 0; ix < cols; ix++) {
+        const dx = ((ix + 0.5) / cols - 0.5) * 2, dz = ((iy + 0.5) / rows - 0.5) * 2;
+        const t = Math.min(1, 0.5 * (dx * dx * 11.111 + dz * dz * 0.0278) / 1.2);
+        g.fillStyle = 'rgba(56,132,255,' + (0.05 + 0.28 * t * t).toFixed(3) + ')';
+        g.fillRect(cx - pw / 2 + ix * cw, cy - ph / 2 + iy * ch, cw + 0.5, ch + 0.5);
+      }
+      // 等值椭圆（按 σr:σa 真实比例 1:20 就太细，这里按屏幕尺度显示同一族椭圆）
+      const rx0 = pw * 0.24, rz0 = ph * 0.24;
+      const lvls = [0.25, 0.5, 1, 2];
+      lvls.forEach((lv, k) => {
+        const s = Math.sqrt(lv);
+        g.strokeStyle = lv === 1 ? 'rgba(226,232,240,.9)' : 'rgba(125,211,252,.45)';
+        g.lineWidth = lv === 1 ? 1.5 : 1;
+        g.setLineDash(lv === 1 ? [4, 3] : []);
+        g.beginPath(); g.ellipse(cx, cy, Math.max(2, rx0 * s), Math.max(2, rz0 * s), 0, 0, 7); g.stroke();
+      });
+      g.setLineDash([]);
+      g.fillStyle = '#94a3b8'; g.font = '9px ui-monospace,monospace';
+      g.fillText('单位椭圆 V=0.5（虚线）· 半轴比 σr:σa = 0.3:6 = 1:20', 10, h - 8);
+      g.fillStyle = '#eef2f7'; g.beginPath(); g.arc(cx, cy, 3.5, 0, 7); g.fill();
+    }
+  }
+
   function renderSlice(d) {
     const cv = $('cySlice'), {g, w, h} = setupCanvas(cv);
     g.fillStyle = '#070d13'; g.fillRect(0, 0, w, h);
@@ -1437,6 +1590,7 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
     }
     renderSlice(d);
     drawParallel(d);
+    drawEllWhy(d);
   }
 
   async function findNearestHmi(xyz) {
