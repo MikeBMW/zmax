@@ -328,7 +328,7 @@ def _side_plan(d, side):
         # 旧式 (T-mH)/2 = 0 把 10mm 高的件整个埋进 10mm 厚底板里 ⇒ 摆完在画面上一件都看不见
         return [round(txyz[0] - spanX_t / 2 + ts["mX"] / 2 + i * (ts["mX"] + ts["gap"]), 2),
                 round(txyz[1] - spanY_t / 2 + ts["mY"] / 2 + j * (ts["mY"] + ts["gap"]), 2),
-                round(txyz[2] + T / 2.0 + mH / 2.0, 2)]
+                round(txyz[2] + T / 2.0 - mH / 2.0, 2)]
 
     # 空盘/满盘的停放位 = 每只方盘自己的真实位置 (桌面位 or 架子车上车位的真实 xyz)
     #   不再合成"叠 7 层、pitch 40mm"的假存货位: 那会把方盘顶到 z=300 / 沉到 z=-610, 模块跟着飘
@@ -538,6 +538,7 @@ def corridor_payload(side="R", i=0, env_mm=20.0, step_mm=2.0):
              "size": [md["L"], md["W"], md["H"]]}
     return {"ok": True, "unit": "mm", "mode": "mod", "side": side,
             "idx": int(i), "step_index": st.get("i"), "n_transfers": len(tr),
+            "transfer": {"mod_id": st.get("mod_id"), "slot": (st.get("slot") or {})},
             "step": {"kind": "mod", "what": "模块 %s → 槽 %s" % (st.get("mod_id"),
                      (st.get("slot") or {}).get("id")), "t_s": st.get("t_s")},
             "field": {"attractors": len(allm), "obstacles_used": len(r["view"]), "env_mm": env_mm,
@@ -830,6 +831,7 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" id="bStop">■ 停止</button>
     <button class="b" id="bResetScene" title="复位场景: 所有件回到方盘、料盘回桌面、车回原位 (等于重新打开页面)" style="border-color:#b45309;color:#b45309">↺ 复位场景</button>
     <button class="b" id="bFull" title="切回全流程规划 (上料 180 + 倒盘 180)">↺ 全流程</button>
+    <button class="b" id="bCorr" title="安全通道: 用 manifold 流形服务算一条搬运步的可行通道并渲染 (紫色=臂通道, 橙色=模块轨迹, 红框=膨胀障碍); 再点一次收起; 点左侧动作行可切到那一步" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
     <button class="b" id="bSpd" title="播放倍速">速度 ×6</button>
   </div>
   <div id="stat">—</div>
@@ -1697,7 +1699,7 @@ async function showStepPath(side, step, li, frm, to){
   try{
     const qs = (frm && to)
       ? ('&from='+encodeURIComponent(frm)+'&to='+encodeURIComponent(to))
-      : ('&step='+step);
+      : ('&step='+Math.max(0, (step|0)-1));   // 动作行 data-step 是 1-based st.i, 服务端 step 是 0-based
     const r=await fetch('/space/tray/scene/corridor.json?side='+side+qs,{cache:'no-store'});
     const d=await r.json();
     if(!d.ok){ li.title='这一步没有可用轨迹: '+(d.err||'?'); return; }
@@ -3505,9 +3507,17 @@ setInterval(()=>{
 }, 400);
 const CORR = new THREE.Group(); CORR.name='corridor'; CORR.userData={noFit:true}; scene.add(CORR);
 let CORR_I = 0, CORR_LAST = null;
+function _corrBtn(on){
+  const b=document.getElementById('bCorr'); if(!b) return;
+  b.classList.toggle('on', !!on);
+  b.style.borderColor = on ? '#7c3aed' : '#7c3aed';
+  b.style.color = on ? '#fff' : '#7c3aed';
+  b.textContent = on ? '🛡 安全通道 ✓' : '🛡 安全通道';
+}
 function corrClear(){
   while(CORR.children.length){ const c=CORR.children.pop();
     if(c.geometry) c.geometry.dispose(); if(c.material) c.material.dispose(); }
+  _corrBtn(false);
 }
 function corrInfo(txt, ok){
   const e=document.getElementById('corrinfo');
@@ -3521,9 +3531,10 @@ function drawCorridor(d){
   corrClear();
   if(!d||!d.ok){ corrInfo('通道计算失败: '+((d&&d.err)||'?'), false); return; }
   CORR_LAST=d;
+  _corrBtn(true);
   const pts=d.path.map(q=>new THREE.Vector3(q[0],q[1],q[2]));
   const _camD = cam.position.distanceTo(pts[0]||new THREE.Vector3());
-  const TUBE_R = Math.max(3.2, Math.min(26, _camD*0.0045));   // 屏幕上恒定 ~6px
+  const TUBE_R = Math.max(5.0, Math.min(34, _camD*0.0060));   // 紫色管比橙色货物轨迹粗一圈, 缩小视角也能看清边界
   if(pts.length>2){
     const curve=new THREE.CatmullRomCurve3(pts);
     const tube=new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(900, pts.length*3), TUBE_R, 8, false),
@@ -3560,7 +3571,7 @@ function drawCorridor(d){
     const cp=d.cargo.path.map(q=>new THREE.Vector3(q[0],q[1],q[2]));
     // 用管道而不是 Line: 1px 的线在缩小的视角里几乎看不见 (老倪看不到轨迹的主因之一)
     const cl=new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(cp),
-      Math.min(600, cp.length*3), Math.max(2.4, Math.min(20, _camD*0.0035)), 6, false),
+      Math.min(600, cp.length*3), Math.max(2.2, Math.min(16, _camD*0.0028)), 6, false),
       new THREE.MeshBasicMaterial({color:0xf59e0b, transparent:true, opacity:1.0,
         depthTest:false, depthWrite:false}));
     cl.renderOrder=996; cl.userData={noFit:true}; cl.name='cargoLine'; CORR.add(cl);
@@ -3622,7 +3633,7 @@ async function corridor(i){
   corrInfo('计算中… '+(CORR_I+1));
   try{
     const r=await fetch('/space/tray/scene/corridor.json?side=R&i='+CORR_I,{cache:'no-store'});
-    drawCorridor(await r.json());
+    const d=await r.json(); drawCorridor(d); draw(true);
   }catch(e){ corrInfo('取通道失败: '+e, false); }
 }
 async function corridorStep(k){
@@ -3630,10 +3641,14 @@ async function corridorStep(k){
   corrInfo('计算中… 第 '+(CORR_STEP+1)+' 步');
   try{
     const r=await fetch('/space/tray/scene/corridor.json?side=R&step='+CORR_STEP,{cache:'no-store'});
-    drawCorridor(await r.json());
+    const d=await r.json(); drawCorridor(d); draw(true);
   }catch(e){ corrInfo('取通道失败: '+e, false); }
 }
 function on(id, fn){ const el=document.getElementById(id); if(el) el.onclick=fn; else console.warn('[scene] 按钮不存在:', id); }
+on('bCorr', ()=>{
+  if(CORR.children.length){ corrClear(); draw(true); return; }
+  corridor(0);                        // 默认: 第一条模块转运步 (mod 步, 带橙色货物轨迹); 点左侧动作行可切其它步
+});
 document.getElementById('bStop').onclick=()=>{ PLAY_TOK++; _MIRROR_HOLD=performance.now(); parkCarried(); PLAY.on=false; PLAY.loop=false;
   ['R','L'].forEach(k=>{ const a=ARMS[k]; if(a){ a.q=a.q0.slice(); updateArm(a); } }); draw();
   statEl.textContent='已停止 (复位到当前真机姿态)'; };
