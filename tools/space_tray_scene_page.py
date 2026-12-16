@@ -1696,6 +1696,7 @@ async function showStepPath(side, step, li, frm, to){
   if(_seqSel && _seqSel.li===li){ corrClear(); li.classList.remove('sel'); _seqSel=null; draw(); return; }
   if(_seqSel) _seqSel.li.classList.remove('sel');
   li.classList.add('sel'); _seqSel={li:li, side:side, step:step, frm:frm, to:to};
+  CORR_TOK++; CORR_AUTO_STEP=step||null; clearTimeout(_CORR_AUTO_T);
   try{
     const qs = (frm && to)
       ? ('&from='+encodeURIComponent(frm)+'&to='+encodeURIComponent(to))
@@ -3365,6 +3366,7 @@ function _setAttractor(x, y, z){
    轻量/其它场景页收到即更新。收到外部消息只更新显示, 不回播。 */
 const _ATTR_CH = (typeof BroadcastChannel!=='undefined') ? new BroadcastChannel('zmax_tray_scene_step') : null;
 let _OWN_STEP_SEEN = null;
+let CORR_WANT=false, CORR_AUTO_STEP=null, CORR_TOK=0, _CORR_AUTO_T=null;
 function _stepAttractor(step){
   try{
     const sd=SIDES&&SIDES[0]; const ps=sd&&sd.plan&&sd.plan.steps;
@@ -3379,6 +3381,17 @@ function _syncStepAttractor(step){
   if(step===_OWN_STEP_SEEN) return;
   const first=(_OWN_STEP_SEEN===null);
   _OWN_STEP_SEEN=step;
+  /* 安全通道开着时跟着当前步走: 每一步之前显示这一步自己的通道 (不抢占手动点选的动作行) */
+  try{
+    if(PLAY.on && CORR_WANT && !_seqSel && step!==CORR_AUTO_STEP && SIDES.length){
+      CORR_AUTO_STEP=step;
+      const sd=SIDES.find(x=>x.arm==='R')||SIDES[0];
+      const t=_corrTargetForStep(step, sd.arm||'R');
+      const tok=++CORR_TOK;
+      clearTimeout(_CORR_AUTO_T);
+      _CORR_AUTO_T=setTimeout(()=>{ showCorrTarget(t, tok); }, 120);
+    }
+  }catch(e){}
   const xyz=_stepAttractor(step);
   _setAttractor(xyz?xyz[0]:null, xyz?xyz[1]:null, xyz?xyz[2]:null);
   if(first || QS.get('lite')==='1' || WRIST_SIDE) return;   // 首次/轻量/腕部跟随页 不广播
@@ -3508,6 +3521,7 @@ setInterval(()=>{
 const CORR = new THREE.Group(); CORR.name='corridor'; CORR.userData={noFit:true}; scene.add(CORR);
 let CORR_I = 0, CORR_LAST = null;
 function _corrBtn(on){
+  CORR_WANT=!!on;
   const b=document.getElementById('bCorr'); if(!b) return;
   b.classList.toggle('on', !!on);
   b.style.borderColor = on ? '#7c3aed' : '#7c3aed';
@@ -3628,6 +3642,36 @@ function walkStep(){
     if(k>=1){ clearInterval(ghost.userData._iv); ghost.userData._iv=null; ghost.userData.anim=false; }
   }, 33);
 }
+/* 当前步 → 安全通道参数: 本轮 task 计划 (有 mod/slot) 用 from/to 精确对齐; 全流程 plan 用 step 序号 */
+function _corrTargetForStep(step, side){
+  side=side||'R';
+  const sd=(SIDES||[]).find(x=>x.arm===side)||(SIDES||[]).find(x=>x.arm==='R')||(SIDES||[])[0];
+  if(!sd) return {side:side, step:0};
+  const steps=((sd.plan||{}).steps)||[];
+  let st=null;
+  if(step!=null){
+    st=steps.find(x=>x.i===step) || steps[Math.max(0,Math.min(steps.length-1,(step|0)-1))] || null;
+  }
+  if(!st) st=steps[0];
+  if(!st) return {side:sd.arm||side, step:0};
+  const t={side:sd.arm||side, step:Math.max(0,(st.i||1)-1)};
+  if(st.mod && st.slot && st.mod.xyz && st.slot.xyz){
+    t.frm=st.mod.xyz.join(','); t.to=st.slot.xyz.join(',');
+  }
+  return t;
+}
+async function showCorrTarget(t, tok){
+  const qs=(t.frm && t.to)
+    ? ('&from='+encodeURIComponent(t.frm)+'&to='+encodeURIComponent(t.to))
+    : ('&step='+Math.max(0,(t.step|0)));
+  try{
+    const r=await fetch('/space/tray/scene/corridor.json?side='+(t.side||'R')+qs,{cache:'no-store'});
+    const d=await r.json();
+    if(tok!=null && tok!==CORR_TOK) return;
+    if(!d.ok){ corrInfo('这一步没有可用轨迹: '+(d.err||'?'), false); return; }
+    drawCorridor(d); draw(true);
+  }catch(e){ corrInfo('取通道失败: '+e, false); }
+}
 async function corridor(i){
   CORR_I = (i==null?0:i);
   corrInfo('计算中… '+(CORR_I+1));
@@ -3645,9 +3689,27 @@ async function corridorStep(k){
   }catch(e){ corrInfo('取通道失败: '+e, false); }
 }
 function on(id, fn){ const el=document.getElementById(id); if(el) el.onclick=fn; else console.warn('[scene] 按钮不存在:', id); }
-on('bCorr', ()=>{
-  if(CORR.children.length){ corrClear(); draw(true); return; }
-  corridor(0);                        // 默认: 第一条模块转运步 (mod 步, 带橙色货物轨迹); 点左侧动作行可切其它步
+on('bCorr', async ()=>{
+  if(CORR.children.length){
+    CORR_TOK++;
+    if(_seqSel){ try{ _seqSel.li.classList.remove('sel'); }catch(e){} _seqSel=null; }
+    corrClear(); draw(true); return;
+  }
+  const tok=++CORR_TOK;
+  CORR_AUTO_STEP=null;
+  let t=null;
+  if(_seqSel && _seqSel.step!=null){
+    t={side:_seqSel.side||'R', step:Math.max(0,(_seqSel.step|0)-1), frm:_seqSel.frm, to:_seqSel.to};
+  }else if(SIDES.length){
+    const sd=SIDES.find(x=>x.arm==='R')||SIDES[0];
+    let stp=null;
+    if(sd.kf && sd.kf.length){ const cur=sd.kf[Math.max(0,Math.min(sd.kf.length-1, sd.k|0))]; if(cur) stp=cur.step; }
+    if(stp==null){ const steps=((sd.plan||{}).steps)||[]; if(steps.length) stp=steps[0].i; }
+    t=_corrTargetForStep(stp, sd.arm||'R');
+  }else{
+    t={side:'R', step:0};
+  }
+  await showCorrTarget(t, tok);       // 打开: 当前步的通道; 播放中会自动跟着步号切换
 });
 document.getElementById('bStop').onclick=()=>{ PLAY_TOK++; _MIRROR_HOLD=performance.now(); parkCarried(); PLAY.on=false; PLAY.loop=false;
   ['R','L'].forEach(k=>{ const a=ARMS[k]; if(a){ a.q=a.q0.slice(); updateArm(a); } }); draw();
