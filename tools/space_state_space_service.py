@@ -153,6 +153,8 @@ def _hook_view(entry):
         "mode": st,
         "enabled": on,
         "connected_to_main": bool(on),       # 启用的节点才接入；挂起节点不接主体逻辑
+        "replaces_node_code": bool(on),      # hook 后由后台服务替代画布节点原有代码
+        "implementation": "service" if on else "node_code",
         "label": "启用" if on else "挂起",
         "service": service,
         "method": entry.get("method") or "GET",
@@ -619,6 +621,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
       <span class="badge ${on ? 'hooked' : ''}">${on ? '启用' : '挂起'}</span>
       <div><span class="k">ID</span> ${esc(n.id)}</div>
       <div><span class="k">类型</span> ${esc(n.type)}${n.layer ? ' · <span class="k">层</span> ' + esc(n.layer) : ''}</div>
+      ${on ? '<div><span class="k">实现</span> 后台服务替代节点原代码</div>' : ''}
       ${n.desc ? `<div style="margin-top:5px"><span class="k">说明</span> ${esc(n.desc)}</div>` : ''}
       ${on ? `<div style="margin-top:5px"><span class="k">服务</span> ${esc(hk.service)} <span class="k">(${esc(hk.method || 'GET')})</span></div>
               <div><span class="k">挂钩时间</span> ${esc(hk.hooked_at || '')}</div>
