@@ -9,7 +9,7 @@
     沿长边分段 (fMetal .52 / fPlast .72):
         0 – 52%  金属壳   77.8 mm  #cdd5dd
         52 – 72% 塑料尾   30.0 mm  #2b333d
-        72 – 100% 绿拉环  41.9 mm  #2ee05f   (ring_h 13.2 ⇒ 顶面高出本体 3.2)
+        72 – 100% 绿拉环  41.9 mm  #2ee05f   (高 3.0 mm, 底边与模块底边齐平/平行; 原 13.2 是 tcp-ar ring_h 顶面口径, 2026-12-17 老倪纠正)
     拉环孔 (俯视通孔, drawModOne 的 ix/iy 口径): 长 32.9 × 宽 10.8, 居中于拉环段
     拉环 28% 是 2026-11-16 老倪「看得出样子」定的口径 (原 0.93 只有 6px 看不成绿色)
 
@@ -21,10 +21,10 @@ SPEC = {
     "pn": "8797 tcp-ar.html MOD30",
     "L_mm": 149.7, "W_mm": 22.58, "H_mm": 10.0,
     "segments_mm": {"metal": 77.8, "plastic": 29.9, "ring": 41.9},
-    "ring_h_mm": 13.2,
+    "ring_h_mm": 3.0,
     "hole_mm": {"L": 32.9, "W": 10.84},
     "colors": {"metal": "#cdd5dd", "plastic": "#2b333d", "ring": "#2ee05f", "hole": "#0d2f16"},
-    "src": "tcp-ar.html MOD30 (fMetal .52 / fPlast .72 / ring_h 13.2) = space_tray_page.SPEC 同源",
+    "src": "tcp-ar.html MOD30 (fMetal .52 / fPlast .72; 拉环高按老倪口径 3.0mm, 底边与模块底边平行/齐平) = space_tray_page.SPEC 同源",
     "note": "与 /space/tray 30 槽同一份几何; 拉环 28% 为 2026-11-16 老倪定的可辨识口径",
 }
 
@@ -69,13 +69,13 @@ MOD_HTML = r"""<!DOCTYPE html>
 <script>
 const Q=new URLSearchParams(location.search);
 /* ===== 光模块 MOD30 (8797 tcp-ar.html 同源) ===== */
-const S={L:149.7,W:22.58,H:10.0,fM:0.52,fP:0.72,ringH:13.2,holeLip:0.03,holeW:0.48};
+const S={L:149.7,W:22.58,H:10.0,fM:0.52,fP:0.72,ringH:3.0,holeLip:0.03,holeW:0.48};
 [['L','l'],['W','w'],['H','h'],['ringH','rh']].forEach(([k,q])=>{
   const v=parseFloat(Q.get(q)); if(isFinite(v)&&v>0) S[k]=v; });
 const LX=S.L/2;                                  // 74.85  半长
 const XM=-LX+S.L*S.fM;                           // +2.95  金属|塑料
 const XP=-LX+S.L*S.fP;                           // +32.95 塑料|拉环
-const RH=S.ringH;                                // 13.2   拉环顶面
+const RH=S.ringH;                                // 3.0    拉环高 (底边在 z=0, 与模块底边平行/齐平)
 const SEGM=XM+LX, SEGP=XP-XM, SEGR=LX-XP;        // 77.8 / 30.0 / 41.9
 const HY0=XP+S.L*S.holeLip, HY1=LX-S.L*S.holeLip;// 拉环孔沿长边
 const HW=S.W*S.holeW;                            // 孔宽 10.84
@@ -157,7 +157,7 @@ const FACES=[[0,1,2,3],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]];
 const PARTS=[
   {pts:boxC((-LX+XM)/2,0,SEGM,S.W,0,S.H), col:CMT,  top:CMP },   // 金属壳
   {pts:boxC((XM+XP)/2 ,0,SEGP,S.W,0,S.H), col:CPT,  top:CPP },   // 塑料尾
-  {pts:boxC((XP+LX)/2 ,0,SEGR,S.W,0,RH ), col:CRG,  top:CRGT},   // 绿拉环
+  {pts:boxC((XP+LX)/2 ,0,SEGR,S.W,0,RH ), col:CRG,  top:CRGT},   // 绿拉环 (高 3, 底边 z=0 与模块底边平行)
 ];
 const ALL=PARTS.flatMap(p=>p.pts);
 /* ---------- 主视 X–Z: 三段 + 高度台阶 ---------- */
@@ -181,7 +181,7 @@ function drawFront(){
   // 段标签
   lbl(g,A((-LX+XM)/2,S.H)[0],A(0,S.H)[1]-9,'金属壳 '+SEGM.toFixed(1),'#41505f','center');
   lbl(g,A((XM+XP)/2 ,S.H)[0],A(0,S.H)[1]-9,'塑料尾 '+SEGP.toFixed(1),'#41505f','center');
-  lbl(g,A((XP+LX)/2 ,RH )[0],A(0,RH )[1]-9,'绿拉环 '+SEGR.toFixed(1),'#1d7a3a','center');
+  lbl(g,A((XP+LX)/2 ,S.H)[0],A(0,S.H)[1]-9,'绿拉环 '+SEGR.toFixed(1),'#1d7a3a','center');
   // 尺寸
   const by=A(0,0)[1];
   dimH(g,A(-LX,0)[0],A(XM,0)[0],by+20,SEGM.toFixed(1));
@@ -190,10 +190,10 @@ function drawFront(){
   dimH(g,A(-LX,0)[0],A(LX,0)[0],by+44,S.L.toFixed(1)+' (总长)');
   dimV(g,zOf(0),zOf(S.H),A(-LX,0)[0]-26,S.H.toFixed(1),-1);
   dimV(g,zOf(0),zOf(RH ),A(LX,0)[0]+24,RH.toFixed(1),1);
-  dimV(g,zOf(S.H),zOf(RH),A(LX,0)[0]+50,(RH-S.H).toFixed(1)+' 高','1');
+  dimV(g,zOf(RH),zOf(S.H),A(LX,0)[0]+50,(S.H-RH).toFixed(1)+' 低','1');
   // 注记
-  note(g,14,h-40,'分段取 8797 MOD30: 金属 0–52% · 塑料 52–72% · 绿拉环 72–100% (拉环顶面高出本体 '+(RH-S.H).toFixed(1)+' mm)');
-  note(g,14,h-23,'真源: tools/web/tcp-ar.html MOD30 (L 149.7 · W 22.58 · H 10 · ring_h 13.2) = /space/tray 30 槽同一份几何');
+  note(g,14,h-40,'分段取 8797 MOD30: 金属 0–52% · 塑料 52–72% · 绿拉环 72–100% (拉环高 '+RH.toFixed(1)+' mm, 底边与模块底边平行/齐平, 顶面低于本体 '+(S.H-RH).toFixed(1)+' mm)');
+  note(g,14,h-23,'真源: tools/web/tcp-ar.html MOD30 (L 149.7 · W 22.58 · H 10) = /space/tray 30 槽同一份几何; 原 ring_h 13.2 是顶面口径, 拉环厚度按 3.0mm');
 }
 
 /* ---------- 俯视 X–Y: 三段 + 拉环孔 ---------- */
@@ -229,12 +229,12 @@ function drawSide(){
   const F=mkFit(V.Sd,ALL,w,h,pad);
   const A=(y,z)=>F.P([0,y,z]);
   poly(g,[A(-S.W/2,0),A(S.W/2,0),A(S.W/2,S.H),A(-S.W/2,S.H)],CMT,CE,1.4);
-  // 远端拉环, 投影在上沿 (虚线表示在后面)
-  poly(g,[A(-S.W/2,S.H),A(S.W/2,S.H),A(S.W/2,RH),A(-S.W/2,RH)],'rgba(46,224,95,.55)','#1d7a3a',1.2,[6,4]);
-  lbl(g,A(0,S.H)[0],A(0,S.H)[1]-10,'↑ 远端绿拉环 (投影)','#1d7a3a','center');
+  // 远端拉环: 只占底部 3mm 高, 底边与本体底边平行/齐平 (虚线表示在后面)
+  poly(g,[A(-S.W/2,0),A(S.W/2,0),A(S.W/2,RH),A(-S.W/2,RH)],'rgba(46,224,95,.55)','#1d7a3a',1.2,[6,4]);
+  lbl(g,A(0,S.H)[0],A(0,S.H)[1]-10,'远端绿拉环 (高 '+RH.toFixed(1)+', 底边平行)','#1d7a3a','center');
   dimV(g,A(0,0)[1],A(0,RH)[1],A(-S.W/2,0)[0]-26,RH.toFixed(1),-1);
   dimH(g,A(-S.W/2,0)[0],A(S.W/2,0)[0],A(0,0)[1]+22,S.W.toFixed(2));
-  note(g,12,h-24,'本体截面 '+S.W.toFixed(2)+' × '+S.H.toFixed(1)+' · 拉环段顶面 '+RH.toFixed(1));
+  note(g,12,h-24,'本体截面 '+S.W.toFixed(2)+' × '+S.H.toFixed(1)+' · 绿拉环高 '+RH.toFixed(1)+' (底边与本体底边平行/齐平)');
 }
 
 /* ---------- 轴测 ---------- */
@@ -259,7 +259,7 @@ function drawIso(){
   // 拉环孔 (顶面)
   const hp=[[HY0,-HW/2],[HY1,-HW/2],[HY1,HW/2],[HY0,HW/2]].map(q=>F.P([q[0],q[1],RH+0.05]));
   poly(g,hp,CHO,CHO,1);
-  lbl(g,w/2,h-12,'金属壳 → 塑料尾 → 绿拉环 (拉环顶面高出本体 '+(RH-S.H).toFixed(1)+' mm)','#5c6672','center');
+  lbl(g,w/2,h-12,'金属壳 → 塑料尾 → 绿拉环 (拉环高 '+RH.toFixed(1)+' mm, 底边与本体底边平行)','#5c6672','center');
 }
 function drawAll(){drawFront();drawSide();drawTop();drawIso();}
 window.addEventListener('resize',()=>{clearTimeout(window.__t);window.__t=setTimeout(drawAll,120);});
