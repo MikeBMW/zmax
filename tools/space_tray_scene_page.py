@@ -336,12 +336,18 @@ def scene_payload():
         gid = "G_tab%d" % gi
         stack_pos.append({"xyz": gq, "lvl": 0, "id": gid, "side": "G", "on": "table_gray", "ring": "green"})
         mods.extend(_mods_of(gq, gid, "G", 0, variant="green"))
+    # 灰色桌子再加 2 盘红色拉环光模块 (放在两排绿盘之间的中间空位, y=与黄桌料盘同位置 50/450, x=灰桌中心 -660)
+    for ri, trq in enumerate(sorted(pay["tray"]["pos_mm"], key=lambda q: q[1])):
+        rq = [round(gray_cx, 2), round(trq[1], 2), round(trq[2], 2) + 15.0]
+        rid = "GR_tab%d" % ri
+        stack_pos.append({"xyz": rq, "lvl": 0, "id": rid, "side": "GR", "on": "table_gray", "ring": "red"})
+        mods.extend(_mods_of(rq, rid, "GR", 0, variant="red"))
     pay["racks"] = racks
     pay["rack"] = racks["R"]
     pay["pan"]["stack_pos"] = stack_pos
     pay["pan"]["mods"] = mods
-    pay["pan"]["stack_note"] = ("四台三层架子车各 2 组 × %d 盘 + 黄桌桌面 4 盘 + 灰桌桌面 2 盘 = %d 只方盘, 共 %d 个模块"
-                                " (灰桌后 2 台架子车绿色 384 + 灰桌桌面 2 盘绿色 24 = 408 绿; 黄桌两端 2 台架子车红色 384 + 黄桌桌面 4 盘红色 48 = 432 红)"
+    pay["pan"]["stack_note"] = ("四台三层架子车各 2 组 × %d 盘 + 黄桌桌面 4 盘 + 灰桌桌面 4 盘 (2绿+2红) = %d 只方盘, 共 %d 个模块"
+                                " (绿色 408 = 灰桌后 2 台架子车 384 + 灰桌桌面 2 绿盘 24; 红色 456 = 黄桌两端 2 台架子车 384 + 黄桌桌面 4 盘 48 + 灰桌桌面 2 红盘 24)"
                                 % (RACK_STACK_LEVELS, len(stack_pos), len(mods)))
     # tray 栈: 两侧各一塔, 各向上叠 6 只 (层距 10mm)
     trs = sorted(pay["tray"]["pos_mm"], key=lambda q: q[1])
