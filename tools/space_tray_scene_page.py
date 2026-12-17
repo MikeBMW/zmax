@@ -295,10 +295,11 @@ def scene_payload():
                        "pans": pans, "n_pans": len(pans), "module_ring": "green",
                        "src": "space_rack_page.SPEC (600×450×750, 三层 120/435/750) · %s 端, 台面与桌面同高 · 向后挪到灰桌后面与灰桌对齐 (x=-660, 架长 600 覆灰桌 -960..-360)"
                               % ("近端" if side == "R" else "远端(镜像)")}
-    # ── 黄色桌子两端新增 2 台三层架子车 (2026-12-17 老倪): 各 16 盘方盘, 每盘 12 个红色拉环光模块 ──
-    #    位置: 黄桌两端外侧 (x=黄桌中心 650, y=-825 / 镜像 +1325), 与灰桌后两台对称
-    #    红拉环口径 = /space/modred: 高 3.0mm, 顶面与模块上表面平齐 (局部 z = H-3 .. H)
-    rack_pos_y = [pay["table"]["pos_mm"][0], rack_pos_r[1]]
+    # ── 2 台红色拉环光模块三层架子车 (原在黄桌两端, 2026-12-17 晚老倪: 移到后面灰桌, 跟绿色小车对齐) ──
+    #    位置: 与绿色架子车同一 x=-660 (灰桌中心线), 沿 Y 排在绿色车外侧 (50 缝):
+    #          近端 y=-1325 (绿车 -825 外侧) / 远端 y=+1825 (绿车 +1325 外侧)
+    #    以后从后面灰桌上料; 红拉环口径 = /space/modred: 高 3.0mm, 顶面与模块上表面平齐
+    rack_pos_y = [rack_pos_r[0], rack_pos_r[1] - (rs["W"] + 50.0)]
     racks_front = {}
     for fside, fkey in (("R", "YR"), ("L", "YL")):
         rp = list(rack_pos_y) if fside == "R" else [rack_pos_y[0], MIR(rack_pos_y[1])]
@@ -317,8 +318,8 @@ def scene_payload():
                              "pos_mm": [round(rp[0], 2), round(rp[1], 2), -rs["H"]],
                              "levels_z": [round(-rs["H"] + v, 2) for v in rs["levels"]],
                              "pans": pans_f, "n_pans": len(pans_f), "module_ring": "red",
-                             "src": "space_rack_page.SPEC (600×450×750, 三层 120/435/750) · 黄色桌子 %s 端外侧 (x=650, 与黄桌对齐) · 16 盘方盘 × 12 个红色拉环光模块 (红拉环高 3mm 顶面平齐, 见 /space/modred)"
-                                    % ("近端 y=-825" if fside == "R" else "远端 y=+1325(镜像)")}
+                             "src": "space_rack_page.SPEC (600×450×750, 三层 120/435/750) · 已移到后面灰桌与绿色光模块小车对齐 (x=-660 同线, %s, 绿车外侧 50 缝) · 16 盘方盘 × 12 个红色拉环光模块 (红拉环高 3mm 顶面平齐, 见 /space/modred)"
+                                    % ("近端 y=-1325" if fside == "R" else "远端 y=+1825(镜像)")}
         racks[fkey] = racks_front[fkey]
     pay["racks_front"] = racks_front
     # 桌面 4 只 (黄色桌子): 近端 2 只给 R, 远端 2 只给 L, 全部装 12 个 — 全部改为红色拉环光模块
