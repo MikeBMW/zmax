@@ -3872,14 +3872,29 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
   opts=opts||{};
   const sol=_flipSolveIk(arm, arm.q, target, opts.tag||ctx.side);
   if(!sol.q || sol.err>8) throw new Error(ctx.side+' 臂 IK 不可达 ['+target.map(v=>Math.round(v)).join(',')+'] 误差 '+sol.err.toFixed(1)+'mm');
-  const q0=arm.q.slice(), q1=sol.q;
+  const q0=arm.q.slice(); let q1=sol.q.slice();
+  for(let j=0;j<6;j++){ let d=q1[j]-q0[j]; while(d>Math.PI)d-=2*Math.PI; while(d<-Math.PI)d+=2*Math.PI; q1[j]=q0[j]+d; }
   const t0=(arm.tcp||tcpOf(q0,arm.base)).slice();
   const d=Math.hypot(target[0]-t0[0],target[1]-t0[1],target[2]-t0[2]);
   let mj=0; for(let i=0;i<6;i++) mj=Math.max(mj,Math.abs(q1[i]-q0[i]));
   const dur=opts.dur || Math.max(160, Math.min(1900, Math.max(d/0.85, mj*320)));  // ≈850mm/s, ≈180°/s
   const qt=opts.quat||null;
+  const base=arm.base||[0,0,0];
+  const locOf=(pt)=>[pt[0]-base[0],pt[1]-base[1],pt[2]-base[2]];
+  let qcur=q0.slice();
+  /* 笛卡尔直线插补: 每帧沿 起点→目标 直线求局部 IK, TCP 不得走关节空间弧线 (会把臂/件甩到桌面下,
+     看起来像光模块乱飞)。端点仍用 _flipSolveIk 的解 q1 落位, 中间帧只做小步阻尼最小二乘。 */
   await _flipAnim(gen, dur, (e)=>{
-    arm.q=q0.map((v,i)=>v+(q1[i]-v)*e);
+    const px=t0[0]+(target[0]-t0[0])*e, py=t0[1]+(target[1]-t0[1])*e, pz=t0[2]+(target[2]-t0[2])*e;
+    let q;
+    if(e>=0.999) q=q1.slice();
+    else {
+      q=ikSolveLocal(qcur, locOf([px,py,pz]), 8);
+      let tt=tcpOf(q,base), err=Math.hypot(tt[0]-px,tt[1]-py,tt[2]-pz);
+      if(err>2.0){ q=ikSolve(qcur, locOf([px,py,pz]), 12, 1.0); }
+      for(let j=0;j<6;j++){ let dd=q[j]-qcur[j]; while(dd>Math.PI)dd-=2*Math.PI; while(dd<-Math.PI)dd+=2*Math.PI; q[j]=qcur[j]+dd; }
+    }
+    qcur=q.slice(); arm.q=q.slice();
     const tcp=updateArm(arm);
     if(ctx.carry){
       ctx.carry.position.set(tcp.x,tcp.y,tcp.z);
@@ -3939,6 +3954,9 @@ async function _flipSideRun(side, gen, limit){
     // ② 到后灰桌方盘取件 (从上方下降吸住, 扁放)
     await _flipArmTo(arm, [p[0],p[1],p[2]+120], ctx, gen, {tag:side+' overPan'});
     await _flipArmTo(arm, [p[0],p[1],p[2]+1], ctx, gen, {tag:side+' pick'});
+    // 取件后必须先脱离方盘挂到 scene (保持世界坐标): 方盘组有位置+90°旋转, 若件仍挂在盘下,
+    // 下面 ctx.carry.position.set(tcp) 写的是盘局部坐标 → 件被盘变换甩到场景另一侧 (看起来乱飞)。
+    if(g.parent!==scene) scene.attach(g);
     ctx.carry=g; CARRY.add(g);
     // ③ 抬起到夹爪上方, 同时把模块摆正到叉的朝向 (长轴沿 X, 扁放; 叉 yaw 决定 0°/180°)
     await _flipArmTo(arm, [p[0],p[1],p[2]+100], ctx, gen, {tag:side+' lift'});
