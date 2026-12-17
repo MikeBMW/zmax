@@ -139,8 +139,9 @@ def _plan_static():
         steps = []
         # ① 空盘先搬上中层 (必须先走, 否则满盘落下来会和桌上那只空盘同位置 ⇒ 件重合急停)
         #    中层 z=-295 比台面低, 路径必须"从架子车外侧绕下去再横向进", 不能从桌面上方斜插
+        rack_x = float(racks["pos_mm"][0])
         for k, t in enumerate(my_tab):
-            dst = [400.0 + (-120.0 if k == 0 else 120.0), ry, round(mid_z, 2)]
+            dst = [rack_x + (-120.0 if k == 0 else 120.0), ry, round(mid_z, 2)]
             # 外侧绕入的"外侧"= 台面投影之外、架子车盘垛之前 100mm 的空隙 (取太远 IK 够不到: 曾 265mm → 残差 97mm)
             out_y = ry + (215.0 if side == "R" else -215.0)
             steps.append(_move(len(steps) + 1, t["id"], t["xyz"], dst,

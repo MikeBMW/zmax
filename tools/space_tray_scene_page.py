@@ -267,10 +267,15 @@ def scene_payload():
                         "xyz": [round(q[0], 2), round(q[1] + (-spanX / 2 + mW / 2 + k * (mW + GAP_PAN)), 2), round(mz, 2)]})
         return out
 
-    # 架子车落位: 桌近端外侧、向机械臂一侧偏 250mm (实测: 桌心正前时远端两摞超臂展)
-    # 架子车外移 225mm (贴 50 → 275): 换盘要下探中层 z=-295, 贴太近时前臂必然越过台面边缘往下
-    # 穿过台面 (包络实测 -19mm); 外移后可在"台面外、架子车前的空隙"垂直下降再横向进入
-    rack_pos_r = [pay["table"]["pos_mm"][0] - 250.0,
+    # 架子车落位 (2026-12-17 老倪: 向后挪到灰桌后面, 与灰桌 X 对齐):
+    # x = 灰桌中心 gray_cx = 车心 - 车半长 - 60 缝 - 桌半深 = 0-300-60-300 = -660 (架 600 长恰好覆盖灰桌 -960..-360)
+    # y 仍在桌子两端外侧 (-825 / 镜像 +1325), 与改前同法 (桌端外侧 + 架子 W/2 + 50 缝)
+    _tsiz = pay["table"]["size_mm"] or [600.0, 1600.0, 30.0]
+    _tdx = min(_tsiz[0], _tsiz[1]) / 2.0
+    _cpos = pay["cart"]["pos_mm"] or [0.0, 250.0, -375.0]
+    _clx = (pay["cart"].get("size_mm") or [600.0, 800.0, 750.0])[0] / 2.0
+    gray_cx_r = _cpos[0] - _clx - 60.0 - _tdx          # 灰桌中心 X = -660
+    rack_pos_r = [gray_cx_r,
                   (pay["table"]["pos_mm"][1] - pay["table"]["size_mm"][1] / 2) - rs["W"] / 2 - float(__import__("os").environ.get("ZMAX_RACK_GAP", "50"))]
     st_gap = float(__import__("os").environ.get("ZMAX_ST_GAP", "150"))   # 两摞之间留缝; 换盘时夹爪要从中间下去
     for side in SIDE_NAMES:
@@ -288,7 +293,7 @@ def scene_payload():
                        "pos_mm": [round(rp[0], 2), round(rp[1], 2), -rs["H"]],
                        "levels_z": [round(-rs["H"] + v, 2) for v in rs["levels"]],
                        "pans": pans, "n_pans": len(pans),
-                       "src": "space_rack_page.SPEC (600×450×750, 三层 120/435/750) · %s 端, 台面与桌面同高"
+                       "src": "space_rack_page.SPEC (600×450×750, 三层 120/435/750) · %s 端, 台面与桌面同高 · 向后挪到灰桌后面与灰桌对齐 (x=-660, 架长 600 覆灰桌 -960..-360)"
                               % ("近端" if side == "R" else "远端(镜像)")}
     # 桌面 4 只: 近端 2 只给 R, 远端 2 只给 L, 全部装 12 个
     tcy = pay["table"]["pos_mm"][1]
@@ -4761,7 +4766,7 @@ function renderCard(){
   if(D.rack && D.rack.spec){ const rs=D.rack.spec;
     rows.push(['三层小架子车 (space/rack) ×2',
              '<b>'+rs.L+'×'+rs.W+'×'+rs.H+'</b> · 三层板顶面 '+rs.levels.join(' / ')+' (与桌面同高 z=0) · 立柱 '+rs.post+'² · 脚轮 φ'+rs.casterD+'×4',
-             'space_rack_page.SPEC · 落位 ['+D.rack.pos_mm.join(', ')+'] (桌近端外侧, 台面贴 50mm) · 架顶放 2 组 × 8 只空方盘 = '+D.rack.n_pans+' 只']); }
+             'space_rack_page.SPEC · 落位 ['+D.rack.pos_mm.join(', ')+'] (灰桌后面与灰桌对齐 x=-660, 桌端外侧 y=-825/+1325, 台面贴 50mm) · 架顶放 2 组 × 8 只空方盘 = '+D.rack.n_pans+' 只']); }
   if(PLAN && PLAN.ok){
     rows.push(['上料动作 (右臂 R)',
       '<b>'+PLAN.n+' 步</b> = '+PLAN.n_mod+' 上料 + '+PLAN.n_pan+' 换盘 + '+PLAN.n_tray+' 加 tray · 每步: 夹起 → 抬 '+PLAN.up_mm+'mm → 平移 → 对准(Δ0°) → 下降 '+PLAN.up_mm+'mm → 放入; 换盘 = 空盘→架子车存货位 + 架上满盘→上料位 (@600mm/s); 满 30 槽自动加 tray (6 层) · 合计 '+PLAN.summary_t_s+'s @模块'+PLAN.speed_mm_s+'/换盘'+(PLAN.speed_pan_mm_s||600)+'mm/s',
