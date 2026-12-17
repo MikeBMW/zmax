@@ -211,7 +211,8 @@ def scene_payload():
                         "落位 = 桌子中心 cell.structure.table 顶面 z=0, 两只沿桌长 Y 并排",
                  "note": "rot=0 ⇒ 长边 545 沿桌子纵深 X (竖着放); ?rot=90 换成横放; ?gap= 改并排间距"},
         "module": {"L": 149.7, "W": 22.58, "H": 10.0, "n": 12,
-                   "fMetal": 0.52, "fPlast": 0.72, "ring_h": 3.0,
+                   "fMetal": 0.52, "fPlast": 0.72, "ring_h": 3.0, "holeL": 32.9, "holeW": 10.84,
+                   "hole_thk": 0.6, "ring_align": "bottom",
                    "metal": "#cdd5dd", "plast": "#2b333d", "ring": "#2ee05f", "hole": "#0d2f16",
                    "src": "8797 MOD30 / tcp-ar drawModOne: 沿长边 52% 金属壳 / 20% 塑料尾 / 28% 绿拉环(高 3.0, 底边与模块底边平行/齐平)",
                    "fill_side": "neg"},
@@ -1071,7 +1072,7 @@ const FAIL = m => { errEl.style.display='flex'; errEl.textContent = m; };
 /* ---------- 数据 ---------- */
 let D=null;
 try{
-  const r = await fetch('/space/tray/scene/scene.json', {cache:'no-store'});
+  const r = await fetch('/space/tray/scene/scene.json?v='+Date.now(), {cache:'no-store'});
   if(!r.ok) throw new Error('scene.json HTTP '+r.status);
   D = await r.json();
   if(!D.ok) throw new Error(D.err || 'scene.json ok=false');
@@ -1947,7 +1948,9 @@ function makeModule(md, xyz){
   const bx=(x0,x1,h,mat,z)=>{ const m=new THREE.Mesh(new THREE.BoxGeometry(Math.max(1,x1-x0),W,h),mat);
     m.position.set((x0+x1)/2,0,z||0); g.add(m); };
   bx(xA,xB,H,matMetal); bx(xB,xC,H,matPlast); bx(xC,xD,rh,matRing,(rh-H)/2);
-  const hole=new THREE.Mesh(new THREE.BoxGeometry(Math.max(1,(xD-xC)*0.9),W*0.46,0.6),matHole);
+  const holeL=Math.max(1,md.holeL!=null?md.holeL:(xD-xC)-9.0);   // 32.9 (与 /space/mod 一致)
+  const holeW=Math.max(1,md.holeW!=null?md.holeW:W*0.48);        // 10.84
+  const hole=new THREE.Mesh(new THREE.BoxGeometry(holeL,holeW,0.6),matHole);
   hole.position.set((xC+xD)/2,0,-H/2+rh+0.05-0.3); g.add(hole);
   g.position.set(xyz[0],xyz[1],xyz[2]); scene.add(g); return g;
 }
