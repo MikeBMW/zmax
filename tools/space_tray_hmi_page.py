@@ -81,7 +81,7 @@ main{min-width:0;min-height:0;position:relative;overflow:hidden}
 h3.sec{margin:0 0 8px;font-size:12px;color:#7f8fa0;font-weight:600;letter-spacing:.6px}
 
 /* 总览 */
-#views{flex:1;min-height:0;display:grid;gap:8px;grid-template-columns:repeat(7,1fr);grid-template-rows:1fr 148px}
+#views{flex:1;min-height:0;display:grid;gap:8px;grid-template-columns:repeat(6,1fr);grid-template-rows:1fr 148px}
 .vw.big{grid-column:1/8;grid-row:1}
 .vw.small{grid-row:2}
 .vw{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;
@@ -404,8 +404,8 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
             </div>
           </div>
           <div class="vw small" data-v="topcam">
-            <div class="vh"><b>② 顶视</b><span class="cid">48° 顶视相机 · 红圈=引力坑</span><span class="zoom">⛶</span></div>
-            <div class="vb"><img class="camImg" data-cam="topcam" alt="顶视相机"><div class="catcher"></div></div>
+            <div class="vh" title="圆柱顶前视相机 (朝 +X 看向黄色桌子, 俯 48°)"><b>② 前视</b><span class="cid">前视相机 · 红圈=引力坑</span><span class="zoom">⛶</span></div>
+            <div class="vb"><img class="camImg" data-cam="topcam" alt="前视相机"><div class="catcher"></div></div>
           </div>
           <div class="vw small" data-v="top">
             <div class="vh"><b>③ 俯视</b><span class="cid">88° 俯视 · 红圈=引力坑</span><span class="zoom">⛶</span></div>
@@ -419,16 +419,12 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
             <div class="vh" title="右手腕相机 (仿真 eye-in-hand 视角, 跟随右臂腕部)"><b>⑤ 右腕</b><span class="cid">腕部相机</span><span class="zoom">⛶</span></div>
             <div class="vb"><img class="wristImg" data-side="R" alt="右手腕相机"><div class="catcher"></div></div>
           </div>
-          <div class="vw small" data-v="rearcam">
-            <div class="vh" title="后视摄像头 (黑色机器人后方, 看灰色桌子)"><b>⑥ 后视</b><span class="cid">后视 · 灰桌</span><span class="zoom">⛶</span></div>
-            <div class="vb"><img class="camImg" data-cam="rearcam" alt="后视摄像头"><div class="catcher"></div></div>
-          </div>
           <div class="vw small" data-v="ringF">
-            <div class="vh" title="顶视相机上方 φ200 安装环 · 前视相机 (朝 +X, 俯 35°)"><b>⑦ 环前</b><span class="cid">安装环前视 · 俯 35°</span><span class="zoom">⛶</span></div>
+            <div class="vh" title="顶视相机上方 φ200 安装环 · 前视相机 (朝 +X, 俯 35°)"><b>⑥ 环前</b><span class="cid">安装环前视 · 俯 35°</span><span class="zoom">⛶</span></div>
             <div class="vb"><img class="camImg" data-cam="ringF" alt="环前视相机"><div class="catcher"></div></div>
           </div>
           <div class="vw small" data-v="ringB">
-            <div class="vh" title="顶视相机上方 φ200 安装环 · 后视相机 (朝 −X, 俯 35°)"><b>⑧ 环后</b><span class="cid">安装环后视 · 俯 35°</span><span class="zoom">⛶</span></div>
+            <div class="vh" title="顶视相机上方 φ200 安装环 · 后视相机 (朝 −X, 俯 35°)"><b>⑦ 环后</b><span class="cid">安装环后视 · 俯 35°</span><span class="zoom">⛶</span></div>
             <div class="vb"><img class="camImg" data-cam="ringB" alt="环后视相机"><div class="catcher"></div></div>
           </div>
         </div>
@@ -1057,7 +1053,8 @@ function procOf(info){
 /* ── 多画面: 点哪个窗口, 哪个放大居中 (grid 换位, iframe 不重载) ── */
 (function(){
   const VS=[...document.querySelectorAll('#views .vw')];
-  const NC=Math.max(1, VS.length-1);            // 小窗列数 = 总窗数-1 (当前 5 窗: 1 大 + 4 小)
+  const NC=Math.max(1, VS.length-1);            // 小窗列数 = 总窗数-1 (当前 7 窗: 1 大 + 6 小)
+  const vhost=document.getElementById('views'); if(vhost) vhost.style.gridTemplateColumns='repeat('+NC+',1fr)';
   function focusView(el){
     let k=0;
     VS.forEach(v=>{
