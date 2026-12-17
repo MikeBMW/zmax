@@ -1849,6 +1849,19 @@ class H(BaseHTTPRequestHandler):
             except Exception:
                 return self._send(200, json.dumps(spec_from_qs(qs), ensure_ascii=False),
                                   "application/json; charset=utf-8")
+        if p in ("/space/ee4", "/space/ee4.html", "/space/sucker4", "/space/sucker4.html",
+                 "/space/eoat4", "/space/eoat4.html"):
+            try:
+                import space_ee4_page as _EE4
+                return self._send(200, _EE4.EE4_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "ee4 page: %s" % e, "text/plain")
+        if p in ("/space/ee4.json", "/space/api/ee4", "/space/sucker4.json"):
+            try:
+                import space_ee4_page as _EE4
+                return self._send(200, json.dumps(_EE4.SPEC, ensure_ascii=False), "application/json")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "ee4 json: %s" % e, "text/plain")
         if p in ("/space/ee", "/space/ee.html", "/space/sucker", "/space/sucker.html",
                  "/space/eoat", "/space/eoat.html"):
             try:
