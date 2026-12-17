@@ -340,6 +340,24 @@ def scene_payload():
         "plates": plates,
         "total": {"plates": len(plates), "M6": sum(p["n_M6"] for p in plates),
                   "M8": sum(p["n_M8"] for p in plates)}}
+    # ── 顶视相机安装环 (2026-12-17): φ200 环装在黑色机器人顶视相机上方, 前后各 1 相机, 两侧钢条夹在立柱两侧 ──
+    pay["cam_ring"] = {
+        "note": "黑色机器人顶视相机 (立柱 φ140×328 + 法兰 φ189×12) 上方装 φ200 环形圈: OD200/ID168/厚14, "
+                "z 433..447 (立柱顶 328 / 相机顶 ~359 之上); 环 +X 前 / −X 后 各装 1 只相机 90×25×25, "
+                "俯角 35°, 分别向前/向后看; 两侧细长钢条 22×4×L118 从立柱 φ140 两侧抱箍 (z=306..326) "
+                "斜上到环底 (y=±74→±88), 抱箍每侧 2×M5 夹紧 + 环顶每侧 2×M5 压紧",
+        "cart_pos_mm": [cpos[0], cpos[1]], "column_axis_local": [0.0, 0.0],
+        "ring": {"OD": 200.0, "ID": 168.0, "band_w": 16.0, "thk": 14.0, "z": [433.0, 447.0], "center_z": 440.0},
+        "strips": [{"side": "+Y", "size": [22.0, 4.0, round((((88.0-74.0)**2 + (433.0-316.0)**2) ** 0.5), 1)],
+                    "bottom": [0.0, 74.0, 316.0], "top": [0.0, 88.0, 433.0]},
+                   {"side": "-Y", "size": [22.0, 4.0, round((((88.0-74.0)**2 + (433.0-316.0)**2) ** 0.5), 1)],
+                    "bottom": [0.0, -74.0, 316.0], "top": [0.0, -88.0, 433.0]}],
+        "clamp": {"type": "抱箍", "r": 73.0, "z": [306.0, 326.0], "bolt": "M5", "per_strip": 2},
+        "cameras": [{"name": "camFront", "pos": [86.0, 0.0, 453.0], "lens_dir": "+X", "tilt_deg": 35.0,
+                     "body": [25.0, 90.0, 25.0]},
+                    {"name": "camBack", "pos": [-86.0, 0.0, 453.0], "lens_dir": "-X", "tilt_deg": 35.0,
+                     "body": [25.0, 90.0, 25.0]}],
+        "src": "space/topcam SPEC (body 90×25×25 / tilt 35°)"}
     return pay
 
 
@@ -1157,19 +1175,83 @@ function buildCart(pos, yawDeg, withCam, pal, opts){
       g.add(q); cam=q; q.userData.spec=T;
     }
   }
+  // 顶视相机安装环 (2026-12-17): φ200 环形圈装在顶视相机上方; 前后各 1 只相机 (局部 +X 前 / −X 后, 俯 35°);
+  // 两侧细长钢条夹在立柱 φ140 两侧抱箍上, 螺栓固定。
+  let ring=null;
+  if(OV.ringCam && withCam){
+    const TS={bodyW:90,bodyH:25,bodyD:25,tilt:35};
+    const RCL=(OV.cl!==undefined)?OV.cl:0, RZ=440, RO=100, RI=84, RT=14;
+    const rp=new THREE.Group(); rp.name='camRing';
+    const mRing=new THREE.MeshStandardMaterial({color:0x8b98a6,roughness:.35,metalness:.55});
+    const mSteel=new THREE.MeshStandardMaterial({color:0x9aa8b6,roughness:.3,metalness:.7});
+    const mDark=new THREE.MeshStandardMaterial({color:0x2a333f,roughness:.5,metalness:.4});
+    const mCam=new THREE.MeshStandardMaterial({color:0x46586e,roughness:.55,metalness:.2});
+    const mFace=new THREE.MeshStandardMaterial({color:0x111a24,roughness:.9});
+    /* 环形圈 (扁平环 OD200/ID168/厚14, z=433..447) */
+    const shape=new THREE.Shape(); shape.absarc(0,0,RO,0,Math.PI*2,false);
+    const hole=new THREE.Path(); hole.absarc(0,0,RI,0,Math.PI*2,true); shape.holes.push(hole);
+    const ringM=new THREE.Mesh(new THREE.ExtrudeGeometry(shape,{depth:RT,bevelEnabled:false,curveSegments:56}),mRing);
+    ringM.position.set(0,RCL,RZ-RT/2); rp.add(ringM);
+    /* 抱箍 (套立柱外侧, z=306..326) + 两侧细长钢条 (22宽×4厚, 从抱箍斜上到环底) */
+    const col=new THREE.Mesh(new THREE.CylinderGeometry(73,73,20,40),mDark);
+    col.rotation.x=Math.PI/2; col.position.set(0,RCL,316); rp.add(col);
+    [-1,1].forEach(sy=>{
+      const y0=sy*74, z0=316, y1=sy*88, z1=RZ-RT/2;
+      const dy=y1-y0, dz=z1-z0, L=Math.hypot(dy,dz);
+      const st=box(22,4,L,mSteel);
+      st.position.set(0,RCL+(y0+y1)/2,(z0+z1)/2);
+      st.rotation.x=-Math.atan2(dy,dz);
+      st.name=sy>0?'stripP':'stripN'; rp.add(st);
+      const yAt=z=>y0+dy*(z-z0)/dz;
+      [z0+7, z0+19].forEach(zb=>{                      // 抱箍处 2×M5 夹紧螺栓 (钢条外侧面)
+        const hd=new THREE.Mesh(new THREE.CylinderGeometry(4.2,4.2,5,6),mSteel);
+        hd.rotation.x=Math.PI/2; hd.position.set(0,RCL+yAt(zb)+sy*3.4,zb); rp.add(hd);
+      });
+      [-6,6].forEach(xb=>{                             // 环顶 2×M5 固定螺钉 (压在钢条上)
+        const sd=new THREE.Mesh(new THREE.CylinderGeometry(4.5,4.5,4,14),mSteel);
+        sd.rotation.x=Math.PI/2; sd.position.set(xb,RCL+sy*90,RZ+RT/2+2); rp.add(sd);
+      });
+    });
+    /* 环前后各 1 只相机: 前 (+X) 朝前 / 后 (−X) 朝后, 俯角 35° (同 space/topcam 相机 90×25×25) */
+    [1,-1].forEach(dx=>{
+      const cx=dx*86;
+      const base=box(34,44,6,mDark); base.position.set(cx,RCL,RZ+RT/2+3); rp.add(base);
+      const cg3=new THREE.Group(); cg3.name=dx>0?'camFront':'camBack';
+      cg3.position.set(cx,RCL,RZ+RT/2+6);
+      cg3.rotation.y=(dx>0? TS.tilt*Math.PI/180 : Math.PI-TS.tilt*Math.PI/180);
+      const bd3=new THREE.Mesh(new THREE.BoxGeometry(TS.bodyD,TS.bodyW,TS.bodyH),mCam);
+      bd3.position.set(0,0,TS.bodyH/2); cg3.add(bd3);
+      const pf3=new THREE.Mesh(new THREE.BoxGeometry(1.6,TS.bodyW-6,TS.bodyH-6),mFace);
+      pf3.position.set(TS.bodyD/2+0.4,0,TS.bodyH/2); cg3.add(pf3);
+      [[-TS.bodyW/2+14,0x0b0f14],[0,0x1d4ed8],[TS.bodyW/2-14,0x0b0f14]].forEach(([yy,cc])=>{
+        const l=new THREE.Mesh(new THREE.CylinderGeometry(6,6,3,14),
+          new THREE.MeshStandardMaterial({color:cc,roughness:.4}));
+        l.rotation.z=Math.PI/2; l.position.set(TS.bodyD/2+1.2,yy,TS.bodyH/2); cg3.add(l);
+      });
+      const ir3=new THREE.Mesh(new THREE.SphereGeometry(3.2,12,8),
+        new THREE.MeshStandardMaterial({color:0xef476f,roughness:.5}));
+      ir3.position.set(TS.bodyD/2+1.2,TS.bodyW/2-5,TS.bodyH*0.2); cg3.add(ir3);
+      rp.add(cg3);
+      if(dx>0) rp.userData.camFront=cg3; else rp.userData.camBack=cg3;
+    });
+    g.add(rp); ring=rp;
+    rp.userData.spec={ringOD:RO*2,ringID:RI*2,thk:RT,zTop:RZ+RT/2,tilt:TS.tilt,
+      strips:2,cams:2,camY:[-86,86],lensDir:['+X','-X']};
+  }
   // 前脸 HMI (+X 面)
   const hmi=box(4,190,110,new THREE.MeshStandardMaterial({color:0x38bdf8,roughness:.4}));
   hmi.position.set(L/2+1,-70,-HB*0.52); g.add(hmi);
   const estop=new THREE.Mesh(new THREE.CylinderGeometry(26,26,10,20),
     new THREE.MeshStandardMaterial({color:0xef4444,roughness:.5}));
   estop.rotation.z=Math.PI/2; estop.position.set(L/2+4,190,-HB*0.52); g.add(estop);
-  return {group:g, cam};
+  return {group:g, cam, ring};
 }
 {
   const s=D.cart.spec;
   const p1=D.cart.pos_mm||[0,250,-375];
-  const a=buildCart(p1,0,true,undefined,{rearCam:true});
-  CART={group:a.group, topZ:0, pos:[p1[0],p1[1]]}; TOPCAM=a.cam;
+  const a=buildCart(p1,0,true,undefined,{ringCam:true});
+  CART={group:a.group, topZ:0, pos:[p1[0],p1[1]], ring:a.ring}; TOPCAM=a.cam;
+  if(a.ring) window.__TSC.camRing=a.ring;
   // 桌子对面: 同规格箱体 + 顶视相机, 绕 Z 180° 与本体对向; x = 桌子另一侧边 + 50 缝 + 半个箱体长
   const tb=D.table.pos_mm||[650,250,-15], ts=D.table.size_mm||[600,1600,30];
   const x2=tb[0]+Math.min(ts[0],ts[1])/2+50+s.L/2, y2=tb[1];
@@ -4387,9 +4469,9 @@ function renderCard(){
   rows.push(['顶视相机 (具身智能第三视角)',
              '<b>立柱 φ140 × h328</b> (=1轴高) 立两臂原心中线 y=+250 · 法兰 φ189×12 · 相机 <b>90×25×25</b> 俯角 35° 朝 +X · FOV 87°×58°',
              'space/topcam SPEC (=8797 tcp-ar.html TCAM + axis1H) · 装在箱体顶板 z=0 · 「📷 顶视相机」按钮可关']);
-  rows.push(['后视摄像头 (黑色机器人后方)',
-             '<b>立柱同顶视相机 · 相机 90×25×25 俯角 35° 朝 −X</b> · 看机器人后面的灰色桌子',
-             '同 space/topcam SPEC · 装在黑色机器人顶板/立柱后侧 · HMI ⑥ 后视窗 = ?cam=rearcam']);
+  rows.push(['环形相机安装圈 (顶视相机上方)',
+             '<b>φ200 环形圈</b> (OD200 / ID168 / 厚14, z=433..447) · 环<b>前(+X)</b> / <b>后(−X)</b> 各 1 只相机 <b>90×25×25</b> 俯角 35° 分别向前/向后看 · 两侧 <b>细长钢条 22×4×L118</b> 从立柱 φ140 两侧抱箍 (z=306..326, 2×M5/侧) 斜上到环底, 环顶 2×M5 压住钢条',
+             '装在黑色机器人顶视相机 (立柱 φ140×328) 上方 · 相机同 space/topcam SPEC · 后相机 = HMI ⑥ 后视窗 ?cam=rearcam']);
   { const t=D.tray, ts=t.spec, tr=TRAYS[0]||{rot:0}, npos=(t.pos_mm||[]).length;
     rows.push(['料盘 (space/tray) ×'+npos,
              '<b>'+ts.Lx+'×'+ts.Ly+'×'+ts.T+'</b> · '+ts.nX+' 排 × '+ts.nY+' 槽 = '+(ts.nX*ts.nY)+
