@@ -779,7 +779,7 @@ def corridor_payload(side="R", i=0, env_mm=20.0, step_mm=2.0):
             "cargo": cargo}
 
 
-def corridor_points_payload(side="R", frm=None, to=None, env_mm=20.0, step_mm=2.0):
+def corridor_points_payload(side="R", frm=None, to=None, env_mm=20.0, step_mm=2.0, skip_id=None):
     """按"起点→终点"两个坐标出一条搬运轨迹 (动作清单里点哪一行就用哪一行的坐标)。
 
     先在该侧计划里找 pick 点匹配 (<=5mm) 的 mod 步 —— 命中就直接复用那一步,
@@ -818,6 +818,8 @@ def corridor_points_payload(side="R", frm=None, to=None, env_mm=20.0, step_mm=2.
     md = d["module"]
     hmod = _np.array([md["L"] / 2.0, md["W"] / 2.0, md["H"] / 2.0], float)
     mods = (d.get("pan") or {}).get("mods") or []
+    if skip_id:
+        mods = [m for m in mods if m.get("id") != skip_id]
     C, Hh, ids = [], [], []
     if mods:
         best = min(mods, key=lambda m: sum((m["xyz"][j] - f[j]) ** 2 for j in range(3)))
@@ -4486,6 +4488,11 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
   const q0=arm.q.slice();
   const t0v=tcpOf(q0,base), t0=[t0v[0],t0v[1],t0v[2]];
   const tp=[target[0],target[1],target[2]];
+  /* 实时动作状态: 供安全通道/引力坑以流形引擎实时跟随当前臂位→当前目标 */
+  const _live={on:true, side:ctx.side, tag:opts.tag||'', target:tp.slice(), tcp:t0.slice(),
+               cupOff:(ctx.cupOff||0), movingId:ctx.movingId||null, t:performance.now(),
+               id:((window.__LIVE_SEQ=((window.__LIVE_SEQ||0)+1)))};
+  (window.__LIVE_ARMS=window.__LIVE_ARMS||{})[ctx.side]=_live;
   const horiz=Math.hypot(tp[0]-t0[0], tp[1]-t0[1]);
   const makePts=(dir)=>{
     if(horiz<2.0) return [tp];
@@ -4583,7 +4590,7 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
   }
   plan._key=plan._key||(usedDir==='key');
   const qs=plan.qs, N=qs.length;
-  if(N<2){ return {q:arm.q.slice(), plan:plan}; }
+  if(N<2){ _live.on=false; return {q:arm.q.slice(), plan:plan}; }
   let mjSum=0;
   for(let i=1;i<N;i++){ let m=0; for(let j=0;j<6;j++) m=Math.max(m,Math.abs(qs[i][j]-qs[i-1][j])); mjSum+=m; }
   const speed=opts.speed||1000;
@@ -4617,6 +4624,7 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
   }
   if(window.__FAST_MOTION){
     arm.q=qs[N-1].slice(); const tcp=updateArm(arm);
+    _live.tcp=[tcp.x,tcp.y,tcp.z]; _live.q=arm.q.slice(); _live.t=performance.now();
     if(ctx.carry){ ctx.carry.position.set(tcp.x,tcp.y,tcp.z-dzCarry); if(qt) ctx.carry.quaternion.copy(qt.to); ctx.carry.updateMatrixWorld(true); }
     frameMinClr=plan.minClr; frameMaxStep=plan.maxDq; dur=1;
   } else {
@@ -4633,6 +4641,7 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
     frameMaxStep=Math.max(frameMaxStep,dq); prevQ=q.slice();
     const cc=_flipClear(arm,q).min; if(cc<frameMinClr) frameMinClr=cc;
     arm.q=q; const tcp=updateArm(arm);
+    _live.tcp=[tcp.x,tcp.y,tcp.z]; _live.q=arm.q.slice(); _live.t=performance.now();
     if(ctx.carry){
       ctx.carry.position.set(tcp.x,tcp.y,tcp.z-dzCarry);
       if(qt) ctx.carry.quaternion.slerpQuaternions(qt.from, qt.to, e);
@@ -4640,6 +4649,7 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
     draw();
   });
   arm.q=qs[N-1].slice(); const tcp=updateArm(arm);
+  _live.tcp=[tcp.x,tcp.y,tcp.z]; _live.q=arm.q.slice(); _live.t=performance.now();
   if(ctx.carry){
     ctx.carry.position.set(tcp.x,tcp.y,tcp.z-dzCarry);
     if(qt) ctx.carry.quaternion.copy(qt.to);
@@ -4655,6 +4665,7 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
     jSpeed:+peakSpeed.toFixed(3),   // rad/s 逐段峰值关节角速度 (≤_FLIP_JSPEED_MAX)
     net:qs[N-1].map((v,j)=>+((v-qs[0][j])*180/Math.PI).toFixed(1))});
   if(PHYS.log.length>600) PHYS.log.shift();
+  if((window.__LIVE_ARMS||{})[ctx.side]===_live) _live.on=false;
   return {q:arm.q, plan:plan};
 }
 /* 找某侧后方灰桌绿色方盘里还在盘上的绿色拉环模块 + 前面 tray 空槽 */
@@ -4708,6 +4719,7 @@ async function _flipSideRun(side, gen, limit){
   for(let i=0;i<n;i++){
     if(gen!==FLIPLOAD.tok || !FLIPLOAD.on) throw {cancel:true};
     const item=src[i], slot=info.slots[i], g=item.mesh;
+    ctx.movingId=(item.m&&item.m.id)||null;
     const p=item.xyz;
     const qStart=g.getWorldQuaternion(new THREE.Quaternion());
     const yawQ=new THREE.Quaternion().setFromEuler(new THREE.Euler(0,0,unit.yawRad));
@@ -4805,6 +4817,7 @@ async function _redSideRun(side, gen, limit){
   for(let i=0;i<n;i++){
     if(gen!==REDLOAD.tok || !REDLOAD.on) throw {cancel:true};
     const item=src[i], slot=slots[i], g=item.mesh;
+    ctx.movingId=(item.m&&item.m.id)||null;
     const p=item.xyz, s=slot.xyz;
     const qStart=g.getWorldQuaternion(new THREE.Quaternion());
     // ① 到后灰桌红色拉环方盘取件 (不翻转, 保持平放姿态)
@@ -5811,10 +5824,56 @@ async function corridorStep(k){
     const d=await r.json(); drawCorridor(d); draw(true);
   }catch(e){ corrInfo('取通道失败: '+e, false); }
 }
+/* ── 安全通道实时跟随: 上料/上料翻面运行期间, 以流形引擎按当前臂位→当前目标重算通道 ── */
+const CORR_LIVE={iv:null, busy:false, key:'', n:0, req:0, ok:0, lastMs:0};
+function corrLiveStop(){ if(CORR_LIVE.iv){ clearInterval(CORR_LIVE.iv); CORR_LIVE.iv=null; } CORR_LIVE.busy=false; }
+function corrLiveStart(){ if(CORR_LIVE.iv) return; CORR_LIVE.key=''; CORR_LIVE.iv=setInterval(corrLiveTick, 280); setTimeout(corrLiveTick, 50); }
+function _liveActForCorr(){
+  if(_seqSel || PLAY.on) return null;
+  const LA=window.__LIVE_ARMS||{};
+  const cand=[LA.R,LA.L].filter(x=>x && x.on && x.target && x.tcp);
+  if(!cand.length) return null;
+  return cand[0];
+}
+async function corrLiveTick(){
+  if(!CORR.children.length) return;   // 初次 showFeedCorr 还没画完: 不要误停; 收起时 bCorr 会显式 corrLiveStop()
+  if(CORR_LIVE.busy) return;
+  const act=_liveActForCorr(); if(!act) return;
+  const off=act.cupOff||0;
+  const frm=[act.tcp[0],act.tcp[1],act.tcp[2]-off];
+  const to=[act.target[0],act.target[1],act.target[2]-off];
+  const dist=Math.hypot(to[0]-frm[0],to[1]-frm[1],to[2]-frm[2]);
+  if(dist<3) return;
+  const qf=v=>Math.round(v/6)*6;
+  const key=act.side+'|'+qf(frm[0])+','+qf(frm[1])+','+qf(frm[2])+'|'+qf(to[0])+','+qf(to[1])+','+qf(to[2])+'|'+(act.tag||'');
+  if(key===CORR_LIVE.key) return;
+  CORR_LIVE.busy=true; CORR_LIVE.req++; CORR_LIVE.lastMs=performance.now();
+  const tok=CORR_TOK;
+  try{
+    const url='/space/tray/scene/corridor.json?side='+act.side+
+      '&from='+frm.map(v=>v.toFixed(1)).join(',')+
+      '&to='+to.map(v=>v.toFixed(1)).join(',')+
+      (act.movingId?('&skip='+encodeURIComponent(act.movingId)):'');
+    const r=await fetch(url,{cache:'no-store'});
+    const d=await r.json();
+    if(tok===CORR_TOK && CORR.children.length && d.ok){
+      if(!d.step) d.step={};
+      d.step.what='实时跟随 · '+(act.tag||act.side)+' · 当前臂位 → 当前目标';
+      d.live=true;
+      drawCorridor(d);
+      draw(true);
+      CORR_LIVE.key=key; CORR_LIVE.n++; CORR_LIVE.ok++;
+    }
+  }catch(e){}
+  CORR_LIVE.busy=false;
+}
+window.__CORRLIVE=CORR_LIVE;
+window.__corrLiveTick=corrLiveTick;
 function on(id, fn){ const el=document.getElementById(id); if(el) el.onclick=fn; else console.warn('[scene] 按钮不存在:', id); }
 on('bCorr', async ()=>{
   if(CORR.children.length){
     CORR_TOK++;
+    corrLiveStop();
     if(_seqSel){ try{ _seqSel.li.classList.remove('sel'); }catch(e){} _seqSel=null; }
     corrClear(); _pitBtn(false); _setAttractor(null,null,null);
     statEl.textContent='🛡 安全通道已收起'; draw(true); return;
@@ -5822,6 +5881,7 @@ on('bCorr', async ()=>{
   const tok=++CORR_TOK;
   CORR_AUTO_STEP=null;
   _pitBtn(true);
+  corrLiveStart();
   let t=null;
   if(_seqSel && _seqSel.step!=null){
     t={side:_seqSel.side||'R', step:Math.max(0,(_seqSel.step|0)-1), frm:_seqSel.frm, to:_seqSel.to};

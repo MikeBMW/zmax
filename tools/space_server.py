@@ -1402,7 +1402,8 @@ class H(BaseHTTPRequestHandler):
                     _to = [float(v) for v in (qs.get("to") or [""])[0].split(",")]
                 except ValueError:
                     return self._send(400, "from/to 需要 x,y,z", "text/plain; charset=utf-8")
-                _out = _TS.corridor_points_payload(_side, _frm, _to, _env)
+                _skip = (qs.get("skip") or qs.get("skip_id") or [""])[0] or None
+                _out = _TS.corridor_points_payload(_side, _frm, _to, _env, skip_id=_skip)
                 return self._send(200, json.dumps(_out, ensure_ascii=False),
                                   "application/json; charset=utf-8")
             if (qs.get("step") or [""])[0] != "":
