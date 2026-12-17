@@ -805,6 +805,18 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(400, json.dumps({"ok": False, "err": str(e)}), "application/json")
             return self._send(200, '{"ok":true}', "application/json")
+        if u in ("/space/tray/scene/home", "/space/tray/scene/home_pose"):
+            try:
+                import space_tray_scene_page as _TS
+                n = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(max(0, min(n, 8192)))
+                j = json.loads(raw.decode("utf-8")) if raw else {}
+                res = _TS.save_home_pose(j.get("R"), j.get("L"))
+                return self._send(200 if res.get("ok") else 400,
+                                  json.dumps(res, ensure_ascii=False), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": str(e)}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
         if u != "/space/tray/scene/shot":
             return self._send(404, "404", "text/plain")
         try:

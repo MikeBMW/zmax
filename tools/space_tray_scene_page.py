@@ -28,6 +28,45 @@ AR = os.environ.get("ZMAX_AR_BASE", "http://127.0.0.1:8797")
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 THREE_JS = os.path.join(REPO, "tools", "three.module.js")
 MJQ = os.path.join(REPO, "zmax_data", "ss_live", "ar_mj_q.json")
+HOME_FILE = os.path.join(REPO, "zmax_data", "space_tray_scene_home.json")
+
+
+def load_home_pose():
+    """读页面保存的默认姿态 (度) -> ({'R':[6], 'L':[6]}, saved_at) 或 (None, None)"""
+    try:
+        with open(HOME_FILE, encoding="utf-8") as fh:
+            d = json.load(fh)
+        out = {}
+        for k in ("R", "L"):
+            v = d.get(k)
+            if not isinstance(v, list) or len(v) != 6:
+                raise ValueError("bad " + k)
+            out[k] = [float(x) for x in v]
+        return out, d.get("saved_at")
+    except Exception:                                          # noqa: BLE001
+        return None, None
+
+
+def save_home_pose(R, L):
+    """保存默认姿态 (关节 deg ×6, R/L 各一组) -> {ok, ...}"""
+    import math
+    vals = {}
+    for k, v in (("R", R), ("L", L)):
+        if not isinstance(v, (list, tuple)) or len(v) != 6:
+            return {"ok": False, "err": k + " 需要 6 个关节角 (度)"}
+        try:
+            vals[k] = [round(float(x), 3) for x in v]
+        except Exception:                                      # noqa: BLE001
+            return {"ok": False, "err": k + " 关节角不是数字"}
+        if any((not math.isfinite(x)) or abs(x) > 720.0 for x in vals[k]):
+            return {"ok": False, "err": k + " 关节角超范围 (±720°)"}
+    d = {"R": vals["R"], "L": vals["L"], "saved_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    os.makedirs(os.path.dirname(HOME_FILE), exist_ok=True)
+    tmp = HOME_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(d, fh, ensure_ascii=False, indent=1)
+    os.replace(tmp, HOME_FILE)
+    return {"ok": True, "path": HOME_FILE, "R": vals["R"], "L": vals["L"], "saved_at": d["saved_at"]}
 
 _pc_cache = {"t": 0.0, "d": None}
 
@@ -67,16 +106,20 @@ def arm_joints():
             out["staleness_s"] = round(time.time() - float(d["t"]), 1)
         except Exception:                                      # noqa: BLE001
             pass
+    hp, hp_at = load_home_pose()
+    out["home_saved"] = hp is not None
+    out["home_saved_at"] = hp_at
+    out["home_file"] = os.path.relpath(HOME_FILE, REPO)
     for k, base_y in (("R", 0.0), ("L", 500.0)):
         deg = d.get(k)
         if not deg:
             continue
-        deg_show = list(HOME_Q_DEG)                             # 页面初始姿态 = 退避待机位
+        deg_show = list(hp[k]) if hp else list(HOME_Q_DEG)      # 页面初始姿态 = 已保存默认姿态, 没有则退避待机位
         out["arms"][k] = {"base_mm": [0.0, base_y, 0.0],
                           "q_deg": [round(float(v), 3) for v in deg_show],
                           "q_rad": [round(float(v) * 3.141592653589793 / 180.0, 6) for v in deg_show],
                           "q_real_deg": [round(float(v), 3) for v in deg],
-                          "pose": "home_retreat"}
+                          "pose": "home_saved" if hp else "home_retreat"}
     return out
 
 
@@ -948,7 +991,7 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <div class="jrow"><span class="jn">J4</span><button class="jb" data-i="3" data-s="-1">−</button><span class="jv" id="jv3">—</span><button class="jb" data-i="3" data-s="1">+</button></div>
     <div class="jrow"><span class="jn">J5</span><button class="jb" data-i="4" data-s="-1">−</button><span class="jv" id="jv4">—</span><button class="jb" data-i="4" data-s="1">+</button></div>
     <div class="jrow"><span class="jn">J6</span><button class="jb" data-i="5" data-s="-1">−</button><span class="jv" id="jv5">—</span><button class="jb" data-i="5" data-s="1">+</button></div>
-    <div class="jrow jfoot"><span class="jtcp" id="jtcp">TCP —</span></div>
+    <div class="jrow jfoot"><span class="jtcp" id="jtcp">TCP —</span><button class="jb" id="jSave" title="把左右臂当前姿态保存为默认姿态 (写入服务端文件; 刷新页面与 ↺ 回待机 都用它)">💾 保存默认</button></div>
     <div class="jnote">场景内运动学 (URDF FK 正解) · 非真机电机驱动 · 按住按钮可连续转</div>
   </div>
   <div id="hint">拖动=旋转 · 滚轮=缩放 · 🎮 关节 J1–J6 可点动 (± 步进) · 播放时点动会自动停播</div>
@@ -4631,6 +4674,22 @@ window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN
   });
   const jh=document.getElementById('jHome');
   if(jh) jh.onclick=()=>{ stopPlay(); window.__S.resetArm(arm); fmt(); };
+  const jsave=document.getElementById('jSave');
+  if(jsave) jsave.onclick=async()=>{
+    stopPlay();
+    const R=window.__S.armQ('R'), L=window.__S.armQ('L');
+    const body={R:R.map(v=>+(v*W2D).toFixed(3)), L:L.map(v=>+(v*W2D).toFixed(3))};
+    jsave.disabled=true; jsave.textContent='保存中…';
+    try{
+      const r=await fetch('/space/tray/scene/home',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const j=await r.json();
+      if(j.ok){
+        ['R','L'].forEach(k=>{ const a=ARMS[k], src=(k==='R'?R:L); if(a&&src){ a.q0=src.slice(); } });
+        jsave.textContent='✅ 已保存';
+      } else { jsave.textContent='✗ 失败'; alert('保存失败: '+(j.err||'')); }
+    }catch(e){ jsave.textContent='✗ 失败'; alert('保存默认姿态失败: '+e); }
+    setTimeout(()=>{ jsave.disabled=false; jsave.textContent='💾 保存默认'; }, 1500);
+  };
   window.__JOG={ get arm(){return arm;}, set arm(v){ arm=(v==='L'?'L':'R'); refresh(); },
                  get stepDeg(){return +(step*W2D).toFixed(2);}, set stepDeg(v){ step=(+v||5)/W2D; refresh(); },
                  jog:(i,s)=>jog(i,s), refresh, open:(on)=>{ pn.classList.toggle('on', on!==false); btn.classList.toggle('on', on!==false); if(on!==false) refresh(); } };
