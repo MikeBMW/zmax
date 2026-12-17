@@ -130,7 +130,8 @@ def _plan_static():
     for side in ("R", "L"):
         ry = float(d["racks"][side]["pos_mm"][1])
         my_tab = sorted([s for s in tab if (s["xyz"][1] < tcy) == (side == "R")], key=lambda o: o["xyz"][0])
-        my_rack = [s for s in rack if abs(s["xyz"][1] - ry) < 1]
+        rkx = float(d["racks"][side]["pos_mm"][0])
+        my_rack = [s for s in rack if abs(s["xyz"][1] - ry) < 1 and abs(s["xyz"][0] - rkx) <= 320]
         gx = sorted({s["xyz"][0] for s in my_rack})                  # 两个盘垛的 x
         tops = []
         for x in gx:

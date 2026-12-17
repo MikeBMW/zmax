@@ -258,11 +258,11 @@ def scene_payload():
     spanX = n_pm * (mW + GAP_PAN)
     stack_pos, mods, racks = [], [], {}
 
-    def _mods_of(q, pid, side, lvl):
+    def _mods_of(q, pid, side, lvl, variant="green"):
         mz = q[2] + H_p / 2 - mH_ / 2 - 4.0
         out = []
         for k in range(n_pm):
-            out.append({"id": "%s_%s_%d" % (side.lower(), pid, k), "side": side,
+            out.append({"id": "%s_%s_%d" % (side.lower(), pid, k), "side": side, "ring": variant,
                         "pan": [q[0], q[1]], "pan_xyz": [q[0], q[1], q[2]], "lvl": lvl, "k": k,
                         "xyz": [round(q[0], 2), round(q[1] + (-spanX / 2 + mW / 2 + k * (mW + GAP_PAN)), 2), round(mz, 2)]})
         return out
@@ -292,9 +292,35 @@ def scene_payload():
         racks[side] = {"side": side, "spec": rs,
                        "pos_mm": [round(rp[0], 2), round(rp[1], 2), -rs["H"]],
                        "levels_z": [round(-rs["H"] + v, 2) for v in rs["levels"]],
-                       "pans": pans, "n_pans": len(pans),
+                       "pans": pans, "n_pans": len(pans), "module_ring": "green",
                        "src": "space_rack_page.SPEC (600×450×750, 三层 120/435/750) · %s 端, 台面与桌面同高 · 向后挪到灰桌后面与灰桌对齐 (x=-660, 架长 600 覆灰桌 -960..-360)"
                               % ("近端" if side == "R" else "远端(镜像)")}
+    # ── 黄色桌子两端新增 2 台三层架子车 (2026-12-17 老倪): 各 16 盘方盘, 每盘 12 个红色拉环光模块 ──
+    #    位置: 黄桌两端外侧 (x=黄桌中心 650, y=-825 / 镜像 +1325), 与灰桌后两台对称
+    #    红拉环口径 = /space/modred: 高 3.0mm, 顶面与模块上表面平齐 (局部 z = H-3 .. H)
+    rack_pos_y = [pay["table"]["pos_mm"][0], rack_pos_r[1]]
+    racks_front = {}
+    for fside, fkey in (("R", "YR"), ("L", "YL")):
+        rp = list(rack_pos_y) if fside == "R" else [rack_pos_y[0], MIR(rack_pos_y[1])]
+        gx = [rp[0] - (sp["W"] / 2 + st_gap / 2), rp[0] + (sp["W"] / 2 + st_gap / 2)]
+        pans_f = []
+        for gi, x0 in enumerate(gx):
+            for lv in range(RACK_STACK_LEVELS):
+                xyz = [round(x0, 2), round(rp[1], 2), round(H_p / 2 + lv * H_p, 2)]
+                pid = "%s_rack%dl%d" % (fkey, gi, lv)
+                pans_f.append({"xyz": xyz, "group": gi, "lvl": lv, "on": "rack_y",
+                               "id": pid, "side": fside, "ring": "red"})
+                stack_pos.append({"xyz": xyz, "lvl": lv, "id": pid, "side": fside,
+                                  "on": "rack_y", "ring": "red"})
+                mods.extend(_mods_of(xyz, pid, fkey, lv, variant="red"))
+        racks_front[fkey] = {"side": fside, "spec": rs,
+                             "pos_mm": [round(rp[0], 2), round(rp[1], 2), -rs["H"]],
+                             "levels_z": [round(-rs["H"] + v, 2) for v in rs["levels"]],
+                             "pans": pans_f, "n_pans": len(pans_f), "module_ring": "red",
+                             "src": "space_rack_page.SPEC (600×450×750, 三层 120/435/750) · 黄色桌子 %s 端外侧 (x=650, 与黄桌对齐) · 16 盘方盘 × 12 个红色拉环光模块 (红拉环高 3mm 顶面平齐, 见 /space/modred)"
+                                    % ("近端 y=-825" if fside == "R" else "远端 y=+1325(镜像)")}
+        racks[fkey] = racks_front[fkey]
+    pay["racks_front"] = racks_front
     # 桌面 4 只: 近端 2 只给 R, 远端 2 只给 L, 全部装 12 个
     tcy = pay["table"]["pos_mm"][1]
     for i, q in enumerate(pay["pan"]["pos_mm"]):
@@ -306,8 +332,9 @@ def scene_payload():
     pay["rack"] = racks["R"]
     pay["pan"]["stack_pos"] = stack_pos
     pay["pan"]["mods"] = mods
-    pay["pan"]["stack_note"] = ("两台三层架子车各 2 组 × %d 盘 + 桌面 4 盘 = %d 只方盘, 共 %d 个模块"
-                                " (左右对称, 每侧 %d)" % (RACK_STACK_LEVELS, len(stack_pos), len(mods), len(mods) // 2))
+    pay["pan"]["stack_note"] = ("四台三层架子车各 2 组 × %d 盘 + 桌面 4 盘 = %d 只方盘, 共 %d 个模块"
+                                " (灰桌后 2 台绿色拉环 432 个 + 黄桌两端 2 台红色拉环 384 个)"
+                                % (RACK_STACK_LEVELS, len(stack_pos), len(mods)))
     # tray 栈: 两侧各一塔, 各向上叠 6 只 (层距 10mm)
     trs = sorted(pay["tray"]["pos_mm"], key=lambda q: q[1])
     stacks = []
@@ -1811,6 +1838,8 @@ const matMetal=new THREE.MeshStandardMaterial({color:0xcdd5dd, roughness:.35, me
 const matPlast=new THREE.MeshStandardMaterial({color:0x2b333d, roughness:.7});
 const matRing =new THREE.MeshStandardMaterial({color:0x2ee05f, roughness:.55, emissive:0x0d5c25});
 const matHole =new THREE.MeshStandardMaterial({color:0x0d2f16, roughness:.9});
+const matRingRed =new THREE.MeshStandardMaterial({color:0xe5484d, roughness:.55, emissive:0x5c1014});
+const matHoleRed =new THREE.MeshStandardMaterial({color:0x4a0d0d, roughness:.9});
 const statEl=document.getElementById('stat');
 let PLAN=null, MODMESH=[], KF=null, LOADGEN=0;
 const PLAY={on:false, k:0, t:0, speed:1, lastT:0, frame:0};
@@ -1947,16 +1976,20 @@ function execCorrectTick(sd, tcp, a){
     }).catch(function(e){ ex.busy=false; ex.error=String(e); });
 }
 
-function makeModule(md, xyz){
+function makeModule(md, xyz, ringVariant){
+  const red=(ringVariant==='red');
   const g=new THREE.Group(), L=md.L, W=md.W, H=md.H, rh=md.ring_h;
   const xA=-L/2, xB=xA+L*md.fMetal, xC=xA+L*md.fPlast, xD=L/2;
   const bx=(x0,x1,h,mat,z)=>{ const m=new THREE.Mesh(new THREE.BoxGeometry(Math.max(1,x1-x0),W,h),mat);
     m.position.set((x0+x1)/2,0,z||0); g.add(m); };
-  bx(xA,xB,H,matMetal); bx(xB,xC,H,matPlast); bx(xC,xD,rh,matRing,(rh-H)/2);
+  bx(xA,xB,H,matMetal); bx(xB,xC,H,matPlast);
+  // 绿拉环: 底边与模块底边齐平 (z=-H/2..-H/2+rh); 红拉环: 顶面与模块上表面平齐 (z=H/2-rh..H/2)
+  const ringZ = red ? (H-rh)/2 : (rh-H)/2;
+  bx(xC,xD,rh, red?matRingRed:matRing, ringZ);
   const holeL=Math.max(1,md.holeL!=null?md.holeL:(xD-xC)-9.0);   // 32.9 (与 /space/mod 一致)
   const holeW=Math.max(1,md.holeW!=null?md.holeW:W*0.48);        // 10.84
-  const hole=new THREE.Mesh(new THREE.BoxGeometry(holeL,holeW,0.6),matHole);
-  hole.position.set((xC+xD)/2,0,-H/2+rh+0.05-0.3); g.add(hole);
+  const hole=new THREE.Mesh(new THREE.BoxGeometry(holeL,holeW,0.6), red?matHoleRed:matHole);
+  hole.position.set((xC+xD)/2,0, red ? (H/2+0.05-0.3) : (-H/2+rh+0.05-0.3)); g.add(hole);
   g.position.set(xyz[0],xyz[1],xyz[2]); scene.add(g); return g;
 }
 
@@ -1972,7 +2005,7 @@ function mountTo(obj, pan, wx, wy, wz){
 }
 if(D.pan && (D.pan.mods||[]).length){
   D.pan.mods.forEach(m=>{
-    const g=makeModule(D.module, m.xyz); MODALL.push(g);
+    const g=makeModule(D.module, m.xyz, m.ring||'green'); MODALL.push(g);
     g.userData.home=m.xyz.slice();                 // 看门狗归位用: 这只件的"原件位"世界坐标
     const pz=m.pan_xyz||[m.pan[0],m.pan[1],20];
     MODBY[pz.map(v=>Math.round(v*10)/10).join('|')+'|'+m.k]=g;
@@ -2849,7 +2882,7 @@ function healMods(){
   MODALL.forEach(g=>{
     if(!g||!g.userData||!g.userData.home) return;
     const v=g.getWorldPosition(g.position.clone());
-    const bad = (v.z<-60 || v.z>900 || v.x<-400 || v.x>1800 || v.y<-1700 || v.y>2300);
+    const bad = (v.z<-60 || v.z>900 || v.x<-1200 || v.x>1800 || v.y<-1700 || v.y>2300);
     if(!bad) return;
     const h=g.userData.home;
     if(g.parent && g.parent!==scene){
@@ -3737,9 +3770,11 @@ function handoverMoves(){
   const f=(v)=>v.toFixed(1);
   const mv=[], free=[], note=[];
   for(const side of ['R','L']){
-    const ry = (D.racks&&D.racks[side]&&D.racks[side].pos_mm) ? D.racks[side].pos_mm[1] : (side==='R' ? -1050 : 1550);
+    const rk = D.racks && D.racks[side];
+    const ry = rk&&rk.pos_mm ? rk.pos_mm[1] : (side==='R' ? -1050 : 1550);
+    const rx = rk&&rk.pos_mm ? rk.pos_mm[0] : 0;
     const myTabs = tabs.filter(t=>(t.xyz[1]<250)===(side==='R'));
-    const mine = pans.filter(q=>Math.abs(q.p.y-ry)<=140);
+    const mine = pans.filter(q=>Math.abs(q.p.y-ry)<=140 && Math.abs(q.p.x-rx)<=320);
     // 两摞的 x 从实时盘位取 (架子车两摞间距会变, 不能再写死 255/545)
     const colX=[...new Set(mine.filter(q=>q.p.z>=0).map(q=>Math.round(q.p.x)))].sort((a,b)=>a-b);
     for(let c=0;c<2;c++){
@@ -3764,7 +3799,7 @@ function handoverMoves(){
     }
     for(let c=0;c<2;c++){
       const _cx = (colX[c]!==undefined)?colX[c]:(c===0?255:545);
-      const col = pans.filter(q=>Math.abs(q.p.x-_cx)<=TOLM && Math.abs(q.p.y-ry)<=140 && q.p.z>=0);
+      const col = pans.filter(q=>Math.abs(q.p.x-_cx)<=TOLM && Math.abs(q.p.y-ry)<=140 && Math.abs(q.p.x-rx)<=320 && q.p.z>=0);
       if(!col.length){ note.push('T'+(side==='R'?1:2)+' 架顶第'+(c+1)+'垛已空'); continue; }
       const top = col.reduce((a,b)=>b.p.z>a.p.z?b:a, col[0]);
       const dst = free.shift();
@@ -4680,7 +4715,7 @@ function resetScene(){ PLAY_TOK++; _MIRROR_HOLD=performance.now(); PLAN_RUN=null
     resetPanClaims();
     /* 6) 重启预览动画帧 + 看板 */
     refreshCnt(); draw(true);
-    statEl.textContent='已复位: 方盘 R24/L24 (432 件全部回盘) · 桌面料盘空 · 蓝车站台/红车备位 · 视角未变';
+    statEl.textContent='已复位: 全部方盘 ('+((D.pan&&D.pan.mods)?D.pan.mods.length:0)+' 件全部回盘) · 桌面料盘空 · 蓝车站台/红车备位 · 视角未变';
   }catch(e){ statEl.textContent='复位失败: '+e.message; }
 }
 { const _b=document.getElementById('bResetScene'); if(_b) _b.onclick=()=>resetScene(); }
