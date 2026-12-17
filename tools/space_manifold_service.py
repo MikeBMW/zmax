@@ -1046,7 +1046,7 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
 (() => {
   const $ = id => document.getElementById(id), API = '/space/manifold/api/v1/manifold';
   const ST = {scene: null, plan: null, traj: [], hmi: [], sel: 0, hits: [], obsN: 0, ready: false, lastD: null, rng: null};
-  const YAW = 0.58, ELEV = 0.47;
+  let YAW = 0.58, ELEV = 0.47;
 
   async function jget(u) { const r = await fetch(u, {cache: 'no-store'}); return await r.json(); }
   async function jpost(u, b) {
@@ -1182,17 +1182,20 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
       g.fillStyle = '#e2e8f0'; g.font = '10px ui-monospace,monospace';
       g.fillText('选点 s=' + cur.s.toFixed(1) + 'mm  (' + cur.x.toFixed(1) + ', ' + cur.y.toFixed(1) + ', ' + cur.z.toFixed(1) + ')', q[0] + 8, q[1] - 8);
     }
-    // 坐标轴
-    const ax = 42, ay = h - 34;
-    [[70, 0, '#f87171', 'X'], [0, 44, '#34d399', 'Y'], [-18, -18, '#60a5fa', 'Z']].forEach(a => {
-      g.strokeStyle = a[2]; g.lineWidth = 1.4; g.beginPath(); g.moveTo(ax, ay); g.lineTo(ax + a[0], ay + a[1]); g.stroke();
-      g.fillStyle = a[2]; g.font = '9px ui-monospace,monospace'; g.fillText(a[3], ax + a[0] * 1.12, ay + a[1] * 1.12 + 3);
+    // 坐标轴（X/Y/Z 箭头方向按当前投影真实方向画，随方位角对齐一起变）
+    const ax = 42, ay = h - 34, o0 = rawProj([0, 0, 0]);
+    [[[60, 0, 0], '#f87171', 'X'], [[0, 60, 0], '#34d399', 'Y'], [[0, 0, 60], '#60a5fa', 'Z']].forEach(a => {
+      const q = rawProj(a[0]); let dx = q[0] - o0[0], dy = q[1] - o0[1];
+      const L = Math.hypot(dx, dy) || 1; dx = dx / L * 42; dy = dy / L * 42;
+      g.strokeStyle = a[1]; g.lineWidth = 1.4; g.beginPath(); g.moveTo(ax, ay); g.lineTo(ax + dx, ay + dy); g.stroke();
+      g.fillStyle = a[1]; g.font = '9px ui-monospace,monospace'; g.fillText(a[2], ax + dx * 1.18 - 3, ay + dy * 1.18 + 3);
     });
     // 标题
     g.fillStyle = '#7dd3fc'; g.font = '11px ui-monospace,monospace';
-    g.fillText('安全管道 solve_corridor() · ' + ST.traj.length + ' 个采样点 · 包络 20mm · 附近障碍盒 ' + near.length + ' / ' + obs.length, 10, 16);
+    g.fillText('安全管道 solve_corridor() · ' + ST.traj.length + ' 个采样点 · 包络 20mm · 附近障碍盒 ' + near.length + ' / ' + obs.length +
+      (ST.task ? ' · 任务 step ' + ST.task.step_id + ' 跨度 ' + Math.hypot(ST.task.attractor.x - ST.task.start.x, ST.task.attractor.y - ST.task.start.y).toFixed(0) + 'mm' : ''), 10, 16);
     g.fillStyle = '#64748b'; g.font = '10px ui-monospace,monospace';
-    g.fillText('投影：等轴测 · 青色管体宽度按真实 mm 比例绘制（不是示意图）', 10, 30);
+    g.fillText('投影：等轴测 · 方位角按起终点方向对齐（通道横向展开） · 青色管体宽度按真实 mm 比例绘制（不是示意图）', 10, 30);
   }
 
   function drawEllipsoid(sr, sa, gains) {
@@ -1615,15 +1618,31 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
     } catch (e) { $('mfInfo').textContent = 'debug/state 失败: ' + e.message; }
   }
 
+  function pickWideTask(tasks) {
+    // 用场景契约里真实搬运任务的起终点（起点=料盘槽位、终点=方盘槽位），跨度大，n 型安全通道才按真实比例展开
+    let best = null, bestD = -1;
+    for (const t of tasks || []) {
+      if (t.kind !== 'mod' || !t.start || !t.attractor) continue;
+      const d = Math.hypot(t.attractor.x - t.start.x, t.attractor.y - t.start.y);
+      if (d > bestD) { bestD = d; best = t; }
+    }
+    return best;
+  }
   async function initMf() {
     try {
       $('mfInfo').textContent = '加载 /scene 与 /plan…';
       ST.scene = await jget(API + '/scene');
       ST.hmi = (ST.scene.trajectory_stream && ST.scene.trajectory_stream.points) || [];
+      ST.task = pickWideTask((ST.scene.dynamic_schedule && ST.scene.dynamic_schedule.tasks) || []);
+      if (!ST.task) throw new Error('/scene 没有 mod 搬运任务');
+      const s0 = ST.task.start, g0 = ST.task.attractor;
+      // 方位角对齐起终点方向：等轴测默认视角会把 n 型通道压成竖直窄条，对齐后通道横向展开、跨度看得清
+      const ddx = g0.x - s0.x, ddy = g0.y - s0.y;
+      if (Math.hypot(ddx, ddy) > 1e-6) YAW = Math.atan2(-ddy, ddx);
       const cfg = await jpost('/constraints', {task_id: 'MANIFOLD-VIS', sigma_radial: 0.3, sigma_axial: 6.0, cost_weight: 1.0, max_velocity: 300});
       const pl = await jpost('/plan', {config_id: cfg.config_id,
-        start_pose: {x: 765, y: -163.31, z: 117.6, qw: 1, qx: 0, qy: 0, qz: 0},
-        goal_pose: {x: 814.7, y: -119.11, z: 91.6, qw: 1, qx: 0, qy: 0, qz: 0},
+        start_pose: {x: s0.x, y: s0.y, z: s0.z, qw: 1, qx: 0, qy: 0, qz: 0},
+        goal_pose: {x: g0.x, y: g0.y, z: g0.z, qw: 1, qx: 0, qy: 0, qz: 0},
         up_mm: 50, env_mm: 20});
       ST.plan = pl; ST.traj = (pl.trajectory || []).filter(p => p.x !== undefined);
       if (!ST.traj.length) throw new Error('plan 没有 trajectory');
@@ -1632,7 +1651,11 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
       ST.sel = +rg.value;
       rg.oninput = () => { ST.sel = +rg.value; selectPoint(); };
       drawScene(); await selectPoint();
-      $('mfInfo').innerHTML = '安全管道 <b>' + pl.corridor_id + '</b> · status=' + pl.status + ' · 长度 ' + (pl.metrics ? pl.metrics.length_mm : '—') + 'mm · 最小净空 ' + (pl.metrics ? pl.metrics.min_clearance_mm : '—') + 'mm · 包络 20mm<br>' + $('mfInfo').innerHTML;
+      const span = Math.hypot(g0.x - s0.x, g0.y - s0.y);
+      $('mfInfo').innerHTML = '场景任务 step ' + ST.task.step_id + ' (' + ST.task.kind + '/' + ST.task.phase + ') · 起点 (' +
+        s0.x.toFixed(1) + ', ' + s0.y.toFixed(1) + ', ' + s0.z.toFixed(1) + ') → 终点 (' + g0.x.toFixed(1) + ', ' + g0.y.toFixed(1) + ', ' + g0.z.toFixed(1) +
+        ') · 起点→终点 XY 跨度 ' + span.toFixed(1) + 'mm<br>安全管道 <b>' + pl.corridor_id + '</b> · status=' + pl.status + ' · 长度 ' +
+        (pl.metrics ? pl.metrics.length_mm : '—') + 'mm · 最小净空 ' + (pl.metrics ? pl.metrics.min_clearance_mm : '—') + 'mm · 包络 20mm<br>' + $('mfInfo').innerHTML;
     } catch (e) {
       $('mfInfo').innerHTML = '<span style="color:#f87171">流形几何可视化加载失败: ' + e.message + '</span>';
     }
