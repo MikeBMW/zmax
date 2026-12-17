@@ -4626,6 +4626,17 @@ window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN
   frameAge(){ return PLAY&&PLAY.lastDraw? (performance.now()-PLAY.lastDraw)/1000 : null; },
   setAttractor(x,y,z){ _setAttractor(x,y,z); return (ATTRA&&ATTRA.visible)? ATTRA.position.toArray() : null; },
   wristFrame(side,w,h){ return renderViewFrame(side,w,h); },
+  applyHomePose(Rdeg,Ldeg){
+    const mp={R:Rdeg, L:Ldeg}; let n=0;
+    ['R','L'].forEach(k=>{
+      const a=ARMS[k], d=mp[k];
+      if(!a || !Array.isArray(d) || d.length!==6) return;
+      const q=d.map(v=>v*Math.PI/180);
+      a.q=q.slice(); a.q0=q.slice(); updateArm(a); n++;
+    });
+    if(n){ try{ _MIRROR_HOLD=performance.now(); }catch(e){} try{ draw(true); }catch(e){} }
+    return n;
+  },
   viewFrame(name,w,h){ return renderViewFrame(name,w,h); },
   viewSig(){ return SIDES.map(sd=>((sd.k|0)+':'+((sd.f||0).toFixed(3))+':'+(sd.done?1:0))).join(',')+'|'
                     +(ATTRA&&ATTRA.visible?ATTRA.position.x.toFixed(0)+','+ATTRA.position.y.toFixed(0):'-')

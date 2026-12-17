@@ -1279,13 +1279,20 @@ async function syncHomePose(){
     if(j&&j.saved&&j.R&&j.L){
       const q0=s.data&&s.data.arms&&s.data.arms.arms&&s.data.arms.arms.R&&s.data.arms.arms.R.q_deg;
       const same=q0&&q0.length===6&&q0.every((v,i)=>Math.abs(v-j.R[i])<0.02);
+      const applyPose=()=>{
+        let ok=false;
+        try{ if(typeof s.applyHomePose==='function'){ ok=s.applyHomePose(j.R,j.L)>0; } }catch(e){}
+        if(!ok){ try{ f.contentWindow.location.reload(); }catch(e){} }
+        try{ refreshArms(); }catch(e){}
+        try{ updateWristFeeds(true); }catch(e){}      /* ②③④⑤ 视图立刻按新姿态重画 */
+      };
       if(HOME_AT===undefined){
         if(same){ HOME_AT=j.saved_at; }
-        else { try{ f.contentWindow.location.reload(); }catch(e){} HOME_AT=j.saved_at; log('姿态同步: 场景默认姿态 → 已保存姿态 ('+j.saved_at+')'); }
+        else { applyPose(); HOME_AT=j.saved_at; log('姿态同步: 场景默认姿态 → 已保存姿态 ('+j.saved_at+')'); }
       } else if(HOME_AT!==j.saved_at){
         let on=false; try{ const si=s.stepInfo?s.stepInfo():null; on=!!(si&&si.on); }catch(e){}
         if(!on){
-          try{ f.contentWindow.location.reload(); }catch(e){}
+          applyPose();
           HOME_AT=j.saved_at; log('姿态同步: 默认姿态已更新 ('+j.saved_at+')');
         }
       }
