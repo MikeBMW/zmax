@@ -6,7 +6,7 @@
 要点（改任一个都会崩页数，详见 SKILL.md 步骤 3）:
   · 行距用精确值 Pt(14.5)，不能用倍数
   · 超长行按显示宽度截断（中文 2 列 + 行号 6 列，预算 100 列）
-  · 每 50 行显式分页；正文页数必须 = ceil(行数/50)
+  · 每页首行用 page_break_before=True（不要插分页段落）；正文页数必须 = ceil(行数/50)
 """
 from __future__ import annotations
 
@@ -181,6 +181,9 @@ def main():
             r.font.size = Pt(8)
             r.bold = row[0] in ("序", "")
             set_cjk(r, CJK_H if r.bold else CJK)
+    for row in tb.rows:
+        trPr = row._tr.get_or_add_trPr()
+        trPr.append(OxmlElement("w:cantSplit"))
     tb.autofit = False                      # ← 三处都要：autofit + tblGrid + cell
     sc = 156.0 / float(sum(widths))
     for i, w in enumerate(widths):
@@ -198,14 +201,13 @@ def main():
         r = par.add_run(txt)
         r.font.size = Pt(9)
         set_cjk(r)
-    doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+    doc.add_paragraph()
 
-    # ── 正文：每页 50 行 ──
+    # ── 正文：每页 50 行（用 page_break_before，别插分页段落）──
     for i, line in enumerate(lines, 1):
-        if i > 1 and (i - 1) % PER_PAGE == 0:
-            doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
         par = doc.add_paragraph()
         pf = par.paragraph_format
+        pf.page_break_before = (i == 1) or ((i - 1) % PER_PAGE == 0)
         pf.line_spacing = Pt(14.5)          # ← 精确值，不能写倍数
         pf.space_before = Pt(0)
         pf.space_after = Pt(0)

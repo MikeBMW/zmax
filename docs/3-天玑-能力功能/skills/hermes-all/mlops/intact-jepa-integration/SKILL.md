@@ -451,6 +451,9 @@ predictor 81 · inverse_actor 14 · projector 9 · pred_proj 9 · action_encoder
 ## 8f. 潜空间长什么样 (被问「潜空间/embedding 空间是什么样子」时)
 
 口径 = 真视频 → ViT → projector → `z`, 然后量它的几何, 不要拿"192 维, 每维代表一个抽象特征"糊过去。
+
+**潜向量不是裸 ViT 输出**: ViT-tiny(patch14, 224²) 输出 `[257,192]` tokens（1 CLS + 256 patch，末尾 LN），链路只取 CLS `[:,0]` 再过 projector MLP `192→2048→192` 得 `z/emb`(192d)；`/space/model/intact` 的 t-SNE 画的是 projector 后的 192d `z/emb`，不是 257 token。页面/答复标注必须与 ckpt `config.json` 对齐（cube ckpt：patch14、hidden 192、projector 192→2048→192；旧图写 patch16/768→192 是错的，出现就改）。
+
 可重跑探针见 `scripts/probe_latent_shape.py`。实测(pusht 真视频
 `zmax_data/l4_ab/intact_results/videos/pusht_seed0/env_0.mp4`, 50 帧@15fps, 取 16 个 3 帧窗, `z = emb[:,-1]`):
 
@@ -467,6 +470,8 @@ predictor 81 · inverse_actor 14 · projector 9 · pred_proj 9 · action_encoder
   ⇒ horizon 一拉长, `z+(goal−z)/k` 就走出了这条 C 形流形(解码出来不是人话)。
 - **样本数要说清**: 16 帧时参与比 2.2 只是**下界**(上限 = 样本数); 要判"芯子几维"得几百帧。
   但 PC1 62% / 前 3 占 95% 这个结论不会翻, 别因为"样本少"就把结论也撤了。
+
+**「这本质是流形几何么」的回答口径**: 不能直接称严格流形——它是学习出的 192d 欧氏嵌入空间，无显式度规/坐标图/曲率/拓扑；t-SNE 只是 2D/3D 可视化嵌入，坐标没有绝对意义，不是流形坐标图。经验上数据有低维流形结构（PC 统计/距离-进度相关见上；`/space/model/intact` 缓存的 t-SNE 面板 `rank_eff` 约 2.96/3.34），可说「192 维壳子里的 2~3 维低维弯曲子集/学习潜流形」，但不能等同于 `/space/manifold` 那种人工定义的「11D 状态向量+对角度规椭球」，也不是有曲率/拓扑孔洞的卡拉比-丘；要严格称流形需先定义拉回度规/黎曼度量等。
 
 说人话模板: "外壳 192 维, 芯子 2~3 维 —— 像一条在 192 维空间里弯成 C 形的绳子, 任务进度就是走到绳子上哪一点;
 距离=进度差, 不是画面差。"
@@ -486,6 +491,14 @@ predictor 81 · inverse_actor 14 · projector 9 · pred_proj 9 · action_encoder
 - **口径自检(可现场算)**: 真实视频首尾 `|goal-z| = 20.18`, `horizon=5` ⇒ 每拍意图≈4.0, 与相邻帧潜空间距离
   3.68±1.39 同量级(数见 §8f) ⇒ "除以剩余步数"不是拍脑袋。
 - 一句话: **意图 = 目标减现在(/剩余步数), 预测 = 动作加现在**。
+
+## 8h. 11D 条件 → 192D 潜空间 (FiLM 条件场)
+
+- **不要逐元素乘**：192 维 `z/emb` 与 11 维 `s11` 维度/量纲都不是一套，`z(192) × s(11)` 无定义；也不能把 11D 直接当「几何乘法」塞进潜空间。科学做法 = 度规归一化 → MLP → FiLM 调制：`u = [ (x−xref)/σr, (y−yref)/σr, (z−zref)/σa, t/T, Fx/18, Fy/18, Fz/18, σr/0.3, σa/6, confidence, cost ]` 截断 ±10，`z' = z ⊙ (1+γ(u)) + β(u)`。
+- 实现：`src/lerobot/policies/intact/condition_11d.py`（`Condition11D`, MLP 11→64→64→2×192，**最后一层零初始化** ⇒ 初始 `z'==z` 逐位恒等；严格校验维度；confidence NaN/null→0 不传播 NaN；支持 `(B,D)` 与 `(B,T,D)`，`ref` 传 attractor 使 xyz 成度规误差）。
+- 结构自测：`gui-venv311/bin/python tools/intact_11d_condition_selftest.py`（报告 `zmax_data/reports/intact_11d_condition_selftest.json`）。必过：零初始化 `max|Δz|=0.0`；0.3mm→1.0、6mm→1.0；NaN confidence 全有限；坏维度/批次抛 ValueError；`state_dict` 往返 0.0；玩具随机目标 loss 下降且有 encoder 梯度（参数 29,888）。
+- 🔴 **结构自测不是能力提升**：目前没有物理配对的（11D 状态，INTACT 192D latent，动作）数据集；报告必须写“仅结构/零回退/可训练自测，未证明任务收益”。要做真实验：采配对数据 → 冻结主干只训条件 adapter（零初始化）→ 注入到 **动作产生链**（`inverse_actor` / `intent_actor` 或 predictor 条件输入），不要只注入不产动作的 DiT 纤维分支（已有 48 rollout 全 75% 无提升的负结果）→ 同 seed A/B + 条件置零/打乱/子集消融，有提升才进默认档。
+- 条件输入要保证因果可用（不要用未来轨迹/同拍真值造成泄漏）；`σr/σa` 只是配置常量，`confidence` 缺真值用 0；归一化后的条件才喂 MLP。当前 `/space/model/intact` 服务若 `loaded=false`，上述模块只是离线模块，别声称已在役推理里生效。
 
 ## 9. 纪律
 

@@ -39,8 +39,9 @@ metadata:
    sec.top_margin=Mm(15); sec.bottom_margin=Mm(12); sec.left_margin=Mm(18); sec.right_margin=Mm(13)
    pf.line_spacing = Pt(14.5)     # 精确行距: 50 行 × 14.5pt = 256mm, 稳落 270mm 版心
    run.font.size = Pt(7.5); run.font.name = "Consolas"
-   # 每 50 行: doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+   # 第 1 行与每个 50 行页首：pf.page_break_before = True（不要额外插分页段落）
    ```
+   - 🔴 **不要在满页后插入 `add_break(WD_BREAK.PAGE)` 段落**：前一页已满时那个分页段落会先被挤到下一页再触发分页，产生空页/溢出页，页数不再等于 `1 + ceil(提交行数/50)`。正文每页首行用 `pf.page_break_before = (n == 1) or ((n - 1) % 50 == 0)`；章节标题同理用 Heading 1 的 `paragraph_format.page_break_before = True`，删掉显式 `page_break(doc)`。
    - 🔴 **行距只能写精确值 `Pt(n)`，不能写倍数**（`line_spacing=1.4`）：倍数按字体自然高度算，50 行溢出半页 ⇒
      每 50 行多出一页，5000 行会变成 148~153 页而不是 101 页。
    - 🔴 **超长行按「显示宽度」截断，并把行号前缀算进去**：中文按 2 列，`"%4d  "` 占 6 列，总预算 100 列
@@ -53,10 +54,14 @@ metadata:
    - 页数当场算：`正文页 = ceil(行数/50)`，总页 = 1（清单页）+ 正文。逐页核行号：第 k 个代码页必须从
      `(k-2)*50+1` 起到 `(k-1)*50` 止；任何一页不是 50 行就是有行被换行了。
 4. **说明书**：11 章 + 3 附录（详见 references/registration-materials.md 的骨架）。每个功能模块按「功能描述 / 输入 / 处理逻辑 / 实测结果 / 输出 / 异常处理」六段写，段落里带真实数字。界面章节必须配真截图，图注在图下方。
+   - 用户说“按最新状态重新做”：把旧 generator 克隆成新的日期脚本、输出到新的 `deliverables/<名称>_<版本>_<日期>/`，不覆盖旧包；重新从 live 页面截图、从接口/截图取数改写说明书与 PPT，旧文本里的数字不能直接沿用。
+   - 最新页面截图可这样取：`chromium --headless=new --no-sandbox --disable-gpu --hide-scrollbars --window-size=1400,10000 --virtual-time-budget=8000 --screenshot=full.png <URL>`，用 `browser_console` 读目标卡片 `getBoundingClientRect()` 的 `top/left/width/height` 作为 PIL 裁剪框，按卡片切图再嵌入 Word。
 5. **登记信息表**：按登记系统字段逐条填（字段表见 references/registration-materials.md），主要功能与技术特点写成可直接粘贴的段落；附件清单里把营业执照、委托书标 `[待办]` 并标红。
 6. **PPT**：10 页骨架见 references/registration-materials.md；卡片式关键数字（延迟/限幅/力栅栏/契约体积），配势场图与多窗界面截图。
 7. **逐页取证**：`soffice --headless --convert-to pdf` → `pdfinfo` 数页（源程序页数必须等于 `ceil(行数/50)`）→ `pdftoppm` 抽封面/正文/图片页/末页，用 vision 目检排版；`docx_validate.py` 三份 docx 全 `ok:true`。
 8. **交付**：`zmax_data/deliverables/<名称>_<版本>_<日期>/` 放 docx + pdf + README.txt + SHA256SUMS.txt；**docx/pptx/pdf 不进 git**（仓库已 ignore），只提交生成脚本，脚本路径写进 README 以便复现。
+   - 用户明确要“真实代码”或用于审核留证时，再附 `05_真实源代码/`（实际提交的核心源文件副本 + 路径/行数/字节/SHA-256 的 `SOURCE_MANIFEST.json`）与 `06_最新运行截图/`（截图副本 + 尺寸/哈希清单）；正文材料里仍以源程序鉴别材料为准。
+   - 交付后跑一遍：三份 docx 用 `docx_validate.py` 均 `ok:true`；四个 PDF `pdfinfo` 页数；`pdffonts` 中文均 `emb=yes`；PPT 逐页渲染检查文字溢出。
 
 ## 铁律与坑
 
@@ -65,6 +70,8 @@ metadata:
   只设 `cell.width` 时 LibreOffice 按等宽排，`tools/space_manifold_service.py` 会被折成三行、整页行高翻倍。
   首列（序号）给 ≥10 mm，再窄数字会压到左框线上，看着像缺字。
 - **短小节后面不要强分页**：错误码表这类只占三分之一页的小节后若 `page_break`，下一页开头就是半页空白，像排版事故。
+- **表格行要 `w:cantSplit`**：给每个 `row._tr.get_or_add_trPr()` 追加 `<w:cantSplit/>`；否则一行单元格文字会在分页处裂开，最多只剩一个“存”字孤零零落在下一页。同时把明显超长的单元格文案缩短，不能只靠调字号。
+- **页数验收用两套数**：Word/PDF 总页 = 源程序清单页 1 + 正文 `ceil(提交行数/50)`；`scripts/verify_deliverables.sh` 或 pdftotext 逐页计数时必须同时核“正文页 50 行、末页余数”，不要只核总页数。
 - **图注位置按图片实际高度现算**：`高 = 宽 × 图高/图宽`，注文 y 必须 > `图顶 + 高`；写死 `y=4.62` 会压在图底边上（7.9 in 宽的 1266×500 图高 3.12 in，图底在 4.80）。
 - **代码/JSON 块要逐段 `keep_together + keep_with_next`**，否则一段请求示例被分页切成两半，一半在上页末尾、一半在下页开头。
 - **目录/页码是域不是文本**：`TOC` 与 `PAGE/NUMPAGES` 要手写 `w:fldChar`（begin/instrText/separate/end），打开后需 `Ctrl+A → F9` 才出页码 —— 交付说明里必须写这句，否则用户以为坏了。

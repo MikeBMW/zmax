@@ -285,6 +285,8 @@ metadata:
 🔴 **「系统太慢了, 清理一下」先量再停**: 32 核机上 `load 5 / CPU idle 84% / PSI≈0 / GPU 3%` 就不是资源瓶颈
 (体感慢多半来自远程桌面编码 ToDesk 70%+、VSCode 语言服务索引、渲染服务空转)。动作顺序:
 `uptime`+`nproc` → `/proc/pressure/*` → `nvidia-smi` → `ps --sort=-pcpu` → 才决定停什么。
+- 🔴 **请求链路慢先按阶段量 `ms`，常见主因是每个请求 spawn 子进程重载模型**: 实测 4.7s 的接口里 4.2s 是每次 `POST` 都新起 `python` 进程 `import torch + YOLO(weights)`；改成常驻本地 HTTP worker（启动时模型加载一次并预热，请求只做推理）并保留旧子进程回退后，单请求降到 ~85ms。先用接口返回的逐段耗时/host load/GPU 利用率定位；优化前后用同一输入对比输出数值（框数/点数/判定）不变，并回读新字段（如 `engine=resident-worker`）确认走的是新路径。
+  - 🔴 **提速常驻件默认不 enable 开机自启**：为提速起的 GPU/内存常驻 worker 交付时一律 `systemctl disable --now`（只留 unit 文件 + 手动启动命令），保留按需冷启动 fallback；尤其用户已说“系统慢/不要占资源”时，不得把新常驻进程留在后台。回读 `is-enabled=disabled / is-active=inactive` 与端口关闭再汇报；不要只说“已提速”。
 - 🔴 **停之前查谁在消费它**(否则把输入源当展示层停掉): `ps -o args= -p <引擎pid> | grep -E 'url|port'` +
   `systemctl cat <unit>` 的注释。实测把 `zmax-fw-render`(8801) 与 `zmax-ar-render`(8802) 当"没人看的空转"停掉,
   而引擎的 `--l4-frame-url` 正是这两路 ⇒ L4 立刻断输入。**渲染帧服务是输入源, 不是展示层**。
