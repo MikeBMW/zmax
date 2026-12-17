@@ -530,11 +530,11 @@ def _side_plan(d, side):
     arm = side
 
     up_pos = sorted([q for q in pn["pos_mm"] if (q[1] < tcy) == (side == "R")], key=lambda q: q[0])
-    rack_pans = sorted(rk["pans"], key=lambda q: (q["group"], -q["lvl"]))
+    # 注意: 上料源只允许桌面方盘 (table / table_gray)。历史上这里会追加三层架顶的满盘补足 30 件，
+    # 导致 plan.json 引用架顶模块；页面加载时 plan 预览把它们从方盘上摘下来，后续一换盘就像
+    # "光模块从两侧架子车飞出来"。架子车只用于 ③ 换盘，不作为上料源 (灰桌才是上料源)。
     pans = [{"pos": [q[0], q[1], q[2]], "src": "table", "idx": i, "id": "%s_tab%d" % (side, i)}
             for i, q in enumerate(up_pos)]
-    for rp in rack_pans:
-        pans.append({"pos": list(rp["xyz"]), "src": "rack", "idx": len(pans), "id": rp["id"], "lvl": rp["lvl"]})
 
     st = [s for s in tray["stacks"] if s["side"] == side][0]
     trays, tray_ids = st["xyz"], st["ids"]
@@ -2256,6 +2256,11 @@ function panKey(a){ return a.map(v=>Math.round(v*10)/10).join('|'); }
 function buildItems(sd){
   const ITEMS=sd.items; ITEMS.length=0;
   const USED=new Set();                      // 本侧已占用的件 (一只件只允许被一个步骤搬)
+  // 计划源件只允许在桌面/灰桌工位区内 (x -960..950, y -550..1050); 架车上的件只由 ③ 换盘搬盘带跑,
+  // 任何计划 (旧 plan.json / 视觉 / 补盘) 都不许把架顶件当上料源 (否则摘出方盘 → 像飞出来)。
+  const onDesk=function(m){
+    try{ const q=wpos(m); return q[0]>=-970 && q[0]<=960 && q[1]>=-560 && q[1]<=1060; }catch(e){ return false; }
+  };
   sd.toolLen=(sd.plan && sd.plan.tool_len)||0;      // 末端执行器长 (法兰→吸嘴); 0 = 老规划(夹爪/TCP=抓取点)
   const steps=sd.plan.steps;
   steps.forEach((st,i)=>{
@@ -2275,7 +2280,7 @@ function buildItems(sd){
        或少搬一件 (料盘 29/30)。候选按距离排序, 取第一只还没被占用的。 */
     if(st.mod && st.mod.xyz){
       const t=st.mod.xyz, cand=[];
-      modMeshes().forEach(function(g){ if(!g.visible) return; if(USED.has(g)) return; const q=wpos(g);
+      modMeshes().forEach(function(g){ if(!g.visible) return; if(USED.has(g)) return; if(!onDesk(g)) return; const q=wpos(g);
         const d=(q[0]-t[0])*(q[0]-t[0])+(q[1]-t[1])*(q[1]-t[1])+(q[2]-t[2])*(q[2]-t[2]);
         if(d<=1600) cand.push([d,g]); });                 // 40mm 内候选
       cand.sort(function(a,b){ return a[0]-b[0]; });
@@ -2284,7 +2289,7 @@ function buildItems(sd){
     /* ② 退路: 按 id / 盘位+序号 */
     if(!m){
       const a=(st.mod_id && MODBY_ID[st.mod_id]) || MODBY[panKey(st.pan_xyz_src||st.pan_xyz)+'|'+st.k] || null;
-      if(a && !USED.has(a)){ m=a; USED.add(a); }
+      if(a && !USED.has(a) && onDesk(a)){ m=a; USED.add(a); }
     }
     const pm=(st.pan_id && PANBY_ID[st.pan_id])?PANBY_ID[st.pan_id]:null;
     const dm=(st.dst_pan_id && PANBY_ID[st.dst_pan_id])?PANBY_ID[st.dst_pan_id]:null;
@@ -2676,9 +2681,9 @@ async function loadPlan(){
     (PL.sides||[]).forEach(sp=>{
       const sd={arm:sp.arm, plan:sp, items:[], kf:null, k:0, t:0, done:false};
       buildItems(sd); SIDES.push(sd);
-      // 模块一律脱离父级, 由 placeMods 逐帧给世界坐标 (挂父级会随盘漂)
-      sd.items.forEach(o=>{ if(o.kind==='mod'&&o.mesh&&o.mesh.parent!==scene){ scene.attach(o.mesh); } });
-      if(sd.items.length){ try{ placeMods(sd, 0, 0, null); }catch(e){} }
+      /* 仅作预览/镜像计划缓存: 不脱离方盘、不写世界坐标。旧版这里把 plan 里的件 scene.attach 并
+         placeMods, 导致一进页面就把桌面/架顶方盘里的件摘出来 (换盘或复位时像从架子车飞出来)。
+         真正播放 (②/⑦/镜像) 时由 applyPlan + placeMods 再接管。 */
     });
     for(let a=0; a<3 && !IKSIDES; a++){        // 服务重启/冷解算窗口内会 500, 重试 3 次
       try{
