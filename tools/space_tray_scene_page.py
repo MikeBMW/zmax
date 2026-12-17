@@ -272,47 +272,71 @@ def scene_payload():
     pay["tray"]["stacks"] = stacks
     pay["tray"]["stack"] = stacks[0]
     pay["sides"] = list(SIDE_NAMES)
-    # ── 桌面填充平板 (2026-12-17): 黑色小车与黄桌/灰桌之间的缝装平板, 用螺栓固定在小车上 ──
+    # ── 桌面填充平板 (2026-12-17): 小车四周缝装平板 (前后=小车↔黄/灰桌 · 左右=两桌之间小车两侧缺口), 螺栓固定在小车上 ──
     tb_pos = pay["table"]["pos_mm"] or [650, 250, -15]
     tsiz = pay["table"]["size_mm"] or [tb["Dd"], tb["L"], tb["T"]]
-    tdx = min(tsiz[0], tsiz[1]) / 2.0                    # 桌半深 (X)
+    tdx, tdy = min(tsiz[0], tsiz[1]) / 2.0, max(tsiz[0], tsiz[1]) / 2.0  # 桌 半深(X)/半长(Y)
     cpos = pay["cart"]["pos_mm"] or [0, 250, -375]
     clx, cly = ct["L"] / 2.0, ct["W"] / 2.0              # 车 X 半长 / Y 半宽
     gray_cx = cpos[0] - clx - 60.0 - tdx                 # 灰桌落位: 车后留 60mm 缝 (与页面一致)
-    gaps = [("+X", "黄桌", cpos[0] + clx, tb_pos[0] - tdx),
-            ("-X", "灰桌", gray_cx + tdx, cpos[0] - clx)]
     _CLR, _THK, _ZTOP = 0.5, 12.0, 0.0
+    xL_gray, xR_yel = gray_cx + tdx, tb_pos[0] - tdx     # 灰桌右边 / 黄桌左边 (-360 / 350)
+    y0_tab, y1_tab = tb_pos[1] - tdy, tb_pos[1] + tdy    # 桌 Y 范围 (-550..1050)
+    cx0, cx1 = cpos[0] - clx, cpos[0] + clx              # 车 X 范围 (-300..300)
+    cy0, cy1 = cpos[1] - cly, cpos[1] + cly              # 车 Y 范围 (-150..650)
     plates = []
-    for side, tname, x0, x1 in gaps:
-        width = round(x1 - x0, 2)
+
+    def _add_plate(axis, x0, x1, y0, y1, seam, out, against, kind):
+        width = round((x1 - x0) if axis == "x" else (y1 - y0), 2)
         px0, px1 = x0 + _CLR, x1 - _CLR
-        py0, py1 = cpos[1] - cly + 1.0, cpos[1] + cly - 1.0
-        out = 1.0 if side == "+X" else -1.0
-        seam = x0 if side == "+X" else x1                # 与小车相接的竖缝 x
+        py0, py1 = y0 + _CLR, y1 - _CLR
         straps, brackets = [], []
-        for sy in (cpos[1] - 200.0, cpos[1], cpos[1] + 200.0):
-            # 跨缝压板 60×36×5: 一半压车顶板, 一半压平板, 每侧 1×M6 内六角
-            straps.append({"center": [seam, sy, 2.5], "size": [60.0, 36.0, 5.0],
-                           "bolts": [[seam - 15.0, sy, 0.0], [seam + 15.0, sy, 0.0]]})
-            # 车侧 L 托架: 竖肢 6 贴车侧板 (2×M8 拧入车体), 横肢 6 托平板底 (z=-12)
-            brackets.append({"seam_x": seam, "y": sy, "dir": side,
-                             "leg_v": {"x": sorted([seam, seam + out * 6.0]), "z": [-70.0, -12.0]},
-                             "leg_h": {"x": sorted([seam, seam + out * (width - 4.0)]), "z": [-18.0, -12.0]},
-                             "bolts_M8": [[seam + out * 6.0, sy - 9.0, -40.0],
-                                          [seam + out * 6.0, sy + 9.0, -40.0]]})
-        plates.append({"side": side, "against": tname,
-                       "gap_x": [round(x0, 2), round(x1, 2)], "gap_w": width,
+        if axis == "x":                                  # 缝沿 Y; 压板 60(跨缝 X)×36(Y); 托架贴车 X 侧面
+            stations = [cpos[1] - 200.0, cpos[1], cpos[1] + 200.0]
+            for sy in stations:
+                straps.append({"center": [seam, sy, _ZTOP + 2.5], "size": [60.0, 36.0, 5.0],
+                               "bolts": [[seam - 15.0, sy, 0.0], [seam + 15.0, sy, 0.0]]})
+                hw = width - 4.0
+                brackets.append({"axis": "x", "seam": seam, "dir": out, "at": sy,
+                                 "leg_v": {"lo": sorted([seam, seam + out * 6.0]), "z": [-70.0, -12.0]},
+                                 "leg_h": {"lo": sorted([seam, seam + out * hw]), "z": [-18.0, -12.0]},
+                                 "bolts_M8": [[seam + out * 6.0, sy - 9.0, -40.0],
+                                              [seam + out * 6.0, sy + 9.0, -40.0]]})
+        else:                                            # 缝沿 X; 压板 36(X)×60(跨缝 Y); 托架贴车 Y 侧面
+            stations = [cpos[0] - 180.0, cpos[0], cpos[0] + 180.0]
+            for sx in stations:
+                straps.append({"center": [sx, seam, _ZTOP + 2.5], "size": [36.0, 60.0, 5.0],
+                               "bolts": [[sx, seam - 15.0, 0.0], [sx, seam + 15.0, 0.0]]})
+                hw = width - 4.0
+                brackets.append({"axis": "y", "seam": seam, "dir": out, "at": sx,
+                                 "leg_v": {"lo": sorted([seam, seam + out * 6.0]), "z": [-70.0, -12.0]},
+                                 "leg_h": {"lo": sorted([seam, seam + out * hw]), "z": [-18.0, -12.0]},
+                                 "bolts_M8": [[sx - 9.0, seam + out * 6.0, -40.0],
+                                              [sx + 9.0, seam + out * 6.0, -40.0]]})
+        plates.append({"axis": axis, "kind": kind, "against": against,
+                       "gap": [round(x0, 2), round(x1, 2), round(y0, 2), round(y1, 2)],
+                       "gap_w": width,
                        "x": [round(px0, 2), round(px1, 2)], "y": [round(py0, 2), round(py1, 2)],
                        "z": [_ZTOP - _THK, _ZTOP], "thk": _THK,
                        "size": [round(px1 - px0, 2), round(py1 - py0, 2), _THK],
                        "center": [round((px0 + px1) / 2.0, 2), round((py0 + py1) / 2.0, 2), _ZTOP - _THK / 2.0],
-                       "seam_x": seam, "straps": straps, "brackets": brackets,
+                       "seam": seam, "dir": out, "seam_x": seam,
+                       "straps": straps, "brackets": brackets,
                        "n_strap": len(straps), "n_M6": 2 * len(straps), "n_M8": 2 * len(brackets)})
+
+    _add_plate("x", cx1, xR_yel, cy0, cy1, cx1, +1.0, "黄桌 (小车 +X)", "gap_table")
+    _add_plate("x", xL_gray, cx0, cy0, cy1, cx0, -1.0, "灰桌 (小车 −X)", "gap_table")
+    _add_plate("y", xL_gray, xR_yel, cy1, y1_tab, cy1, +1.0, "工位 +Y 端缺口 (两桌之间)", "gap_side")
+    _add_plate("y", xL_gray, xR_yel, y0_tab, cy0, cy0, -1.0, "工位 −Y 端缺口 (两桌之间)", "gap_side")
     pay["gap_plates"] = {
-        "note": "黑色小车两侧填充平板: 填小车→黄桌 / 灰桌的缝; 顶面 z=0 与桌面/车顶齐平, 厚 12; "
-                "连接=每侧 3 块跨缝压板(60×36×5, 每块 2×M6: 1 入车顶板 + 1 入平板) "
-                "+ 3 个车侧 L 托架(竖肢 2×M8 拧入车体, 横肢托板底), 螺栓固定在小车上",
+        "note": "黑色小车四周填充平板: 前后=小车→黄桌(50) / 灰桌(60) 缝, 左右=两桌之间小车 +Y/−Y 两个缺口(710×400)；"
+                "4 块板顶面 z=0 与桌面/车顶齐平, 厚 12 → 黄桌+灰桌+小车+4 板连成一整块 1910×1600 工作台面; "
+                "连接=每块板 3 块跨缝压板(60×36×5, 每块 2×M6: 1 入车顶板 + 1 入平板) + 3 个车侧 L 托架"
+                "(竖肢 2×M8 拧入车体, 横肢托板底), 全部螺栓固定在小车上",
         "thk": _THK, "clearance_mm": _CLR, "bolt_std": {"strap": "M6 内六角", "bracket": "M8 六角"},
+        "work_area": {"x": [round(gray_cx - tdx, 2), round(tb_pos[0] + tdx, 2)],
+                      "y": [round(y0_tab, 2), round(y1_tab, 2)],
+                      "size": [round((tb_pos[0] + tdx) - (gray_cx - tdx), 2), round(y1_tab - y0_tab, 2)]},
         "plates": plates,
         "total": {"plates": len(plates), "M6": sum(p["n_M6"] for p in plates),
                   "M8": sum(p["n_M8"] for p in plates)}}
@@ -1013,17 +1037,31 @@ if(D.gap_plates&&Array.isArray(D.gap_plates.plates)&&QS.get('plates')!=='0'){
       });
     });
     (p.brackets||[]).forEach(bk=>{
-      const sgn=(bk.dir==='+X')?1:-1, vh=42.0;
-      const vz0=bk.leg_v.z[0], vz1=bk.leg_v.z[1];
-      const v=box(6.0,vh,vz1-vz0,mBrk);
-      v.position.set(bk.seam_x+sgn*3.0,bk.y,(vz0+vz1)/2); grp.add(v);
-      const hw=Math.max(8.0,p.size[0]-4.0);
-      const h=box(hw,vh,6.0,mBrk);
-      h.position.set(bk.seam_x+sgn*(hw/2),bk.y,-15.0); grp.add(h);
-      (bk.bolts_M8||[]).forEach(b=>{
-        const hd=new THREE.Mesh(new THREE.CylinderGeometry(6.5,6.5,8,6),mBolt);
-        hd.rotation.z=Math.PI/2; hd.position.set(bk.seam_x+sgn*10.0,b[1],b[2]); grp.add(hd);
-      });
+      const out=(bk.dir>0)?1:(bk.dir<0)?-1:((bk.dir==='+X'||bk.seam_x>0)?1:-1);
+      const vh=42.0, vz0=bk.leg_v.z[0], vz1=bk.leg_v.z[1];
+      if(bk.axis==='y'){
+        const v=box(vh,6.0,vz1-vz0,mBrk);
+        v.position.set(bk.at,bk.seam+out*3.0,(vz0+vz1)/2); grp.add(v);
+        const hw=Math.abs(bk.leg_h.lo[1]-bk.leg_h.lo[0]);
+        const h=box(vh,hw,6.0,mBrk);
+        h.position.set(bk.at,(bk.leg_h.lo[0]+bk.leg_h.lo[1])/2,-15.0); grp.add(h);
+        (bk.bolts_M8||[]).forEach(b=>{
+          const hd=new THREE.Mesh(new THREE.CylinderGeometry(6.5,6.5,8,6),mBolt);
+          hd.rotation.x=Math.PI/2; hd.position.set(b[0],bk.seam+out*10.0,b[2]); grp.add(hd);
+        });
+      } else {
+        const sx=(bk.seam_x!==undefined)?bk.seam_x:bk.seam;
+        const sy=(bk.y!==undefined)?bk.y:bk.at;
+        const v=box(6.0,vh,vz1-vz0,mBrk);
+        v.position.set(sx+out*3.0,sy,(vz0+vz1)/2); grp.add(v);
+        const hw=Math.abs(bk.leg_h.lo[1]-bk.leg_h.lo[0]);
+        const h=box(hw,vh,6.0,mBrk);
+        h.position.set((bk.leg_h.lo[0]+bk.leg_h.lo[1])/2,sy,-15.0); grp.add(h);
+        (bk.bolts_M8||[]).forEach(b=>{
+          const hd=new THREE.Mesh(new THREE.CylinderGeometry(6.5,6.5,8,6),mBolt);
+          hd.rotation.z=Math.PI/2; hd.position.set(sx+out*10.0,b[1],b[2]); grp.add(hd);
+        });
+      }
     });
   });
   scene.add(grp); GAP_PLATES=grp; window.__TSC.gapPlates=grp;
