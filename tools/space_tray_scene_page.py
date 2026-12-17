@@ -325,15 +325,18 @@ def scene_payload():
     pay["racks_front"] = racks_front
     # 桌面 4 只 (黄色桌子): 近端 2 只给 R, 远端 2 只给 L, 全部装 12 个 — 全部改为红色拉环光模块
     tcy = pay["table"]["pos_mm"][1]
+    YTAB_COUNTS = [3, 4, 5, 6]          # 前面黄桌 4 只方盘: 不要满盘, 件数分别 3 / 4 / 5 / 6
     for i, q in enumerate(pay["pan"]["pos_mm"]):
         side = "R" if q[1] < tcy else "L"
         pid = "%s_tab%d" % (side, i % 2)
-        # 黄桌桌面每盘 12 个件: 红色拉环减到 5 个, 其余 7 个绿色拉环, 5 个红位随机散布 (随机组合颜色摆放)
-        ms = _mods_of(q, pid, side, 0, variant="green")
-        red_ks = set(random.Random("yellowtab-mix:" + pid).sample(range(n_pm), 5))
-        for mi, m in enumerate(ms):
-            if mi in red_ks:
-                m["ring"] = "red"
+        N = YTAB_COUNTS[i] if i < len(YTAB_COUNTS) else n_pm
+        rnd = random.Random("yellowtab-partial:%s:%d" % (pid, N))
+        slots = sorted(rnd.sample(range(n_pm), N))             # 12 槽里随机选 N 槽 (不满盘)
+        red_n = rnd.randint(1, min(5, N - 1)) if N >= 2 else 1  # 红绿随机组合, 两色都出现且红 ≤5
+        red_ks = set(rnd.sample(slots, red_n))
+        ms = [m for m in _mods_of(q, pid, side, 0, variant="green") if m["k"] in slots]
+        for m in ms:
+            m["ring"] = "red" if m["k"] in red_ks else "green"
         stack_pos.append({"xyz": [q[0], q[1], q[2]], "lvl": 0, "id": pid, "side": side, "on": "table", "ring": "mixed"})
         mods.extend(ms)
     # 后面的灰色桌子: 同样相对位置 (桌面中心线, 同一两排 y) 摆 2 只方盘, 每盘 12 个绿色拉环光模块
@@ -356,8 +359,8 @@ def scene_payload():
     pay["pan"]["mods"] = mods
     n_g = sum(1 for m in mods if m.get("ring") == "green")
     n_r = sum(1 for m in mods if m.get("ring") == "red")
-    pay["pan"]["stack_note"] = ("四台三层架子车各 2 组 × %d 盘 + 黄桌桌面 4 盘 (每盘 12 件: 红 5 + 绿 7, 红位随机散布) + 灰桌桌面 4 盘 (2绿+2红) = %d 只方盘, 共 %d 个模块"
-                                " (绿色 %d = 灰桌后 2 台架子车 384 + 灰桌桌面 2 绿盘 24 + 黄桌桌面 4 盘各 7 绿 28; 红色 %d = 灰桌后 2 台红架车 384 + 灰桌桌面 2 红盘 24 + 黄桌桌面 4 盘各 5 红 20)"
+    pay["pan"]["stack_note"] = ("四台三层架子车各 2 组 × %d 盘 + 黄桌桌面 4 盘 (不满盘, 件数分别 3/4/5/6 = 18 件, 红绿随机混排) + 灰桌桌面 4 盘 (2绿+2红) = %d 只方盘, 共 %d 个模块"
+                                " (绿色 %d; 红色 %d; 其中架子车绿384/红384 + 灰桌桌面绿24/红24 + 黄桌桌面合计18)"
                                 % (RACK_STACK_LEVELS, len(stack_pos), len(mods), n_g, n_r))
     # tray 栈: 两侧各一塔, 各向上叠 6 只 (层距 10mm)
     trs = sorted(pay["tray"]["pos_mm"], key=lambda q: q[1])
@@ -4816,7 +4819,7 @@ function renderCard(){
   if(D.pan && D.pan.spec){ const ps=D.pan.spec, np=(D.pan.pos_mm||[]).length, md=D.module||{};
     const stk=(D.pan.stack_pos||[]).length, lv=(D.pan_stack&&D.pan_stack.levels)||8;
     rows.push(['方盘 (space/pan) ×'+(stk||np),
-             '<b>'+ps.L+'×'+ps.W+'×'+ps.H+'</b> · 横放 · 桌面 4 只 + 架子车顶 2 组 × 8 只 = '+(stk||np)+' 只方盘, 每只 '+(md.n||0)+' 个模块, 共 '+((D.pan.mods||[]).length)+' 个 (全满)',
+             '<b>'+ps.L+'×'+ps.W+'×'+ps.H+'</b> · 横放 · 桌面 4 只 + 架子车顶 2 组 × 8 只 = '+(stk||np)+' 只方盘, 每只 '+(md.n||0)+' 个模块, 共 '+((D.pan.mods||[]).length)+' 个 (架子车/灰桌满盘; 黄桌桌面 4 盘分别 3/4/5/6 不满) ',
              'space_pan_page.SPEC (CARRY.JOBS.box.pan) + 光模块 8797 MOD30 (金属/塑料/绿拉环) 每盘 12 个全满 @基位'+
              (D.pan.pos_mm||[]).map(p=>'['+p.join(', ')+']').join(' / ')]); }
   Object.entries(D.arms&&D.arms.arms||{}).forEach(([k,a])=>{
