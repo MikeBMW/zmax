@@ -4025,10 +4025,67 @@ function _flipClear(arm,q){
   }
   return {min:m};
 }
+/* 带关节权重的最小范数 IK: 位置只 3 自由度, 6 轴冗余; 标准 CCD 会让腕部 J4/J5/J6 先抢动作
+   而在路径中途猛转 170° 再转回来 (净转角≈0 但过程像“突然大角度旋转”)。这里给腕部更大权重
+   (权重越大越不愿动), 让 J1/J2/J3 承担搬运, 腕部只做必要的小角度补偿。 */
+const _FLIP_JW=[1.0, 1.0, 1.0, 3.0, 5.0, 3.0];
+/* 单次搬运每个关节允许的最大累计转角 (rad): J1 基座为前后搬运允许较大 (≈165°),
+   J4/J5/J6 腕部限制更严, 禁止中途甩腕 150°~180° 再转回来. */
+const _FLIP_TRAVEL_MAX=[3.0, 2.6, 2.6, 2.0, 2.0, 1.5];
+const _FLIP_JSPEED_MAX=1.5;       // rad/s (≈86°/s) 单关节任意时刻最大角速度
+function _flipIkWeighted(q0, target, iters, tol){
+  const q=q0.slice(), T=target, eps=1e-3, lam=60.0;
+  const inv3=function(A){
+    const a=A[0][0],b=A[0][1],c=A[0][2],d=A[1][0],e=A[1][1],f=A[1][2],g=A[2][0],h=A[2][1],i=A[2][2];
+    const det=a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g);
+    if(Math.abs(det)<1e-12) return null;
+    return [[(e*i-f*h)/det,(c*h-b*i)/det,(b*f-c*e)/det],
+            [(f*g-d*i)/det,(a*i-c*g)/det,(c*d-a*f)/det],
+            [(d*h-e*g)/det,(b*g-a*h)/det,(a*e-b*d)/det]];
+  };
+  let best=q.slice(), bestE=1e9;
+  for(let it=0; it<(iters||50); it++){
+    const M0=urdfFK(q), t0=M0['tool1'].t;
+    const p0=[t0[0]*1000,t0[1]*1000,t0[2]*1000];
+    const e=[T[0]-p0[0],T[1]-p0[1],T[2]-p0[2]];
+    const eN=Math.hypot(e[0],e[1],e[2]);
+    if(eN<bestE){ bestE=eN; best=q.slice(); }
+    if(eN<(tol==null?0.25:tol)) break;
+    const J=[];
+    for(let j=0;j<6;j++){
+      const qp=q.slice(); qp[j]+=eps;
+      const t1=urdfFK(qp)['tool1'].t;
+      J.push([(t1[0]*1000-p0[0])/eps,(t1[1]*1000-p0[1])/eps,(t1[2]*1000-p0[2])/eps]);
+    }
+    const A=[[0,0,0],[0,0,0],[0,0,0]];
+    for(let j=0;j<6;j++){
+      const wi=1.0/_FLIP_JW[j], c=J[j];
+      for(let r=0;r<3;r++) for(let c0=0;c0<3;c0++) A[r][c0]+=wi*c[r]*c[c0];
+    }
+    A[0][0]+=lam; A[1][1]+=lam; A[2][2]+=lam;
+    const inv=inv3(A); if(!inv) break;
+    const y=[inv[0][0]*e[0]+inv[0][1]*e[1]+inv[0][2]*e[2],
+             inv[1][0]*e[0]+inv[1][1]*e[1]+inv[1][2]*e[2],
+             inv[2][0]*e[0]+inv[2][1]*e[1]+inv[2][2]*e[2]];
+    const dq=[]; let mx=0;
+    for(let j=0;j<6;j++){
+      const c=J[j], wi=1.0/_FLIP_JW[j];
+      const d=wi*(c[0]*y[0]+c[1]*y[1]+c[2]*y[2]);
+      dq.push(d); mx=Math.max(mx,Math.abs(d));
+    }
+    if(mx<1e-7) break;
+    const sc=mx>0.06?0.06/mx:1;
+    for(let j=0;j<6;j++) q[j]=Math.max(-3.25,Math.min(3.25,q[j]+dq[j]*sc));
+  }
+  const Mf=urdfFK(q)['tool1'].t, tf=[Mf[0]*1000,Mf[1]*1000,Mf[2]*1000];
+  const ef=Math.hypot(tf[0]-T[0],tf[1]-T[1],tf[2]-T[2]);
+  if(ef<bestE) return q;
+  return best;
+}
 function _flipEvalIk(arm,target,s){
   const base=arm.base||[0,0,0];
   const loc=[target[0]-base[0],target[1]-base[1],target[2]-base[2]];
-  let q=ikSolve(s.slice(),loc,90,0.25);
+  let q=_flipIkWeighted(s.slice(),loc,50,0.25);
   let t=tcpOf(q,base), e=Math.hypot(t[0]-target[0],t[1]-target[1],t[2]-target[2]);
   if(e>1.2){
     q=ikSolve(q,loc,180,0.08); t=tcpOf(q,base);
@@ -4164,6 +4221,17 @@ function _flipTargetCandidates(arm,target,opts){
   }
   out.sort((a,b)=> (Math.min(b.clr,220)-200*(b.dq/3.0)) - (Math.min(a.clr,220)-200*(a.dq/3.0)));
   return out;
+}
+function _flipJointTravel(qs){
+  const tot=[0,0,0,0,0,0];
+  for(let i=1;i<qs.length;i++) for(let j=0;j<6;j++) tot[j]+=Math.abs(qs[i][j]-qs[i-1][j]);
+  return tot;
+}
+function _flipTravelOk(qs){
+  const tot=_flipJointTravel(qs);
+  for(let j=0;j<6;j++) if(tot[j]>_FLIP_TRAVEL_MAX[j]+1e-6)
+    return {ok:false, j:j, deg:+(tot[j]*180/Math.PI).toFixed(1), maxDeg:+(_FLIP_TRAVEL_MAX[j]*180/Math.PI).toFixed(1)};
+  return {ok:true, tot:tot};
 }
 function _flipPlanPath(arm,pts,opts){
   opts=opts||{};
@@ -4437,8 +4505,9 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
     const pl=_flipPlanPath(arm, pts, {tag:opts.tag, maxdq:opts.maxdq, keepClear:opts.keepClear});
     if(pl.ok){
       const sm=_flipSmoothPlan(arm,pl,{keepClear:opts.keepClear});
-      if(sm.ok){ plan=sm; usedDir=dir; break; }
-      lastFail={ok:false,err:pl.maxErr,clr:(sm.clr==null?pl.minClr:sm.clr),dq:0,at:tp,n:pl.n,tag:opts.tag};
+      if(sm.ok && _flipTravelOk(sm.qs).ok){ plan=sm; usedDir=dir; break; }
+      lastFail = sm.ok ? {ok:false,err:pl.maxErr,clr:sm.minClr,dq:0,at:tp,n:pl.n,tag:opts.tag,why:'jtravel'}
+        : {ok:false,err:pl.maxErr,clr:(sm.clr==null?pl.minClr:sm.clr),dq:0,at:tp,n:pl.n,tag:opts.tag};
     } else lastFail=pl;
     /* 前向规划失败 (例如 tray 远角低位): 反向从目标位姿簇(多分支避障)沿原路退回当前位姿,
        选能连续接回当前关节的末端姿态, 再反过来播放 ⇒ 同一条无碰撞/无瞬移轨迹. */
@@ -4473,6 +4542,8 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
                 minClr:Math.min(rp.minClr,mC), maxErr:rp.maxErr, n:rp.n, end:tp, _dqEnd:dqEnd};
           const sm=_flipSmoothPlan(arm,candPlan,{keepClear:opts.keepClear});
           if(!sm.ok){ rv.rejDq++; continue; }
+          const trv=_flipTravelOk(sm.qs);
+          if(!trv.ok){ rv.rejDq++; continue; }
           if(!bestRev || sm.maxDq<bestRev.maxDq || (sm.maxDq===bestRev.maxDq && sm.minClr>bestRev.minClr)) bestRev=sm;
         }
         if(bestRev){ plan=bestRev; usedDir=dir; lastFail=null; }
@@ -4491,8 +4562,8 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
         if(!rp.ok){ (PHYS.routeFails=PHYS.routeFails||[]).push({tag:opts.tag,dir:dir,why:rp.why,at:rp.at,err:+Number(rp.err||0).toFixed(1),clr:+Number(rp.clr||0).toFixed(1),dq:+Number(rp.dq||0).toFixed(2)}); }
         if(rp.ok){
           const sm=_flipSmoothPlan(arm,rp,{keepClear:opts.keepClear});
-          if(sm.ok){ plan=sm; usedDir='route'; lastFail=null; break; }
-          lastFail={ok:false,err:rp.maxErr,clr:sm.clr,dq:0,at:tp,n:rp.n,tag:opts.tag};
+          if(sm.ok && _flipTravelOk(sm.qs).ok){ plan=sm; usedDir='route'; lastFail=null; break; }
+          lastFail={ok:false,err:rp.maxErr,clr:(sm.ok?sm.minClr:sm.clr),dq:0,at:tp,n:rp.n,tag:opts.tag,why:sm.ok?'jtravel':''};
         } else lastFail=rp;
       }
     }
@@ -4501,8 +4572,8 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
       const kp=_flipPlanViaKeys(arm,tp,{tag:opts.tag,Z:Z,keepClear:opts.keepClear,maxdq:opts.maxdq});
       if(kp.ok){
         const sm=_flipSmoothPlan(arm,kp,{keepClear:opts.keepClear});
-        if(sm.ok){ plan=sm; usedDir='key'; lastFail=null; }
-        else lastFail={ok:false,err:kp.maxErr,clr:sm.clr,dq:0,at:tp,n:kp.n,tag:opts.tag};
+        if(sm.ok && _flipTravelOk(sm.qs).ok){ plan=sm; usedDir='key'; lastFail=null; }
+        else lastFail={ok:false,err:kp.maxErr,clr:(sm.ok?sm.minClr:sm.clr),dq:0,at:tp,n:kp.n,tag:opts.tag,why:sm.ok?'jtravel':''};
       } else lastFail=kp;
     }
   }
@@ -4516,18 +4587,45 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
   let mjSum=0;
   for(let i=1;i<N;i++){ let m=0; for(let j=0;j<6;j++) m=Math.max(m,Math.abs(qs[i][j]-qs[i-1][j])); mjSum+=m; }
   const speed=opts.speed||1000;
-  let dur=opts.dur || Math.max(160, plan.len/speed*1000, mjSum/2.8*1000);
-  dur=Math.min(Math.max(dur,120), 4000);
+  /* 每段按“最大关节角速度 ≤ _FLIP_JSPEED_MAX + 线速度 ≤ speed”分配时间:
+     不是只按总转角/总时长估算平均速度 —— 直线段与绕基座圆弧段关节角速度本来不同,
+     必须逐段限速, 否则圆弧段仍会一帧转过 5°~8° 像突然甩臂. */
+  const segW=[]; let totMs=0, peakSpeed=0;
+  const segLen=plan.len/(N-1);
+  for(let i=1;i<N;i++){
+    let dq=0; for(let j=0;j<6;j++) dq=Math.max(dq,Math.abs(qs[i][j]-qs[i-1][j]));
+    const wMs=Math.max(0.05, Math.max(dq/_FLIP_JSPEED_MAX, segLen/speed)*1000);
+    segW.push(wMs); totMs+=wMs;
+    peakSpeed=Math.max(peakSpeed, dq/(wMs/1000));
+  }
+  let dur=opts.dur || Math.max(160, totMs);
+  dur=Math.min(Math.max(dur,120), 12000);
+  if(dur<totMs) peakSpeed*=totMs/dur;
+  const segCum=[0];
+  for(const w of segW) segCum.push(segCum[segCum.length-1]+w/totMs);
+  segCum[segCum.length-1]=1;
   const qt=opts.quat||null;
   const dzCarry=ctx.cupOff||0;
   let frameMinClr=1e9, frameMaxStep=0, prevQ=q0.slice();
+  /* 每关节累计转角/最大单步/净转 (度): 用于约束“某轴突然大角度旋转” */
+  const jTot=[0,0,0,0,0,0], jMax=[0,0,0,0,0,0];
+  for(let i=1;i<N;i++){
+    for(let j=0;j<6;j++){
+      const d=Math.abs(qs[i][j]-qs[i-1][j]);
+      jTot[j]+=d; if(d>jMax[j]) jMax[j]=d;
+    }
+  }
   if(window.__FAST_MOTION){
     arm.q=qs[N-1].slice(); const tcp=updateArm(arm);
     if(ctx.carry){ ctx.carry.position.set(tcp.x,tcp.y,tcp.z-dzCarry); if(qt) ctx.carry.quaternion.copy(qt.to); ctx.carry.updateMatrixWorld(true); }
     frameMinClr=plan.minClr; frameMaxStep=plan.maxDq; dur=1;
   } else {
   await _armAnim(gen, dur, (e,k)=>{
-    const sp=k*(N-1);
+    /* 按逐段时间表把线性时间 k 映射到样本位置 (每段关节角速度已被限制) */
+    let lo=0, hi=N-1;
+    while(hi-lo>1){ const mid=(lo+hi)>>1; if(segCum[mid]<=k) lo=mid; else hi=mid; }
+    const wseg=(segCum[lo+1]-segCum[lo])||1;
+    const sp=lo+(k-segCum[lo])/wseg;
     const i=Math.min(N-2, Math.floor(sp)), f=sp-i;
     const q=new Array(6);
     for(let j=0;j<6;j++) q[j]=qs[i][j]+(qs[i+1][j]-qs[i][j])*f;
@@ -4551,7 +4649,11 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
   PHYS.log.push({tag:opts.tag||'', side:ctx.side, samples:plan.n, len:Math.round(plan.len),
     minClr:+plan.minClr.toFixed(1), frameMinClr:+frameMinClr.toFixed(1),
     maxDq:+plan.maxDq.toFixed(3), frameMaxStep:+frameMaxStep.toFixed(3),
-    maxErr:+plan.maxErr.toFixed(2), dur:Math.round(dur), dir:usedDir||'vertical'});
+    maxErr:+plan.maxErr.toFixed(2), dur:Math.round(dur), dir:usedDir||'vertical',
+    jTot:jTot.map(v=>+(v*180/Math.PI).toFixed(1)),
+    jMax:jMax.map(v=>+(v*180/Math.PI).toFixed(2)),
+    jSpeed:+peakSpeed.toFixed(3),   // rad/s 逐段峰值关节角速度 (≤_FLIP_JSPEED_MAX)
+    net:qs[N-1].map((v,j)=>+((v-qs[0][j])*180/Math.PI).toFixed(1))});
   if(PHYS.log.length>600) PHYS.log.shift();
   return {q:arm.q, plan:plan};
 }
