@@ -148,6 +148,13 @@ def orchestrate_api(body):
         seq = _sequence(body.get("task") or body.get("action") or "auto")
     except Exception as e:                                         # noqa: BLE001
         return {"ok": False, "service": SERVICE_PATH, "node_id": NODE_ID, "err": str(e)}
+    try:
+        if not EX.status_payload().get("scene_connected"):
+            return {"ok": False, "service": SERVICE_PATH, "node_id": NODE_ID,
+                    "err": "场景页未连接: 请先打开并保持 http://127.0.0.1:8888/space/tray/scene 页面在线",
+                    "scene_connected": False}
+    except Exception:                                              # noqa: BLE001
+        pass
     with _LOCK:
         if _RUN.get("running"):
             return {"ok": False, "service": SERVICE_PATH, "node_id": NODE_ID,

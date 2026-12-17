@@ -1243,6 +1243,7 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" id="bRecDl" title="导出刚刚录制的视频文件" disabled>⬇ 导出视频</button>
     <button class="b" id="bShot" title="把当前画面(含件数看板)上传到服务端 zmax_data/screenshots/, 便于远端逐像素排查" style="border-color:#8a2be2;color:#8a2be2">📤 上报画面</button>
     <button class="b" id="bXls" title="导出节拍/UPH Excel (含甘特图)" style="border-color:#2e7d32;color:#2e7d32">⬇ 导出 Excel</button>
+    <button class="b" id="bState" title="在新标签页打开状态空间画布 /space/state-space；本场景页保持打开，进入后点“▶ 自动调度”即可自动完成 ①视觉引导→②红环上料→⑦绿环上料翻面 (VEH.5.522→271)" style="border-color:#0369a1;color:#0369a1">状态空间</button>
     <button class="b" id="bCorr" title="安全通道: 用 manifold 流形服务算一条搬运步的可行通道并渲染 (紫色=臂通道, 橙色=模块轨迹, 红框=膨胀障碍); 再点一次收起; 点左侧动作行可切到那一步" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
     <button class="b" id="bPit" title="引力坑: 用 /space/manifold 流形引擎的当前目标/吸引子 (势场引力坑), 在场景中显示红色引力坑标记; 再点一次收起" style="border-color:#dc2626;color:#dc2626">◎ 引力坑</button>
     <button class="b" id="bJog" title="关节 J1–J6 点动: 选左/右臂, 每个关节独立 − / + 转动 (支持按住连点); 场景内 URDF 运动学驱动, 不是真机" style="border-color:#b4530a;color:#b4530a">🎮 关节 J1–J6</button>
@@ -6068,6 +6069,14 @@ document.querySelectorAll('#btns .b[data-v]').forEach(b=>b.onclick=()=>setViewRa
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(()=>{ b.textContent=txt; b.disabled=false; }, 2500);
   });
+  /* 状态空间按钮: 新标签页打开 /space/state-space, 保留当前场景页在线 (否则 522/271 没有可驱动的场景) */
+  { const _bState=document.getElementById('bState');
+    if(_bState) _bState.onclick=()=>{
+      const w=window.open('/space/state-space','_blank');
+      if(!w){ const st=document.getElementById('stat');
+        if(st) st.textContent='浏览器拦截了新标签页: 请允许弹窗, 或手动新标签打开 /space/state-space'; }
+    };
+  }
 /* 复位场景 (原地, 不刷新页面/不动视角): 件全部回各自方盘(重新挂回盘内), 料盘回桌面, 车回原位 */
 function resetScene(){ PLAY_TOK++; _MIRROR_HOLD=performance.now(); PLAN_RUN=null;
   try{ _flipAbort(); }catch(e){}
