@@ -1740,6 +1740,40 @@ class H(BaseHTTPRequestHandler):
                                   "application/json; charset=utf-8")
             except Exception as e:                                  # noqa: BLE001
                 return self._send(500, str(e), "text/plain")
+        if p in ("/space/flipmotor", "/space/flipmotor.html", "/space/flipmotor/", "/flipmotor"):
+            try:
+                import space_flipmotor_page as _FM
+                return self._send(200, _FM.FM_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "flipmotor page: %s" % e, "text/plain")
+        if p in ("/space/flipmotor.json", "/space/api/flipmotor"):
+            try:
+                import space_flipmotor_page as _FM
+                sp = dict(_FM.SPEC)
+                for k in ("bodyD", "bodyL", "rearL", "rearD", "ringL", "ringD", "ribD", "flangeD", "flangeH",
+                          "flangeBoltN", "flangePCD", "sqW", "sqL", "shaftD", "shaftL", "hubD", "hubL",
+                          "armLen", "armW", "armT", "armR0", "armHoleR1", "armHoleR2", "connD", "connL", "theta"):
+                    if k in qs:
+                        try:
+                            sp[k] = float(qs[k][0])
+                        except ValueError:
+                            pass
+                return self._send(200, json.dumps(sp, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, str(e), "text/plain")
+        if p in ("/space/flipmotor/photo", "/space/flipmotor/photo.jpg"):
+            try:
+                last = None
+                for cand in ("/home/ubuntu/Documents/翻转电机.jpg",):
+                    try:
+                        with open(cand, "rb") as fh:
+                            return self._send(200, fh.read(), "image/jpeg")
+                    except OSError as ex:
+                        last = ex
+                return self._send(404, "photo not found: %s" % last, "text/plain")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "flipmotor photo: %s" % e, "text/plain")
         if p in ("/space/gripper", "/space/gripper.html", "/gripper"):
             try:
                 import space_gripper_page as _G
