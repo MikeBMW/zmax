@@ -3144,7 +3144,7 @@ function planeSupport(x,y,curZ){
     const racks=(D.rack&&D.rack.inst?D.rack.inst:[]);
     racks.forEach(function(r){ const p=(r.pos||[0,0,0]);
       if(Math.abs(x-p[0])<=300 && Math.abs(y-p[1])<=225){
-        [120,650,750].forEach(function(L){ const wz=(p[2]+L-750)+mh/2;   // 层板顶面世界 z
+        [120,435,750].forEach(function(L){ const wz=(p[2]+L-750)+mh/2;   // 层板顶面世界 z
           if(wz<=curZ+1.2 && (!best||wz>best.wz)) best={floor:mh/2, wz:wz}; }); } });
   }catch(e){}
   return best;
@@ -3726,7 +3726,7 @@ function resetPanClaims(){ scene.traverse(o=>{ if(o.userData) delete o.userData.
 /* 换盘按「实时垛层」算搬盘动作: 空盘叠到架子中层 (+40mm/层), 取架子顶层那只满盘回桌面 */
 function handoverMoves(){
   const PAN_H=40, CAP=7, TOLM=30;
-  const MIDZ=((D.rack&&D.rack.levels_z&&D.rack.levels_z[1]!=null)?D.rack.levels_z[1]:-100)+PAN_H/2;
+  const MIDZ=((D.rack&&D.rack.levels_z&&D.rack.levels_z[1]!=null)?D.rack.levels_z[1]:-315)+PAN_H/2;
   const tabs=(D.pan&&D.pan.stack_pos?D.pan.stack_pos:[]).filter(s=>s.on==='table');
   const pans=[]; Object.entries(PANBY_ID||{}).forEach(([id,g])=>pans.push({id, p:g.position}));
   const f=(v)=>v.toFixed(1);
