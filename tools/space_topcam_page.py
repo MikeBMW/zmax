@@ -76,7 +76,7 @@ const S={colD:140,colH:328,colY:250,flangeD:189,flangeH:12,
          bodyW:90,bodyH:25,bodyD:25,gap:6,tilt:35,fovH:87,fovV:58,dualC:13,dualGap:5.5};
 ["colD","colH","colY","flangeD","flangeH","bodyW","bodyH","bodyD","gap","tilt","fovH","fovV","dualC","dualGap"]
   .forEach(k=>{const v=parseFloat(Q.get(k)); if(isFinite(v)) S[k]=v;});
-let MODE=(Q.get('mode')==='dual'||Q.get('dual')==='1')?'dual':'single';
+let MODE=(Q.get('mode')==='dual'||Q.get('dual')==='1'||/dual/i.test(location.pathname))?'dual':'single';
 vD.textContent=S.colD; vH.textContent=S.colH; vF.textContent=S.flangeD;
 vW.textContent=S.bodyW; vT.textContent=S.tilt; vFH.textContent=S.fovH; vFV.textContent=S.fovV;
 

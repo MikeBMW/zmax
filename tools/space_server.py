@@ -1719,13 +1719,15 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps(_MD.SPEC, ensure_ascii=False), "application/json")
             except Exception as e:                                  # noqa: BLE001
                 return self._send(500, "mod json: %s" % e, "text/plain")
-        if p in ("/space/topcam", "/space/topcam.html", "/topcam", "/space/camtop", "/space/camtop.html"):
+        if p in ("/space/topcam", "/space/topcam.html", "/topcam", "/space/camtop", "/space/camtop.html",
+                 "/space/topcamdual", "/space/topcam_dual", "/space/cameras", "/space/cameras.html"):
             try:
                 import space_topcam_page as _TC
                 return self._send(200, _TC.TOPCAM_HTML)
             except Exception as e:                                  # noqa: BLE001
                 return self._send(500, "topcam page: %s" % e, "text/plain")
-        if p in ("/space/topcam.json", "/space/api/topcam", "/space/camtop.json"):
+        if p in ("/space/topcam.json", "/space/api/topcam", "/space/camtop.json",
+                 "/space/topcamdual.json", "/space/cameras.json"):
             try:
                 import space_topcam_page as _TC
                 sp = dict(_TC.SPEC)
