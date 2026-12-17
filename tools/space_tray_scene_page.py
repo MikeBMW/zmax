@@ -321,19 +321,27 @@ def scene_payload():
                                     % ("近端 y=-825" if fside == "R" else "远端 y=+1325(镜像)")}
         racks[fkey] = racks_front[fkey]
     pay["racks_front"] = racks_front
-    # 桌面 4 只: 近端 2 只给 R, 远端 2 只给 L, 全部装 12 个
+    # 桌面 4 只 (黄色桌子): 近端 2 只给 R, 远端 2 只给 L, 全部装 12 个 — 全部改为红色拉环光模块
     tcy = pay["table"]["pos_mm"][1]
     for i, q in enumerate(pay["pan"]["pos_mm"]):
         side = "R" if q[1] < tcy else "L"
         pid = "%s_tab%d" % (side, i % 2)
-        stack_pos.append({"xyz": [q[0], q[1], q[2]], "lvl": 0, "id": pid, "side": side, "on": "table"})
-        mods.extend(_mods_of(q, pid, side, 0))
+        stack_pos.append({"xyz": [q[0], q[1], q[2]], "lvl": 0, "id": pid, "side": side, "on": "table", "ring": "red"})
+        mods.extend(_mods_of(q, pid, side, 0, variant="red"))
+    # 后面的灰色桌子: 同样相对位置 (桌面中心线, 同一两排 y) 摆 2 只方盘, 每盘 12 个绿色拉环光模块
+    gray_cx = (pay["cart"]["pos_mm"][0] - pay["cart"]["size_mm"][0] / 2.0 - 60.0
+               - pay["table"]["size_mm"][0] / 2.0)
+    for gi, rowq in enumerate((pay["pan"]["pos_mm"][0], pay["pan"]["pos_mm"][2])):
+        gq = [round(gray_cx, 2), round(rowq[1], 2), round(rowq[2], 2)]
+        gid = "G_tab%d" % gi
+        stack_pos.append({"xyz": gq, "lvl": 0, "id": gid, "side": "G", "on": "table_gray", "ring": "green"})
+        mods.extend(_mods_of(gq, gid, "G", 0, variant="green"))
     pay["racks"] = racks
     pay["rack"] = racks["R"]
     pay["pan"]["stack_pos"] = stack_pos
     pay["pan"]["mods"] = mods
-    pay["pan"]["stack_note"] = ("四台三层架子车各 2 组 × %d 盘 + 桌面 4 盘 = %d 只方盘, 共 %d 个模块"
-                                " (灰桌后 2 台绿色拉环 432 个 + 黄桌两端 2 台红色拉环 384 个)"
+    pay["pan"]["stack_note"] = ("四台三层架子车各 2 组 × %d 盘 + 黄桌桌面 4 盘 + 灰桌桌面 2 盘 = %d 只方盘, 共 %d 个模块"
+                                " (灰桌后 2 台架子车绿色 384 + 灰桌桌面 2 盘绿色 24 = 408 绿; 黄桌两端 2 台架子车红色 384 + 黄桌桌面 4 盘红色 48 = 432 红)"
                                 % (RACK_STACK_LEVELS, len(stack_pos), len(mods)))
     # tray 栈: 两侧各一塔, 各向上叠 6 只 (层距 10mm)
     trs = sorted(pay["tray"]["pos_mm"], key=lambda q: q[1])
@@ -2846,10 +2854,11 @@ async function planRound(){
 }
 /* 常驻件数看板: 画面里到底有几件、在哪 (方盘/料盘/被隐藏), 用来区分「数据没了」还是「画不出来」 */
 function modCounts(){
-  const out={panR:0,panL:0,trayR:0,trayL:0,rack:0,hidden:0,total:0,other:0};
+  const out={panR:0,panL:0,panG:0,trayR:0,trayL:0,rack:0,hidden:0,total:0,other:0};
   const all=(D.pan&&D.pan.stack_pos)||[];
   const tabs=all.filter(s=>s.on==='table');
-  const racks=all.filter(s=>s.on!=='table');
+  const gtab=all.filter(s=>s.on==='table_gray');
+  const racks=all.filter(s=>s.on==='rack'||s.on==='rack_y');
   const tr=[{k:'R',g:TRAYBY_ID['R_tray1']},{k:'L',g:TRAYBY_ID['L_tray1']}];
   /* 料盘用「世界坐标 + 盘面足迹」判件, 不用盘组的局部坐标 (换车后盘挂在车下, 局部坐标会错位) */
   const tw=tr.map(function(t){ return {k:t.k, p: t.g? t.g.getWorldPosition(t.g.position.clone()) : null}; });
@@ -2860,6 +2869,10 @@ function modCounts(){
     for(const t of tabs){
       if(Math.abs(v.x-t.xyz[0])<125 && Math.abs(v.y-t.xyz[1])<175 && v.z>18 && v.z<70){
         (t.xyz[1]<250?out.panR++:out.panL++); return; }
+    }
+    for(const t of gtab){                        // 灰桌桌面 2 盘: 单独一栏
+      if(Math.abs(v.x-t.xyz[0])<125 && Math.abs(v.y-t.xyz[1])<175 && v.z>18 && v.z<70){
+        out.panG++; return; }
     }
     for(const t of racks){                       // 架子车上的方盘件: 单独一栏, 不算"其他位置"
       if(Math.abs(v.x-t.xyz[0])<125 && Math.abs(v.y-t.xyz[1])<175 &&
