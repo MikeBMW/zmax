@@ -1693,7 +1693,7 @@ function wristPose(side, camObj){
 function updateWristCam(){ if(WRIST_CAM_SIDE) wristPose(WRIST_CAM_SIDE, cam); }
 /* 总览各视角画面: HMI 父页调用 __S.viewFrame(name,w,h) 取 JPEG dataURL (独立小渲染器, 不动主相机)
    name = wristL|wristR|topcam|top|rearcam (固定机位与 ?cam= 完全同口径) */
-const _VCAM={L:null,R:null,topcam:null,top:null,rearcam:null}; let _WR=null, _WR_SIZE=[0,0];
+const _VCAM={L:null,R:null,topcam:null,top:null,rearcam:null,ringF:null,ringB:null}; let _WR=null, _WR_SIZE=[0,0];
 function camPresetPose(name, c){
   const orbit=(tx,ty,tz,yawRad,pitchRad,dist,fov)=>{
     const cp=Math.cos(pitchRad), sp=Math.sin(pitchRad);
@@ -1704,6 +1704,23 @@ function camPresetPose(name, c){
   if(name==='top'){ orbit(650,250,0, -Math.PI/2, 88*Math.PI/180, 2000, 38); return true; }
   if(name==='rearcam'){ const gx=(TABLE_GRAY&&TABLE_GRAY.pos)?TABLE_GRAY.pos[0]:-660;
     orbit(gx,250,0, 0, 48*Math.PI/180, 943, 58); return true; }
+  if(name==='ringF' || name==='ringB'){        /* 顶视柱上方 φ200 安装环: 前/后环视相机 (D435 90×25×25, 俯 35°) */
+    const rp=(window.__TSC&&window.__TSC.camRing)||null;
+    const o=rp&&rp.userData?(name==='ringF'?rp.userData.camFront:rp.userData.camBack):null;
+    if(!o) return false;
+    o.updateWorldMatrix(true,true);
+    let cp=o; while(cp.children.length===1 && cp.children[0]&&cp.children[0].isGroup) cp=cp.children[0];
+    const m=cp.matrixWorld;
+    const p=new THREE.Vector3().setFromMatrixPosition(m);
+    const rq=new THREE.Quaternion().setFromRotationMatrix(m);
+    const dir=new THREE.Vector3(1,0,0).applyQuaternion(rq).normalize();
+    const up=new THREE.Vector3(0,0,1).applyQuaternion(rq).normalize();
+    c.position.copy(p).addScaledVector(dir, 13.5);     /* 镜头前表面 (机身深 25/2 + 面板 1) */
+    c.up.copy(up);
+    c.lookAt(c.position.clone().addScaledVector(dir, 1000));
+    c.fov=58; c.near=5; c.far=30000; c.updateProjectionMatrix();
+    return true;
+  }
   return false;
 }
 function renderViewFrame(name, W, H){

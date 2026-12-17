@@ -81,8 +81,8 @@ main{min-width:0;min-height:0;position:relative;overflow:hidden}
 h3.sec{margin:0 0 8px;font-size:12px;color:#7f8fa0;font-weight:600;letter-spacing:.6px}
 
 /* 总览 */
-#views{flex:1;min-height:0;display:grid;gap:8px;grid-template-columns:repeat(5,1fr);grid-template-rows:1fr 148px}
-.vw.big{grid-column:1/6;grid-row:1}
+#views{flex:1;min-height:0;display:grid;gap:8px;grid-template-columns:repeat(7,1fr);grid-template-rows:1fr 148px}
+.vw.big{grid-column:1/8;grid-row:1}
 .vw.small{grid-row:2}
 .vw{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;
   border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#080c11}
@@ -422,6 +422,14 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
           <div class="vw small" data-v="rearcam">
             <div class="vh" title="后视摄像头 (黑色机器人后方, 看灰色桌子)"><b>⑥ 后视</b><span class="cid">后视 · 灰桌</span><span class="zoom">⛶</span></div>
             <div class="vb"><img class="camImg" data-cam="rearcam" alt="后视摄像头"><div class="catcher"></div></div>
+          </div>
+          <div class="vw small" data-v="ringF">
+            <div class="vh" title="顶视相机上方 φ200 安装环 · 前视相机 (朝 +X, 俯 35°)"><b>⑦ 环前</b><span class="cid">安装环前视 · 俯 35°</span><span class="zoom">⛶</span></div>
+            <div class="vb"><img class="camImg" data-cam="ringF" alt="环前视相机"><div class="catcher"></div></div>
+          </div>
+          <div class="vw small" data-v="ringB">
+            <div class="vh" title="顶视相机上方 φ200 安装环 · 后视相机 (朝 −X, 俯 35°)"><b>⑧ 环后</b><span class="cid">安装环后视 · 俯 35°</span><span class="zoom">⛶</span></div>
+            <div class="vb"><img class="camImg" data-cam="ringB" alt="环后视相机"><div class="catcher"></div></div>
           </div>
         </div>
       </section>
