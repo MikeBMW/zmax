@@ -1072,6 +1072,7 @@ SCENE_HTML = r"""<!DOCTYPE html>
   <div id="seqbtns">
     <button class="sb vs" id="bVis" title="视觉引导: 顶视相机扫描桌面, 定位方盘/料盘/光模块位姿并编号 (只读, 不动臂)"><b>1</b>视觉引导</button>
     <button class="sb" id="bTask" title="上料: 按 ① 视觉引导 给出的计划, 双臂逐件把方盘里的光模块放进 tray (抬50 → 平移 → 对准 → 下降 → 放); 不重扫、不切视角"><b>2</b>上料</button>
+    <button class="sb" id="bFlipLoad" title="上料翻面: 双臂各自从后面灰桌的绿色拉环方盘取件 → 送入各自翻转电机(θ=0) → 翻转 180°(绿环由底面翻到上表面) → 再取件 → 放入前面黄桌 tray 空槽; 右手用近侧(-Y)方盘/翻转电机/料盘, 左手用远侧(+Y)方盘/翻转电机/料盘, 两半区不交叉、互不干扰"><b>7</b>上料翻面</button>
     <button class="sb ho" id="bHo" title="换盘: 空方盘叠到三层架子车中层垛顶(+40mm/层), 架顶垛顶那只满盘搬回桌面 (可反复换)"><b>3</b>换盘</button>
     <button class="sb ct" id="bCart" title="上车: 把摆满的 tray 盘搬到蓝色箱式小车上, 落在车上那只 tray 上面 (叠放)"><b>4</b>上车</button>
     <button class="sb cl" id="bSwap" title="换车: 站台上装满的车整台开走(盘和件随车), 停着的另一台车(两侧空 tray)顶上站台; 之后点 ⑥ 下车 把新车上的空盘搬回桌面"><b>5</b>换车</button>
@@ -2104,8 +2105,9 @@ function buildFlipMotor(u){
     bx(xA,xB,H,matMetal); bx(xB,xC,H,matPlast); bx(xC,xD,rh,matRing,(rh-H)/2);
   }
   // 长指改 100mm 后: 光模块横夹 (长轴沿 X 穿过指间, 宽 22.58 沿 Y 正好卡进 gap 24, 厚 10 沿 Z)
-  mod.position.set(0,0,-76-tL*0.60); fg.add(mod);
-  return {group:g, fork:fg};
+  const clampZ=-76-tL*0.60;
+  mod.position.set(0,0,clampZ); fg.add(mod);
+  return {group:g, fork:fg, clamp:mod, clampZ:clampZ};
 }
 (D.flip_motors&&Array.isArray(D.flip_motors.units)?D.flip_motors.units:[]).forEach(u=>{
   const o=buildFlipMotor(u);
@@ -2113,7 +2115,9 @@ function buildFlipMotor(u){
   o.group.rotation.z=(u.yaw_deg||0)*Math.PI/180;
   scene.add(o.group);
   FLIP_UNITS.push({id:u.id, group:o.group, fork:o.fork, axis:u.fork_axis.slice(), theta:0,
-                   defaultTheta:(u.theta_default!=null?+u.theta_default:90), gap:(u.gap!=null?u.gap:24)});
+                   defaultTheta:(u.theta_default!=null?+u.theta_default:90), gap:(u.gap!=null?u.gap:24),
+                   yawDeg:(u.yaw_deg||0), yawRad:(u.yaw_deg||0)*Math.PI/180,
+                   clamp:o.clamp, clampZ:o.clampZ});
 });
 window.__TSC=window.__TSC||{}; window.__TSC.flipMotors=FLIP_UNITS;
 function setFlipTheta(d){
@@ -3791,6 +3795,250 @@ function runVision(){
   requestAnimationFrame(frame);
 }
 document.getElementById('bVis').onclick=()=>runVision();
+/* ── ⑦ 上料翻面: 后灰桌绿色拉环方盘 → 翻转电机(0°→180°, 绿环翻到上表面) → 前黄桌 tray 空槽 ──
+   分区 (左右手互不干扰): 右臂只进 -Y 半区 (源 G_tab0 / 翻转电机 flipS / 目标 R_tray1),
+                            左臂只进 +Y 半区 (源 G_tab1 / 翻转电机 flipN / 目标 L_tray1).
+   物理动作: 电机叉轴水平 z=200mm; θ=0 叉尖朝下 (叉尖 z=24mm, 离台面 24mm > 0),
+   夹持中心在叉轴下方 136mm ⇒ z=64mm, 模块扁放在两指之间 (gap 24 vs 宽 22.58, 单边间隙 0.71mm);
+   夹紧后整叉绕水平 X 轴 (与模块长轴同轴) 扫 180°: 模块中心走半径 136mm 的半圆
+   z = 200 - 136·cosθ (θ=0:64 → θ=90:200 → θ=180:336mm), 最低点仍离台面 59mm (模块半厚 5),
+   扫掠 y 朝机器人侧 (flipS: -360→-224, flipN: 860→724), 不碰电机本体/中间平板/桌子
+   ⇒ 模块上下翻转 180° (绿色拉环由底面翻到顶面). 吸盘全程从上方取放, 不弯折/不穿模. */
+const FLIPLOAD={on:false, tok:0, lastErr:[], done:{R:0,L:0}, total:{R:0,L:0}, note:''};
+function _flipUnit(id){ return FLIP_UNITS.find(u=>u.id===id)||null; }
+function _easeIO(t){ t=Math.max(0,Math.min(1,t)); return t*t*(3-2*t); }
+function _flipClampWorld(u, thetaDeg){        // 夹持中心世界坐标: axis + Rz(yaw)·Rx(θ)·(0,0,clampZ)
+  const c=Math.cos(thetaDeg*Math.PI/180), s=Math.sin(thetaDeg*Math.PI/180);
+  const x=0, y=-u.clampZ*s, z=u.clampZ*c;     // Rx(θ)·(0,0,clampZ)
+  const cy=Math.cos(u.yawRad), sy=Math.sin(u.yawRad);
+  return [u.axis[0]+x*cy-y*sy, u.axis[1]+x*sy+y*cy, u.axis[2]+z];
+}
+async function _flipAnim(gen, dur, fn){
+  const t0=performance.now(); dur=Math.max(1,dur);
+  for(;;){
+    if(gen!==FLIPLOAD.tok || !FLIPLOAD.on) throw {cancel:true};
+    const k=Math.min(1,(performance.now()-t0)/dur);
+    fn(_easeIO(k), k);
+    await new Promise(r=>requestAnimationFrame(r));
+    if(k>=1) break;
+  }
+}
+async function _flipTheta(u, a, b, dur, gen){
+  const tok=(gen==null?FLIPLOAD.tok:gen);
+  await _flipAnim(tok, dur, (e,t)=>{
+    const th=a+(b-a)*t;
+    u.theta=th; u.fork.rotation.x=th*Math.PI/180;
+    draw();
+  });
+  u.theta=b; u.fork.rotation.x=b*Math.PI/180; draw();
+}
+/* 世界坐标 IK (基座 y=500 的左臂必须先减 base; ikSolve 吃 base 局部坐标, tcpOf 加回 base) */
+function _flipSolveIk(arm, qStart, target, tag){
+  const base=arm.base||[0,0,0];
+  const loc=[target[0]-base[0], target[1]-base[1], target[2]-base[2]];
+  let best=null, bestE=1e9;
+  const evalq=(q)=>{ const t=tcpOf(q,base);
+    const e=Math.hypot(t[0]-target[0],t[1]-target[1],t[2]-target[2]);
+    if(e<bestE){bestE=e;best=q.slice();}
+    return e; };
+  const seeds=[qStart.slice(), (arm.q0||qStart).slice()];
+  for(let s=0;s<seeds.length;s++){
+    let q=seeds[s];
+    for(let pass=0;pass<3;pass++){
+      q=ikSolve(q, loc, 65);
+      const e=evalq(q);
+      if(bestE<1.0) break;
+    }
+    if(bestE<1.0) break;
+  }
+  if(bestE>=1.0 && qStart){
+    const pert=[[0,.35,0,0,0,0],[0,-.35,0,0,0,0],[.3,0,0,0,0,0],[-.3,0,0,0,0,0],
+                [0,0,.4,0,0,0],[0,0,-.4,0,0,0],[0,0,0,.4,0,0],[0,0,0,-.4,0,0]];
+    for(let k=0;k<pert.length;k++){
+      const qs=qStart.map((v,i)=>v+pert[k][i]);
+      const q=ikSolve(qs, loc, 70), e=evalq(q);
+      if(bestE<1.0) break;
+    }
+  }
+  if(tag) FLIPLOAD.lastErr.push({tag:tag, target:target.map(v=>Math.round(v*10)/10), err:Math.round(bestE*10)/10});
+  return {q:best, err:bestE};
+}
+async function _flipArmTo(arm, target, ctx, gen, opts){
+  opts=opts||{};
+  const sol=_flipSolveIk(arm, arm.q, target, opts.tag||ctx.side);
+  if(!sol.q || sol.err>8) throw new Error(ctx.side+' 臂 IK 不可达 ['+target.map(v=>Math.round(v)).join(',')+'] 误差 '+sol.err.toFixed(1)+'mm');
+  const q0=arm.q.slice(), q1=sol.q;
+  const t0=(arm.tcp||tcpOf(q0,arm.base)).slice();
+  const d=Math.hypot(target[0]-t0[0],target[1]-t0[1],target[2]-t0[2]);
+  let mj=0; for(let i=0;i<6;i++) mj=Math.max(mj,Math.abs(q1[i]-q0[i]));
+  const dur=opts.dur || Math.max(160, Math.min(1900, Math.max(d/0.85, mj*320)));  // ≈850mm/s, ≈180°/s
+  const qt=opts.quat||null;
+  await _flipAnim(gen, dur, (e)=>{
+    arm.q=q0.map((v,i)=>v+(q1[i]-v)*e);
+    const tcp=updateArm(arm);
+    if(ctx.carry){
+      ctx.carry.position.set(tcp.x,tcp.y,tcp.z);
+      if(qt) ctx.carry.quaternion.slerpQuaternions(qt.from, qt.to, e);
+    }
+    draw();
+  });
+  arm.q=q1.slice(); const tcp=updateArm(arm);
+  if(ctx.carry){ ctx.carry.position.set(tcp.x,tcp.y,tcp.z); if(qt) ctx.carry.quaternion.copy(qt.to); }
+  if(ctx.carry) ctx.carry.updateMatrixWorld(true);
+  return sol;
+}
+/* 找某侧后方灰桌绿色方盘里还在盘上的绿色拉环模块 + 前面 tray 空槽 */
+function _flipSrcSlots(side){
+  const cfg = side==='R'
+    ? {panId:'G_tab0', trayId:'R_tray1', unitId:'flipS', y0:-297.5}
+    : {panId:'G_tab1', trayId:'L_tray1', unitId:'flipN', y0:797.5};
+  const mods=(D.pan&&D.pan.mods?D.pan.mods:[]).filter(m=>m.ring==='green'
+    && m.pan_xyz && Math.abs(m.pan_xyz[0]+660)<1.5 && Math.abs(m.pan_xyz[1]-cfg.y0)<1.5);
+  const src=[];
+  mods.sort((a,b)=>a.k-b.k).forEach(m=>{
+    const g=MODBY_ID[m.id]; if(!g || !g.visible) return;
+    const p=wpos(g);
+    if(Math.abs(p[0]+660)>25 || Math.abs(p[1]-cfg.y0)>175 || p[2]>75) return;  // 已经被搬走的不算
+    src.push({m:m, mesh:g, xyz:p.slice()});
+  });
+  const sp=D.tray.spec, occ=trayOccupancy(), o=occ[side];
+  const slots=[];
+  if(o && TRAYBY_ID[cfg.trayId]){
+    for(let r=0;r<sp.nX;r++) for(let c=0;c<sp.nY;c++){
+      const bit=(1<<(r*sp.nY+c));
+      if(o.mask & bit) continue;
+      const p=traySlotWorld(cfg.trayId,[r,c]); if(!p) continue;
+      slots.push({rc:[r,c], xyz:p});
+    }
+  }
+  return {cfg:cfg, src:src, slots:slots, unit:_flipUnit(cfg.unitId), trayId:cfg.trayId};
+}
+async function _flipSideRun(side, gen, limit){
+  const info=_flipSrcSlots(side);
+  const src=info.src, slots=info.slots.slice();
+  const n=Math.min(src.length, slots.length, (limit!=null&&limit>0)?limit:1e9);
+  FLIPLOAD.total[side]=n; FLIPLOAD.done[side]=0;
+  if(!n) return;
+  const arm=ARMS[side], unit=info.unit;
+  if(!arm || !unit) throw new Error(side+' 缺少机械臂或翻转电机');
+  const ctx={side:side, arm:arm, unit:unit, carry:null};
+  for(let i=0;i<n;i++){
+    if(gen!==FLIPLOAD.tok || !FLIPLOAD.on) throw {cancel:true};
+    const item=src[i], slot=info.slots[i], g=item.mesh;
+    const p=item.xyz;
+    const qStart=g.getWorldQuaternion(new THREE.Quaternion());
+    const yawQ=new THREE.Quaternion().setFromEuler(new THREE.Euler(0,0,unit.yawRad));
+    // ① 翻转电机回 0° (空叉, θ=0 叉朝下, 夹持中心 z=64mm)
+    if(Math.abs(unit.theta)>0.5) await _flipTheta(unit, unit.theta, 0, 550, gen);
+    const c0=_flipClampWorld(unit, 0);
+    // ② 到后灰桌方盘取件 (从上方下降吸住, 扁放)
+    await _flipArmTo(arm, [p[0],p[1],p[2]+120], ctx, gen, {tag:side+' overPan'});
+    await _flipArmTo(arm, [p[0],p[1],p[2]+1], ctx, gen, {tag:side+' pick'});
+    ctx.carry=g; CARRY.add(g);
+    // ③ 抬起到夹爪上方, 同时把模块摆正到叉的朝向 (长轴沿 X, 扁放; 叉 yaw 决定 0°/180°)
+    await _flipArmTo(arm, [p[0],p[1],p[2]+100], ctx, gen, {tag:side+' lift'});
+    await _flipArmTo(arm, [c0[0],c0[1],c0[2]+95], ctx, gen, {tag:side+' overClamp', quat:{from:qStart, to:yawQ}});
+    // ④ 从上方送入两指之间 (z=64mm), 夹住 → 脱离吸盘挂到叉上 (局部 (0,0,clampZ), 随叉翻转)
+    await _flipArmTo(arm, [c0[0],c0[1],c0[2]], ctx, gen, {dur:520, tag:side+' clampIn', quat:{from:qStart, to:yawQ}});
+    ctx.carry=null;
+    unit.fork.attach(g);
+    g.position.set(0,0,unit.clampZ);
+    g.quaternion.identity();
+    g.updateMatrixWorld(true);
+    unit._held=g;
+    unit.clamp.visible=false;              // 真件占叉位, 隐藏示意假件 (防重叠幻影)
+    await _flipArmTo(arm, [c0[0],c0[1],c0[2]+95], ctx, gen, {dur:340, tag:side+' retract'});
+    // ⑤ 翻转 180°: 绕水平 X 轴 (模块长轴) 半圆扫掠; 绿环由底面翻到顶面
+    await _flipTheta(unit, 0, 180, 1250, gen);
+    // ⑥ 从上方再取翻转后的模块 (θ=180 夹持中心 z=336mm)
+    const c1=_flipClampWorld(unit, 180);
+    await _flipArmTo(arm, [c1[0],c1[1],c1[2]+105], ctx, gen, {tag:side+' overFlip'});
+    await _flipArmTo(arm, [c1[0],c1[1],c1[2]], ctx, gen, {dur:320, tag:side+' pickFlipped'});
+    scene.attach(g);
+    ctx.carry=g;
+    unit._held=null;
+    const qFlip=g.getWorldQuaternion(new THREE.Quaternion());
+    // ⑦ 送到前黄桌 tray 空槽 (从上方下降放置; 保持翻转后姿态: 绿环在上, 长轴沿 X)
+    const s=slot.xyz;
+    await _flipArmTo(arm, [s[0],s[1],s[2]+95], ctx, gen, {tag:side+' overTray'});
+    await _flipArmTo(arm, [s[0],s[1],s[2]+70], ctx, gen, {tag:side+' alignTray'});
+    await _flipArmTo(arm, [s[0],s[1],s[2]], ctx, gen, {dur:440, tag:side+' place'});
+    ctx.carry=null;
+    g.position.set(s[0],s[1],s[2]); g.quaternion.copy(qFlip);
+    g.updateMatrixWorld(true);
+    CARRY.delete(g);
+    if(g.userData) delete g.userData._rel;
+    await _flipArmTo(arm, [s[0],s[1],s[2]+85], ctx, gen, {dur:300, tag:side+' retreat'});
+    // ⑧ 空叉回 0° 准备下一件
+    await _flipTheta(unit, 180, 0, 750, gen);
+    FLIPLOAD.done[side]=i+1;
+    statEl.textContent='上料翻面 · R '+FLIPLOAD.done.R+'/'+FLIPLOAD.total.R
+      +' · L '+FLIPLOAD.done.L+'/'+FLIPLOAD.total.L
+      +' · 绿环经翻转电机 θ 0→180° → 前 tray';
+    try{ refreshCnt(); }catch(e){}
+    draw();
+  }
+}
+async function runFlipLoad(opts){
+  opts=opts||{};
+  _MIRROR_HOLD=performance.now();
+  if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动上料翻面'; return; }
+  if(FLIPLOAD.on){ statEl.textContent='上料翻面进行中 (再点按钮可停止)'; return; }
+  try{ healOverlaps(); }catch(e){}
+  const infoR=_flipSrcSlots('R'), infoL=_flipSrcSlots('L');
+  const nR=Math.min(infoR.src.length, infoR.slots.length);
+  const nL=Math.min(infoL.src.length, infoL.slots.length);
+  const lim=(opts.limit!=null)?Math.max(0,+opts.limit|0):0;
+  if(!nR && !nL){ statEl.textContent='上料翻面: 后灰桌绿色方盘里没有可取的绿色拉环件 (或前 tray 无空槽)'; return; }
+  if(lim){ // 测试钩子: 只做前 lim 件
+    if(infoR.src.length>lim) infoR.src.length=lim;
+    if(infoL.src.length>lim) infoL.src.length=lim;
+  }
+  FLIPLOAD.on=true; FLIPLOAD.tok++; FLIPLOAD.lastErr=[]; FLIPLOAD.done={R:0,L:0}; FLIPLOAD.total={R:0,L:0};
+  const gen=FLIPLOAD.tok;
+  // 隐藏两个电机上常驻的示意件 (真件进入夹爪前, 空叉不该有幻影模块)
+  FLIP_UNITS.forEach(u=>{ try{ u.clamp.visible=false; }catch(e){} });
+  statEl.textContent='上料翻面: 后灰桌绿环方盘 → 翻转电机(θ 0→180°) → 前 tray …';
+  const ps=[];
+  if(nR) ps.push(_flipSideRun('R', gen, lim));
+  if(nL) ps.push(_flipSideRun('L', gen, lim));
+  try{
+    await Promise.all(ps);
+    if(gen===FLIPLOAD.tok && FLIPLOAD.on){
+      for(const u of FLIP_UNITS){
+        if(Math.abs(u.theta-u.defaultTheta)>0.5) await _flipTheta(u, u.theta, u.defaultTheta, 520, gen);
+      }
+      statEl.textContent='✓ 上料翻面完成 · R '+FLIPLOAD.done.R+'/'+FLIPLOAD.total.R
+        +' · L '+FLIPLOAD.done.L+'/'+FLIPLOAD.total.L
+        +' (绿环经翻转电机 0→180° 翻到上表面后放入前 tray 空槽)';
+    }
+  }catch(e){
+    if(e && e.cancel){ statEl.textContent='上料翻面已停止'; }
+    else { statEl.textContent='上料翻面上料失败: '+((e&&e.message)||String(e)); }
+  }finally{
+    if(gen===FLIPLOAD.tok) FLIPLOAD.on=false;
+    try{ refreshCnt(); }catch(e){}
+    draw();
+  }
+}
+{ const _b=document.getElementById('bFlipLoad'); if(_b) _b.onclick=()=>{
+  if(FLIPLOAD.on){ FLIPLOAD.tok++; FLIPLOAD.on=false; statEl.textContent='上料翻面已停止'; return; }
+  runFlipLoad();
+}; }
+window.__FLIPLOAD=FLIPLOAD;
+function _flipAbort(){
+  FLIPLOAD.tok++; FLIPLOAD.on=false;
+  FLIP_UNITS.forEach(u=>{
+    try{
+      if(u._held){ if(u._held.parent===u.fork) scene.attach(u._held); u._held=null; }
+      if(u.clamp) u.clamp.visible=true;
+      u.theta=u.defaultTheta; u.fork.rotation.x=u.theta*Math.PI/180;
+    }catch(e){}
+  });
+  const rng=document.getElementById('flipRng'), val=document.getElementById('flipVal'), btn=document.getElementById('bFlip');
+  const d=FLIP_UNITS.length?FLIP_UNITS[0].defaultTheta:90;
+  if(rng) rng.value=d; if(val) val.textContent='θ '+Math.round(d)+'°'; if(btn) btn.textContent='🔄 翻转电机 '+Math.round(d)+'°';
+}
 let HOPLAN=null, HOIKS=null;
 function resetPanClaims(){ scene.traverse(o=>{ if(o.userData) delete o.userData._pclaim; if(o._kids) delete o._kids; }); }
 /* 换盘按「实时垛层」算搬盘动作: 空盘叠到架子中层 (+40mm/层), 取架子顶层那只满盘回桌面 */
@@ -4598,7 +4846,7 @@ on('bCorr', async ()=>{
   }
   await showCorrTarget(t, tok);       // 打开: 当前步的通道; 播放中会自动跟着步号切换
 });
-{ const _b=document.getElementById('bStop'); if(_b) _b.onclick=()=>{ PLAY_TOK++; _MIRROR_HOLD=performance.now(); parkCarried(); PLAY.on=false; PLAY.loop=false;
+{ const _b=document.getElementById('bStop'); if(_b) _b.onclick=()=>{ PLAY_TOK++; _MIRROR_HOLD=performance.now(); try{ if(FLIPLOAD.on) _flipAbort(); }catch(e){} parkCarried(); PLAY.on=false; PLAY.loop=false;
   ['R','L'].forEach(k=>{ const a=ARMS[k]; if(a){ a.q=a.q0.slice(); updateArm(a); } }); draw();
   statEl.textContent='已停止 (复位到当前真机姿态)'; }; }
 
@@ -4712,6 +4960,7 @@ document.querySelectorAll('#btns .b[data-v]').forEach(b=>b.onclick=()=>setViewRa
   });
 /* 复位场景 (原地, 不刷新页面/不动视角): 件全部回各自方盘(重新挂回盘内), 料盘回桌面, 车回原位 */
 function resetScene(){ PLAY_TOK++; _MIRROR_HOLD=performance.now(); PLAN_RUN=null;
+  try{ _flipAbort(); }catch(e){}
   try{
     PLAY.on=false; ESTOP=false;
     /* 1) 432 个件: 回各自的方盘 + 盘内原位, 全部可见 */
@@ -4863,6 +5112,7 @@ window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN
   setArmQ(side,i,d){ const a=ARMS[side]; if(!a) return null; a.q[i]=(a.q[i]||0)+d; const t=updateArm(a); draw(); return t?[t.x,t.y,t.z]:null; },
   resetArm(side){ const a=ARMS[side]; if(!a) return null; a.q=a.q0.slice(); const t=updateArm(a); draw(); return t?[t.x,t.y,t.z]:null; },
   setFlipTheta, flipTheta(){ return FLIP_UNITS.length?FLIP_UNITS[0].theta:0; }, flipMotors:FLIP_UNITS,
+  flipLoad:(opt)=>runFlipLoad(opt||{}), flipState:()=>({on:FLIPLOAD.on,done:FLIPLOAD.done,total:FLIPLOAD.total,lastErr:FLIPLOAD.lastErr}),
   armQ(side){ return ARMS[side]? ARMS[side].q.slice():null; },
   armBase(side){ return ARMS[side]? ARMS[side].base.slice():null; },
   armTcp(side){ return ARMS[side]&&ARMS[side].tcp? ARMS[side].tcp.slice():null; },
