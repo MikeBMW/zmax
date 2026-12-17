@@ -375,7 +375,7 @@ def post_correct(body: dict) -> tuple[int, dict]:
     d_force = np.array([-ADMITTANCE * F[0], -ADMITTANCE * F[1], 0.0], float)
     d = d + d_force
     # 4) 步长只受 rate_cap 约束 (σ 是**容差**不是步长: 拿 σ 当步长会让 5mm 偏差要 17 拍才收,
-    #    实测就是这样; 正确口径 = 位置落进 σ 盒, 每拍最多走 rate_cap)
+    #    实测结果; 正确判定 = 位置落进 σ 盒, 每拍最多走 rate_cap)
     n = float(np.linalg.norm(d))
     if n > RATE_CAP_MM:
         d = d * (RATE_CAP_MM / n)
@@ -569,7 +569,7 @@ a{color:#22d3ee;text-decoration:none}
 <div class="m">设计主线：11 维状态 → 对角度规 g → 单位球（椭球）→ 等势面/二维切面 → 平行坐标 → 因果关系 → 真实接口。所有图上数字均来自真实接口，不虚构高维曲面。</div></div>
 <div class="card" id="layers" style="border-color:#2563eb55"><h2>层级分工（2026-12-16 更新）<span class="m">安全 vs 精准已解耦</span></h2>
 <div style="font-size:12px;line-height:1.8;color:#c7d4e2">
-<p style="margin:0 0 4px"><b>本服务（/space/manifold）现在明确只做安全通道层</b>：负责 approach / over / retreat 的避障规划（<code>solve_corridor</code>）与安全纠偏。这里的 <b>σr=0.3mm / σa=6mm 轴向、径向权重只服务于安全通道跟踪</b>，不能用它来判断或控制最终落槽精度。</p>
+<p style="margin:0 0 4px"><b>本服务（/space/manifold）仅执行安全通道层</b>：执行 approach / over / retreat 的避障规划（<code>solve_corridor</code>）与安全纠偏。这里的 <b>σr=0.3mm / σa=6mm 轴向、径向权重只服务于安全通道跟踪</b>，不能用它来判断或控制最终落槽精度。</p>
 <p style="margin:0 0 4px"><b>落槽精准放置层已独立</b>：<code>SE(3)+yaw</code>，公差 xy ±0.8mm / z ±0.4mm / yaw ±0.5°，限速 0.3mm/拍、yaw 0.5°/拍，<b>目标附近禁用软斥力</b>，只留硬 veto（&lt;0.5mm 或 &gt;5N）。</p>
 <p style="margin:0">入口：<a href="/space/plan/precision?simulate=1" target="_blank">/space/plan/precision</a> · <a href="/space/plan" target="_blank">/space/plan</a> · IK 服务页 <a href="/space/plan/ik" target="_blank">/space/plan/ik</a> · 场景页 <a href="/space/tray/scene" target="_blank">/space/tray/scene</a>。本服务算法与 <code>solve_corridor()</code> 的 11D 安全通道保持零改动。</p>
 </div></div>
@@ -638,7 +638,7 @@ a{color:#22d3ee;text-decoration:none}
     <div class="m" style="margin-top:4px"><b>平行坐标读图说明</b>：每条灰线 = 契约轨迹在 1 个采样时刻的整条 11 维状态向量（约 70 条），不是维度之间的两两相关/因果连线；相邻两轴间的斜率只表示该时刻这两维的相对变化方向。范围：各维取契约轨迹 min~max（±5% 边距）；σr/σa 是配置常量；confidence 无真值 → null 断线，不编造。</div>
   </div>
 </div>
-<div class="m" style="margin-top:8px;padding:6px 8px;border:1px solid #1a2a3a;border-radius:6px;background:#0a1420"><b>11 维整体长什么样</b>：本工程的 11D = 状态向量 + 对角度规 g=diag(1/σr²,1/σr²,1/σa²,1,…,1)。这里长度平方定义为 ||Δ||²=ΔᵀgΔ=Σg_iΔ_i²，所以“单位球” {Δ: Σg_iΔ_i²≤1} 就是轴对齐椭球，半轴 = 1/√g_i = σ_i（x/y/z 为 0.3/0.3/6mm），即 (Δx/0.3)²+(Δy/0.3)²+(Δz/6)²≤1 → 沿 Z 拉长 20:1 的针状椭球；这只是度规二次型的几何意义，不代表 11 维有同一套物理空间坐标。其余 8 维权重=1 为中性维，没有容差判据。二维切面是它在两个维度平面的截面（选不同维才有面积；选同一维会退化成直线）；平行坐标是 11 维整体的投影视图。参考卡拉比-丘：CY 是 6 维弯曲复流形靠二维切面展示；本 11D 是对角度规椭球，不是 CY 那种弯曲曲面，不虚构曲率。</div>
+<div class="m" style="margin-top:8px;padding:6px 8px;border:1px solid #1a2a3a;border-radius:6px;background:#0a1420"><b>11 维整体结构</b>：本工程的 11D = 状态向量 + 对角度规 g=diag(1/σr²,1/σr²,1/σa²,1,…,1)。这里长度平方定义为 ||Δ||²=ΔᵀgΔ=Σg_iΔ_i²，所以“单位球” {Δ: Σg_iΔ_i²≤1} 就是轴对齐椭球，半轴 = 1/√g_i = σ_i（x/y/z 为 0.3/0.3/6mm），即 (Δx/0.3)²+(Δy/0.3)²+(Δz/6)²≤1 → 沿 Z 拉长 20:1 的针状椭球；这只是度规二次型的几何意义，不代表 11 维有同一套物理空间坐标。其余 8 维权重=1 为中性维，没有容差判据。二维切面是它在两个维度平面的截面（选不同维才有面积；选同一维会退化成直线）；平行坐标是 11 维整体的投影视图。参考卡拉比-丘：CY 是 6 维弯曲复流形靠二维切面展示；本 11D 是对角度规椭球，不是 CY 那种弯曲曲面，不虚构曲率。</div>
 <div id="causalBox" style="margin-top:10px;border-top:1px solid #1a2a3a;padding-top:8px">
   <h2 style="font-size:14px;margin:0 0 6px">11 维因果关系（详细） <span class="m">连线只是把同一时刻的 11 个分量连起来；真正的因果关系是下面这些依赖，方向均由上游数值决定下游数值</span></h2>
   <table style="width:100%;border-collapse:collapse;font-size:11.5px;line-height:1.55">
@@ -675,16 +675,16 @@ a{color:#22d3ee;text-decoration:none}
 <p><b>三个名词先分清</b>：<br>
 · <b>场景契约 <code>/scene</code></b>：摆盘整个流程 74 步、2468 个轨迹点（5Hz）的真数据（432 个障碍盒），给可视化和单点体检用；里面的 <code>force_normal</code> 是按离盒面距离算的几何虚拟力，不是力传感器读数。<br>
 · <b><code>/plan</code> 管道</b>：现算的一条六航点安全通道，<code>/correct</code> 的参考点来自这条管道。<br>
-· <b>两套口径不要混</b>：<code>/debug/state</code> 看的是场景契约轨迹上的点；<code>/correct</code> 看的是 /plan 管道的游标点。同一位姿喂两边数字不同是正常的。</p>
+· <b>两套数据不要混</b>：<code>/debug/state</code> 看的是场景契约轨迹上的点；<code>/correct</code> 看的是 /plan 管道的游标点。同一位姿喂两边数字不同是正常的。</p>
 </div></div>
 
-<div class="card" id="func"><h2>二、它现在能做什么（功能清单）</h2>
+<div class="card" id="func"><h2>二、功能清单</h2>
 <table>
-<tr><th style="width:96px">能力</th><th style="width:300px">接口（前缀 /space/manifold/api/v1/manifold）</th><th>干什么</th></tr>
+<tr><th style="width:96px">能力</th><th style="width:300px">接口（前缀 /space/manifold/api/v1/manifold）</th><th>功能</th></tr>
 <tr><td>设精度要求</td><td>POST /constraints</td><td>设 XY 容差 σr / Z 容差 σa（0.01~50mm）、cost_weight、max_velocity（1~2000，仅用来估 duration），回 config_id。σ 只在接口里传一次，之后由管道绑定。</td></tr>
 <tr><td>规划安全管道</td><td>POST /plan</td><td>起终点 → 六航点折线按 4mm 采样 → 用模块盒（432 个中排除起点那件）做斥力 + 平滑松弛推到净空 ≥20mm；回 corridor_id、逐点 trajectory、metrics（pass / 最小净空 / 迭代数）、solve_ms。服务端缓存 30 分钟、最多 64 条。</td></tr>
 <tr><td>每拍纠偏</td><td>POST /correct</td><td>输 corridor_id + 当前位姿 + 6 维力/力矩；回 Δx/Δy/Δz、误差、能量、warning；两种修正律 natural_gradient（默认）/ proportional；支持 lookahead_mm、reset_cursor。</td></tr>
-<tr><td colspan="3" style="color:#fbbf24">注意：/correct 的轴向/径向 σ（σa=6mm）是<b>安全管道跟踪口径</b>，不是落槽精度；最终落槽微调用 /space/plan/precision 的 SE(3)+yaw 精准层。</td></tr>
+<tr><td colspan="3" style="color:#fbbf24">注意：/correct 的轴向/径向 σ（σa=6mm）是<b>安全管道跟踪规则</b>，不是落槽精度；最终落槽微调用 /space/plan/precision 的 SE(3)+yaw 精准层。</td></tr>
 <tr><td>看引擎状态</td><td>GET /status</td><td>引擎默认参数、计数、最近一次 correct、最近 12 条管道、最近 8 条配置。</td></tr>
 <tr><td>看管道列表</td><td>GET /corridors</td><td>当前缓存里还有哪些管道。</td></tr>
 <tr><td>拿场景契约</td><td>GET /scene<br>GET /scene/summary<br>POST /scene/rebuild</td><td>摆盘场景真数据：74 步 / 2468 点 @5Hz / 432 障碍盒 / 总时长 496.35s / UPH 435.2；含 meta + 地形 + 任务 + 轨迹；按源文件变化自动重建。</td></tr>
@@ -793,8 +793,8 @@ curl -s $BASE/status                    # 引擎参数 / 计数 / 最近结果</
 · <b>force_torque 只用了前 3 个数</b>（Fx,Fy,Fz），后 3 个力矩暂不参与；Z 方向不做力柔顺。<br>
 · <b>障碍只有 432 个光模块盒</b>（来自摆盘场景），桌面、料盘、机械臂本体不作为障碍。<br>
 · <b>confidence 无真值</b>（null，provenance 标 absent）；cost_weight 仅记录。<br>
-· <b>两套轨迹口径</b>：场景契约 /scene（74 步 5Hz，几何虚拟力）≠ /plan 管道（现算六航点）；/debug/state?i= 查的是前者，而且它的 dmin 会把正在搬的那件模块也当障碍（契约轨迹则排除了它）。<br>
-· <b>游标只前进不后退</b>：/correct 需要沿轨迹持续喂连续位姿（单拍最多前探 60 个采样点 ≈240mm）；路径有“下插→抬起”折返，跳着喂未来点可能停在折返另一支。<br>
+· <b>两套轨迹说明</b>：场景契约 /scene（74 步 5Hz，几何虚拟力）≠ /plan 管道（现算六航点）；/debug/state?i= 查的是前者，而且它的 dmin 会把正在搬的那件模块也当障碍（契约轨迹则排除了它）。<br>
+· <b>游标只前进不后退</b>：/correct 需要沿轨迹持续喂连续位姿（单拍最多前探 60 个采样点 ≈240mm）；路径有“下插→抬起”折返，跳着喂未来点会停在折返另一支。<br>
 · 同一场景的六窗 HMI 在 <code>/space/tray/hmi/manifold</code>。</p>
 </div></div>
 
@@ -1718,7 +1718,7 @@ def contract_payload(side="R", rebuild=False):
               "attractor": {"x": g["goal"][0], "y": g["goal"][1], "z": g["goal"][2]}}
              for g in flat["gantt"]]
 
-    # ---- 轨迹流 (每点自带颜色建议)
+    # ---- 轨迹流 (每点自带颜色标注)
     pts = []
     for i, t in enumerate(flat["t"]):
         f = flat["f_n"][i]

@@ -8,7 +8,7 @@
   C¹  代价仪表盘       V_total 归一化指针 (绿/黄/红区)
   V   总能量曲线       V = V_R3 + V_S3 + V_F + V_T + V_C
 
-数据口径（各面板均标注来源）：
+数据定义（各面板均标注来源）：
   位置/时间/阶段   plan.json 真值 (74 步, 每步 wps + t_s + rot_deg)
   距离 d_min        到全部 432 个模块盒面的最小距离 (Minkowski: 盒半尺寸)
   F³                势场斥力 k*(1-d/env)，上限 ±18N，与 manifold11d 采用同一势函数形式
@@ -80,7 +80,7 @@ def series_payload(fps: float = 5.0, side: str = "R", env_mm: float = 20.0,
         L = float(cum[-1]) or 1e-6
         v = speed_pan if st.get("kind") in ("pan", "tray") else speed
         n = max(3, int(round(t_s * fps)))
-        # 不搬件的那几步不算"手上有货", 距离口径不变
+        # 不搬件的那几步不算"手上有货", 距离计算方式不变
         for i in range(n):
             u = i / float(n - 1)
             s = u * L
@@ -546,7 +546,7 @@ function hud(){ const i=idx();
 
 let last=performance.now();
 function loop(now){
-  const dt=Math.max(0,(now-last)/1000); last=now;   // rAF 时间戳可能早于 performance.now()
+  const dt=Math.max(0,(now-last)/1000); last=now;   // rAF 时间戳会早于 performance.now()
   if(S && playing){ T+=dt*speed; if(T>(S.t_total_s||0)) T=0; }
   if(S){ drawField(); drawAtt(); drawForce(); drawTime(); drawCost(); drawV(); hud(); }
   requestAnimationFrame(loop);

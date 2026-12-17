@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""流形引擎度量张量实现（唯一真源）。
+"""流形引擎度量张量实现（唯一数据源）。
 
 主参数为随状态变化的度量张量 g_ij(x)，尺寸 n×n，独立分量 n(n+1)/2。
 度规决定弧长、梯度、联络 Γ、曲率 R 与测地线，均为 g_ij(x) 的导出量。
@@ -168,7 +168,7 @@ class MetricField:
             L = np.linalg.cholesky(g)
             y = np.linalg.solve(L, np.asarray(b, dtype=float))
             return np.linalg.solve(L.T, y)
-        except np.linalg.LinAlgError:                       # 非正定: 伪逆兜底 (会被 is_positive_definite 标出)
+        except np.linalg.LinAlgError:                       # 非正定: 伪逆处理 (会被 is_positive_definite 标出)
             return np.linalg.pinv(g) @ np.asarray(b, dtype=float)
 
     # ── 正定性/尺度 自检 ───────────────────────────────────────────────────
@@ -240,7 +240,7 @@ class MetricField:
         return R
 
     def curvature_report(self, x=None, max_dim: int = 8) -> dict:
-        """曲率报告 (大维度如实降级: 抽样 3 维子空间, 不假装算全张量)。"""
+        """曲率报告 (大维度降级: 抽样 3 维子空间, 不做全张量计算)。"""
         n = self.dim
         x = np.zeros(n) if x is None else np.asarray(x, dtype=float)
         if n > max_dim:
@@ -248,7 +248,7 @@ class MetricField:
             sub = MetricField(3, self.scale, MODE_FULL,
                               comps=[self.shape(x)[i, j] for i in idx for j in idx if i <= j])
             R = sub.riemann(np.zeros(3))
-            return {"full_tensor": False, "why": "n=%d > %d: 只报 3 维子空间抽样 (O(n^5) 差分不假装全量)" % (n, max_dim),
+            return {"full_tensor": False, "why": "n=%d > %d: 只报 3 维子空间抽样 (O(n^5) 差分不做全量计算)" % (n, max_dim),
                     "subspace": idx, "‖R‖_F": float(np.linalg.norm(R))}
         Gam = self.christoffel(x)
         R = self.riemann(x)
@@ -295,7 +295,7 @@ class MetricField:
         lhs = np.asarray(a, dtype=float) + np.einsum("kij,i,j->k", Gam, np.asarray(v, dtype=float), np.asarray(v, dtype=float))
         return float(np.linalg.norm(lhs))
 
-    # ── 配置 (真源 config/calib/zmax_manifold.json 的 metric 段) ─────────────
+    # ── 配置 (原始文件 config/calib/zmax_manifold.json 的 metric 段) ─────────────
     @classmethod
     def from_config(cls, cfg: dict | None = None, path: str | None = None) -> "MetricField":
         cfg = cfg if isinstance(cfg, dict) else _load_manifold_cfg(path)
