@@ -34,7 +34,7 @@ def get(url, timeout=4.0):
         with urllib.request.urlopen(req, timeout=timeout) as r:
             data = r.read()
             return {"ok": True, "status": r.status, "bytes": len(data), "ms": round((time.time() - t0) * 1000, 1),
-                    "body": data[:200000]}
+                    "body": data[:2000000]}
     except Exception as e:                                     # noqa: BLE001
         return {"ok": False, "status": getattr(e, "code", 0), "bytes": 0,
                 "ms": round((time.time() - t0) * 1000, 1), "err": str(e), "body": b""}
