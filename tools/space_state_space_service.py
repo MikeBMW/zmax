@@ -11,13 +11,22 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import threading
 import time
 import urllib.error
 import urllib.request
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+try:
+    import space_memory_bus as MB          # 进程内记忆总线 (同进程 dict 共享, 零序列化)
+except Exception:                                                  # noqa: BLE001
+    MB = None
+
+ROOT = os.path.dirname(_HERE)
 FLOW_PATH = os.path.join(ROOT, "data", "database", "zmax", "sources", "canvas", "state_space_obs.json")
 HOOK_PATH = os.path.join(ROOT, "zmax_data", "state_space_hooks.json")
 STATE_DIR = os.path.join(ROOT, "zmax_data", "state_space")
@@ -27,7 +36,10 @@ LOCK = threading.RLock()
 
 DEFAULT_HOOK = {
     "state": "suspended",
+    "kind": "service",          # service | function | db
     "service": None,
+    "target": None,             # function: "module:func" / db: sqlite 路径
+    "endpoint": None,           # service: 具体接口路径 (可选, 缺省按 service 推导)
     "method": "GET",
     "body": None,
     "note": "",
@@ -97,9 +109,11 @@ def _ensure_registry(flow_nodes=None):
             if entry.get("state") == "hooked":
                 entry["state"] = "enabled"
                 changed = True
-            # 挂起的节点不允许保留已生效服务 (除非用户只是暂停? 这里统一要求默认挂起)
-            if entry.get("state") == "suspended" and entry.get("service"):
+            # 挂起的节点不允许保留已生效 hook (统一默认挂起)
+            if entry.get("state") == "suspended" and (entry.get("service") or entry.get("target") or entry.get("endpoint")):
                 entry["service"] = None
+                entry["target"] = None
+                entry["endpoint"] = None
                 entry["hooked_at"] = None
                 changed = True
             reg[nid] = entry
@@ -153,6 +167,7 @@ def _hook_view(entry):
     on = st in ("enabled", "hooked")
     st = "enabled" if on else "suspended"
     service = entry.get("service") if on else None
+    kind = (entry.get("kind") or "service") if on else "service"
     return {
         "state": st,
         "mode": st,
@@ -160,8 +175,11 @@ def _hook_view(entry):
         "connected_to_main": bool(on),       # 启用的节点才接入；挂起节点不接主体逻辑
         "replaces_node_code": bool(on),      # hook 后由后台服务替代画布节点原有代码
         "implementation": "service" if on else "node_code",
+        "hook_kind": kind,                   # service | function | db
         "label": "启用" if on else "挂起",
         "service": service,
+        "target": (entry.get("target") or None) if on else None,
+        "endpoint": (entry.get("endpoint") or None) if on else None,
         "method": entry.get("method") or "GET",
         "body": entry.get("body"),
         "note": entry.get("note") or "",
@@ -246,7 +264,13 @@ def status_payload():
                 "frames": "GET /space/state-space/frames.json",
                 "run": "POST /space/state-space/run {stage: vision|load|all}",
                 "run_last": "GET /space/state-space/run/last.json",
+                "run_hooked": "POST /space/state-space/run_hooked {按 links 拓扑跑全部已启用 hook}",
+                "bus": "GET /space/state-space/bus.json?values=1",
+                "bus_call": "POST /space/state-space/bus/call {node_id}",
+                "bus_clear": "POST /space/state-space/bus/clear {node_id?}",
             },
+            "memory_bus": ({"scope": "inproc(8888)", "n": MB.snapshot(with_value=False)["n"],
+                            "seq": MB.snapshot(with_value=False)["seq"]} if MB is not None else None),
         }
 
 
@@ -304,22 +328,51 @@ def services_payload():
     }
 
 
-def hook_node(node_id, service, method="GET", body=None, note=""):
+def hook_node(node_id, service=None, method="GET", body=None, note="", kind=None,
+              target=None, endpoint=None, db=None, sql=None):
+    """挂一个 hook: kind=service (/space 服务) | function (module:func) | db (sqlite 只读)."""
     with LOCK:
         j, flow_nodes, _ = _load_flow()
         reg = _ensure_registry(flow_nodes)
         nid = str(node_id or "").strip()
         if nid not in reg:
             raise KeyError("节点不存在: %r" % node_id)
-        svc = _norm_service(service)
-        meth = str(method or "GET").upper()
-        if meth not in ("GET", "POST"):
-            raise ValueError("method 只能是 GET 或 POST")
         entry = reg[nid]
-        entry["state"] = "enabled"
-        entry["service"] = svc
-        entry["method"] = meth
-        entry["body"] = body
+        k = str(kind or "").strip().lower() or ("service" if service else "")
+        if k == "service":
+            svc = _norm_service(service)
+            meth = str(method or "GET").upper()
+            if meth not in ("GET", "POST"):
+                raise ValueError("method 只能是 GET 或 POST")
+            ep = None
+            if endpoint:
+                ep = _norm_service(endpoint)
+            entry.update({"state": "enabled", "kind": "service", "service": svc, "target": None,
+                          "endpoint": ep, "method": meth, "body": body})
+        elif k == "function":
+            if MB is None:
+                raise RuntimeError("space_memory_bus 不可用")
+            tgt = str(target or "").strip()
+            if not tgt or (":" not in tgt and "." not in tgt):
+                raise ValueError("function hook 需要 target='module:func'")
+            entry.update({"state": "enabled", "kind": "function", "service": None, "target": tgt,
+                          "endpoint": None, "method": "CALL",
+                          "body": body if isinstance(body, dict) else None})
+        elif k == "db":
+            if MB is None:
+                raise RuntimeError("space_memory_bus 不可用")
+            dbp = str(db or target or "").strip() or "data/database/zmax/zmax_engineering.db"
+            sql_s = sql or ((body or {}).get("sql") if isinstance(body, dict) else None)
+            if not sql_s:
+                raise ValueError("db hook 需要 sql (只读语句)")
+            MB.validate_sql(sql_s)
+            MB.resolve_db_path(dbp)
+            b = dict(body) if isinstance(body, dict) else {}
+            b["sql"] = sql_s
+            entry.update({"state": "enabled", "kind": "db", "service": None, "target": dbp,
+                          "endpoint": None, "method": "SQL", "body": b})
+        else:
+            raise ValueError("kind 只能是 service / function / db (收到 %r)" % (kind or service or ""))
         entry["note"] = str(note or "")[:500]
         entry["hooked_at"] = _now_iso()
         _save_registry(reg)
@@ -429,6 +482,9 @@ RUN_NODES = {
 
 
 def _svc_req(method, path, body=None, timeout=120):
+    """调 /space 服务 (优先进程内适配器; 返回 code, json, ms, transport)."""
+    if MB is not None:
+        return MB.call_service(path, method, body, timeout=timeout)
     url = SPACE_BASE + path
     data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data, method=method,
@@ -441,13 +497,13 @@ def _svc_req(method, path, body=None, timeout=120):
                 j = json.loads(raw)
             except Exception:                                      # noqa: BLE001
                 j = {"raw": raw[:300]}
-            return r.status, j, round((time.time() - t0) * 1000, 1)
+            return r.status, j, round((time.time() - t0) * 1000, 1), "http-loopback"
     except urllib.error.HTTPError as e:
         try:
             j = json.loads(e.read().decode("utf-8", "replace"))
         except Exception:                                          # noqa: BLE001
             j = {"err": str(e)}
-        return e.code, j, round((time.time() - t0) * 1000, 1)
+        return e.code, j, round((time.time() - t0) * 1000, 1), "http-loopback"
 
 
 def _need_hook(reg, key):
@@ -588,20 +644,32 @@ def _run_vision(payload, reg):
     nid_y, ent_y = _need_hook(reg, "yolo")
     steps = []
     t_all = time.time()
-    code, scene, ms = _svc_req("GET", "/space/tray/scene/scene.json", timeout=30)
+    code, scene, ms, tr_s = _svc_req("GET", "/space/tray/scene/scene.json", timeout=30)
     if code != 200 or not isinstance(scene, dict):
         raise RuntimeError("数据源服务 /space/tray/scene/scene.json 失败: HTTP %s %s" % (code, str(scene)[:200]))
+    if MB is not None:
+        MB.put(nid_s, scene, kind="service", target="/space/tray/scene",
+               endpoint="GET /space/tray/scene/scene.json", transport=tr_s, ok=True, ms=ms)
     steps.append({"node_id": nid_s, "name": RUN_NODES["scene"]["name"], "hook_service": "/space/tray/scene",
-                  "endpoint": "GET /space/tray/scene/scene.json", "ok": True, "ms": ms,
+                  "endpoint": "GET /space/tray/scene/scene.json", "transport": tr_s, "ok": True, "ms": ms,
                   "summary": {"sides": scene.get("sides"), "has_table": bool(scene.get("table")),
                               "has_arms": bool(scene.get("arms"))}})
     frames, frame_src = _load_frames(payload)
-    code, raw, ms = _svc_req("POST", "/space/tray/scene/yolo_vision", {"frames": frames}, timeout=180)
+    code, raw, ms, tr_y = _svc_req("POST", "/space/tray/scene/yolo_vision", {"frames": frames}, timeout=180)
     if code != 200 or not raw.get("ok"):
+        if MB is not None:
+            MB.put(nid_y, raw, kind="service", target="/space/model/yolo",
+                   endpoint="POST /space/tray/scene/yolo_vision", transport=tr_y, ok=False,
+                   err="HTTP %s" % code, ms=ms, inputs_from=[nid_s])
         raise RuntimeError("YOLO 3D 服务失败: HTTP %s %s" % (code, str(raw)[:300]))
     vis = _vision_map(raw, frames)
+    if MB is not None:
+        MB.put(nid_y, vis, kind="service", target="/space/model/yolo",
+               endpoint="POST /space/tray/scene/yolo_vision", transport=tr_y,
+               ok=True, ms=ms, inputs_from=[nid_s], meta={"frames_from": frame_src})
     steps.append({"node_id": nid_y, "name": RUN_NODES["yolo"]["name"], "hook_service": ent_y.get("service"),
-                  "endpoint": "POST /space/tray/scene/yolo_vision", "ok": True, "ms": ms,
+                  "endpoint": "POST /space/tray/scene/yolo_vision", "transport": tr_y,
+                  "ok": True, "ms": ms,
                   "adapter_note": RUN_NODES["yolo"].get("adapter_note"),
                   "summary": {"frames_from": frame_src, "frames": vis["stats"]["frames"],
                               "nBox": vis["stats"]["nBox"], "nPan": vis["stats"]["nPan"],
@@ -620,23 +688,35 @@ def _run_load(payload, reg, vis):
     nid_pl, _ = _need_hook(reg, "place")
     steps = []
     t_all = time.time()
+    nid_y0, _ = _need_hook(reg, "yolo")
+    if vis is None and MB is not None:
+        # 记忆总线: 下游节点直接读上游 YOLO 节点 (VEH.5.252) 留在进程内的结果, 不再绕 HTTP 传一遍
+        vis = MB.value(nid_y0)
+    if not isinstance(vis, dict) or "occ_str" not in vis:
+        raise RuntimeError("记忆总线里没有 YOLO 节点 (VEH.5.252) 的视觉结果, 先跑 vision")
     inp = {"occ": vis["occ_str"], "n": vis["n_str"], "src": vis["src_str"]}
     # 261 规划
-    code, plan, ms = _svc_req("POST", "/space/plan/task_plan", inp, timeout=180)
+    code, plan, ms, tr_p = _svc_req("POST", "/space/plan/task_plan", inp, timeout=180)
     if code != 200 or not plan.get("ok"):
         raise RuntimeError("规划服务失败: HTTP %s %s" % (code, str(plan)[:300]))
+    if MB is not None:
+        MB.put(nid_p, plan, kind="service", target="/space/plan", endpoint="POST /space/plan/task_plan",
+               transport=tr_p, ok=True, ms=ms, inputs_from=[nid_y0])
     sides = plan.get("sides") or []
     steps.append({"node_id": nid_p, "name": RUN_NODES["plan"]["name"], "hook_service": "/space/plan",
-                  "endpoint": "POST /space/plan/task_plan", "ok": True, "ms": ms,
+                  "endpoint": "POST /space/plan/task_plan", "transport": tr_p, "ok": True, "ms": ms,
                   "summary": {"n_mod": plan.get("n_mod"), "task": plan.get("task"),
                               "safe_all": plan.get("safe_all"),
                               "sides": [{"side": s.get("side"), "steps": len(s.get("steps") or []),
                                          "travel_mm": s.get("travel_mm"), "t_s": s.get("t_s"),
                                          "n_waypoints": s.get("n_waypoints")} for s in sides]}})
     # 267 IK
-    code, ik, ms = _svc_req("POST", "/space/plan/task_ik", inp, timeout=180)
+    code, ik, ms, tr_i = _svc_req("POST", "/space/plan/task_ik", inp, timeout=180)
     if code != 200 or not ik.get("ok"):
         raise RuntimeError("IK 服务失败: HTTP %s %s" % (code, str(ik)[:300]))
+    if MB is not None:
+        MB.put(nid_i, ik, kind="service", target="/space/plan/ik", endpoint="POST /space/plan/task_ik",
+               transport=tr_i, ok=True, ms=ms, inputs_from=[nid_y0])
     ik_sides = ik.get("sides") or []
     errs = []
     for s in ik_sides:
@@ -646,7 +726,7 @@ def _run_load(payload, reg, vis):
             except Exception:                                      # noqa: BLE001
                 pass
     steps.append({"node_id": nid_i, "name": RUN_NODES["ik"]["name"], "hook_service": "/space/plan/ik",
-                  "endpoint": "POST /space/plan/task_ik", "ok": True, "ms": ms,
+                  "endpoint": "POST /space/plan/task_ik", "transport": tr_i, "ok": True, "ms": ms,
                   "summary": {"n": ik.get("n"), "kf_total": sum(len(s.get("kf") or []) for s in ik_sides),
                               "errMax": max(errs) if errs else None,
                               "sides": [{"side": s.get("side"), "kf": len(s.get("kf") or [])} for s in ik_sides]}})
@@ -663,25 +743,32 @@ def _run_load(payload, reg, vis):
     goal_wp = next((w for w in wps if w.get("n") == "place"), wps[-1] if wps else None)
     if not start_wp or not goal_wp:
         raise RuntimeError("规划步骤缺少 pick/place 航点")
-    code, cfg, ms1 = _svc_req("POST", "/space/manifold/api/v1/manifold/constraints",
+    code, cfg, ms1, tr_m1 = _svc_req("POST", "/space/manifold/api/v1/manifold/constraints",
                              {"task_id": "state-space-run"}, timeout=30)
     if code != 200:
         raise RuntimeError("流形 constraints 失败: HTTP %s %s" % (code, str(cfg)[:200]))
-    code, cor, ms2 = _svc_req("POST", "/space/manifold/api/v1/manifold/plan", {
+    code, cor, ms2, tr_m2 = _svc_req("POST", "/space/manifold/api/v1/manifold/plan", {
         "config_id": cfg.get("config_id"),
         "start_pose": {"x": start_wp["xyz"][0], "y": start_wp["xyz"][1], "z": start_wp["xyz"][2]},
         "goal_pose": {"x": goal_wp["xyz"][0], "y": goal_wp["xyz"][1], "z": goal_wp["xyz"][2]},
         "up_mm": 50.0, "env_mm": 20.0}, timeout=120)
     if code != 200 or not cor.get("corridor_id"):
         raise RuntimeError("流形 plan 失败: HTTP %s %s" % (code, str(cor)[:300]))
-    code, corr, ms3 = _svc_req("POST", "/space/manifold/api/v1/manifold/correct", {
+    code, corr, ms3, tr_m3 = _svc_req("POST", "/space/manifold/api/v1/manifold/correct", {
         "corridor_id": cor["corridor_id"],
         "current_pose": {"x": start_wp["xyz"][0], "y": start_wp["xyz"][1], "z": start_wp["xyz"][2]},
         "force_torque": [0, 0, 0, 0, 0, 0], "reset_cursor": True}, timeout=30)
     if code != 200:
         raise RuntimeError("流形 correct 失败: HTTP %s %s" % (code, str(corr)[:200]))
+    if MB is not None:
+        MB.put(nid_m, {"constraints": cfg, "plan": cor, "correct": corr}, kind="service",
+               target="/space/manifold",
+               endpoint="POST /space/manifold/api/v1/manifold/{constraints,plan,correct}",
+               transport="+".join(sorted({tr_m1, tr_m2, tr_m3})), ok=True,
+               ms=round(ms1 + ms2 + ms3, 1), inputs_from=[nid_p])
     steps.append({"node_id": nid_m, "name": RUN_NODES["manifold"]["name"], "hook_service": "/space/manifold",
                   "endpoint": "POST /space/manifold/api/v1/manifold/{constraints,plan,correct}",
+                  "transport": "+".join(sorted({tr_m1, tr_m2, tr_m3})),
                   "ok": True, "ms": round(ms1 + ms2 + ms3, 1),
                   "summary": {"config_id": cfg.get("config_id"), "corridor_id": cor.get("corridor_id"),
                               "status": cor.get("status"), "length_mm": (cor.get("metrics") or {}).get("length_mm"),
@@ -695,13 +782,17 @@ def _run_load(payload, reg, vis):
     slot_xyz = (first_step.get("slot") or {}).get("xyz")
     if not slot_xyz and goal_wp:
         slot_xyz = goal_wp.get("xyz")
-    code, prec, ms4 = _svc_req("POST", "/space/skill/precision", {
+    code, prec, ms4, tr_p4 = _svc_req("POST", "/space/skill/precision", {
         "target": {"xyz": slot_xyz, "yaw_deg": 0.0}, "simulate": "1", "max_ticks": 20}, timeout=30)
     if code != 200 or not prec.get("ok"):
         raise RuntimeError("精准放置技能失败: HTTP %s %s" % (code, str(prec)[:300]))
+    if MB is not None:
+        MB.put(nid_pl, prec, kind="service", target="/space/skill/precision",
+               endpoint="POST /space/skill/precision", transport=tr_p4, ok=True, ms=ms4,
+               inputs_from=[nid_p])
     res = prec.get("result") or {}
     steps.append({"node_id": nid_pl, "name": RUN_NODES["place"]["name"], "hook_service": "/space/skill/precision",
-                  "endpoint": "POST /space/skill/precision", "ok": True, "ms": ms4,
+                  "endpoint": "POST /space/skill/precision", "transport": tr_p4, "ok": True, "ms": ms4,
                   "summary": {"target_xyz": slot_xyz, "converged": prec.get("converged"),
                               "ticks": res.get("ticks"), "veto": res.get("veto"),
                               "final_err": res.get("final_err") or res.get("err")}})
@@ -748,12 +839,124 @@ def run_pipeline(payload):
                                             "n": vis["n_str"],
                                             "src_n": len(vis["src"]["R"]) + len(vis["src"]["L"])}
                 out["vision_ms"] = ms
-            steps2, out2, ms2 = _run_load(payload, reg, vis)
+            steps2, out2, ms2 = _run_load(payload, reg, None if stage == "all" else vis)
             out["nodes"].extend(steps2)
             out["outputs"].update(out2)
             out["load_ms"] = ms2
+        if MB is not None:
+            b = MB.snapshot(with_value=False)
+            out["memory_bus"] = {"scope": "inproc(8888)", "n": b["n"],
+                                 "keys": sorted(b["entries"].keys()),
+                                 "transports": {k: v.get("transport") for k, v in b["entries"].items()}}
         out["ms"] = round((time.time() - t0) * 1000, 1)
         out["ok"] = all(n.get("ok") for n in out["nodes"])
+    except Exception as e:                                         # noqa: BLE001
+        out["ok"] = False
+        out["err"] = str(e)
+        out["ms"] = round((time.time() - t0) * 1000, 1)
+    with LOCK:
+        _atomic_write(RUN_PATH, out)
+    return out
+
+
+def _topo_order(nodes, links):
+    """按画布 links 拓扑排序 (Kahn); 环或缺失的按给定顺序追加。"""
+    ids = list(dict.fromkeys(nodes))
+    idset = set(ids)
+    indeg = {n: 0 for n in ids}
+    adj = {n: [] for n in ids}
+    for l in (links or []):
+        if not isinstance(l, dict):
+            continue
+        f = str(l.get("f") or l.get("from") or "")
+        t = str(l.get("t") or l.get("to") or "")
+        if f in idset and t in idset and f != t:
+            adj[f].append(t)
+            indeg[t] += 1
+    q = [n for n in ids if indeg[n] == 0]
+    out = []
+    while q:
+        n = q.pop(0)
+        out.append(n)
+        for m in adj[n]:
+            indeg[m] -= 1
+            if indeg[m] == 0:
+                q.append(m)
+    for n in ids:
+        if n not in out:
+            out.append(n)
+    return out
+
+
+def call_node_hook(node_id, inputs=None):
+    """按 hook 记录对单个已启用节点求值一次 (service/function/db), 结果写入记忆总线。"""
+    if MB is None:
+        raise RuntimeError("space_memory_bus 不可用")
+    with LOCK:
+        _, flow_nodes, links = _load_flow()
+        reg = _ensure_registry(flow_nodes)
+        nid = str(node_id or "").strip()
+        if nid not in reg:
+            raise KeyError("节点不存在: %r" % node_id)
+        entry = dict(reg[nid])
+    if entry.get("state") not in ("enabled", "hooked"):
+        raise ValueError("节点未启用 (state=%s): %s" % (entry.get("state"), nid))
+    if inputs is None:
+        inputs = MB.upstream_values(links, nid)
+    ent = MB.call_hook(entry, nid, inputs=inputs)
+    return {"ok": bool(ent.get("ok")), "node_id": nid, "name": entry.get("name"),
+            "kind": entry.get("kind"), "bus": ent, "bus_n": MB.snapshot(with_value=False)["n"]}
+
+
+def run_hooked(payload=None):
+    """按画布 links 拓扑序跑所有已启用 hook 节点 (service/function/db), 结果统一进进程内记忆总线。
+
+    - 内置主链 6 节点 (scene/yolo/plan/ik/manifold/place) 走多步真实 pipeline, 中途结果全进总线;
+      _run_load 从总线读 vision 结果 (不靠函数参数/HTTP 传参)
+    - 其它已启用节点按拓扑序逐节点调 hook; 上游输入从记忆总线按 links 取
+    """
+    payload = payload if isinstance(payload, dict) else {}
+    if MB is None:
+        raise RuntimeError("space_memory_bus 不可用")
+    with LOCK:
+        _, flow_nodes, links = _load_flow()
+        reg = _ensure_registry(flow_nodes)
+    chain_ids = {v["id"] for v in RUN_NODES.values()}
+    enabled = [nid for nid, e in reg.items()
+               if isinstance(e, dict) and e.get("state") in ("enabled", "hooked")]
+    t0 = time.time()
+    out = {"ok": True, "service": "/space/state-space/run_hooked", "ran_at": _now_iso(),
+           "mode": "memory_bus", "nodes": [], "outputs": {}}
+    try:
+        if chain_ids and chain_ids.issubset(set(enabled)):
+            # 1) 主链: ① 视觉 + ② 上料 (每步结果写进记忆总线; ② 从总线读 ① 的结果)
+            steps, vis, ms = _run_vision(payload, reg)
+            out["nodes"].extend(steps)
+            out["outputs"]["vision"] = {"stats": vis["stats"], "occ": vis["occ_str"], "n": vis["n_str"],
+                                        "src_n": len(vis["src"]["R"]) + len(vis["src"]["L"])}
+            steps2, out2, ms2 = _run_load(payload, reg, None)
+            out["nodes"].extend(steps2)
+            out["outputs"].update(out2)
+            rest = [nid for nid in enabled if nid not in chain_ids]
+        else:
+            rest = enabled
+        # 2) 其它已启用节点 (function/db/generic service): 拓扑序, 上游输入来自记忆总线
+        if rest:
+            for nid in _topo_order(rest, links):
+                entry = reg[nid]
+                ups = MB.upstream_values(links, nid)
+                ent = MB.call_hook(entry, nid, inputs=ups)
+                out["nodes"].append({"node_id": nid, "name": entry.get("name"),
+                                     "kind": entry.get("kind"),
+                                     "target": entry.get("target") or entry.get("service"),
+                                     "transport": ent.get("transport"),
+                                     "ok": ent.get("ok"), "err": ent.get("err"),
+                                     "ms": ent.get("ms"), "age_s": ent.get("age_s")})
+        b = MB.snapshot(with_value=False)
+        out["bus"] = {"scope": "inproc(8888)", "n": b["n"], "seq": b["seq"],
+                      "transports": {k: v.get("transport") for k, v in b["entries"].items()}}
+        out["ok"] = all(n.get("ok") for n in out["nodes"]) and not b["errors"]
+        out["ms"] = round((time.time() - t0) * 1000, 1)
     except Exception as e:                                         # noqa: BLE001
         out["ok"] = False
         out["err"] = str(e)
@@ -805,7 +1008,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
 #panel{width:320px;flex:0 0 320px;border-left:1px solid var(--line);background:#fff;overflow:auto;padding:12px}
 .panel-h{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.04em;margin:12px 0 5px}
 .panel-h:first-child{margin-top:0}
-#q,#nodeSel,#inpSvc,#selMethod,#inpNote{width:100%;font:inherit;font-size:12px;padding:6px 7px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--tx)}
+#q,#nodeSel,#inpSvc,#selKind,#selMethod,#inpNote,#inpTarget,#inpEp,#inpSql{width:100%;font:inherit;font-size:12px;padding:6px 7px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--tx)}
 #nodeSel{margin-top:6px}
 #nodeInfo{font-size:12px;line-height:1.55;color:#334155;word-break:break-word}
 #nodeInfo .k{color:var(--dim)}
@@ -828,6 +1031,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
     <span class="chip" id="cTotal">节点 —</span>
     <span class="chip" id="cSusp">挂起 —</span>
     <span class="chip ok" id="cHook">启用 —</span>
+    <span class="chip" id="cBus">总线 —</span>
   </div>
 </header>
 <div id="toolbar">
@@ -836,6 +1040,8 @@ svg{width:100%;height:100%;display:block;user-select:none}
   <button id="bSuspendAll">全部挂起</button>
   <button id="bRefresh">刷新</button>
   <button class="primary" id="bRunFlow" title="按已启用 hook 节点真调服务: ① 视觉引导 → ② 上料主链">▶ 跑 ①→② 数据流</button>
+  <button id="bRunBus" title="按画布 links 拓扑序跑全部已启用 hook (服务/功能/数据库), 上游输入从进程内记忆总线取">▶ 跑已启用(总线)</button>
+  <button id="bBus" title="看进程内记忆总线 (每个 hook 节点最新一条记忆)">记忆总线</button>
   <span id="msg"></span>
 </div>
 <div id="main">
@@ -854,16 +1060,24 @@ svg{width:100%;height:100%;display:block;user-select:none}
     <select id="nodeSel" size="10" aria-label="节点列表"></select>
     <div class="panel-h">当前节点</div>
     <div id="nodeInfo"><span class="hint">在画布上点节点，或从列表选一个。</span></div>
-    <div class="panel-h">Hook 后台服务</div>
-    <input id="inpSvc" list="svcList" placeholder="/space/... (8888 space 路径)">
+    <div class="panel-h">Hook 点 (服务 / 功能 / 数据库)</div>
+    <select id="selKind" title="hook 类型">
+      <option value="service">服务 · /space 路径</option>
+      <option value="function">功能 · Python module:func</option>
+      <option value="db">数据库 · sqlite 只读 SQL</option>
+    </select>
+    <input id="inpSvc" list="svcList" placeholder="/space/... (8888 space 路径)" style="margin-top:6px">
     <datalist id="svcList"></datalist>
+    <input id="inpEp" placeholder="具体接口 (可选, 如 /space/plan/task_plan)" style="margin-top:6px">
+    <input id="inpTarget" placeholder="功能 module:func / sqlite 路径" style="margin-top:6px">
+    <input id="inpSql" placeholder="SQL (只读 SELECT, 仅数据库)" style="margin-top:6px">
     <div class="row">
       <select id="selMethod" title="HTTP 方法"><option value="GET">GET</option><option value="POST">POST</option></select>
-      <button class="primary" id="bHook">挂钩服务</button>
+      <button class="primary" id="bHook">挂钩</button>
       <button id="bUnhook">挂起</button>
     </div>
     <input id="inpNote" placeholder="备注 (可选)" style="margin-top:6px">
-    <div class="hint">所有节点默认挂起，不接入主体逻辑。挂钩把节点绑到指定 /space 服务；点顶部「跑 ①→② 数据流」按 hook 真调服务。</div>
+    <div class="hint">节点默认挂起。hook 点三种: 服务 /space、功能 module:func、数据库只读 SQL。服务返回与功能/查询结果都写进<b>进程内记忆总线</b> (按 node_id 存, 带 ts/age/transport), 下游节点按画布 links 从总线取上游值。点「跑已启用(总线)」按链路拓扑真跑。</div>
     <div id="runOut"></div>
   </aside>
 </div>
@@ -1015,12 +1229,18 @@ svg{width:100%;height:100%;display:block;user-select:none}
       <span class="badge ${on ? 'hooked' : ''}">${on ? '启用' : '挂起'}</span>
       <div><span class="k">ID</span> ${esc(n.id)}</div>
       <div><span class="k">类型</span> ${esc(n.type)}${n.layer ? ' · <span class="k">层</span> ' + esc(n.layer) : ''}</div>
-      ${on ? '<div><span class="k">实现</span> 后台服务替代节点原代码</div>' : ''}
+      ${on ? '<div><span class="k">实现</span> hook · ' + esc(hk.hook_kind || 'service') + '</div>' : ''}
       ${n.desc ? `<div style="margin-top:5px"><span class="k">说明</span> ${esc(n.desc)}</div>` : ''}
-      ${on ? `<div style="margin-top:5px"><span class="k">服务</span> ${esc(hk.service)} <span class="k">(${esc(hk.method || 'GET')})</span></div>
+      ${on ? `<div style="margin-top:5px"><span class="k">服务</span> ${esc(hk.service || '')} <span class="k">(${esc(hk.method || 'GET')})</span></div>
+              ${hk.target ? `<div><span class="k">目标</span> ${esc(hk.target)}</div>` : ''}
+              ${hk.endpoint ? `<div><span class="k">接口</span> ${esc(hk.endpoint)}</div>` : ''}
               <div><span class="k">挂钩时间</span> ${esc(hk.hooked_at || '')}</div>
               ${hk.note ? `<div><span class="k">备注</span> ${esc(hk.note)}</div>` : ''}` : ''}`;
     $('inpSvc').value = on ? (hk.service || '') : ($('inpSvc').value || '');
+    $('selKind').value = on ? (hk.hook_kind || 'service') : 'service';
+    $('inpEp').value = on ? (hk.endpoint || '') : '';
+    $('inpTarget').value = on ? (hk.target || '') : '';
+    $('inpSql').value = (on && hk.hook_kind === 'db' && hk.body && hk.body.sql) ? hk.body.sql : '';
     $('selMethod').value = on ? (hk.method || 'GET') : 'GET';
     $('inpNote').value = on ? (hk.note || '') : '';
     $('bUnhook').disabled = !on;
@@ -1122,13 +1342,30 @@ svg{width:100%;height:100%;display:block;user-select:none}
   $('bRefresh').onclick = () => load().then(() => msg('已刷新', 1500)).catch(e => msg('刷新失败: ' + e.message, 5000));
   $('bHook').onclick = async () => {
     if (!SEL) return;
-    const service = ($('inpSvc').value || '').trim();
-    if (!service) return msg('先填 /space/... 服务路径', 3000);
+    const kind = $('selKind').value || 'service';
+    const payload = {node_id: SEL, kind, method: $('selMethod').value, note: $('inpNote').value};
+    if (kind === 'service') {
+      const service = ($('inpSvc').value || '').trim();
+      if (!service) return msg('先填 /space/... 服务路径', 3000);
+      payload.service = service;
+      const ep = ($('inpEp').value || '').trim();
+      if (ep) payload.endpoint = ep;
+    } else if (kind === 'function') {
+      const target = ($('inpTarget').value || '').trim();
+      if (!target) return msg('先填功能 module:func', 3000);
+      payload.target = target;
+    } else {
+      const db = ($('inpTarget').value || '').trim();
+      const sql = ($('inpSql').value || '').trim();
+      if (!sql) return msg('先填只读 SQL (SELECT)', 3000);
+      payload.db = db || 'data/database/zmax/zmax_engineering.db';
+      payload.sql = sql;
+    }
     try {
-      const r = await postJSON('/space/state-space/hook', {node_id: SEL, service, method: $('selMethod').value, note: $('inpNote').value});
+      const r = await postJSON('/space/state-space/hook', payload);
       BY[SEL].hook = r.hook;
       renderScene(); selectNode(SEL, false);
-      msg('启用: ' + SEL + ' → ' + service, 3000);
+      msg('启用: ' + SEL + ' (' + kind + ')', 3000);
     } catch (e) { msg('挂钩失败: ' + e.message, 6000); }
   };
   $('bUnhook').onclick = async () => {
@@ -1163,6 +1400,46 @@ svg{width:100%;height:100%;display:block;user-select:none}
     finally { btn.disabled = false; }
   };
 
+  async function refreshBusChip() {
+    try {
+      const b = await getJSON('/space/state-space/bus.json');
+      $('cBus').textContent = '总线 ' + (b.n || 0) + ' 条';
+    } catch (e) { /* ignore */ }
+  }
+  $('bBus').onclick = async () => {
+    const out = $('runOut');
+    try {
+      const b = await getJSON('/space/state-space/bus.json');
+      const lines = ['记忆总线 · 进程内(8888) · ' + b.n + ' 条 · seq ' + b.seq + ' · ' + b.updated_at];
+      for (const [k, e] of Object.entries(b.entries || {})) {
+        lines.push((e.ok ? '✓' : '✗') + ' ' + k + ' [' + e.kind + '] ' + e.transport + ' · ' + e.ms + 'ms · age ' + e.age_s + 's → ' + (e.endpoint || e.target || '') + (e.err ? ' · ' + e.err : ''));
+      }
+      out.textContent = lines.join('\n');
+      refreshBusChip();
+    } catch (e) { out.textContent = '读总线失败: ' + e.message; }
+  };
+  $('bRunBus').onclick = async () => {
+    const btn = $('bRunBus'), out = $('runOut');
+    btn.disabled = true; out.textContent = '运行中: 按画布 links 拓扑跑已启用 hook (结果写进进程内记忆总线) …'; msg('run_hooked 运行中…');
+    try {
+      const j = await postJSON('/space/state-space/run_hooked', {});
+      const lines = [(j.ok ? '✓' : '✗') + ' run_hooked · ' + j.mode + ' · ' + j.ms + ' ms' + (j.err ? ' · ' + j.err : '')];
+      for (const n of (j.nodes || [])) {
+        if (n.endpoint) {
+          lines.push((n.ok ? '✓' : '✗') + ' ' + n.node_id + ' ' + (n.name || '') + ' · ' + n.ms + ' ms · ' + (n.transport || '') + ' → ' + n.endpoint);
+        } else {
+          lines.push((n.ok ? '✓' : '✗') + ' ' + n.node_id + ' ' + (n.name || '') + ' [' + (n.kind || '') + '] · ' + n.ms + ' ms · ' + (n.transport || '') + ' → ' + (n.target || ''));
+        }
+        if (n.err) lines.push('   ' + n.err);
+      }
+      if (j.bus) lines.push('记忆总线: n=' + j.bus.n + ' · transports=' + JSON.stringify(j.bus.transports));
+      out.textContent = lines.join('\n');
+      refreshBusChip();
+      msg(j.ok ? '已启用节点全部跑通 (记忆总线)' : '有节点失败: ' + (j.err || ''), 6000);
+    } catch (e) { out.textContent = '失败: ' + e.message; msg('run_hooked 失败: ' + e.message, 8000); }
+    finally { btn.disabled = false; }
+  };
+
   async function loadServices() {
     try {
       const j = await getJSON('/space/state-space/services.json');
@@ -1182,6 +1459,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
     const keepView = DATA.nodes.length && viewState.scale !== 1;
     renderScene(); renderList(); renderPanel();
     if (!keepView) fit();
+    refreshBusChip();
   }
   loadServices().then(() => load()).catch(e => msg('加载失败: ' + e.message, 8000));
   window.addEventListener('resize', () => { /* 保持当前视图 */ });
@@ -1214,6 +1492,10 @@ def dispatch_get(sub):
         if os.path.isfile(RUN_PATH):
             return 200, json.load(open(RUN_PATH, encoding="utf-8"))
         return 200, {"ok": True, "have_run": False}
+    if s in ("/bus", "/bus.json", "/memory_bus", "/api/bus"):
+        if MB is None:
+            return 200, {"ok": False, "err": "space_memory_bus 不可用", "entries": {}}
+        return 200, MB.snapshot(with_value=False)
     return 404, {"ok": False, "err": "state-space: unknown GET %s" % sub}
 
 
@@ -1223,9 +1505,25 @@ def dispatch_post(sub, body):
         body = {}
     if s in ("/hook", "/api/hook"):
         return 200, hook_node(body.get("node_id"), body.get("service"),
-                              body.get("method") or "GET", body.get("body"), body.get("note") or "")
+                              body.get("method") or "GET", body.get("body"), body.get("note") or "",
+                              kind=body.get("kind"), target=body.get("target"),
+                              endpoint=body.get("endpoint"), db=body.get("db"), sql=body.get("sql"))
     if s in ("/unhook", "/api/unhook"):
         return 200, unhook_node(body.get("node_id"))
+    if s in ("/bus/call", "/api/bus/call", "/run_node"):
+        return 200, call_node_hook(body.get("node_id"), body.get("inputs"))
+    if s in ("/bus/clear", "/api/bus/clear"):
+        return 200, MB.clear(body.get("node_id")) if MB is not None else {"ok": False}
+    if s in ("/bus/values", "/api/bus/values"):
+        if MB is None:
+            return 200, {"ok": False, "err": "space_memory_bus 不可用"}
+        nid = str(body.get("node_id") or "").strip()
+        ent = MB.get(nid, with_value=True, max_chars=int(body.get("max_chars") or 6000))
+        if ent is None:
+            return 404, {"ok": False, "err": "记忆总线没有该节点: %s" % nid}
+        return 200, {"ok": True, "entry": ent}
+    if s in ("/run_hooked", "/api/run_hooked"):
+        return 200, run_hooked(body)
     if s in ("/suspend_all", "/suspend-all", "/api/suspend_all"):
         return 200, suspend_all()
     if s in ("/layout", "/api/layout"):
