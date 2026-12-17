@@ -3738,7 +3738,10 @@ const _bPlay=document.getElementById('bPlay'); if(_bPlay) _bPlay.onclick=async()
   if(!PLAN_RUN){ statEl.textContent='① 没生成计划 (槽位/取件都不满足): '+(document.getElementById('stat').textContent||''); return; }
   await runTask();
 };
-document.getElementById('bTask').onclick=()=>runRedLoad();
+document.getElementById('bTask').onclick=()=>{
+  if(REDLOAD.on){ REDLOAD.tok++; REDLOAD.on=false; statEl.textContent='上料已停止'; return; }
+  runRedLoad();
+};
 
 /* ── 视觉引导 (上料的第一步): 顶视相机扫描 → 方盘/料盘/模块位姿 + 编号, 不动机械臂 ── */
 let BEAM=null;
@@ -4048,7 +4051,7 @@ function _flipClear(arm,q){
 const _FLIP_JW=[1.0, 1.0, 1.0, 3.0, 5.0, 3.0];
 /* 单次搬运每个关节允许的最大累计转角 (rad): J1 基座为前后搬运允许较大 (≈165°),
    J4/J5/J6 腕部限制更严, 禁止中途甩腕 150°~180° 再转回来. */
-const _FLIP_TRAVEL_MAX=[3.0, 2.6, 2.6, 2.0, 2.0, 1.5];
+const _FLIP_TRAVEL_MAX=[3.25, 2.6, 2.6, 2.0, 2.0, 1.5];  // rad: J1 186°/J2,J3 149°/J4,J5 115°/J6 86°
 const _FLIP_JSPEED_MAX=1.5;       // rad/s (≈86°/s) 单关节任意时刻最大角速度
 function _flipIkWeighted(q0, target, iters, tol){
   const q=q0.slice(), T=target, eps=1e-3, lam=60.0;
@@ -4497,6 +4500,7 @@ function _flipPlanViaKeys(arm,tp,opts){
   return lastF;
 }
 async function _flipArmTo(arm, target, ctx, gen, opts){
+  const _tPlan0=performance.now();
   opts=opts||{};
   const base=arm.base||[0,0,0];
   const Z=(opts.Z!=null)?opts.Z:PHYS.Z_FLIP;
@@ -4528,8 +4532,9 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
     const pl=_flipPlanPath(arm, pts, {tag:opts.tag, maxdq:opts.maxdq, keepClear:opts.keepClear});
     if(pl.ok){
       const sm=_flipSmoothPlan(arm,pl,{keepClear:opts.keepClear});
-      if(sm.ok && _flipTravelOk(sm.qs).ok){ plan=sm; usedDir=dir; break; }
-      lastFail = sm.ok ? {ok:false,err:pl.maxErr,clr:sm.minClr,dq:0,at:tp,n:pl.n,tag:opts.tag,why:'jtravel'}
+      const trv=sm.ok?_flipTravelOk(sm.qs):null;
+      if(sm.ok && trv.ok){ plan=sm; usedDir=dir; break; }
+      lastFail = sm.ok ? {ok:false,err:pl.maxErr,clr:sm.minClr,dq:0,at:tp,n:pl.n,tag:opts.tag,why:'jtravel',j:trv.j,deg:trv.deg,maxDeg:trv.maxDeg}
         : {ok:false,err:pl.maxErr,clr:(sm.clr==null?pl.minClr:sm.clr),dq:0,at:tp,n:pl.n,tag:opts.tag};
     } else lastFail=pl;
     /* 前向规划失败 (例如 tray 远角低位): 反向从目标位姿簇(多分支避障)沿原路退回当前位姿,
@@ -4585,8 +4590,10 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
         if(!rp.ok){ (PHYS.routeFails=PHYS.routeFails||[]).push({tag:opts.tag,dir:dir,why:rp.why,at:rp.at,err:+Number(rp.err||0).toFixed(1),clr:+Number(rp.clr||0).toFixed(1),dq:+Number(rp.dq||0).toFixed(2)}); }
         if(rp.ok){
           const sm=_flipSmoothPlan(arm,rp,{keepClear:opts.keepClear});
-          if(sm.ok && _flipTravelOk(sm.qs).ok){ plan=sm; usedDir='route'; lastFail=null; break; }
-          lastFail={ok:false,err:rp.maxErr,clr:(sm.ok?sm.minClr:sm.clr),dq:0,at:tp,n:rp.n,tag:opts.tag,why:sm.ok?'jtravel':''};
+          const trv=sm.ok?_flipTravelOk(sm.qs):null;
+          if(sm.ok && trv.ok){ plan=sm; usedDir='route'; lastFail=null; break; }
+          lastFail=sm.ok?{ok:false,err:rp.maxErr,clr:sm.minClr,dq:0,at:tp,n:rp.n,tag:opts.tag,why:'jtravel',j:trv.j,deg:trv.deg,maxDeg:trv.maxDeg}
+            :{ok:false,err:rp.maxErr,clr:sm.clr,dq:0,at:tp,n:rp.n,tag:opts.tag};
         } else lastFail=rp;
       }
     }
@@ -4595,16 +4602,21 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
       const kp=_flipPlanViaKeys(arm,tp,{tag:opts.tag,Z:Z,keepClear:opts.keepClear,maxdq:opts.maxdq});
       if(kp.ok){
         const sm=_flipSmoothPlan(arm,kp,{keepClear:opts.keepClear});
-        if(sm.ok && _flipTravelOk(sm.qs).ok){ plan=sm; usedDir='key'; lastFail=null; }
-        else lastFail={ok:false,err:kp.maxErr,clr:(sm.ok?sm.minClr:sm.clr),dq:0,at:tp,n:kp.n,tag:opts.tag,why:sm.ok?'jtravel':''};
+        const trv=sm.ok?_flipTravelOk(sm.qs):null;
+        if(sm.ok && trv.ok){ plan=sm; usedDir='key'; lastFail=null; }
+        else lastFail=sm.ok?{ok:false,err:kp.maxErr,clr:sm.minClr,dq:0,at:tp,n:kp.n,tag:opts.tag,why:'jtravel',j:trv.j,deg:trv.deg,maxDeg:trv.maxDeg}
+          :{ok:false,err:kp.maxErr,clr:sm.clr,dq:0,at:tp,n:kp.n,tag:opts.tag};
       } else lastFail=kp;
     }
   }
   if(!plan){
+    _live.on=false;
     throw new Error(ctx.side+' 臂轨迹不可行 ['+tp.map(v=>Math.round(v)).join(',')+'] '
-      +(lastFail?('err '+Number(lastFail.err||0).toFixed(1)+'mm clr '+Number(lastFail.clr||0).toFixed(1)+' dq '+Number(lastFail.dq||0).toFixed(2)+(lastFail.why?' '+lastFail.why:'')):'无解'));
+      +(lastFail?('err '+Number(lastFail.err||0).toFixed(1)+'mm clr '+Number(lastFail.clr||0).toFixed(1)+' dq '+Number(lastFail.dq||0).toFixed(2)+(lastFail.why?' '+lastFail.why:'')
+        +(lastFail.why==='jtravel'?(' J'+(lastFail.j+1)+' '+lastFail.deg+'°>'+lastFail.maxDeg+'°'):'')):'无解'));
   }
   plan._key=plan._key||(usedDir==='key');
+  const planMs=Math.round(performance.now()-_tPlan0);
   const qs=plan.qs, N=qs.length;
   if(N<2){ _live.on=false; return {q:arm.q.slice(), plan:plan}; }
   let mjSum=0;
@@ -4673,6 +4685,7 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
   }
   }
   PHYS.log.push({tag:opts.tag||'', side:ctx.side, samples:plan.n, len:Math.round(plan.len),
+    planMs:planMs,
     minClr:+plan.minClr.toFixed(1), frameMinClr:+frameMinClr.toFixed(1),
     maxDq:+plan.maxDq.toFixed(3), frameMaxStep:+frameMaxStep.toFixed(3),
     maxErr:+plan.maxErr.toFixed(2), dur:Math.round(dur), dir:usedDir||'vertical',
@@ -4779,6 +4792,7 @@ async function _flipSideRun(side, gen, limit){
     if(g.userData) delete g.userData._rel;
     lastSlot=s;
     FLIPLOAD.done[side]=i+1;
+    if(gen!==FLIPLOAD.tok || !FLIPLOAD.on) throw {cancel:true};
     statEl.textContent='上料翻面 · R '+FLIPLOAD.done.R+'/'+FLIPLOAD.total.R
       +' · L '+FLIPLOAD.done.L+'/'+FLIPLOAD.total.L
       +' · 吸盘放上翻转电机(θ0) → 翻180°(500ms) → 吸盘再吸起 → 前 tray';
@@ -4855,6 +4869,7 @@ async function _redSideRun(side, gen, limit){
     if(g.userData) delete g.userData._rel;
     lastSlot=s;
     REDLOAD.done[side]=i+1;
+    if(gen!==REDLOAD.tok || !REDLOAD.on) throw {cancel:true};
     statEl.textContent='上料(红环直入) · R '+REDLOAD.done.R+'/'+REDLOAD.total.R
       +' · L '+REDLOAD.done.L+'/'+REDLOAD.total.L
       +' · 后灰桌红环 → 前 tray (不翻转)';
@@ -4883,7 +4898,12 @@ async function runRedLoad(opts){
   if(nR) ps.push(_redSideRun('R', gen, lim));
   if(nL) ps.push(_redSideRun('L', gen, lim));
   try{
-    await Promise.all(ps);
+    let firstErr=null;
+    const rs=await Promise.allSettled(ps.map(p=>p.catch(e=>{
+      if(!firstErr){ firstErr=e; REDLOAD.on=false; }   // 一侧失败立即叫停另一侧
+      throw e;
+    })));
+    if(firstErr) throw firstErr;
     if(gen===REDLOAD.tok && REDLOAD.on){
       statEl.textContent='✓ 上料完成 · R '+REDLOAD.done.R+'/'+REDLOAD.total.R
         +' · L '+REDLOAD.done.L+'/'+REDLOAD.total.L
@@ -4891,6 +4911,7 @@ async function runRedLoad(opts){
     }
   }catch(e){
     REDLOAD.err=(e&&e.message)||String(e);
+    window.__LAST_LOAD_ERR=REDLOAD.err;
     if(e && e.cancel){ statEl.textContent='上料已停止'; }
     else { statEl.textContent='上料失败: '+REDLOAD.err; }
   }finally{
@@ -4927,7 +4948,12 @@ async function runFlipLoad(opts){
   if(nR) ps.push(_flipSideRun('R', gen, lim));
   if(nL) ps.push(_flipSideRun('L', gen, lim));
   try{
-    await Promise.all(ps);
+    let firstErr=null;
+    const rs=await Promise.allSettled(ps.map(p=>p.catch(e=>{
+      if(!firstErr){ firstErr=e; FLIPLOAD.on=false; }   // 一侧失败立即叫停另一侧
+      throw e;
+    })));
+    if(firstErr) throw firstErr;
     if(gen===FLIPLOAD.tok && FLIPLOAD.on){
       for(const u of FLIP_UNITS){
         if(Math.abs(u.theta-u.defaultTheta)>0.5) await _flipTheta(u, u.theta, u.defaultTheta, 500, gen);
@@ -4937,8 +4963,10 @@ async function runFlipLoad(opts){
         +' (绿环经翻转电机 0→180° 翻到上表面后放入前 tray 空槽)';
     }
   }catch(e){
+    const _em=(e&&e.message)||String(e);
+    window.__LAST_LOAD_ERR=_em;
     if(e && e.cancel){ statEl.textContent='上料翻面已停止'; }
-    else { statEl.textContent='上料翻面上料失败: '+((e&&e.message)||String(e)); }
+    else { statEl.textContent='上料翻面失败: '+_em; }
   }finally{
     if(gen===FLIPLOAD.tok) FLIPLOAD.on=false;
     try{ refreshCnt(); }catch(e){}
