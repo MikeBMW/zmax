@@ -584,7 +584,7 @@ a{color:#22d3ee;text-decoration:none}
       <input id="mfRange" type="range" min="0" max="0" value="0">
       <span class="m" id="mfPt">—</span>
     </div>
-    <div class="mf-legend"><b>青色管体</b>=安全管道（solve_corridor，包络 20mm，按真实净空绘制） · <b>蓝色盒</b>=管道附近模块障碍盒 · <b>白点</b>=当前选点 · 拖滑块：管道位置 + 右侧 11D 状态同步更新</div>
+    <div class="mf-legend"><b>青色管体</b>=安全管道（solve_corridor，包络 20mm，按真实净空绘制） · <b>蓝色盒</b>=管道附近模块障碍盒 · <b>黄框</b>=终点方盘（tray，按 /scene 真实 rect） · <b>绿框</b>=起点料盘（pan） · <b>粉虚线</b>=落槽位（slot） · <b>白点</b>=当前选点 · 拖滑块：管道位置 + 右侧 11D 状态同步更新</div>
     <div id="mfInfo">加载真实场景契约与安全管道…</div>
   </div>
   <div class="mf-right">
@@ -1113,7 +1113,27 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
       near.push(o);
     }
     ST.obsN = near.length;
+    // 起点料盘 / 终点方盘：按 /scene geometry 的真实 rect 画（pan 高 40 贴桌面 z=0..40；tray 厚 10 z=0..10）
+    const geo = (ST.scene.static_terrain && ST.scene.static_terrain.geometry) || [];
+    const ends = []; let gslot = null;
+    if (ST.task) {
+      const s0 = ST.task.start, g0 = ST.task.attractor;
+      for (const q of geo) {
+        if (q.kind === 'slot') {
+          const [cx, cy, sw, sh] = q.rect;
+          if (Math.abs(g0.x - cx) <= sw / 2 && Math.abs(g0.y - cy) <= sh / 2) gslot = {q, cx, cy, sw, sh};
+          continue;
+        }
+        if (q.kind !== 'tray' && q.kind !== 'pan') continue;
+        const [cx, cy, gw, gh] = q.rect;
+        const hitS = Math.abs(s0.x - cx) <= gw / 2 && Math.abs(s0.y - cy) <= gh / 2;
+        const hitG = Math.abs(g0.x - cx) <= gw / 2 && Math.abs(g0.y - cy) <= gh / 2;
+        if (!hitS && !hitG) continue;
+        ends.push({q, cx, cy, gw, gh, z0: 0, z1: q.kind === 'tray' ? 10 : 40, hitS, hitG});
+      }
+    }
     const fitPts = traj.slice();
+    for (const e of ends) fitPts.push([e.cx - e.gw / 2, e.cy - e.gh / 2, e.z0], [e.cx + e.gw / 2, e.cy + e.gh / 2, e.z1]);
     for (const o of near) {
       const [cx, cy] = o.center, [hx, hy] = o.half_size;
       fitPts.push([cx - hx, cy - hy, 20], [cx + hx, cy + hy, 38]);
@@ -1140,6 +1160,29 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
         const a = P.p(e[0]), b = P.p(e[1]);
         g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
       }
+    }
+    // 起点料盘 / 终点方盘：真实 rect + 真实厚度（pan 0..40，tray 0..10），让终点明确落在方盘槽内
+    for (const e of ends) {
+      const E = boxEdges(e.cx, e.cy, e.gw / 2, e.gh / 2, e.z0, e.z1);
+      g.strokeStyle = e.q.kind === 'tray' ? 'rgba(251,191,36,.9)' : 'rgba(52,211,153,.6)';
+      g.lineWidth = e.q.kind === 'tray' ? 1.5 : 1.0;
+      for (const ed of E) {
+        const a = P.p(ed[0]), b = P.p(ed[1]);
+        g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+      }
+      const lc = P.p([e.cx, e.cy, e.z1]);
+      g.fillStyle = e.q.kind === 'tray' ? '#fcd34d' : '#6ee7b7';
+      g.font = '10px ui-monospace,monospace';
+      const tag = (e.q.kind === 'tray' ? '终点方盘 ' : '起点料盘 ') + e.q.id + ' (' + e.gw.toFixed(0) + '×' + e.gh.toFixed(0) + '×' + (e.z1 - e.z0) + ')';
+      g.fillText(tag, lc[0] + 6, lc[1] - 4);
+    }
+    // 落槽位（/scene geometry 里包含终点的 slot 矩形，画在方盘顶面）
+    if (gslot) {
+      const c = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(k => P.p([gslot.cx + k[0] * gslot.sw / 2, gslot.cy + k[1] * gslot.sh / 2, 10]));
+      g.save(); g.strokeStyle = '#f472b6'; g.lineWidth = 1.4; g.setLineDash([4, 3]);
+      g.beginPath(); c.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath(); g.stroke(); g.restore();
+      g.fillStyle = '#f9a8d4'; g.font = '10px ui-monospace,monospace';
+      g.fillText('落槽 ' + gslot.q.id, c[0][0], c[0][1] - 4);
     }
     // 安全管道（管体宽度 = 包络 20mm，真实比例）
     const env = 20.0, wpx = Math.max(5, Math.min(34, 2 * env * P.scale));
@@ -1652,9 +1695,13 @@ $('b4').onclick=async()=>show('o4',await J('/status'));
       rg.oninput = () => { ST.sel = +rg.value; selectPoint(); };
       drawScene(); await selectPoint();
       const span = Math.hypot(g0.x - s0.x, g0.y - s0.y);
+      const geo0 = (ST.scene.static_terrain && ST.scene.static_terrain.geometry) || [];
+      const gtray = geo0.find(q => q.kind === 'tray' && Math.abs(g0.x - q.rect[0]) <= q.rect[2] / 2 && Math.abs(g0.y - q.rect[1]) <= q.rect[3] / 2);
+      const gslot0 = geo0.find(q => q.kind === 'slot' && Math.abs(g0.x - q.rect[0]) <= q.rect[2] / 2 && Math.abs(g0.y - q.rect[1]) <= q.rect[3] / 2);
       $('mfInfo').innerHTML = '场景任务 step ' + ST.task.step_id + ' (' + ST.task.kind + '/' + ST.task.phase + ') · 起点 (' +
         s0.x.toFixed(1) + ', ' + s0.y.toFixed(1) + ', ' + s0.z.toFixed(1) + ') → 终点 (' + g0.x.toFixed(1) + ', ' + g0.y.toFixed(1) + ', ' + g0.z.toFixed(1) +
-        ') · 起点→终点 XY 跨度 ' + span.toFixed(1) + 'mm<br>安全管道 <b>' + pl.corridor_id + '</b> · status=' + pl.status + ' · 长度 ' +
+        ') · 起点→终点 XY 跨度 ' + span.toFixed(1) + 'mm · 终点落在 ' + (gtray ? gtray.id + ' 方盘' : '未找到 tray') +
+        (gslot0 ? ' / 落槽 ' + gslot0.id : '') + '<br>安全管道 <b>' + pl.corridor_id + '</b> · status=' + pl.status + ' · 长度 ' +
         (pl.metrics ? pl.metrics.length_mm : '—') + 'mm · 最小净空 ' + (pl.metrics ? pl.metrics.min_clearance_mm : '—') + 'mm · 包络 20mm<br>' + $('mfInfo').innerHTML;
     } catch (e) {
       $('mfInfo').innerHTML = '<span style="color:#f87171">流形几何可视化加载失败: ' + e.message + '</span>';
