@@ -1121,7 +1121,8 @@ function buildCart(pos, yawDeg, withCam, pal, opts){
   //   立柱 φ140 × h328 (=1轴高) 立两臂原心中线 · 法兰 φ189×12 · 相机 90×25×25 俯角 35° 朝局部 +X
   let cam=null;
   if(withCam){
-    const T={colD:140,colH:328,flangeD:189,flangeH:12,bodyW:90,bodyH:25,bodyD:25,gap:6,tilt:35};
+    const T={colD:140,colH:328,flangeD:189,flangeH:12,bodyW:90,bodyH:25,bodyD:25,gap:6,tilt:35,
+             camX:57.5,mountW:18,mountL:36};   // 同 /space/topcam: 相机装在立柱 +X 边缘 (中心 R−D/2=57.5, 镜头面 x≈74.9 越出柱边)
     // 相机立柱装在**车自己顶面正中** (组内局部 0): 车上两只 tray 在 y=∓300, 立柱正好夹在中间;
     // 旧式 (s.camY-pos[1]) 会把立柱推到车外 1150mm (s.camY=1400 是"第三视角"世界坐标口径)
     const CL = (OV.cl!==undefined) ? OV.cl : 0;
@@ -1134,8 +1135,12 @@ function buildCart(pos, yawDeg, withCam, pal, opts){
       new THREE.MeshStandardMaterial({color:0x2a333f,roughness:.5,metalness:.25}));
     colM.rotation.x=Math.PI/2;
     colM.position.set(0,CL,(T.colH+T.flangeH)/2); q.add(colM);
+    /* 中座 (18×36, 坐在立柱顶 z 318..334), 相机骑在立柱 +X 边缘 (同 /space/topcam) */
+    const sad=new THREE.Mesh(new THREE.BoxGeometry(T.mountW,T.mountL,T.gap+10),
+      new THREE.MeshStandardMaterial({color:0x202a35,roughness:.6}));
+    sad.position.set(T.camX,CL,T.colH-10+(T.gap+10)/2); q.add(sad);
     const cg=new THREE.Group();                       // 相机: 局部 +X = 镜头方向, 局部 z=0 = 机身底面
-    cg.position.set(0,CL,T.colH+T.gap);
+    cg.position.set(T.camX,CL,T.colH+T.gap);
     cg.rotation.y=T.tilt*Math.PI/180;
     const bd=new THREE.Mesh(new THREE.BoxGeometry(T.bodyD,T.bodyW,T.bodyH),
       new THREE.MeshStandardMaterial({color:0x46586e,roughness:.55,metalness:.2}));
@@ -1155,19 +1160,21 @@ function buildCart(pos, yawDeg, withCam, pal, opts){
     q.visible = QS.get('cam')!=='0';
     if(OV.rearCam){
       /* 后视摄像头: 装在立柱另一侧 (机器人后方), 镜头朝局部 −X, 同样下俯 35° (与前顶视相机同规格外形) */
+      // 后相机 (死分支, 保留兼容): 与 /space/topcam 一致 — 俯 tilt 后绕 Z 转 180° (Rz(π)∘Ry(tilt)), 装在 −X 柱边
       const cg2=new THREE.Group(); cg2.name='rearcam';
-      cg2.position.set(-T.bodyD*1.2, CL, T.colH+T.gap);
-      cg2.rotation.y=Math.PI-T.tilt*Math.PI/180;
+      cg2.position.set(-T.camX, CL, T.colH+T.gap);
+      cg2.rotation.z=Math.PI;
+      const cp2=new THREE.Group(); cp2.rotation.y=T.tilt*Math.PI/180; cg2.add(cp2);
       const bd2=new THREE.Mesh(new THREE.BoxGeometry(T.bodyD,T.bodyW,T.bodyH),
         new THREE.MeshStandardMaterial({color:0x46586e,roughness:.55,metalness:.2}));
-      bd2.position.set(0,0,T.bodyH/2); cg2.add(bd2);
+      bd2.position.set(0,0,T.bodyH/2); cp2.add(bd2);
       const pf2=new THREE.Mesh(new THREE.BoxGeometry(1.6,T.bodyW-6,T.bodyH-6),
         new THREE.MeshStandardMaterial({color:0x111a24,roughness:.9}));
-      pf2.position.set(T.bodyD/2+0.4,0,T.bodyH/2); cg2.add(pf2);
+      pf2.position.set(T.bodyD/2+0.4,0,T.bodyH/2); cp2.add(pf2);
       [[-T.bodyW/2+14,0x0b0f14],[0,0x1d4ed8],[T.bodyW/2-14,0x0b0f14]].forEach(([yy,cc])=>{
         const l=new THREE.Mesh(new THREE.CylinderGeometry(6,6,3,14),
           new THREE.MeshStandardMaterial({color:cc,roughness:.4}));
-        l.rotation.z=Math.PI/2; l.position.set(T.bodyD/2+1.2,yy,T.bodyH/2); cg2.add(l);
+        l.rotation.z=Math.PI/2; l.position.set(T.bodyD/2+1.2,yy,T.bodyH/2); cp2.add(l);
       });
       q.add(cg2);
       g.add(q); cam=q; q.userData.spec=T; q.userData.rearcam=cg2;
@@ -4462,15 +4469,15 @@ function renderCard(){
   rows.push(['箱体小车 (桌子对面)','<b>'+c.size_mm[0]+'×1000×'+c.size_mm[2]+'</b> <span style="color:#93c5fd">(蓝色)</span>, 本体 '+c.spec.HB+'+板 '+c.spec.plateT+
              ', 轮 φ'+c.spec.wheelD+'×4 · 绕 Z 转 180°(前脸/HMI 朝本侧) · <b>车宽 Y 800→1000</b> (原 800 装不下两盘: 380×2 + 柱法兰 189 = 949)',
              'space_cart_page.SPEC (CHS) + 车宽加宽 @['+(CART2&&CART2.pos?CART2.pos.join(', '):'—')+']']);
-  rows.push(['红车 (备车, 与蓝车同规格)','<b>600×1000×750</b> <span style="color:#fca5a5">(红色)</span>, 本体 680+板 20, 轮 φ150×4 · 绕 Z 转 180° · 车宽 Y 1000 (装两盘) · 中央顶视相机 (立柱 φ140×328 + 法兰) · <b>两侧各 6 层空 tray 备料垛</b> (y=∓300, 每层 +10mm, z=5..55) · ⑥ 下车每边取最上层 1 只 (6→5)',
+  rows.push(['红车 (备车, 与蓝车同规格)','<b>600×1000×750</b> <span style="color:#fca5a5">(红色)</span>, 本体 680+板 20, 轮 φ150×4 · 绕 Z 转 180° · 车宽 Y 1000 (装两盘) · 顶视相机 (立柱 φ140×328 + 法兰 + 中座, 相机装在柱边 x=+57.5 俯35°, 镜头朝 −X) · <b>两侧各 6 层空 tray 备料垛</b> (y=∓300, 每层 +10mm, z=5..55) · ⑥ 下车每边取最上层 1 只 (6→5)',
            'space_cart_page.SPEC 同蓝车几何 · 停车位 @[1300, -900] · ⑤ 换车 与站台车对开上位']);
   rows.push(['蓝车载料盘 ×2','<b>545×380×10</b> · 3 排 × 10 槽 = 30 槽/盘 · 顶视相机左右各一只 (y=∓300, 与柱法兰留 15.5) · 与桌上料盘同一份 space/tray 几何 (clone)',
              'space_tray_page.SPEC (MOD30) · 坐在蓝车顶板 z=0']);
-  rows.push(['顶视相机 (桌子对面)',
-             '<b>立柱 φ140 × h328</b> + 法兰 φ189×12 + 相机 <b>90×25×25</b> 俯角 35° · 镜头朝 <b>−X</b> (与本侧机器人对向)',
+  rows.push(['顶视相机 (桌子对面 · 蓝车)',
+             '<b>立柱 φ140 × h328</b> + 法兰 φ189×12 + 中座 18×36 + 相机 <b>90×25×25</b> 装在柱边 (中心 x=+57.5, 镜头 x≈74.9 越出柱边) 俯角 35° · 车转 180° 后镜头朝 <b>−X</b> (与本侧机器人对向)',
              'space/topcam SPEC · 装在对面箱体顶板 z=0 · 同一按钮开关']);
   rows.push(['顶视相机 (具身智能第三视角)',
-             '<b>立柱 φ140 × h328</b> (=1轴高) 立两臂原心中线 y=+250 · 法兰 φ189×12 · 相机 <b>90×25×25</b> 俯角 35° 朝 +X · FOV 87°×58°',
+             '<b>立柱 φ140 × h328</b> (=1轴高) 立两臂原心中线 y=+250 · 法兰 φ189×12 · 中座 18×36 · 相机 <b>90×25×25</b> 装在立柱 +X 边缘 (中心 x=+57.5, 外沿平齐柱边 70, 镜头 x≈74.9 越出柱边) 俯角 35° 朝 +X · FOV 87°×58°',
              'space/topcam SPEC (=8797 tcp-ar.html TCAM + axis1H) · 装在箱体顶板 z=0 · 「📷 顶视相机」按钮可关']);
   rows.push(['环形相机安装圈 (顶视相机上方)',
              '<b>φ200 环形圈</b> (OD200 / ID168 / 厚14, z=433..447) · 环<b>前(+X)</b> / <b>后(−X)</b> 各 1 只相机 <b>90×25×25</b> 俯角 35° 分别向前/向后看 · 两侧 <b>细长钢条 22×4×L118</b> 从立柱 φ140 两侧抱箍 (z=306..326, 2×M5/侧) 斜上到环底, 环顶 2×M5 压住钢条',
