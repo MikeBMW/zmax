@@ -1390,7 +1390,13 @@ class H(BaseHTTPRequestHandler):
             if (qs.get("flow") or [""])[0] in ("feed", "front_back", "前后"):
                 try:
                     _ring = (qs.get("ring") or ["red"])[0]
-                    _out = _TS.corridor_feed_payload(_side, _ring, _env)
+                    _src = _dst = None
+                    if (qs.get("from") or [""])[0] and (qs.get("to") or [""])[0]:
+                        _src = [float(v) for v in qs["from"][0].split(",")]
+                        _dst = [float(v) for v in qs["to"][0].split(",")]
+                    _skip = (qs.get("skip") or qs.get("skip_id") or [""])[0] or None
+                    _out = _TS.corridor_feed_payload(_side, _ring, _env,
+                                                     src=_src, dst=_dst, skip_id=_skip)
                 except Exception as e:
                     _out = {"ok": False, "err": "corridor feed: %s" % e}
                 return self._send(200, json.dumps(_out, ensure_ascii=False),

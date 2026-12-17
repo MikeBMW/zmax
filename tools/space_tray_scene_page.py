@@ -970,11 +970,13 @@ def corridor_step_payload(side="R", k=0, env_mm=20.0, step_mm=2.0):
             "cargo": cargo}
 
 
-def corridor_feed_payload(side="R", ring="red", env_mm=20.0, step_mm=2.0):
+def corridor_feed_payload(side="R", ring="red", env_mm=20.0, step_mm=2.0,
+                          src=None, dst=None, skip_id=None):
     """前后运动安全通道 (当前上料/上料翻面源): 后灰桌方盘 → 前黄桌 tray 空槽。
 
     · 红环: 后灰桌红环方盘 → 前 tray 空槽 (直入不翻转)
     · 绿环: 后灰桌绿环方盘 → 中间翻转电机叉位 (θ0→180°) → 前 tray 空槽
+    · src/dst 可由前端传入当前件真实取放点 (一次完整通道/件, 不在运动中反复重算)
     几何全部从 scene_payload() 真源取; 求解仍走 space_manifold_service.solve_corridor()。
     """
     import numpy as np
@@ -992,11 +994,20 @@ def corridor_feed_payload(side="R", ring="red", env_mm=20.0, step_mm=2.0):
     cand = [m for m in mods if m.get("ring") == ring and m.get("pan_xyz")
             and abs(float(m["pan_xyz"][0]) + 660.0) < 1.5
             and abs(float(m["pan_xyz"][1]) - y0) < 1.5]
-    if not cand:
-        return {"ok": False, "err": "后灰桌 %s 拉环方盘没有可取的件" % ("绿" if ring == "green" else "红")}
-    cand.sort(key=lambda m: m.get("k", 0))
-    srcm = cand[0]
-    src = [round(float(v), 2) for v in srcm["xyz"]]
+    srcm = None
+    if src is not None and len(src) == 3:
+        src = [round(float(v), 2) for v in src]
+        if skip_id:
+            srcm = {"id": skip_id, "xyz": src}
+        else:
+            srcm = max(cand, key=lambda m: 0) if cand else {"id": "", "xyz": src}
+            srcm = {"id": srcm.get("id"), "xyz": src}
+    else:
+        if not cand:
+            return {"ok": False, "err": "后灰桌 %s 拉环方盘没有可取的件" % ("绿" if ring == "green" else "红")}
+        cand.sort(key=lambda m: m.get("k", 0))
+        srcm = cand[0]
+        src = [round(float(v), 2) for v in srcm["xyz"]]
     # 前黄桌 tray 空槽 (与场景页 _redSrcSlots/_flipSrcSlots 同一排序: R 低 y, L 高 y; x≤700)
     ts = d["tray"]["spec"]
     stk = [s for s in d["tray"]["stacks"] if s.get("side") == side][0]
@@ -1004,21 +1015,25 @@ def corridor_feed_payload(side="R", ring="red", env_mm=20.0, step_mm=2.0):
     tray_id = (stk.get("ids") or ["?"])[0]
     spanX = ts["nX"] * ts["mX"] + (ts["nX"] - 1) * ts["gap"]
     spanY = ts["nY"] * ts["mY"] + (ts["nY"] - 1) * ts["gap"]
-    slots = []
-    for i in range(ts["nX"]):
-        for j in range(ts["nY"]):
-            x = txyz[0] - spanX / 2 + ts["mX"] / 2 + i * (ts["mX"] + ts["gap"])
-            y = txyz[1] - spanY / 2 + ts["mY"] / 2 + j * (ts["mY"] + ts["gap"])
-            z = txyz[2] + ts["T"] / 2.0 - mH / 2.0
-            if x > 700.0:
-                continue
-            slots.append({"rc": [i, j], "xyz": [round(x, 2), round(y, 2), round(z, 2)]})
-    if not slots:
-        return {"ok": False, "err": "前 tray 没有可用空槽"}
-    slots.sort(key=(lambda s: (s["xyz"][1], s["xyz"][0])) if side == "R"
-               else (lambda s: (-s["xyz"][1], -s["xyz"][0])))
-    slot = slots[0]
-    target = slot["xyz"]
+    if dst is not None and len(dst) == 3:
+        target = [round(float(v), 2) for v in dst]
+        slot = {"rc": None, "xyz": target}
+    else:
+        slots = []
+        for i in range(ts["nX"]):
+            for j in range(ts["nY"]):
+                x = txyz[0] - spanX / 2 + ts["mX"] / 2 + i * (ts["mX"] + ts["gap"])
+                y = txyz[1] - spanY / 2 + ts["mY"] / 2 + j * (ts["mY"] + ts["gap"])
+                z = txyz[2] + ts["T"] / 2.0 - mH / 2.0
+                if x > 700.0:
+                    continue
+                slots.append({"rc": [i, j], "xyz": [round(x, 2), round(y, 2), round(z, 2)]})
+        if not slots:
+            return {"ok": False, "err": "前 tray 没有可用空槽"}
+        slots.sort(key=(lambda s: (s["xyz"][1], s["xyz"][0])) if side == "R"
+                   else (lambda s: (-s["xyz"][1], -s["xyz"][0])))
+        slot = slots[0]
+        target = slot["xyz"]
     UP = 50.0
     h = np.array([md["L"] / 2.0, md["W"] / 2.0, md["H"] / 2.0], float)
     obs = [m for m in mods if m.get("id") != srcm.get("id")]
@@ -4490,7 +4505,8 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
   const tp=[target[0],target[1],target[2]];
   /* 实时动作状态: 供安全通道/引力坑以流形引擎实时跟随当前臂位→当前目标 */
   const _live={on:true, side:ctx.side, tag:opts.tag||'', target:tp.slice(), tcp:t0.slice(),
-               cupOff:(ctx.cupOff||0), movingId:ctx.movingId||null, t:performance.now(),
+               cupOff:(ctx.cupOff||0), movingId:ctx.movingId||null, piece:ctx.piece||null,
+               t:performance.now(),
                id:((window.__LIVE_SEQ=((window.__LIVE_SEQ||0)+1)))};
   (window.__LIVE_ARMS=window.__LIVE_ARMS||{})[ctx.side]=_live;
   const horiz=Math.hypot(tp[0]-t0[0], tp[1]-t0[1]);
@@ -4721,6 +4737,8 @@ async function _flipSideRun(side, gen, limit){
     const item=src[i], slot=info.slots[i], g=item.mesh;
     ctx.movingId=(item.m&&item.m.id)||null;
     const p=item.xyz;
+    ctx.piece={side:side, ring:'green', src:p.slice(), dst:slot.xyz.slice(), movingId:ctx.movingId};
+    _corrPieceStart(ctx.piece);       // 每件只规划一次完整通道 (后灰桌→翻转电机→前 tray)
     const qStart=g.getWorldQuaternion(new THREE.Quaternion());
     const yawQ=new THREE.Quaternion().setFromEuler(new THREE.Euler(0,0,unit.yawRad));
     // ① 翻转电机回 0° (空叉; 叉指始终沿 +X 朝黄色桌子, 夹持中心在旋转轴上 z=200)
@@ -4775,6 +4793,7 @@ async function _flipSideRun(side, gen, limit){
    轨迹: 当前位 → 垂直抬到 Z_RED → 绕基座圆弧水平 → 垂直下降到件/槽; 不穿桌、不瞬移. */
 const REDLOAD={on:false, tok:0, done:{R:0,L:0}, total:{R:0,L:0}, note:''};
 let LAST_LOAD_KIND='red';   // 最近一次上料类型: red=②红环直入 / green=⑦绿环翻转; 安全通道/引力坑跟随它显示前后运动
+let CORR_SIDE=null;         // 安全通道跟随的机械臂侧: 每件开始时定一次, 一件动作内不再重算
 function _redSrcSlots(side){
   const cfg = side==='R'
     ? {panId:'GR_tab0', trayId:'R_tray1', y0:50,  dirSource:'cw',  dirTray:'ccw'}
@@ -4819,6 +4838,8 @@ async function _redSideRun(side, gen, limit){
     const item=src[i], slot=slots[i], g=item.mesh;
     ctx.movingId=(item.m&&item.m.id)||null;
     const p=item.xyz, s=slot.xyz;
+    ctx.piece={side:side, ring:'red', src:p.slice(), dst:s.slice(), movingId:ctx.movingId};
+    _corrPieceStart(ctx.piece);       // 每件只规划一次完整通道 (后灰桌→前 tray)
     const qStart=g.getWorldQuaternion(new THREE.Quaternion());
     // ① 到后灰桌红色拉环方盘取件 (不翻转, 保持平放姿态)
     await _flipArmTo(arm, [p[0],p[1],p[2]+1], ctx, gen, {tag:side+' pickRed', Z:Z, dir:dSrc});
@@ -4843,7 +4864,7 @@ async function _redSideRun(side, gen, limit){
   if(lastSlot) await _flipArmTo(arm, [lastSlot[0],lastSlot[1],Z], ctx, gen, {tag:side+' parkRed', Z:Z, dir:dSrc});
 }
 async function runRedLoad(opts){
-  LAST_LOAD_KIND='red';
+  LAST_LOAD_KIND='red'; CORR_SIDE=null;
   opts=opts||{};
   _MIRROR_HOLD=performance.now();
   if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动上料'; return; }
@@ -4882,7 +4903,7 @@ window.__REDLOAD=REDLOAD;
 window.__runRedLoad=runRedLoad;
 window.__runFlipLoad=runFlipLoad;
 async function runFlipLoad(opts){
-  LAST_LOAD_KIND='green';
+  LAST_LOAD_KIND='green'; CORR_SIDE=null;
   opts=opts||{};
   _MIRROR_HOLD=performance.now();
   if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动上料翻面'; return; }
@@ -5824,10 +5845,10 @@ async function corridorStep(k){
     const d=await r.json(); drawCorridor(d); draw(true);
   }catch(e){ corrInfo('取通道失败: '+e, false); }
 }
-/* ── 安全通道实时跟随: 上料/上料翻面运行期间, 以流形引擎按当前臂位→当前目标重算通道 ── */
-const CORR_LIVE={iv:null, busy:false, key:'', n:0, req:0, ok:0, lastMs:0};
+/* ── 安全通道: 每件只规划一次完整通道 (后灰桌→翻转电机→前 tray); 本件执行期间不重算 ── */
+const CORR_LIVE={iv:null, busy:false, key:'', n:0, req:0, ok:0, lastMs:0, lastPiece:null};
 function corrLiveStop(){ if(CORR_LIVE.iv){ clearInterval(CORR_LIVE.iv); CORR_LIVE.iv=null; } CORR_LIVE.busy=false; }
-function corrLiveStart(){ if(CORR_LIVE.iv) return; CORR_LIVE.key=''; CORR_LIVE.iv=setInterval(corrLiveTick, 280); setTimeout(corrLiveTick, 50); }
+function corrLiveStart(){ /* 不再定时重算: 由 _corrPieceStart 在新的一件开始时规划一次完整通道 */ }
 function _liveActForCorr(){
   if(_seqSel || PLAY.on) return null;
   const LA=window.__LIVE_ARMS||{};
@@ -5835,45 +5856,45 @@ function _liveActForCorr(){
   if(!cand.length) return null;
   return cand[0];
 }
-async function corrLiveTick(){
-  if(!CORR.children.length) return;   // 初次 showFeedCorr 还没画完: 不要误停; 收起时 bCorr 会显式 corrLiveStop()
-  if(CORR_LIVE.busy) return;
-  const act=_liveActForCorr(); if(!act) return;
-  const off=act.cupOff||0;
-  const frm=[act.tcp[0],act.tcp[1],act.tcp[2]-off];
-  const to=[act.target[0],act.target[1],act.target[2]-off];
-  const dist=Math.hypot(to[0]-frm[0],to[1]-frm[1],to[2]-frm[2]);
-  if(dist<3) return;
-  const qf=v=>Math.round(v/6)*6;
-  const key=act.side+'|'+qf(frm[0])+','+qf(frm[1])+','+qf(frm[2])+'|'+qf(to[0])+','+qf(to[1])+','+qf(to[2])+'|'+(act.tag||'');
-  if(key===CORR_LIVE.key) return;
-  CORR_LIVE.busy=true; CORR_LIVE.req++; CORR_LIVE.lastMs=performance.now();
-  const tok=CORR_TOK;
+async function corrPlanPieceOnce(piece, tok){
+  piece=piece||null;
+  if(!piece) return;
+  if(tok!=null && tok!==CORR_TOK) return;
+  const side=piece.side||'R', ring=(piece.ring==='green')?'green':'red';
+  const rid=++CORR_LIVE.req; CORR_LIVE.lastMs=performance.now();
   try{
-    const url='/space/tray/scene/corridor.json?side='+act.side+
-      '&from='+frm.map(v=>v.toFixed(1)).join(',')+
-      '&to='+to.map(v=>v.toFixed(1)).join(',')+
-      (act.movingId?('&skip='+encodeURIComponent(act.movingId)):'');
+    const url='/space/tray/scene/corridor.json?side='+side+'&flow=feed&ring='+ring+
+      '&from='+piece.src.map(v=>(+v).toFixed(1)).join(',')+
+      '&to='+piece.dst.map(v=>(+v).toFixed(1)).join(',')+
+      (piece.movingId?('&skip='+encodeURIComponent(piece.movingId)):'');
     const r=await fetch(url,{cache:'no-store'});
     const d=await r.json();
-    if(tok===CORR_TOK && CORR.children.length && d.ok){
-      if(!d.step) d.step={};
-      d.step.what='实时跟随 · '+(act.tag||act.side)+' · 当前臂位 → 当前目标';
-      d.live=true;
-      drawCorridor(d);
-      draw(true);
-      CORR_LIVE.key=key; CORR_LIVE.n++; CORR_LIVE.ok++;
-    }
+    if(rid!==CORR_LIVE.req || tok!==CORR_TOK) return;
+    if(!d.ok) return;
+    if(!d.step) d.step={};
+    d.step.what='完整通道 · '+(ring==='green'
+      ? '绿色拉环: 后灰桌 → 翻转电机 θ0→180° → 前 tray'
+      : '红色拉环: 后灰桌 → 前 tray')+' · 本件规划一次';
+    d.piece_planned=true;
+    drawCorridor(d); draw(true);
+    CORR_LIVE.key=side+'|'+ring+'|'+piece.src.join(',')+'|'+piece.dst.join(',');
+    CORR_LIVE.n++; CORR_LIVE.ok++; CORR_LIVE.lastPiece=piece;
   }catch(e){}
   CORR_LIVE.busy=false;
 }
+function _corrPieceStart(piece){
+  if(!piece || !CORR.children.length || _seqSel || PLAY.on) return;
+  if(!CORR_SIDE) CORR_SIDE=piece.side||'R';
+  if((piece.side||'R')!==CORR_SIDE) return;
+  corrPlanPieceOnce(piece, CORR_TOK);   // 一件一次: 完整通道
+}
 window.__CORRLIVE=CORR_LIVE;
-window.__corrLiveTick=corrLiveTick;
+window.__corrPlanPieceOnce=corrPlanPieceOnce;
 function on(id, fn){ const el=document.getElementById(id); if(el) el.onclick=fn; else console.warn('[scene] 按钮不存在:', id); }
 on('bCorr', async ()=>{
   if(CORR.children.length){
     CORR_TOK++;
-    corrLiveStop();
+    corrLiveStop(); CORR_SIDE=null;
     if(_seqSel){ try{ _seqSel.li.classList.remove('sel'); }catch(e){} _seqSel=null; }
     corrClear(); _pitBtn(false); _setAttractor(null,null,null);
     statEl.textContent='🛡 安全通道已收起'; draw(true); return;
@@ -5881,7 +5902,6 @@ on('bCorr', async ()=>{
   const tok=++CORR_TOK;
   CORR_AUTO_STEP=null;
   _pitBtn(true);
-  corrLiveStart();
   let t=null;
   if(_seqSel && _seqSel.step!=null){
     t={side:_seqSel.side||'R', step:Math.max(0,(_seqSel.step|0)-1), frm:_seqSel.frm, to:_seqSel.to};
@@ -5896,6 +5916,13 @@ on('bCorr', async ()=>{
     await showCorrTarget(_corrTargetForStep(stp, sd.arm||'R'), tok);
     return;
   }
+  const act=_liveActForCorr();
+  if(act && act.piece){
+    CORR_SIDE=act.side||'R';
+    await corrPlanPieceOnce(act.piece, tok);   // 动作已在进行: 仍只按本件规划一次完整通道
+    return;
+  }
+  CORR_SIDE=null;
   const sd=SIDES.find(x=>x.arm==='R')||SIDES[0];
   // 当前工序是「后灰桌 → 前 tray」前后运动: 默认按最近一次上料类型 (红环直入 / 绿环经翻转电机)
   await showFeedCorr(sd? (sd.arm||'R') : 'R', LAST_LOAD_KIND, tok);
