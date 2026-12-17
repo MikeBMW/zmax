@@ -64,7 +64,7 @@ EE_HTML = r"""<!DOCTYPE html>
   <h1>space/ee · <span id="nm">吸盘末端执行器</span></h1>
   <span class="tag">OVEH <span class="val" id="vB1"></span>×<span class="val" id="vB2"></span>×<span class="val" id="vH1"></span> · 415 g · 92% · 18 L/min
     ‖ 吸盘 VAS-15 φ<span class="val" id="vCD"></span> L<span class="val" id="vCL"></span> · 8.5 N ‖ 法兰 ISO 9409-1-50-4-M6 (PCD <span class="val" id="vP"></span> · 4×M6)</span>
-  <a class="btn" href="/space/ee4" style="text-decoration:none;color:inherit" title="4 个 VAS-15 沿光模块长轴并列的扩展模组">4吸盘并列 →</a>
+  <a class="btn" href="/space/ee4" style="text-decoration:none;color:inherit" title="4 个 VAS-15 沿光模块长轴并列、间距 22–40 mm 可调的扩展模组">4吸盘并列 →</a>
   <button class="btn" id="bCopy" title="右键任意视图 → 复制图片; 点这里复制四联整图">📋 复制整图</button>
 </header>
 <div class="wrap">
