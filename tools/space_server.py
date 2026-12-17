@@ -1775,6 +1775,29 @@ class H(BaseHTTPRequestHandler):
                 return self._send(404, "photo not found: %s" % last, "text/plain")
             except Exception as e:                                  # noqa: BLE001
                 return self._send(500, "flipmotor photo: %s" % e, "text/plain")
+        if p in ("/space/camring", "/space/camring.html", "/space/cam_ring", "/space/ringcam", "/space/ringcam.html"):
+            try:
+                import space_camring_page as _CR
+                return self._send(200, _CR.CR_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "camring page: %s" % e, "text/plain")
+        if p in ("/space/camring.json", "/space/api/camring"):
+            try:
+                import space_camring_page as _CR
+                sp = dict(_CR.SPEC)
+                for k in ("ringOD", "ringID", "ringThk", "ringZ", "colD", "colH", "flangeD", "flangeH",
+                          "collarR", "collarH", "collarZ", "stripW", "stripT", "stripY0", "stripY1",
+                          "stripZ0", "stripZ1", "camW", "camH", "camD", "camX", "camTilt",
+                          "baseW", "baseL", "baseT"):
+                    if k in qs:
+                        try:
+                            sp[k] = float(qs[k][0])
+                        except ValueError:
+                            pass
+                return self._send(200, json.dumps(sp, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "camring json: %s" % e, "text/plain")
         if p in ("/space/gripper", "/space/gripper.html", "/gripper"):
             try:
                 import space_gripper_page as _G
