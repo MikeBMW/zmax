@@ -1215,22 +1215,25 @@ function buildCart(pos, yawDeg, withCam, pal, opts){
     /* 环前后各 1 只相机: 前 (+X) 朝前 / 后 (−X) 朝后, 俯角 35° (同 space/topcam 相机 90×25×25) */
     [1,-1].forEach(dx=>{
       const cx=dx*86;
-      const base=box(34,44,6,mDark); base.position.set(cx,RCL,RZ+RT/2+3); rp.add(base);
+      const base=box(34,44,10,mDark); base.position.set(cx,RCL,RZ+RT/2+5); rp.add(base);
       const cg3=new THREE.Group(); cg3.name=dx>0?'camFront':'camBack';
-      cg3.position.set(cx,RCL,RZ+RT/2+6);
-      cg3.rotation.y=(dx>0? TS.tilt*Math.PI/180 : Math.PI-TS.tilt*Math.PI/180);
+      cg3.position.set(cx,RCL,RZ+RT/2+10);
+      // 前后相机安装对称: 俯角都绕 Y 转 tilt; 后相机再绕 Z 转 180° 朝 −X (顶部仍朝上, 不向下插入环)
+      const cPitch=new THREE.Group(); cPitch.rotation.y=TS.tilt*Math.PI/180;
+      if(dx>0){ cg3.add(cPitch); }
+      else { const wr=new THREE.Group(); wr.rotation.z=Math.PI; wr.add(cPitch); cg3.add(wr); }
       const bd3=new THREE.Mesh(new THREE.BoxGeometry(TS.bodyD,TS.bodyW,TS.bodyH),mCam);
-      bd3.position.set(0,0,TS.bodyH/2); cg3.add(bd3);
+      bd3.position.set(0,0,TS.bodyH/2); cPitch.add(bd3);
       const pf3=new THREE.Mesh(new THREE.BoxGeometry(1.6,TS.bodyW-6,TS.bodyH-6),mFace);
-      pf3.position.set(TS.bodyD/2+0.4,0,TS.bodyH/2); cg3.add(pf3);
+      pf3.position.set(TS.bodyD/2+0.4,0,TS.bodyH/2); cPitch.add(pf3);
       [[-TS.bodyW/2+14,0x0b0f14],[0,0x1d4ed8],[TS.bodyW/2-14,0x0b0f14]].forEach(([yy,cc])=>{
         const l=new THREE.Mesh(new THREE.CylinderGeometry(6,6,3,14),
           new THREE.MeshStandardMaterial({color:cc,roughness:.4}));
-        l.rotation.z=Math.PI/2; l.position.set(TS.bodyD/2+1.2,yy,TS.bodyH/2); cg3.add(l);
+        l.rotation.z=Math.PI/2; l.position.set(TS.bodyD/2+1.2,yy,TS.bodyH/2); cPitch.add(l);
       });
       const ir3=new THREE.Mesh(new THREE.SphereGeometry(3.2,12,8),
         new THREE.MeshStandardMaterial({color:0xef476f,roughness:.5}));
-      ir3.position.set(TS.bodyD/2+1.2,TS.bodyW/2-5,TS.bodyH*0.2); cg3.add(ir3);
+      ir3.position.set(TS.bodyD/2+1.2,TS.bodyW/2-5,TS.bodyH*0.2); cPitch.add(ir3);
       rp.add(cg3);
       if(dx>0) rp.userData.camFront=cg3; else rp.userData.camBack=cg3;
     });

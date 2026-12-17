@@ -23,7 +23,7 @@ SPEC = {
     "collarR": 73.0, "collarH": 20.0, "collarZ": 316.0,
     "stripW": 22.0, "stripT": 4.0, "stripY0": 74.0, "stripY1": 88.0, "stripZ0": 316.0, "stripZ1": 433.0,
     "camW": 90.0, "camH": 25.0, "camD": 25.0, "camX": 86.0, "camTilt": 35.0,
-    "baseW": 34.0, "baseL": 44.0, "baseT": 6.0,
+    "baseW": 34.0, "baseL": 44.0, "baseT": 10.0,
 }
 
 CR_HTML = r"""<!DOCTYPE html>
@@ -70,7 +70,7 @@ const S={ringOD:200,ringID:168,ringThk:14,ringZ:440,
          collarR:73,collarH:20,collarZ:316,
          stripW:22,stripT:4,stripY0:74,stripY1:88,stripZ0:316,stripZ1:433,
          camW:90,camH:25,camD:25,camX:86,camTilt:35,
-         baseW:34,baseL:44,baseT:6};
+         baseW:34,baseL:44,baseT:10};
 ["ringOD","ringID","ringThk","ringZ","colD","colH","flangeD","flangeH","collarR","collarH","collarZ",
  "stripW","stripT","stripY0","stripY1","stripZ0","stripZ1","camW","camH","camD","camX","camTilt",
  "baseW","baseL","baseT"].forEach(k=>{const v=parseFloat(Q.get(k)); if(isFinite(v)) S[k]=v;});
@@ -112,11 +112,13 @@ function mkFit(view3,pts,w,h,pad){
   return {s, P:p=>{const q=view3.P(p);return [ox+q[0]*s, oy-q[1]*s];},
               xy:(u,v)=>[ox+u*s, oy-v*s]};
 }
-/* 相机: 局部 (x 前后, y 左右, z 上, 原点=底面中心 z=0) → 绕 Y 转 tilt, 平移到 (dir*camX,0,CAMZ) */
-function camRY(dir){ return dir>0 ? S.camTilt*Math.PI/180 : Math.PI - S.camTilt*Math.PI/180; }
+/* 相机: 局部 (x 前后, y 左右, z 上, 原点=底面中心 z=0)
+   前相机: 绕 Y 俯 tilt; 后相机: 同样绕 Y 俯 tilt 后绕 Z 转 180° (与前相机安装完全对称, 顶部朝向仍朝上) */
 function camPt(dir,p){
-  const ry=camRY(dir), c=Math.cos(ry), s=Math.sin(ry);
-  return [dir*S.camX + p[0]*c + p[2]*s, p[1], CAMZ + (-p[0]*s + p[2]*c)];
+  const t=S.camTilt*Math.PI/180, c=Math.cos(t), s=Math.sin(t);
+  let q=[p[0]*c+p[2]*s, p[1], -p[0]*s+p[2]*c];
+  if(dir<0){ q=[-q[0], -q[1], q[2]]; }
+  return [dir*S.camX+q[0], q[1], CAMZ+q[2]];
 }
 function camCorner(dir,i){
   const hx=S.camD/2, hy=S.camW/2, hz=S.camH;
@@ -125,7 +127,7 @@ function camCorner(dir,i){
   return camPt(dir,[x,y,z]);
 }
 function camBox(dir){ const out=[]; for(let i=0;i<8;i++) out.push(camCorner(dir,i)); return out; }
-function camNormal(dir){ const ry=camRY(dir); return [Math.cos(ry),0,-Math.sin(ry)]; }
+function camNormal(dir){ const t=S.camTilt*Math.PI/180; return dir>0?[Math.cos(t),0,-Math.sin(t)]:[-Math.cos(t),0,-Math.sin(t)]; }
 function camLensPts(dir,yy,zz,r,n){
   n=n||20; const out=[], x=S.camD/2+1.6;
   for(let i=0;i<n;i++){ const a=2*Math.PI*i/n; out.push(camPt(dir,[x, yy+r*Math.cos(a), zz+r*Math.sin(a)])); }
@@ -504,7 +506,7 @@ addEventListener('load',()=>{
   try{ elOd.oninput=()=>setOD(elOd.value); }catch(e){}
 });
 bind('cFr',drawFront); bind('cSd',drawSide); bind('cTp',drawTop); bind('cIs',drawIso);
-window.__CR={S,DRAW,setTilt,setOD,redrawAll,publish,allCorners,vb:[RB,RT,CAMZ]};
+window.__CR={S,DRAW,setTilt,setOD,redrawAll,publish,allCorners,camBox,camNormal,vb:[RB,RT,CAMZ]};
 </script>
 </body></html>
 """
