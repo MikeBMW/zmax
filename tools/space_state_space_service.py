@@ -262,7 +262,7 @@ def status_payload():
                 "layout_reset": "POST /space/state-space/layout/reset",
                 "vision_frames": "POST /space/state-space/vision_frames",
                 "frames": "GET /space/state-space/frames.json",
-                "run": "POST /space/state-space/run {stage: vision|load|all}",
+                "run": "POST /space/state-space/run {stage: vision|load|flip|all}",
                 "run_last": "GET /space/state-space/run/last.json",
                 "run_hooked": "POST /space/state-space/run_hooked {按 links 拓扑跑全部已启用 hook}",
                 "bus": "GET /space/state-space/bus.json?values=1",
@@ -477,6 +477,7 @@ RUN_NODES = {
     "plan":   {"id": "VEH.5.261", "name": "测地线规划引导", "service": "/space/plan"},
     "ik":     {"id": "VEH.5.267", "name": "运动规划", "service": "/space/plan/ik"},
     "manifold": {"id": "VEH.5.435", "name": "流形引擎", "service": "/space/manifold"},
+    "flip":   {"id": "VEH.5.268", "name": "自动翻转", "service": "/space/skill/flip"},
     "place":  {"id": "VEH.5.270", "name": "放置", "service": "/space/skill/precision"},
 }
 
@@ -810,12 +811,127 @@ def _run_load(payload, reg, vis):
                                  "veto": res.get("veto"), "target_xyz": slot_xyz}}, round((time.time() - t_all) * 1000, 1)
 
 
+def _run_flip(payload, reg, vis):
+    """⑦ 上料翻面主链: 视觉(252) → 规划引导(261) → 运动规划(IK 267) → 自动翻转(268 SK13) → 放置(270)."""
+    nid_y, _ = _need_hook(reg, "yolo")
+    nid_p, _ = _need_hook(reg, "plan")
+    nid_i, _ = _need_hook(reg, "ik")
+    nid_f, _ = _need_hook(reg, "flip")
+    nid_pl, _ = _need_hook(reg, "place")
+    steps = []
+    t_all = time.time()
+    if vis is None and MB is not None:
+        vis = MB.value(nid_y)
+    if not isinstance(vis, dict) or "occ_str" not in vis:
+        raise RuntimeError("记忆总线里没有 YOLO 节点 (VEH.5.252) 的视觉结果, 先跑 vision")
+    inp = {"occ": vis["occ_str"], "n": vis["n_str"], "src": vis["src_str"]}
+    # 261 规划引导 (绿色拉环上料先走同一规划服务取得基础轨迹/槽位)
+    code, plan, ms, tr_p = _svc_req("POST", "/space/plan/task_plan", inp, timeout=180)
+    if code != 200 or not plan.get("ok"):
+        raise RuntimeError("规划服务失败: HTTP %s %s" % (code, str(plan)[:300]))
+    if MB is not None:
+        MB.put(nid_p, plan, kind="service", target="/space/plan", endpoint="POST /space/plan/task_plan",
+               transport=tr_p, ok=True, ms=ms, inputs_from=[nid_y])
+    sides = plan.get("sides") or []
+    steps.append({"node_id": nid_p, "name": RUN_NODES["plan"]["name"], "hook_service": "/space/plan",
+                  "endpoint": "POST /space/plan/task_plan", "transport": tr_p, "ok": True, "ms": ms,
+                  "summary": {"n_mod": plan.get("n_mod"), "task": plan.get("task"),
+                              "safe_all": plan.get("safe_all"),
+                              "sides": [{"side": s.get("side"), "steps": len(s.get("steps") or []),
+                                         "travel_mm": s.get("travel_mm"), "t_s": s.get("t_s")} for s in sides]}})
+    # 267 运动规划 (IK 关键帧)
+    code, ik, ms, tr_i = _svc_req("POST", "/space/plan/task_ik", inp, timeout=180)
+    if code != 200 or not ik.get("ok"):
+        raise RuntimeError("IK 服务失败: HTTP %s %s" % (code, str(ik)[:300]))
+    if MB is not None:
+        MB.put(nid_i, ik, kind="service", target="/space/plan/ik", endpoint="POST /space/plan/task_ik",
+               transport=tr_i, ok=True, ms=ms, inputs_from=[nid_y])
+    ik_sides = ik.get("sides") or []
+    errs = []
+    for s in ik_sides:
+        for kf in (s.get("kf") or []):
+            try:
+                errs.append(float(kf.get("err")))
+            except Exception:                                      # noqa: BLE001
+                pass
+    steps.append({"node_id": nid_i, "name": RUN_NODES["ik"]["name"], "hook_service": "/space/plan/ik",
+                  "endpoint": "POST /space/plan/task_ik", "transport": tr_i, "ok": True, "ms": ms,
+                  "summary": {"n": ik.get("n"), "kf_total": sum(len(s.get("kf") or []) for s in ik_sides),
+                              "errMax": max(errs) if errs else None,
+                              "sides": [{"side": s.get("side"), "kf": len(s.get("kf") or [])} for s in ik_sides]}})
+    # 268 自动翻转 (SK13 真实契约)
+    code, flip, ms, tr_f = _svc_req("POST", "/space/skill/flip", {"side": payload.get("side") or "both"}, timeout=60)
+    if code != 200 or not flip.get("ok"):
+        raise RuntimeError("自动翻转技能失败: HTTP %s %s" % (code, str(flip)[:300]))
+    if MB is not None:
+        MB.put(nid_f, flip, kind="service", target="/space/skill/flip",
+               endpoint="POST /space/skill/flip", transport=tr_f, ok=True, ms=ms, inputs_from=[nid_p, nid_i])
+    fsides = flip.get("sides") or []
+    steps.append({"node_id": nid_f, "name": RUN_NODES["flip"]["name"], "hook_service": "/space/skill/flip",
+                  "endpoint": "POST /space/skill/flip", "transport": tr_f, "ok": True, "ms": ms,
+                  "summary": {"skill": flip.get("skill"), "flip_ms": (flip.get("flip") or {}).get("duration_ms"),
+                              "theta": [(flip.get("flip") or {}).get("from_deg"), (flip.get("flip") or {}).get("to_deg")],
+                              "parallel": (flip.get("flip") or {}).get("parallel"),
+                              "sides": [{"side": x.get("side"), "unit": x.get("unit_id"),
+                                         "clamp": x.get("clamp_center"), "source": x.get("source", {}).get("xyz"),
+                                         "target": x.get("target", {}).get("xyz"),
+                                         "steps": len(x.get("steps") or [])} for x in fsides]}})
+    # 270 放置 (逐侧调用精准放置技能, 目标取翻转技能返回的 tray 槽位)
+    prec_out = []
+    ms_sum = 0.0
+    trs = []
+    for fs in fsides:
+        tgt_xyz = (fs.get("target") or {}).get("xyz")
+        code, prec, ms, tr_p4 = _svc_req("POST", "/space/skill/precision", {
+            "target": {"xyz": tgt_xyz, "yaw_deg": 0.0}, "simulate": "1", "max_ticks": 20}, timeout=30)
+        if code != 200 or not prec.get("ok"):
+            raise RuntimeError("精准放置技能失败: HTTP %s %s" % (code, str(prec)[:300]))
+        res = prec.get("result") or {}
+        ms_sum += float(ms or 0)
+        trs.append(tr_p4)
+        prec_out.append({"side": fs.get("side"), "target_xyz": tgt_xyz,
+                         "converged": prec.get("converged"), "ticks": res.get("ticks"),
+                         "veto": res.get("veto"),
+                         "final_err": res.get("final_err") or res.get("err")})
+    if MB is not None:
+        MB.put(nid_pl, {"sides": prec_out}, kind="service", target="/space/skill/precision",
+               endpoint="POST /space/skill/precision", transport="+".join(sorted(set(trs))),
+               ok=all(bool(x.get("converged")) for x in prec_out), ms=round(ms_sum, 1),
+               inputs_from=[nid_f])
+    steps.append({"node_id": nid_pl, "name": RUN_NODES["place"]["name"], "hook_service": "/space/skill/precision",
+                  "endpoint": "POST /space/skill/precision", "transport": "+".join(sorted(set(trs))),
+                  "ok": True, "ms": round(ms_sum, 1),
+                  "summary": {"sides": prec_out,
+                              "target_xyz": (prec_out[0]["target_xyz"] if prec_out else None),
+                              "converged": all(bool(x.get("converged")) for x in prec_out),
+                              "ticks": max([x.get("ticks") or 0 for x in prec_out] or [0]),
+                              "veto": any(x.get("veto") for x in prec_out)}})
+    return steps, {"flip": {"skill": flip.get("skill"), "node_id": nid_f,
+                            "flip_ms": (flip.get("flip") or {}).get("duration_ms"),
+                            "from_deg": (flip.get("flip") or {}).get("from_deg"),
+                            "to_deg": (flip.get("flip") or {}).get("to_deg"),
+                            "sides": [{"side": x.get("side"), "unit": x.get("unit_id"),
+                                       "clamp": x.get("clamp_center"),
+                                       "source": x.get("source", {}).get("xyz"),
+                                       "target": x.get("target", {}).get("xyz"),
+                                       "steps": len(x.get("steps") or [])} for x in fsides]},
+                   "plan": {"n_mod": plan.get("n_mod"), "n": plan.get("n"), "safe_all": plan.get("safe_all"),
+                            "sides": [{"side": s.get("side"), "n": len(s.get("steps") or []),
+                                       "travel_mm": s.get("travel_mm"), "t_s": s.get("t_s")} for s in sides]},
+                   "ik": {"n": ik.get("n"), "errMax": max(errs) if errs else None,
+                          "kf_total": sum(len(s.get("kf") or []) for s in ik_sides)},
+                   "precision": {"target_xyz": (prec_out[0]["target_xyz"] if prec_out else None),
+                                 "converged": all(bool(x.get("converged")) for x in prec_out),
+                                 "ticks": max([x.get("ticks") or 0 for x in prec_out] or [0]),
+                                 "sides": prec_out}}, round((time.time() - t_all) * 1000, 1)
+
+
 def run_pipeline(payload):
-    """POST /space/state-space/run {stage: vision|load|all} — 真正按 hook 调服务跑数据流。"""
+    """POST /space/state-space/run {stage: vision|load|flip|all} — 真正按 hook 调服务跑数据流。"""
     payload = payload if isinstance(payload, dict) else {}
     stage = str(payload.get("stage") or "all").lower()
-    if stage not in ("vision", "load", "all"):
-        raise ValueError("stage 只能是 vision / load / all")
+    if stage not in ("vision", "load", "flip", "all"):
+        raise ValueError("stage 只能是 vision / load / flip / all")
     with LOCK:
         _, flow_nodes, _ = _load_flow()
         reg = _ensure_registry(flow_nodes)
@@ -843,6 +959,18 @@ def run_pipeline(payload):
             out["nodes"].extend(steps2)
             out["outputs"].update(out2)
             out["load_ms"] = ms2
+        if stage in ("flip", "all"):
+            if vis is None:
+                steps, vis, ms = _run_vision(payload, reg)
+                out["nodes"].extend(steps)
+                out["outputs"]["vision"] = {"stats": vis["stats"], "occ": vis["occ_str"],
+                                            "n": vis["n_str"],
+                                            "src_n": len(vis["src"]["R"]) + len(vis["src"]["L"])}
+                out["vision_ms"] = ms
+            steps3, out3, ms3 = _run_flip(payload, reg, None if stage == "all" else vis)
+            out["nodes"].extend(steps3)
+            out["outputs"].update(out3)
+            out["flip_ms"] = ms3
         if MB is not None:
             b = MB.snapshot(with_value=False)
             out["memory_bus"] = {"scope": "inproc(8888)", "n": b["n"],
@@ -929,7 +1057,7 @@ def run_hooked(payload=None):
            "mode": "memory_bus", "nodes": [], "outputs": {}}
     try:
         if chain_ids and chain_ids.issubset(set(enabled)):
-            # 1) 主链: ① 视觉 + ② 上料 (每步结果写进记忆总线; ② 从总线读 ① 的结果)
+            # 1) 主链: ① 视觉 + ② 上料 + ⑦ 上料翻面 (每步结果写进记忆总线; 下游从总线读 ① 的结果)
             steps, vis, ms = _run_vision(payload, reg)
             out["nodes"].extend(steps)
             out["outputs"]["vision"] = {"stats": vis["stats"], "occ": vis["occ_str"], "n": vis["n_str"],
@@ -937,6 +1065,9 @@ def run_hooked(payload=None):
             steps2, out2, ms2 = _run_load(payload, reg, None)
             out["nodes"].extend(steps2)
             out["outputs"].update(out2)
+            steps3, out3, ms3 = _run_flip(payload, reg, None)
+            out["nodes"].extend(steps3)
+            out["outputs"].update(out3)
             rest = [nid for nid in enabled if nid not in chain_ids]
         else:
             rest = enabled
@@ -1039,7 +1170,8 @@ svg{width:100%;height:100%;display:block;user-select:none}
   <button id="bResetLayout">重置布局</button>
   <button id="bSuspendAll">全部挂起</button>
   <button id="bRefresh">刷新</button>
-  <button class="primary" id="bRunFlow" title="按已启用 hook 节点真调服务: ① 视觉引导 → ② 上料主链">▶ 跑 ①→② 数据流</button>
+  <button class="primary" id="bRunFlow" title="按已启用 hook 节点真调服务: ① 视觉引导 → ② 上料 → ⑦ 上料翻面">▶ 跑 ①→⑦ 数据流</button>
+  <button id="bRunFlip" title="按已启用 hook 节点只跑 ⑦ 上料翻面: YOLO(252)→规划引导(261)→运动规划/IK(267)→自动翻转 SK13(268)→放置(270)">⑦ 上料翻面</button>
   <button id="bRunBus" title="按画布 links 拓扑序跑全部已启用 hook (服务/功能/数据库), 上游输入从进程内记忆总线取">▶ 跑已启用(总线)</button>
   <button id="bBus" title="看进程内记忆总线 (每个 hook 节点最新一条记忆)">记忆总线</button>
   <span id="msg"></span>
@@ -1378,11 +1510,13 @@ svg{width:100%;height:100%;display:block;user-select:none}
     } catch (e) { msg('挂起失败: ' + e.message, 5000); }
   };
 
-  $('bRunFlow').onclick = async () => {
-    const btn = $('bRunFlow'), out = $('runOut');
-    btn.disabled = true; out.textContent = '运行中: ① 视觉引导 → ② 上料主链 …'; msg('状态空间数据流运行中…');
+  async function runStageFlow(stage) {
+    const btn = $('bRunFlow'), bflip = $('bRunFlip'), out = $('runOut');
+    const label = stage === 'flip' ? '⑦ 上料翻面' : '① 视觉引导 → ② 上料 → ⑦ 上料翻面';
+    btn.disabled = true; if (bflip) bflip.disabled = true;
+    out.textContent = '运行中: ' + label + ' …'; msg('状态空间数据流运行中 (' + stage + ')…');
     try {
-      const j = await postJSON('/space/state-space/run', {stage: 'all'});
+      const j = await postJSON('/space/state-space/run', {stage});
       const lines = [];
       lines.push((j.ok ? '✓' : '✗') + ' 数据流 ' + j.stage + ' · ' + j.ms + ' ms' + (j.err ? ' · ' + j.err : ''));
       for (const n of (j.nodes || [])) {
@@ -1392,13 +1526,16 @@ svg{width:100%;height:100%;display:block;user-select:none}
         if (s.n_mod != null) lines.push('   规划: n_mod=' + s.n_mod + ' safe_all=' + s.safe_all + ' sides=' + JSON.stringify(s.sides));
         if (s.kf_total != null) lines.push('   IK: kf=' + s.kf_total + ' errMax=' + s.errMax + ' mm');
         if (s.corridor_id) lines.push('   安全通道: ' + s.corridor_id + ' length=' + s.length_mm + 'mm clearance=' + s.min_clearance_mm + 'mm pass=' + s.pass + ' warn=' + s.correct_warning);
-        if (s.converged != null && s.ticks != null) lines.push('   精准放置: converged=' + s.converged + ' ticks=' + s.ticks + ' target=' + JSON.stringify(s.target_xyz));
+        if (s.converged != null && s.ticks != null) lines.push('   精准放置: converged=' + s.converged + ' ticks=' + s.ticks + ' target=' + JSON.stringify(s.target_xyz) + (s.sides ? ' sides=' + JSON.stringify(s.sides.map(x => ({side: x.side, converged: x.converged}))) : ''));
+        if (s.skill === 'SK13') lines.push('   自动翻转: ' + s.skill + ' θ=' + JSON.stringify(s.theta) + ' ' + s.flip_ms + 'ms parallel=' + s.parallel + ' sides=' + JSON.stringify(s.sides));
       }
       out.textContent = lines.join('\n');
-      msg(j.ok ? '数据流跑通: 6 个节点全部返回' : '数据流失败: ' + (j.err || ''), 6000);
+      msg(j.ok ? '数据流跑通 (' + stage + ')' : '数据流失败: ' + (j.err || ''), 6000);
     } catch (e) { out.textContent = '失败: ' + e.message; msg('数据流失败: ' + e.message, 8000); }
-    finally { btn.disabled = false; }
-  };
+    finally { btn.disabled = false; if (bflip) bflip.disabled = false; }
+  }
+  $('bRunFlow').onclick = () => runStageFlow('all');
+  $('bRunFlip').onclick = () => runStageFlow('flip');
 
   async function refreshBusChip() {
     try {

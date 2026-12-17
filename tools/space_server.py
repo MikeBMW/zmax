@@ -624,6 +624,22 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                             # noqa: BLE001
                 code, out = 500, {"status": "error", "detail": "manifold: %s" % e}
             return self._send(code, json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
+        # 🔄 Skill 自动翻转 SK13 POST: VEH.5.268 hook 服务
+        if u.rstrip("/") in ("/space/skill/flip", "/space/skill/flip.json",
+                             "/space/skill/api/flip", "/space/skill/api/flip.json"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 1024 * 1024:
+                    return self._send(413, json.dumps({"ok": False, "err": "body too large"}),
+                                      "application/json")
+                body = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+                import space_flip_service as _FL
+                out = _FL.flip_api(body)
+                return self._send(200, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "skill flip post: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
         # 🧩 Skill 技能服务 POST: precision 落槽精准层 (与 task_plan 解耦)
         if u.rstrip("/") in ("/space/skill/precision", "/space/skill/precision.json",
                              "/space/skill/api/precision", "/space/skill/api/precision.json"):
@@ -1193,6 +1209,23 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": str(e)}, ensure_ascii=False),
                                   "application/json; charset=utf-8")
+        if p.rstrip("/") in ("/space/skill/flip", "/space/skill/flip.json",
+                             "/space/skill/api/flip", "/space/skill/api/flip.json"):
+            try:
+                import space_flip_service as _FL
+                out = _FL.flip_api(_FL.from_qs(qs) if hasattr(_FL, "from_qs") else {})
+                return self._send(200, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "skill flip: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
+        if p.rstrip("/") == "/space/skill/flip/health":
+            try:
+                import space_flip_service as _FL
+                return self._send(200, json.dumps(_FL.health(), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": str(e)}), "application/json")
         if p.rstrip("/") in ("/space/skill/precision", "/space/skill/precision.json",
                              "/space/skill/api/precision", "/space/skill/api/precision.json"):
             try:
@@ -1354,6 +1387,14 @@ class H(BaseHTTPRequestHandler):
                 _env = float((qs.get("env") or ["20"])[0] or 20)
             except ValueError:
                 _env = 20.0
+            if (qs.get("flow") or [""])[0] in ("feed", "front_back", "前后"):
+                try:
+                    _ring = (qs.get("ring") or ["red"])[0]
+                    _out = _TS.corridor_feed_payload(_side, _ring, _env)
+                except Exception as e:
+                    _out = {"ok": False, "err": "corridor feed: %s" % e}
+                return self._send(200, json.dumps(_out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
             if (qs.get("from") or [""])[0] and (qs.get("to") or [""])[0]:
                 # 动作清单点行: 直接用该行的 起点/终点 出轨迹
                 try:

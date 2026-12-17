@@ -225,6 +225,10 @@ def _inproc_call(path, method, body):
              "/space/skill/api/precision", "/space/skill/api/precision.json"):
         import space_skill_service as SK
         return 200, SK.precision_api(b)
+    if p in ("/space/skill/flip", "/space/skill/flip.json",
+             "/space/skill/api/flip", "/space/skill/api/flip.json"):
+        import space_flip_service as FL
+        return 200, FL.flip_api(b)
     if p in ("/space/tray/scene/scene.json", "/space/tray/scene/json"):
         import space_tray_scene_page as TS
         return 200, TS.scene_payload()

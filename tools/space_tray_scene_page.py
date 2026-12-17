@@ -471,33 +471,32 @@ def scene_payload():
     pay["flip_motors"] = {
         "name": "翻转电机 (长叉夹爪) ×2 · 中间夹着的桌子 (黑色机器人 ±Y 两侧填充平板) · 平躺安装",
         "note": "不放在前后黄/灰桌上, 改放在中间夹着的桌子 (黑色小车 +Y/−Y 两侧 709×399 填充平板, 顶面 z=0): "
-                "左右对称各 1 台 (flipN +Y / flipS −Y, 绕 Z 180° 对称); 卧式平躺 (底板贴平板 4×M8 螺栓固定 + 140×86 低底块托电机, 无高立柱); "
-                "默认 θ=90° 叉子水平平躺; 叉轴沿 X, 高 200mm; 长指 100mm → θ=0 下垂尖端距面 24mm, θ 0..180° 绕 X 轴翻光模块正反面; "
-                "光模块横夹在两长指间 gap=24",
+                "左右两台同一个方向 (yaw 0), 叉指都沿 +X 指向黄色桌子; 旋转轴 X 与两叉之间的中心线重合, "
+                "光模块长轴沿 X、中心落在旋转轴上, θ 0..180° 绕 X 自转翻正反面; "
+                "卧式平躺 (底板贴平板 4×M8 螺栓固定 + 140×86 低底块托电机, 无高立柱); "
+                "叉轴沿 X, 高 200mm; 长指 100mm, 光模块横夹在两长指间 gap=24",
         "spec": _flip_spec,
         "units": [
             {"id": "flipN", "table": "中间夹着的桌子 · +Y 侧填充平板 (黑色机器人左侧)",
              "fork_axis": [0.0, 860.0, 200.0],
-             "yaw_deg": 180.0, "gap": 24.0, "theta_default": 90.0, "fork_dir": "-Y (朝向机器人)",
+             "yaw_deg": 0.0, "gap": 24.0, "theta_default": 90.0, "fork_dir": "+X (朝向黄色桌子)",
              "plate": {"size": [160.0, 120.0, 12.0], "center_local": [-80.0, 0.0],
-                       "center_world": [80.0, 860.0, 6.0], "bolt": "M8×4 (穿越底板+中间平板, 底侧螺母)"},
+                       "center_world": [-80.0, 860.0, 6.0], "bolt": "M8×4 (穿越底板+中间平板, 底侧螺母)"},
              "bolts_local": [[-140.0, -45.0], [-140.0, 45.0], [-20.0, -45.0], [-20.0, 45.0]],
-             "bolts_world_xy": [[140.0, 815.0], [140.0, 905.0], [20.0, 815.0], [20.0, 905.0]],
-             "clearance": {"plate_y": [650.5, 1049.5], "base_plate_y": [800.0, 920.0],
-                           "fork_tip_y_at_90": 684.0, "to_plate_edge_y": 33.5,
-                           "tine_tip_to_table_mm": 24.0},
-             "mount_note": "中间平板 +Y 侧 (x∈[-359.5,349.5], y∈[650.5,1049.5], 厚12, 顶面 z=0): 绕 Z 180° 使长叉朝向机器人, 底板 160×120 落在 x∈[0,160], y∈[800,920], 4×M8 固定; 默认 θ=90° 长叉沿 −Y 指向机器人, 叉尖 y=684 离板边 33.5mm"},
+             "bolts_world_xy": [[-140.0, 815.0], [-140.0, 905.0], [-20.0, 815.0], [-20.0, 905.0]],
+             "clearance": {"plate_x": [-160.0, 0.0], "base_plate_x": [-160.0, 0.0],
+                           "fork_tip_x": 140.0, "clamp_x": 120.0, "to_yellow_table_edge_x": 210.0},
+             "mount_note": "中间平板 +Y 侧 (x∈[-359.5,349.5], y∈[650.5,1049.5], 厚12, 顶面 z=0): 与 flipS 同向, 底板 160×120 落在 x∈[-160,0], y∈[800,920], 4×M8 固定; 两长叉沿 +X 指向黄色桌子, 叉尖 x=140 离黄桌边(x=350) 210mm; 两叉中心线与旋转轴 X 重合; 模块夹持中心靠叉尖 x=120"},
             {"id": "flipS", "table": "中间夹着的桌子 · −Y 侧填充平板 (黑色机器人右侧)",
              "fork_axis": [0.0, -360.0, 200.0],
-             "yaw_deg": 0.0, "gap": 24.0, "theta_default": 90.0, "fork_dir": "+Y (朝向机器人)",
+             "yaw_deg": 0.0, "gap": 24.0, "theta_default": 90.0, "fork_dir": "+X (朝向黄色桌子)",
              "plate": {"size": [160.0, 120.0, 12.0], "center_local": [-80.0, 0.0],
                        "center_world": [-80.0, -360.0, 6.0], "bolt": "M8×4 (穿越底板+中间平板, 底侧螺母)"},
              "bolts_local": [[-140.0, -45.0], [-140.0, 45.0], [-20.0, -45.0], [-20.0, 45.0]],
              "bolts_world_xy": [[-140.0, -315.0], [-140.0, -405.0], [-20.0, -315.0], [-20.0, -405.0]],
-             "clearance": {"plate_y": [-549.5, -150.5], "base_plate_y": [-420.0, -300.0],
-                           "fork_tip_y_at_90": -184.0, "to_plate_edge_y": 33.5,
-                           "tine_tip_to_table_mm": 24.0},
-             "mount_note": "中间平板 −Y 侧 (x∈[-359.5,349.5], y∈[-549.5,-150.5], 厚12, 顶面 z=0): 底板落在 x∈[-160,0], y∈[-420,-300], 4×M8 固定; 默认 θ=90° 长叉沿 +Y 指向机器人, 叉尖 y=-184 离板边 33.5mm"}],
+             "clearance": {"plate_x": [-160.0, 0.0], "base_plate_x": [-160.0, 0.0],
+                           "fork_tip_x": 140.0, "clamp_x": 120.0, "to_yellow_table_edge_x": 210.0},
+             "mount_note": "中间平板 −Y 侧 (x∈[-359.5,349.5], y∈[-549.5,-150.5], 厚12, 顶面 z=0): 与 flipN 同向, 底板落在 x∈[-160,0], y∈[-420,-300], 4×M8 固定; 两长叉沿 +X 指向黄色桌子, 叉尖 x=140 离黄桌边(x=350) 210mm; 两叉中心线与旋转轴 X 重合; 模块夹持中心靠叉尖 x=120"}],
         "src": "space_flipmotor SPEC (长叉夹爪 100×34×22 ×2 · 开档 · 轴毂 φ84×26 · 夹持板 40×68×8) + 设计底座/低底块 (平躺)"}
     return pay
 
@@ -764,6 +763,8 @@ def corridor_payload(side="R", i=0, env_mm=20.0, step_mm=2.0):
              "module": st.get("mod_id"), "slot": (st.get("slot") or {}).get("id"),
              "size": [md["L"], md["W"], md["H"]]}
     return {"ok": True, "unit": "mm", "mode": "mod", "side": side,
+            "engine": "space_manifold_service.solve_corridor",
+            "engine_service": "/space/manifold",
             "idx": int(i), "step_index": st.get("i"), "n_transfers": len(tr),
             "transfer": {"mod_id": st.get("mod_id"), "slot": (st.get("slot") or {})},
             "step": {"kind": "mod", "what": "模块 %s → 槽 %s" % (st.get("mod_id"),
@@ -829,6 +830,8 @@ def corridor_points_payload(side="R", frm=None, to=None, env_mm=20.0, step_mm=2.
     r = _corridor_solve(wps, C, Hh, ids, env_mm, step_mm)
     rc = _corridor_solve(wps[1:5], C, Hh + hmod[None, :], ids, env_mm, step_mm)
     return {"ok": True, "unit": "mm", "side": side, "matched": {"by": "fallback_points"},
+            "engine": "space_manifold_service.solve_corridor",
+            "engine_service": "/space/manifold",
             "step": {"kind": "mod", "what": "点选: %.0f,%.0f,%.0f → %.0f,%.0f,%.0f" % tuple(f + t),
                      "moving": ""},
             "field": {"attractors": len(mods), "obstacles_used": int(len(C))},
@@ -950,6 +953,8 @@ def corridor_step_payload(side="R", k=0, env_mm=20.0, step_mm=2.0):
                  "module": st.get("mod_id"), "slot": (st.get("slot") or {}).get("id"),
                  "size": [md["L"], md["W"], md["H"]]}
     return {"ok": True, "unit": "mm", "mode": kind, "side": side,
+            "engine": "space_manifold_service.solve_corridor",
+            "engine_service": "/space/manifold",
             "idx": k, "step_index": k + 1, "n_steps": len(steps),
             "step": {"kind": kind, "phase": st.get("phase"), "what": st.get("what"),
                      "moving": mv_id, "t_s": st.get("t_s")},
@@ -960,6 +965,127 @@ def corridor_step_payload(side="R", k=0, env_mm=20.0, step_mm=2.0):
             "path": r["path"], "path_d": r.get("path_d"), "path_s": r.get("path_s"),
             "path_k": r.get("path_k"), "path_n": r["path_n"], "metrics": r["metrics"],
             "near_obstacles": r["near"], "view_obstacles": r["view"], "wps": st["wps"],
+            "cargo": cargo}
+
+
+def corridor_feed_payload(side="R", ring="red", env_mm=20.0, step_mm=2.0):
+    """前后运动安全通道 (当前上料/上料翻面源): 后灰桌方盘 → 前黄桌 tray 空槽。
+
+    · 红环: 后灰桌红环方盘 → 前 tray 空槽 (直入不翻转)
+    · 绿环: 后灰桌绿环方盘 → 中间翻转电机叉位 (θ0→180°) → 前 tray 空槽
+    几何全部从 scene_payload() 真源取; 求解仍走 space_manifold_service.solve_corridor()。
+    """
+    import numpy as np
+    from math import cos, sin, radians
+    d = scene_payload()
+    if not d.get("ok"):
+        return {"ok": False, "err": d.get("err")}
+    side = side if side in ("R", "L") else "R"
+    ring = "green" if str(ring or "").lower().startswith("g") else "red"
+    md = d["module"]
+    mH = float(md["H"])
+    y0 = ((-297.5 if side == "R" else 797.5) if ring == "green"
+          else (50.0 if side == "R" else 450.0))
+    mods = d["pan"]["mods"]
+    cand = [m for m in mods if m.get("ring") == ring and m.get("pan_xyz")
+            and abs(float(m["pan_xyz"][0]) + 660.0) < 1.5
+            and abs(float(m["pan_xyz"][1]) - y0) < 1.5]
+    if not cand:
+        return {"ok": False, "err": "后灰桌 %s 拉环方盘没有可取的件" % ("绿" if ring == "green" else "红")}
+    cand.sort(key=lambda m: m.get("k", 0))
+    srcm = cand[0]
+    src = [round(float(v), 2) for v in srcm["xyz"]]
+    # 前黄桌 tray 空槽 (与场景页 _redSrcSlots/_flipSrcSlots 同一排序: R 低 y, L 高 y; x≤700)
+    ts = d["tray"]["spec"]
+    stk = [s for s in d["tray"]["stacks"] if s.get("side") == side][0]
+    txyz = stk["xyz"][0]
+    tray_id = (stk.get("ids") or ["?"])[0]
+    spanX = ts["nX"] * ts["mX"] + (ts["nX"] - 1) * ts["gap"]
+    spanY = ts["nY"] * ts["mY"] + (ts["nY"] - 1) * ts["gap"]
+    slots = []
+    for i in range(ts["nX"]):
+        for j in range(ts["nY"]):
+            x = txyz[0] - spanX / 2 + ts["mX"] / 2 + i * (ts["mX"] + ts["gap"])
+            y = txyz[1] - spanY / 2 + ts["mY"] / 2 + j * (ts["mY"] + ts["gap"])
+            z = txyz[2] + ts["T"] / 2.0 - mH / 2.0
+            if x > 700.0:
+                continue
+            slots.append({"rc": [i, j], "xyz": [round(x, 2), round(y, 2), round(z, 2)]})
+    if not slots:
+        return {"ok": False, "err": "前 tray 没有可用空槽"}
+    slots.sort(key=(lambda s: (s["xyz"][1], s["xyz"][0])) if side == "R"
+               else (lambda s: (-s["xyz"][1], -s["xyz"][0])))
+    slot = slots[0]
+    target = slot["xyz"]
+    UP = 50.0
+    h = np.array([md["L"] / 2.0, md["W"] / 2.0, md["H"] / 2.0], float)
+    obs = [m for m in mods if m.get("id") != srcm.get("id")]
+    C = np.asarray([m["xyz"] for m in obs], float)
+    Hh = np.tile(h, (len(C), 1))
+    ids = [m["id"] for m in obs]
+
+    def wp(n, p):
+        return {"n": n, "xyz": [round(float(v), 2) for v in p]}
+
+    unit = None
+    if ring == "green":
+        uid = "flipS" if side == "R" else "flipN"
+        unit = next((u for u in d["flip_motors"]["units"] if u.get("id") == uid), None)
+    if ring == "green" and unit:
+        ax = unit["fork_axis"]
+        cxm = float((unit.get("clearance") or {}).get("clamp_x", 120.0))
+        yaw = radians(float(unit.get("yaw_deg", 0.0)))
+        clamp = [ax[0] + cxm * cos(yaw), ax[1] + cxm * sin(yaw), ax[2]]
+        wps = [
+            wp("approach", [src[0], src[1], src[2] + UP]),
+            wp("pick", src),
+            wp("lift", [src[0], src[1], src[2] + UP]),
+            wp("over_flip", clamp),
+            wp("flip", clamp),
+            wp("over_tray", [target[0], target[1], target[2] + UP]),
+            wp("place", target),
+            wp("retreat", [target[0], target[1], target[2] + UP]),
+        ]
+        cargo_wps = [wps[1], wps[2], wps[3], wps[4], wps[5], wps[6]]
+        what = "后灰桌 绿色拉环方盘 → 翻转电机(%s θ0→180°) → 前 tray 空槽" % unit.get("id", "")
+        mode = "feed_green"
+        flip = {"unit": unit.get("id"), "clamp_center": [round(float(v), 2) for v in clamp],
+                "theta": [0, 180]}
+    else:
+        wps = [
+            wp("approach", [src[0], src[1], src[2] + UP]),
+            wp("pick", src),
+            wp("lift", [src[0], src[1], src[2] + UP]),
+            wp("over", [target[0], target[1], target[2] + UP]),
+            wp("place", target),
+            wp("retreat", [target[0], target[1], target[2] + UP]),
+        ]
+        cargo_wps = wps[1:5]
+        what = "后灰桌 红色拉环方盘 → 前 tray 空槽 (直入不翻转)"
+        mode = "feed_red"
+        flip = None
+    r = _corridor_solve(wps, C, Hh, ids, env_mm, step_mm)
+    rc = _corridor_solve(cargo_wps, C, Hh + h[None, :], ids, env_mm, step_mm)
+    cargo = {"path": rc["path"], "metrics": rc["metrics"],
+             "pick": src, "place": target, "module": srcm.get("id"), "slot": tray_id,
+             "size": [md["L"], md["W"], md["H"]]}
+    return {"ok": True, "unit": "mm", "mode": mode, "side": side, "ring": ring,
+            "engine": "space_manifold_service.solve_corridor",
+            "engine_service": "/space/manifold",
+            "idx": 0, "step_index": None, "n_transfers": len(cand),
+            "transfer": {"mod_id": srcm.get("id"), "slot": {"id": tray_id, "rc": slot["rc"],
+                                                              "xyz": target}},
+            "source": src, "target": target, "goal": target, "flip": flip,
+            "step": {"kind": "mod", "phase": "load", "what": what,
+                     "moving": srcm.get("id"), "ring": ring,
+                     "t_s": round(r["metrics"]["length_mm"] / 350.0 + 1.5, 2)},
+            "field": {"attractors": len(mods), "obstacles_used": len(r["view"]),
+                      "env_mm": env_mm, "rate_cap_mm_per_tick": step_mm,
+                      "formula": "U(p)=k_g·|p−goal|² + Σ k_r·((env−d)⁺/env)² ; 每拍 |Δp| ≤ %.1fmm" % step_mm,
+                      "note": "前后运动: 后灰桌=源, 前 tray 空槽=吸引子/引力坑; 障碍=全场模块斥力盒"},
+            "path": r["path"], "path_d": r.get("path_d"), "path_s": r.get("path_s"),
+            "path_k": r.get("path_k"), "path_n": r["path_n"], "metrics": r["metrics"],
+            "near_obstacles": r["near"], "view_obstacles": r["view"], "wps": wps,
             "cargo": cargo}
 
 
@@ -1061,6 +1187,15 @@ SCENE_HTML = r"""<!DOCTYPE html>
  body.embed #seqbtns,body.embed #seqList,body.embed #seqhdr,body.embed #jog,body.embed #flip{display:none!important}
  body.embed #stage{position:fixed;inset:0;height:auto!important;width:auto!important}
  body.embed{background:#070b10}
+/* 场景录制回放浮层 */
+#recOverlay{display:none;position:fixed;inset:0;z-index:9999;background:rgba(2,6,23,.82);
+  align-items:center;justify-content:center;padding:20px;box-sizing:border-box}
+#recBox{background:#0f172a;border:1px solid #334155;border-radius:10px;max-width:min(1180px,94vw);
+  max-height:92vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 18px 60px rgba(0,0,0,.6)}
+#recHdr,#recFt{display:flex;align-items:center;gap:10px;padding:8px 12px;background:#111c2e;color:#dbeafe;font:13px system-ui}
+#recHdr b{font-size:13px}#recInfo{flex:1;color:#93c5fd;font:12px ui-monospace,monospace}
+#recBox video{display:block;width:100%;max-height:calc(92vh - 110px);background:#000}
+#recFt{justify-content:space-between}#recFt span{color:#94a3b8;font:11.5px system-ui}
 </style></head><body>
 <div id="top">
   <h1>space/tray/scene · 工位场景 (双箱体对向)</h1>
@@ -1071,7 +1206,7 @@ SCENE_HTML = r"""<!DOCTYPE html>
 <div id="stage">
   <div id="seqbtns">
     <button class="sb vs" id="bVis" title="视觉引导: 顶视相机扫描桌面, 定位方盘/料盘/光模块位姿并编号 (只读, 不动臂)"><b>1</b>视觉引导</button>
-    <button class="sb" id="bTask" title="上料: 按 ① 视觉引导 给出的计划, 双臂逐件把方盘里的光模块放进 tray (抬50 → 平移 → 对准 → 下降 → 放); 不重扫、不切视角"><b>2</b>上料</button>
+    <button class="sb" id="bTask" title="上料: 双臂从后面灰桌红色拉环方盘取件, 不翻转, 直接放入前面 tray 空槽; 轨迹经物理检查(抬升→绕基座→垂直下降), 不穿桌/不瞬移"><b>2</b>上料</button>
     <button class="sb" id="bFlipLoad" title="上料翻面: 双臂各自从后面灰桌的绿色拉环方盘取件 → 送入各自翻转电机(θ=0) → 翻转 180°(绿环由底面翻到上表面) → 再取件 → 放入前面黄桌 tray 空槽; 右手用近侧(-Y)方盘/翻转电机/料盘, 左手用远侧(+Y)方盘/翻转电机/料盘, 两半区不交叉、互不干扰"><b>7</b>上料翻面</button>
     <button class="sb ho" id="bHo" title="换盘: 空方盘叠到三层架子车中层垛顶(+40mm/层), 架顶垛顶那只满盘搬回桌面 (可反复换)"><b>3</b>换盘</button>
     <button class="sb ct" id="bCart" title="上车: 把摆满的 tray 盘搬到蓝色箱式小车上, 落在车上那只 tray 上面 (叠放)"><b>4</b>上车</button>
@@ -1085,9 +1220,14 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" data-v="top">俯视 +Z</button>
     <button class="b" id="bPng">导出 PNG</button>
     <button class="b" id="bCopy">复制图片</button>
+    <button class="b" id="bRec" title="录制当前场景画布 (自动重绘逐帧; 录制中再点或点停止结束)" style="border-color:#dc2626;color:#dc2626">● 录制</button>
+    <button class="b" id="bRecPlay" title="播放刚刚录制的视频" disabled>▶ 播放</button>
+    <button class="b" id="bRecStop" title="停止录制 / 关闭回放" disabled>■ 停止</button>
+    <button class="b" id="bRecDl" title="导出刚刚录制的视频文件" disabled>⬇ 导出视频</button>
     <button class="b" id="bShot" title="把当前画面(含件数看板)上传到服务端 zmax_data/screenshots/, 便于远端逐像素排查" style="border-color:#8a2be2;color:#8a2be2">📤 上报画面</button>
     <button class="b" id="bXls" title="导出节拍/UPH Excel (含甘特图)" style="border-color:#2e7d32;color:#2e7d32">⬇ 导出 Excel</button>
     <button class="b" id="bCorr" title="安全通道: 用 manifold 流形服务算一条搬运步的可行通道并渲染 (紫色=臂通道, 橙色=模块轨迹, 红框=膨胀障碍); 再点一次收起; 点左侧动作行可切到那一步" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
+    <button class="b" id="bPit" title="引力坑: 用 /space/manifold 流形引擎的当前目标/吸引子 (势场引力坑), 在场景中显示红色引力坑标记; 再点一次收起" style="border-color:#dc2626;color:#dc2626">◎ 引力坑</button>
     <button class="b" id="bJog" title="关节 J1–J6 点动: 选左/右臂, 每个关节独立 − / + 转动 (支持按住连点); 场景内 URDF 运动学驱动, 不是真机" style="border-color:#b4530a;color:#b4530a">🎮 关节 J1–J6</button>
     <button class="b" id="bFlip" title="翻转电机 (黑色机器人两侧桌面各 1 台): 长叉夹爪夹住光模块绕叉轴翻转 0..180° 正反面; 桌面 4×M8 螺栓固定" style="border-color:#6d28d9;color:#6d28d9">🔄 翻转电机 0°</button>
   </div>
@@ -1112,10 +1252,17 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <div class="jh"><b>翻转电机 · 长叉夹爪</b><span id="flipVal">θ 0°</span></div>
     <div class="jrow"><input type="range" id="flipRng" min="0" max="180" step="1" value="0" style="flex:1"></div>
     <div class="jrow"><button class="jb" data-th="0">0°</button><button class="jb" data-th="90">90°</button><button class="jb" data-th="180">180°</button><button class="jb" id="flipPlay" style="flex:1">▶ 演示 0→180°</button></div>
-    <div class="jnote">2 台卧式平躺 · 在中间夹着的桌子 (黑色小车 ±Y 两侧填充平板): flipN +Y @(0,860) 叉朝 −Y / flipS −Y @(0,-360) 叉朝 +Y, 都朝向机器人 · 底板 160×120 贴平板 4×M8 螺栓固定 + 140×86 低底块 (无高立柱) · 叉轴高 200 · 指长 100mm · 默认 θ=90° 叉子水平平躺 · θ 0..180° 绕 X 轴翻转光模块正反面</div>
+    <div class="jnote">2 台卧式平躺 · 在中间夹着的桌子 (黑色小车 ±Y 两侧填充平板): 左右同向 (yaw 0), 叉指都沿 +X 指向黄色桌子; 翻转轴 X 与两叉之间的中心线重合, 光模块中心也在旋转轴上 · 底板 160×120 贴平板 4×M8 螺栓固定 + 140×86 低底块 (无高立柱) · 叉轴高 200 · 指长 100mm · 默认 θ=90° 叉子水平平躺 · θ 0..180° 绕 X 轴自转翻光模块正反面</div>
   </div>
   <div id="hint">拖动=旋转 · 滚轮=缩放 · 🎮 关节 J1–J6 可点动 (± 步进) · 🔄 翻转电机 θ 0..180° · 播放时点动会自动停播</div>
   <div id="err"></div>
+</div>
+<div id="recOverlay">
+  <div id="recBox">
+    <div id="recHdr"><b>场景录制回放</b><span id="recInfo">—</span><button class="b" id="bRecClose">✕ 关闭</button></div>
+    <video id="recVideo" controls playsinline></video>
+    <div id="recFt"><button class="b" id="bRecDl2">⬇ 导出视频</button><span>录制文件保存在浏览器内, 点导出下载到本地</span></div>
+  </div>
 </div>
 <script type="module">
 import * as THREE from '/space/tray/scene/three.module.js';
@@ -2082,19 +2229,27 @@ function buildFlipMotor(u){
     const b=new THREE.Mesh(new THREE.CylinderGeometry(3.2,3.2,4,12),mBolt);
     b.rotation.z=Math.PI/2; b.position.set(14,35*Math.cos(a),35*Math.sin(a)); g.add(b);
   }
-  /* 长叉夹爪 (绕 X 轴旋转组): 横梁 + 双长指 100×34×22 (内银条7+同步带8+外银条7) + 4×M4; 光模块横夹在两指间 */
+  /* 长叉夹爪: 两指沿 +X 指向黄色桌子; 两指在 ±Y 对称, 中间中心线与旋转轴 X 重合;
+     叉指 100×34×22; 光模块长轴沿 X 居中夹在两指间, 模块中心也在 X 轴上, 绕 X 自转翻面 */
   const fg=new THREE.Group(); fg.name='forkRot'; g.add(fg);
   const gap=(u.gap!=null?u.gap:24), tW=34, tL=100, beamOver=12;
-  const beam=box(26, 2*(gap/2+tW+beamOver), 34, mDark);
-  beam.position.set(0,0,-59); beam.name='beam'; fg.add(beam);
+  const yc0=gap/2+tW/2;                  // 指中心 ±Y = ±29
+  const x0=40;                            // 指根位置 (让开 φ84 轴毂)
+  const xc=x0+tL/2;                       // 指中心 X = 90
+  /* 尾部横梁: 中央留 24mm 槽让光模块穿过, 两侧梁连两指 */
+  const beamY=(tW+beamOver);
   [-1,1].forEach(sg=>{
-    const yc=sg*(gap/2+tW/2);
-    [[-7.5,7,mSteel],[0,8,mBelt],[7.5,7,mSteel]].forEach(([xc,w,m])=>{
-      const t=box(w,tW,tL,m); t.position.set(xc,yc,-76-tL/2); t.name='tine'; fg.add(t);
+    const bm=box(26, beamY, 40, mDark);
+    bm.position.set(x0-13, sg*(gap/2+beamY/2), 0); bm.name='beam'; fg.add(bm);
+  });
+  [-1,1].forEach(sg=>{
+    const yc=sg*yc0;
+    [[-7.5,7,mSteel],[0,8,mBelt],[7.5,7,mSteel]].forEach(([zc,h,m])=>{
+      const t=box(tL,tW,h,m); t.position.set(xc,yc,zc); t.name='tine'; fg.add(t);
     });
     for(let k=0;k<4;k++){
       const s=new THREE.Mesh(new THREE.CylinderGeometry(2.5,2.5,3,10),mBolt);
-      s.rotation.z=Math.PI/2; s.position.set(sg*12.4, yc, -94 - k*((tL-36)/3)); s.name='m4'; fg.add(s);
+      s.position.set(x0+14+k*((tL-28)/3), sg*(gap/2+tW+1.2), 0); s.name='m4'; fg.add(s);
     }
   });
   const mod=new THREE.Group(); mod.name='clampedModule';
@@ -2104,10 +2259,10 @@ function buildFlipMotor(u){
       m.position.set((x0+x1)/2,0,z||0); mod.add(m); };
     bx(xA,xB,H,matMetal); bx(xB,xC,H,matPlast); bx(xC,xD,rh,matRing,(rh-H)/2);
   }
-  // 长指改 100mm 后: 光模块横夹 (长轴沿 X 穿过指间, 宽 22.58 沿 Y 正好卡进 gap 24, 厚 10 沿 Z)
-  const clampZ=-76-tL*0.60;
-  mod.position.set(0,0,clampZ); fg.add(mod);
-  return {group:g, fork:fg, clamp:mod, clampZ:clampZ};
+  /* 模块中心在旋转轴上 (y=0,z=0), 长轴沿 X; 翻转只改变滚转角, 不甩动位置 */
+  const clampX=x0+tL*0.80;                 // 向外靠叉尖: 模块后端离电机/横梁更远, 仍夹在两指 100mm 内
+  mod.position.set(clampX,0,0); fg.add(mod);
+  return {group:g, fork:fg, clamp:mod, clampX:clampX};
 }
 (D.flip_motors&&Array.isArray(D.flip_motors.units)?D.flip_motors.units:[]).forEach(u=>{
   const o=buildFlipMotor(u);
@@ -2117,7 +2272,7 @@ function buildFlipMotor(u){
   FLIP_UNITS.push({id:u.id, group:o.group, fork:o.fork, axis:u.fork_axis.slice(), theta:0,
                    defaultTheta:(u.theta_default!=null?+u.theta_default:90), gap:(u.gap!=null?u.gap:24),
                    yawDeg:(u.yaw_deg||0), yawRad:(u.yaw_deg||0)*Math.PI/180,
-                   clamp:o.clamp, clampZ:o.clampZ});
+                   clamp:o.clamp, clampX:o.clampX});
 });
 window.__TSC=window.__TSC||{}; window.__TSC.flipMotors=FLIP_UNITS;
 function setFlipTheta(d){
@@ -2164,7 +2319,7 @@ function ikSolve(q0, target, iters, tol){
       const v1=tcp.clone().sub(o), v2=T.clone().sub(o);
       if(v1.length()<1||v2.length()<1) continue;
       const ang=Math.atan2(new THREE.Vector3().crossVectors(v1,v2).dot(ax), v1.dot(v2));
-      q[j]=Math.max(-3.0, Math.min(3.0, q[j]+Math.max(-0.35, Math.min(0.35, ang))));
+      q[j]=Math.max(-3.25, Math.min(3.25, q[j]+Math.max(-0.35, Math.min(0.35, ang))));
     }
   }
   return q;
@@ -3566,7 +3721,7 @@ const _bPlay=document.getElementById('bPlay'); if(_bPlay) _bPlay.onclick=async()
   if(!PLAN_RUN){ statEl.textContent='① 没生成计划 (槽位/取件都不满足): '+(document.getElementById('stat').textContent||''); return; }
   await runTask();
 };
-document.getElementById('bTask').onclick=()=>runTask();
+document.getElementById('bTask').onclick=()=>runRedLoad();
 
 /* ── 视觉引导 (上料的第一步): 顶视相机扫描 → 方盘/料盘/模块位姿 + 编号, 不动机械臂 ── */
 let BEAM=null;
@@ -3803,26 +3958,37 @@ document.getElementById('bVis').onclick=()=>runVision();
 /* ── ⑦ 上料翻面: 后灰桌绿色拉环方盘 → 翻转电机(0°→180°, 绿环翻到上表面) → 前黄桌 tray 空槽 ──
    分区 (左右手互不干扰): 右臂只进 -Y 半区 (源 G_tab0 / 翻转电机 flipS / 目标 R_tray1),
                             左臂只进 +Y 半区 (源 G_tab1 / 翻转电机 flipN / 目标 L_tray1).
-   物理动作: 电机叉轴水平 z=200mm; θ=0 叉尖朝下 (叉尖 z=24mm, 离台面 24mm > 0),
-   夹持中心在叉轴下方 136mm ⇒ z=64mm, 模块扁放在两指之间 (gap 24 vs 宽 22.58, 单边间隙 0.71mm);
-   夹紧后整叉绕水平 X 轴 (与模块长轴同轴) 扫 180°: 模块中心走半径 136mm 的半圆
-   z = 200 - 136·cosθ (θ=0:64 → θ=90:200 → θ=180:336mm), 最低点仍离台面 59mm (模块半厚 5),
-   扫掠 y 朝机器人侧 (flipS: -360→-224, flipN: 860→724), 不碰电机本体/中间平板/桌子
-   ⇒ 模块上下翻转 180° (绿色拉环由底面翻到顶面). 吸盘全程从上方取放, 不弯折/不穿模. */
+   物理动作: 电机叉轴水平 z=200mm, 叉指沿 +X 指向黄色桌子; 两指在 ±Y 对称, 旋转轴 X 与两指中心线重合,
+   光模块长轴沿 X 夹在两指间 (gap 24 vs 宽 22.58, 单边 0.71mm), 模块中心在旋转轴上;
+   整叉绕 X 轴自转 180° 翻正反面, 模块中心 (clampX, y_axis, 200) 不甩动/不扫桌面. */
 const FLIPLOAD={on:false, tok:0, lastErr:[], done:{R:0,L:0}, total:{R:0,L:0}, note:''};
 function _flipUnit(id){ return FLIP_UNITS.find(u=>u.id===id)||null; }
 function _easeIO(t){ t=Math.max(0,Math.min(1,t)); return t*t*(3-2*t); }
-function _flipClampWorld(u, thetaDeg){        // 夹持中心世界坐标: axis + Rz(yaw)·Rx(θ)·(0,0,clampZ)
-  const c=Math.cos(thetaDeg*Math.PI/180), s=Math.sin(thetaDeg*Math.PI/180);
-  const x=0, y=-u.clampZ*s, z=u.clampZ*c;     // Rx(θ)·(0,0,clampZ)
-  const cy=Math.cos(u.yawRad), sy=Math.sin(u.yawRad);
-  return [u.axis[0]+x*cy-y*sy, u.axis[1]+x*sy+y*cy, u.axis[2]+z];
+function _flipClampWorld(u, thetaDeg){        // 夹持中心在旋转轴上 (与两叉中心线重合), 翻转不改变位置
+  const cx=u.clampX||120, cy=Math.cos(u.yawRad), sy=Math.sin(u.yawRad);
+  return [u.axis[0]+cx*cy, u.axis[1]+cx*sy, u.axis[2]];
 }
 async function _flipAnim(gen, dur, fn){
-  const t0=performance.now(); dur=Math.max(1,dur);
+  const t0=performance.now(); dur=window.__FAST_MOTION?1:Math.max(1,dur);
   for(;;){
-    if(gen!==FLIPLOAD.tok || !FLIPLOAD.on) throw {cancel:true};
+    if(!((gen===FLIPLOAD.tok && FLIPLOAD.on) || (gen===REDLOAD.tok && REDLOAD.on))) throw {cancel:true};
     const k=Math.min(1,(performance.now()-t0)/dur);
+    fn(_easeIO(k), k);
+    await new Promise(r=>requestAnimationFrame(r));
+    if(k>=1) break;
+  }
+}
+async function _armAnim(gen,dur,fn){
+  /* 每帧推进最多 33ms (即使页面卡顿掉帧也不让机械臂/模块一帧跳过一大段), 杜绝“瞬移” */
+  const t0=performance.now(), durMs=Math.max(1,dur);
+  let acc=0, last=t0;
+  for(;;){
+    if(!((gen===FLIPLOAD.tok && FLIPLOAD.on) || (gen===REDLOAD.tok && REDLOAD.on))) throw {cancel:true};
+    const now=performance.now();
+    let dt=now-last; last=now;
+    if(dt<0) dt=0; if(dt>33) dt=33;
+    acc+=dt;
+    const k=Math.min(1, acc/durMs);
     fn(_easeIO(k), k);
     await new Promise(r=>requestAnimationFrame(r));
     if(k>=1) break;
@@ -3837,75 +4003,557 @@ async function _flipTheta(u, a, b, dur, gen){
   });
   u.theta=b; u.fork.rotation.x=b*Math.PI/180; draw();
 }
-/* 世界坐标 IK (基座 y=500 的左臂必须先减 base; ikSolve 吃 base 局部坐标, tcpOf 加回 base) */
-function _flipSolveIk(arm, qStart, target, tag){
+/* ── 物理自检 & 安全轨迹规划 (桌面碰撞/关节连续性) ─────────────────────────
+   桌面按 z=0 平面工作台; 机械臂连杆用球/线段近似 (ARM_RAD 为各段半径),
+   计算连杆下缘距台面 z=0 的最小余量 (mm)。规划点若 余量<4mm 或 单步关节
+   跳变>0.4rad 直接拒绝 ⇒ 不会穿桌/不会瞬间跳位。轨迹结构: 同 xy 垂直升降,
+   或 抬到安全高度 Z → 绕基座圆弧 (避免穿过机器人底座正上方奇异区) → 垂直下降。 */
+const PHYS={Z_FLIP:430, Z_RED:300, ARC_R:350, AVOID_R:300, DS:10,
+            CLEAR_MIN:3.0, MAX_DQ:0.4, log:[]};
+const _PHYS_BR=[58,58,58,58,30,30];
+function _flipClear(arm,q){
+  const pts=armPoints(q,arm.base||[0,0,0]);
+  let m=1e9;
+  for(let i=1;i<=6&&i<pts.length;i++){
+    const c=pts[i].z-_PHYS_BR[i-1]; if(c<m) m=c;
+  }
+  for(let i=2;i<=6&&i+1<pts.length;i++){
+    const r=ARM_RAD[i], A=pts[i], B=pts[i+1];
+    for(const t of [0,0.5,1]){
+      const z=A.z+(B.z-A.z)*t, c=z-r; if(c<m) m=c;
+    }
+  }
+  return {min:m};
+}
+function _flipEvalIk(arm,target,s){
   const base=arm.base||[0,0,0];
-  const loc=[target[0]-base[0], target[1]-base[1], target[2]-base[2]];
-  let best=null, bestE=1e9;
-  const evalq=(q)=>{ const t=tcpOf(q,base);
-    const e=Math.hypot(t[0]-target[0],t[1]-target[1],t[2]-target[2]);
-    if(e<bestE){bestE=e;best=q.slice();}
-    return e; };
-  const seeds=[qStart.slice(), (arm.q0||qStart).slice()];
-  for(let s=0;s<seeds.length;s++){
-    let q=seeds[s];
-    for(let pass=0;pass<3;pass++){
-      q=ikSolve(q, loc, 65);
-      const e=evalq(q);
-      if(bestE<1.0) break;
-    }
-    if(bestE<1.0) break;
+  const loc=[target[0]-base[0],target[1]-base[1],target[2]-base[2]];
+  let q=ikSolve(s.slice(),loc,90,0.25);
+  let t=tcpOf(q,base), e=Math.hypot(t[0]-target[0],t[1]-target[1],t[2]-target[2]);
+  if(e>1.2){
+    q=ikSolve(q,loc,180,0.08); t=tcpOf(q,base);
+    e=Math.hypot(t[0]-target[0],t[1]-target[1],t[2]-target[2]);
   }
-  if(bestE>=1.0 && qStart){
-    const pert=[[0,.35,0,0,0,0],[0,-.35,0,0,0,0],[.3,0,0,0,0,0],[-.3,0,0,0,0,0],
-                [0,0,.4,0,0,0],[0,0,-.4,0,0,0],[0,0,0,.4,0,0],[0,0,0,-.4,0,0]];
-    for(let k=0;k<pert.length;k++){
-      const qs=qStart.map((v,i)=>v+pert[k][i]);
-      const q=ikSolve(qs, loc, 70), e=evalq(q);
-      if(bestE<1.0) break;
+  return {q:q, err:e, clr:_flipClear(arm,q).min};
+}
+function _flipSolveAt(arm,target,qprev,opts){
+  opts=opts||{};
+  const maxdq=(opts.maxdq==null)?PHYS.MAX_DQ:opts.maxdq;
+  const keep=(opts.keepClear==null)?PHYS.CLEAR_MIN:opts.keepClear;
+  const evalq=(seed)=>{
+    const r=_flipEvalIk(arm,target,seed);
+    let dq=0; for(let j=0;j<6;j++) dq=Math.max(dq,Math.abs(r.q[j]-qprev[j]));
+    r.dq=dq; return r;
+  };
+  let r=evalq(qprev);
+  const pref=(opts.prefClr==null)?60:opts.prefClr;
+  if(r.err<1.2 && r.clr>=keep && r.dq<=maxdq && r.clr>=pref) return r;
+  const base=arm.base||[0,0,0];
+  const yaw=Math.atan2(target[1]-base[1],target[0]-base[0]);
+  const yawC=Math.max(-3.25,Math.min(3.25,yaw));
+  const seeds=[];
+  let s=qprev.slice(); s[0]=yawC; seeds.push(s);
+  s=(arm.q0||qprev).slice(); s[0]=yawC; seeds.push(s);
+  seeds.push((arm.q0||qprev).slice());
+  for(const j of [1,2,3,4,5]) for(const off of [0.5,-0.5]){
+    const u=qprev.slice(); u[0]=yawC;
+    u[j]=Math.max(-3,Math.min(3,u[j]+off)); seeds.push(u);
+  }
+  let best=null, bestScore=-1e9;
+  const consider=(x)=>{
+    if(x.err<1.2 && x.clr>=keep && x.dq<=maxdq){
+      const sc=Math.min(x.clr,200)-250*(x.dq/Math.max(maxdq,1e-6));
+      if(sc>bestScore){ bestScore=sc; best=x; }
+    }
+  };
+  consider(r);
+  for(const sd of seeds) consider(evalq(sd));
+  return best||r;
+}
+function _flipRoutePoints(arm,A,B,Z,dir){
+  const base=arm.base||[0,0,0];
+  const ax=A[0]-base[0], ay=A[1]-base[1], bx=B[0]-base[0], by=B[1]-base[1];
+  const vx=bx-ax, vy=by-ay, L2=vx*vx+vy*vy;
+  let t=L2>1?(-(ax*vx+ay*vy))/L2:0; t=Math.max(0,Math.min(1,t));
+  const dmin=Math.hypot(ax+vx*t, ay+vy*t);
+  if(dmin>=PHYS.AVOID_R) return [[B[0],B[1],Z]];
+  const a0=Math.atan2(ay,ax), a1=Math.atan2(by,bx);
+  let d=a1-a0;
+  if(dir==='cw'){ while(d>0) d-=2*Math.PI; }
+  else { while(d<0) d+=2*Math.PI; }
+  const R=PHYS.ARC_R, out=[];
+  const r0=Math.hypot(ax,ay);
+  if(r0<R-1) out.push([base[0]+R*Math.cos(a0), base[1]+R*Math.sin(a0), Z]);
+  const n=Math.max(1,Math.ceil(Math.abs(d)/(Math.PI/18)));
+  for(let i=1;i<=n;i++){
+    const a=a0+d*i/n;
+    out.push([base[0]+R*Math.cos(a), base[1]+R*Math.sin(a), Z]);
+  }
+  out.push([B[0],B[1],Z]);
+  return out;
+}
+function _flipDensePositions(start,pts,DS){
+  const out=[]; let cur=start.slice();
+  for(const pt of pts){
+    const d=Math.hypot(pt[0]-cur[0],pt[1]-cur[1],pt[2]-cur[2]);
+    if(d<1e-3){ cur=pt.slice(); continue; }
+    const N=Math.max(1,Math.ceil(d/DS));
+    for(let i=1;i<=N;i++){
+      const t=i/N;
+      out.push([cur[0]+(pt[0]-cur[0])*t, cur[1]+(pt[1]-cur[1])*t, cur[2]+(pt[2]-cur[2])*t]);
+    }
+    cur=pt.slice();
+  }
+  return out;
+}
+function _flipPlanFromQ(arm,qInit,positions,opts){
+  opts=opts||{};
+  const base=arm.base||[0,0,0];
+  let q=qInit.slice();
+  const qs=[q.slice()];
+  const keep=(opts.keepClear==null)?PHYS.CLEAR_MIN:opts.keepClear;
+  const maxdq=(opts.maxdq==null)?PHYS.MAX_DQ:opts.maxdq;
+  let len=0,maxDq=0,minClr=_flipClear(arm,q).min,maxErr=0,n=0;
+  let prev=null;
+  for(const p of positions){
+    if(prev) len+=Math.hypot(p[0]-prev[0],p[1]-prev[1],p[2]-prev[2]);
+    prev=p;
+    const r=_flipSolveAt(arm,p,q,{maxdq:maxdq,keepClear:keep});
+    if(r.err>1.2 || r.clr<keep || r.dq>maxdq){
+      return {ok:false, err:r.err, clr:r.clr, dq:r.dq, at:p, n:n, tag:opts.tag};
+    }
+    q=r.q; qs.push(q.slice());
+    maxDq=Math.max(maxDq,r.dq); minClr=Math.min(minClr,r.clr); maxErr=Math.max(maxErr,r.err); n++;
+  }
+  return {ok:true,qs:qs,len:len,maxDq:maxDq,minClr:minClr,maxErr:maxErr,n:n,end:positions.length?positions[positions.length-1]:null};
+}
+function _flipTargetCandidates(arm,target,opts){
+  opts=opts||{};
+  const base=arm.base||[0,0,0];
+  const keep=(opts.keepClear==null)?PHYS.CLEAR_MIN:opts.keepClear;
+  const yaw=Math.atan2(target[1]-base[1],target[0]-base[0]);
+  const yawC=Math.max(-3.25,Math.min(3.25,yaw));
+  const seeds=[];
+  seeds.push(arm.q.slice());
+  seeds.push(arm.q0.slice());
+  let s=arm.q.slice(); s[0]=yawC; seeds.push(s);
+  s=arm.q0.slice(); s[0]=yawC; seeds.push(s);
+  for(const off of [0.5,-0.5,1.0,-1.0]){
+    for(const j of [1,2,3,4,5]){
+      const u=arm.q0.slice(); u[0]=yawC;
+      u[j]=Math.max(-3,Math.min(3,u[j]+off)); seeds.push(u);
     }
   }
-  if(tag) FLIPLOAD.lastErr.push({tag:tag, target:target.map(v=>Math.round(v*10)/10), err:Math.round(bestE*10)/10});
-  return {q:best, err:bestE};
+  /* 肘/腕组合偏移: 远侧/低位目标常需同时改肩(2)+肘(3), 单关节抖动不够 */
+  for(const o2 of [-1.5,-1.0,-0.5,0.5,1.0,1.5]){
+    for(const o3 of [-1.5,-1.0,-0.5,0.5,1.0,1.5]){
+      const u=arm.q0.slice(); u[0]=yawC;
+      u[2]=Math.max(-3,Math.min(3,u[2]+o2));
+      u[3]=Math.max(-3,Math.min(3,u[3]+o3));
+      seeds.push(u);
+    }
+  }
+  const out=[], seen=new Set();
+  for(const sd of seeds){
+    const r=_flipEvalIk(arm,target,sd);
+    if(r.err>1.2 || r.clr<keep) continue;
+    let dq=0; for(let j=0;j<6;j++) dq=Math.max(dq,Math.abs(r.q[j]-arm.q[j]));
+    const key=r.q.map(v=>Math.round(v*100)).join(',');
+    if(seen.has(key)) continue; seen.add(key);
+    out.push({q:r.q, err:r.err, clr:r.clr, dq:dq});
+  }
+  out.sort((a,b)=> (Math.min(b.clr,220)-200*(b.dq/3.0)) - (Math.min(a.clr,220)-200*(a.dq/3.0)));
+  return out;
+}
+function _flipPlanPath(arm,pts,opts){
+  opts=opts||{};
+  const base=arm.base||[0,0,0];
+  let q=arm.q.slice();
+  const qs=[q.slice()];
+  const t0=tcpOf(q,base);
+  let cur=[t0[0],t0[1],t0[2]];
+  const keep=(opts.keepClear==null)?PHYS.CLEAR_MIN:opts.keepClear;
+  const maxdq=(opts.maxdq==null)?PHYS.MAX_DQ:opts.maxdq;
+  let len=0, maxDq=0, minClr=_flipClear(arm,q).min, maxErr=0, n=0;
+  const DS=opts.ds||PHYS.DS;
+  for(const pt of pts){
+    const d=Math.hypot(pt[0]-cur[0],pt[1]-cur[1],pt[2]-cur[2]);
+    if(d<1e-3) continue;
+    const N=Math.max(1,Math.ceil(d/DS));
+    for(let i=1;i<=N;i++){
+      const t=i/N;
+      const p=[cur[0]+(pt[0]-cur[0])*t, cur[1]+(pt[1]-cur[1])*t, cur[2]+(pt[2]-cur[2])*t];
+      const r=_flipSolveAt(arm,p,q,{maxdq:maxdq, keepClear:keep});
+      if(r.err>1.2 || r.clr<keep || r.dq>maxdq){
+        return {ok:false, err:r.err, clr:r.clr, dq:r.dq, at:p, n:n, tag:opts.tag};
+      }
+      q=r.q; qs.push(q.slice());
+      maxDq=Math.max(maxDq,r.dq);
+      minClr=Math.min(minClr,r.clr);
+      maxErr=Math.max(maxErr,r.err);
+      len+=d/N; n++;
+    }
+    cur=[pt[0],pt[1],pt[2]];
+  }
+  const et=tcpOf(q,base);
+  const endErr=Math.hypot(et[0]-cur[0], et[1]-cur[1], et[2]-cur[2]);
+  maxErr=Math.max(maxErr,endErr);
+  if(endErr>1.2) return {ok:false, err:endErr, clr:minClr, dq:maxDq, at:cur, n:n, tag:opts.tag};
+  return {ok:true, qs:qs, len:len, maxDq:maxDq, minClr:minClr, maxErr:maxErr, n:n, end:cur};
+}
+/* 关节路径再采样: 相邻样本关节变化 ≤ 0.035rad, 防止某一轴在一帧内猛转一大角度;
+   采样点同步做桌面余量检查, 插值后碰撞则整条路径拒绝. */
+function _flipSmoothPlan(arm,plan,opts){
+  opts=opts||{};
+  const keep=(opts.keepClear==null)?PHYS.CLEAR_MIN:opts.keepClear;
+  const STEP=0.035;
+  const qs=plan.qs;
+  if(!qs||qs.length<2) return {ok:false, reason:'empty'};
+  const out=[qs[0].slice()];
+  let minClr=_flipClear(arm,qs[0]).min, maxDq=0, maxErr=plan.maxErr||0;
+  for(let i=1;i<qs.length;i++){
+    const a=qs[i-1], b=qs[i];
+    let d=0; for(let j=0;j<6;j++) d=Math.max(d,Math.abs(b[j]-a[j]));
+    const n=Math.max(1,Math.ceil(d/STEP));
+    const c0=_flipClear(arm,b).min;
+    if(c0<keep) return {ok:false, reason:'smooth-clr', clr:c0, at:i};
+    for(let k=1;k<=n;k++){
+      const t=k/n; const q=new Array(6);
+      for(let j=0;j<6;j++) q[j]=a[j]+(b[j]-a[j])*t;
+      const c=_flipClear(arm,q).min;
+      if(c<keep) return {ok:false, reason:'smooth-clr', clr:c, at:i};
+      if(c<minClr) minClr=c;
+      if(k>1) maxDq=Math.max(maxDq, d/n);
+      out.push(q);
+    }
+    maxDq=Math.max(maxDq, d/n);
+  }
+  return {ok:true, qs:out, len:plan.len, maxDq:maxDq, minClr:minClr,
+          maxErr:maxErr, n:out.length-1, end:plan.end, _smooth:true, _dqEnd:plan._dqEnd};
+}
+/* 垂直升降: 沿同一 xy 从 zA 到 zB, 局部 IK 连续跟踪 (不换臂分支). */
+function _flipVerticalPath(arm,qStart,xy,zA,zB,opts){
+  opts=opts||{};
+  const base=arm.base||[0,0,0];
+  const keep=(opts.keepClear==null)?PHYS.CLEAR_MIN:opts.keepClear;
+  const maxdq=(opts.maxdq==null)?0.25:opts.maxdq;
+  let q=qStart.slice();
+  const qs=[q.slice()];
+  let minClr=_flipClear(arm,q).min, maxErr=0, maxDq=0;
+  const dz=(opts.dz==null)?2:opts.dz;
+  const n=Math.max(1,Math.ceil(Math.abs(zB-zA)/dz));
+  for(let i=1;i<=n;i++){
+    const t=i/n, z=zA+(zB-zA)*t;
+    const r=_flipSolveAt(arm,[xy[0],xy[1],z],q,{maxdq:maxdq,keepClear:keep,prefClr:0});
+    if(r.err>1.2 || r.clr<keep || r.dq>maxdq) return {ok:false,err:r.err,clr:r.clr,dq:r.dq,at:[xy[0],xy[1],z],n:i-1};
+    q=r.q; qs.push(q.slice());
+    if(r.clr<minClr) minClr=r.clr;
+    if(r.err>maxErr) maxErr=r.err;
+    if(r.dq>maxDq) maxDq=r.dq;
+  }
+  return {ok:true,qs:qs,minClr:minClr,maxErr:maxErr,maxDq:maxDq,n:n};
+}
+function _flipPoseCands(arm,pos,qRef,opts){
+  opts=opts||{};
+  const base=arm.base||[0,0,0];
+  const keep=(opts.keepClear==null)?PHYS.CLEAR_MIN:opts.keepClear;
+  const yaw=Math.atan2(pos[1]-base[1],pos[0]-base[0]);
+  const yawC=Math.max(-3.25,Math.min(3.25,yaw));
+  const seeds=[qRef.slice(), arm.q.slice(), arm.q0.slice()];
+  let s=qRef.slice(); s[0]=yawC; seeds.push(s);
+  s=arm.q0.slice(); s[0]=yawC; seeds.push(s);
+  for(const off of [0.5,-0.5,1.0,-1.0]) for(const j of [1,2,3,4,5]){
+    const u=qRef.slice(); u[0]=yawC; u[j]=Math.max(-3,Math.min(3,u[j]+off)); seeds.push(u);
+  }
+  for(const o2 of [-1.5,-1,-0.5,0.5,1,1.5]) for(const o3 of [-1.5,-1,-0.5,0.5,1,1.5]){
+    const u=qRef.slice(); u[0]=yawC;
+    u[2]=Math.max(-3,Math.min(3,u[2]+o2)); u[3]=Math.max(-3,Math.min(3,u[3]+o3)); seeds.push(u);
+  }
+  const out=[], seen=new Set();
+  for(const sd of seeds){
+    const r=_flipEvalIk(arm,pos,sd);
+    if(r.err>1.2 || r.clr<keep) continue;
+    let dq=0; for(let j=0;j<6;j++) dq=Math.max(dq,Math.abs(r.q[j]-qRef[j]));
+    const key=r.q.map(v=>Math.round(v*100)).join(',');
+    if(seen.has(key)) continue; seen.add(key);
+    out.push({q:r.q,err:r.err,clr:r.clr,dq:dq});
+  }
+  out.sort((a,b)=>a.dq-b.dq || b.clr-a.clr);
+  return out;
+}
+function _flipJointBridge(arm,qa,qb,opts,high){
+  opts=opts||{};
+  const base=arm.base||[0,0,0];
+  const keep=(opts.keepClear==null)?PHYS.CLEAR_MIN:opts.keepClear;
+  const Z=(opts.Z!=null)?opts.Z:PHYS.Z_FLIP;
+  let d=0; for(let j=0;j<6;j++) d=Math.max(d,Math.abs(qb[j]-qa[j]));
+  const n=Math.max(1,Math.ceil(d/0.035));
+  const qs=[]; let minClr=1e9,minZ=1e9,minBase=1e9;
+  for(let k=1;k<=n;k++){
+    const t=k/n, q=new Array(6);
+    for(let j=0;j<6;j++) q[j]=qa[j]+(qb[j]-qa[j])*t;
+    const cl=_flipClear(arm,q).min;
+    if(cl<keep) return {ok:false,err:0,clr:cl,dq:0,at:[],why:'bridge-clr'};
+    if(cl<minClr) minClr=cl;
+    if(high){
+      const p=tcpOf(q,base);
+      if(p[2]<Z-110) return {ok:false,err:0,clr:cl,dq:0,at:[],why:'bridge-low'};
+      const db=Math.hypot(p[0]-base[0],p[1]-base[1]);
+      if(db<minBase) minBase=db;
+      if(p[2]<minZ) minZ=p[2];
+    }
+    qs.push(q);
+  }
+  return {ok:true,qs:qs,minClr:minClr,minZ:minZ,minBase:minBase,d:d,n:n};
+}
+/* 沿既有 VHV 高位路点 (抬升→绕基座圆弧→到目标正上方) 逐步选最近关节分支,
+   每两点之间用关节线性桥接(0.035rad/步)并检查桌面余量; 到目标正上方后垂直下降.
+   这样既不抄近路穿过底座, 也不会在某一帧把某个轴猛甩一个大角度. */
+function _flipPlanViaRoute(arm,pts,opts){
+  opts=opts||{};
+  const base=arm.base||[0,0,0];
+  const Z=(opts.Z!=null)?opts.Z:PHYS.Z_FLIP;
+  const keep=(opts.keepClear==null)?PHYS.CLEAR_MIN:opts.keepClear;
+  const tp=pts[pts.length-1];
+  const highPts=pts.slice(0,-1);
+  const q0=arm.q.slice();
+  const t0v=tcpOf(q0,base), t0=[t0v[0],t0v[1],t0v[2]];
+  if(highPts.length<1) return _flipPlanViaKeys(arm,tp,opts);
+  const liftV=_flipVerticalPath(arm,q0,[highPts[0][0],highPts[0][1]],t0[2],Z,{keepClear:keep,maxdq:opts.maxdq});
+  if(!liftV.ok) return {ok:false,err:liftV.err,clr:liftV.clr,dq:liftV.dq,at:liftV.at,tag:opts.tag,why:'lift'};
+  let qs=liftV.qs.slice(), qCur=qs[qs.length-1];
+  let minClr=liftV.minClr, maxErr=liftV.maxErr, len=Math.abs(t0[2]-Z);
+  let lastF={ok:false,err:99,clr:-99,dq:99,at:tp,tag:opts.tag,why:'no-route'};
+  for(let pi=1;pi<highPts.length;pi++){
+    const pos=highPts[pi];
+    const cands=_flipPoseCands(arm,pos,qCur,{keepClear:keep});
+    const lim=Math.min(cands.length,16);
+    let chosen=null, bestBr=null;
+    const isLast=(pi===highPts.length-1);
+    if(isLast){
+      for(let ci=0;ci<lim;ci++){
+        const c=cands[ci];
+        const br=_flipJointBridge(arm,qCur,c.q,{keepClear:keep,Z:Z},true);
+        if(!br.ok){ lastF={ok:false,err:0,clr:br.clr,dq:0,at:pos,tag:opts.tag,why:br.why}; continue; }
+        const dv=_flipVerticalPath(arm,c.q,[tp[0],tp[1]],tp[2],Z,{keepClear:keep,maxdq:1.2,dz:1});
+        if(!dv.ok){ lastF={ok:false,err:dv.err,clr:dv.clr,dq:dv.dq,at:dv.at,tag:opts.tag,why:'desc'}; continue; }
+        chosen={c:c,br:br,dv:dv}; bestBr=br; break;
+      }
+    } else {
+      for(let ci=0;ci<lim;ci++){
+        const c=cands[ci];
+        const br=_flipJointBridge(arm,qCur,c.q,{keepClear:keep,Z:Z},true);
+        if(br.ok){ chosen={c:c,br:br}; bestBr=br; break; }
+        lastF={ok:false,err:0,clr:br.clr,dq:0,at:pos,tag:opts.tag,why:br.why};
+      }
+    }
+    if(!chosen) return lastF;
+    qs=qs.concat(chosen.br.qs); qCur=qs[qs.length-1];
+    minClr=Math.min(minClr,chosen.br.minClr,chosen.c.clr);
+    maxErr=Math.max(maxErr,chosen.c.err);
+    len+=Math.hypot(pos[0]-highPts[pi-1][0],pos[1]-highPts[pi-1][1]) + (isLast?0:0);
+    if(isLast){
+      qs=qs.concat(chosen.dv.qs.slice(1));
+      minClr=Math.min(minClr,chosen.dv.minClr);
+      maxErr=Math.max(maxErr,chosen.dv.maxErr);
+      len+=Math.abs(Z-tp[2]);
+    }
+  }
+  let maxDq=0;
+  for(let i=1;i<qs.length;i++){ let d=0; for(let j=0;j<6;j++) d=Math.max(d,Math.abs(qs[i][j]-qs[i-1][j])); if(d>maxDq) maxDq=d; }
+  return {ok:true,qs:qs,len:len,maxDq:maxDq,minClr:minClr,maxErr:maxErr,n:qs.length-1,end:tp,_route:true};
+}
+/* 关键姿态回退: 升到高位后在空中平滑换姿态(关节线性插值, 不走瞬间跳变), 再垂直下降.
+   用于反向路径起点与当前臂分支差过大, 或前向局部 IK 在目标附近进入低余量分支的情况. */
+function _flipPlanViaKeys(arm,tp,opts){
+  opts=opts||{};
+  const base=arm.base||[0,0,0];
+  const Z=(opts.Z!=null)?opts.Z:PHYS.Z_FLIP;
+  const keep=(opts.keepClear==null)?PHYS.CLEAR_MIN:opts.keepClear;
+  const q0=arm.q.slice();
+  const t0v=tcpOf(q0,base), t0=[t0v[0],t0v[1],t0v[2]];
+  const liftV=_flipVerticalPath(arm,q0,[t0[0],t0[1]],t0[2],Z,{keepClear:keep,maxdq:opts.maxdq});
+  if(!liftV.ok) return {ok:false,err:liftV.err,clr:liftV.clr,dq:liftV.dq,at:liftV.at,tag:opts.tag,why:'lift'};
+  const cands=_flipTargetCandidates(arm,tp,{keepClear:keep});
+  let lastF={ok:false,err:99,clr:-99,dq:99,at:tp,tag:opts.tag,why:'no-target'};
+  const lim=Math.min(cands.length,18);
+  for(let ci=0;ci<lim;ci++){
+    const ct=cands[ci];
+    const descV=_flipVerticalPath(arm,ct.q,[tp[0],tp[1]],tp[2],Z,{keepClear:keep,maxdq:Math.max(0.25,opts.maxdq||0.25)});
+    if(!descV.ok){ lastF={ok:false,err:descV.err,clr:descV.clr,dq:descV.dq,at:descV.at,tag:opts.tag,why:'desc'}; continue; }
+    /* 反向: 从 qT 向上到高位 → qOver, 播放时 qOver→qT 就是垂直下降 */
+    const qOver=descV.qs[descV.qs.length-1];
+    const qLift=liftV.qs[liftV.qs.length-1];
+    let dHigh=0; for(let j=0;j<6;j++) dHigh=Math.max(dHigh,Math.abs(qOver[j]-qLift[j]));
+    const nB=Math.max(1,Math.ceil(dHigh/0.035));
+    let bMinClr=1e9, bMinZ=1e9, bMinBase=1e9;
+    const bridge=[];
+    for(let k=1;k<=nB;k++){
+      const t=k/nB, q=new Array(6);
+      for(let j=0;j<6;j++) q[j]=qLift[j]+(qOver[j]-qLift[j])*t;
+      const cl=_flipClear(arm,q).min; if(cl<keep){ lastF={ok:false,err:0,clr:cl,dq:0,at:tp,tag:opts.tag,why:'bridge-clr'}; bridge.length=0; break; }
+      const p=tcpOf(q,base);
+      if(p[2]<Z-80){ lastF={ok:false,err:0,clr:cl,dq:0,at:tp,tag:opts.tag,why:'bridge-low'}; bridge.length=0; break; }
+      if(p[2]<bMinZ) bMinZ=p[2];
+      const db=Math.hypot(p[0]-base[0],p[1]-base[1]); if(db<bMinBase) bMinBase=db;
+      bMinClr=Math.min(bMinClr,cl); bridge.push(q);
+    }
+    if(!bridge.length) continue;
+    if(bMinZ<340 || bMinBase<120){ lastF={ok:false,err:0,clr:bMinClr,dq:0,at:tp,tag:opts.tag,why:'bridge-geom'}; continue; }
+    /* 组装: 升 → 高位桥 → 垂直下降 */
+    const qs=liftV.qs.concat(bridge, descV.qs.slice(0,-1).reverse());
+    let minClr=Math.min(liftV.minClr,descV.minClr,bMinClr);
+    let maxErr=Math.max(liftV.maxErr,descV.maxErr);
+    let maxDq=0;
+    for(let i=1;i<qs.length;i++){ let d=0; for(let j=0;j<6;j++) d=Math.max(d,Math.abs(qs[i][j]-qs[i-1][j])); if(d>maxDq) maxDq=d; }
+    const len=Math.abs(t0[2]-Z)+Math.hypot(tp[0]-t0[0],tp[1]-t0[1])+Math.abs(tp[2]-Z);
+    return {ok:true,qs:qs,len:len,maxDq:maxDq,minClr:minClr,maxErr:maxErr,n:qs.length-1,end:tp,_key:true,_dqEnd:dHigh};
+  }
+  return lastF;
 }
 async function _flipArmTo(arm, target, ctx, gen, opts){
   opts=opts||{};
-  const sol=_flipSolveIk(arm, arm.q, target, opts.tag||ctx.side);
-  if(!sol.q || sol.err>8) throw new Error(ctx.side+' 臂 IK 不可达 ['+target.map(v=>Math.round(v)).join(',')+'] 误差 '+sol.err.toFixed(1)+'mm');
-  const q0=arm.q.slice(); let q1=sol.q.slice();
-  for(let j=0;j<6;j++){ let d=q1[j]-q0[j]; while(d>Math.PI)d-=2*Math.PI; while(d<-Math.PI)d+=2*Math.PI; q1[j]=q0[j]+d; }
-  const t0=(arm.tcp||tcpOf(q0,arm.base)).slice();
-  const d=Math.hypot(target[0]-t0[0],target[1]-t0[1],target[2]-t0[2]);
-  let mj=0; for(let i=0;i<6;i++) mj=Math.max(mj,Math.abs(q1[i]-q0[i]));
-  const dur=opts.dur || Math.max(160, Math.min(1900, Math.max(d/0.85, mj*320)));  // ≈850mm/s, ≈180°/s
-  const qt=opts.quat||null;
   const base=arm.base||[0,0,0];
-  const locOf=(pt)=>[pt[0]-base[0],pt[1]-base[1],pt[2]-base[2]];
-  let qcur=q0.slice();
-  /* 笛卡尔直线插补: 每帧沿 起点→目标 直线求局部 IK, TCP 不得走关节空间弧线 (会把臂/件甩到桌面下,
-     看起来像光模块乱飞)。端点仍用 _flipSolveIk 的解 q1 落位, 中间帧只做小步阻尼最小二乘。 */
-  await _flipAnim(gen, dur, (e)=>{
-    const px=t0[0]+(target[0]-t0[0])*e, py=t0[1]+(target[1]-t0[1])*e, pz=t0[2]+(target[2]-t0[2])*e;
-    let q;
-    if(e>=0.999) q=q1.slice();
-    else {
-      q=ikSolveLocal(qcur, locOf([px,py,pz]), 8);
-      let tt=tcpOf(q,base), err=Math.hypot(tt[0]-px,tt[1]-py,tt[2]-pz);
-      if(err>2.0){ q=ikSolve(qcur, locOf([px,py,pz]), 12, 1.0); }
-      for(let j=0;j<6;j++){ let dd=q[j]-qcur[j]; while(dd>Math.PI)dd-=2*Math.PI; while(dd<-Math.PI)dd+=2*Math.PI; q[j]=qcur[j]+dd; }
+  const Z=(opts.Z!=null)?opts.Z:PHYS.Z_FLIP;
+  const q0=arm.q.slice();
+  const t0v=tcpOf(q0,base), t0=[t0v[0],t0v[1],t0v[2]];
+  const tp=[target[0],target[1],target[2]];
+  const horiz=Math.hypot(tp[0]-t0[0], tp[1]-t0[1]);
+  const makePts=(dir)=>{
+    if(horiz<2.0) return [tp];
+    const pts=[[t0[0],t0[1],Z]];
+    const route=_flipRoutePoints(arm, [t0[0],t0[1],Z], [tp[0],tp[1],Z], Z, dir||'ccw');
+    for(const p of route) pts.push(p);
+    pts.push(tp);
+    return pts;
+  };
+  const dirs=[];
+  if(horiz<2.0) dirs.push(null);
+  else if(opts.dir) dirs.push(opts.dir);
+  else dirs.push('ccw','cw');
+  let plan=null, usedDir=null, lastFail=null;
+  for(const dir of dirs){
+    const pts=makePts(dir);
+    const pl=_flipPlanPath(arm, pts, {tag:opts.tag, maxdq:opts.maxdq, keepClear:opts.keepClear});
+    if(pl.ok){
+      const sm=_flipSmoothPlan(arm,pl,{keepClear:opts.keepClear});
+      if(sm.ok){ plan=sm; usedDir=dir; break; }
+      lastFail={ok:false,err:pl.maxErr,clr:(sm.clr==null?pl.minClr:sm.clr),dq:0,at:tp,n:pl.n,tag:opts.tag};
+    } else lastFail=pl;
+    /* 前向规划失败 (例如 tray 远角低位): 反向从目标位姿簇(多分支避障)沿原路退回当前位姿,
+       选能连续接回当前关节的末端姿态, 再反过来播放 ⇒ 同一条无碰撞/无瞬移轨迹. */
+    if(horiz>=2.0){
+      const dense=_flipDensePositions(t0, pts, PHYS.DS);
+      if(dense.length){
+        const revPos=dense.slice(0,-1).reverse().concat([t0]);
+        const cands=_flipTargetCandidates(arm, tp, {keepClear:opts.keepClear});
+        const lim=Math.min(cands.length, 24);
+        let bestRev=null;
+        const rv={tag:opts.tag, cands:cands.length, tried:0, ok:0, rejDq:0, minDqEnd:99, fails:0, lastFail:null};
+        for(let ci=0; ci<lim; ci++){
+          const c=cands[ci]; rv.tried++;
+          const rp=_flipPlanFromQ(arm, c.q, revPos, {tag:opts.tag, maxdq:opts.maxdq, keepClear:opts.keepClear});
+          if(!rp.ok){ rv.fails++; rv.lastFail={err:+rp.err.toFixed(1),clr:+rp.clr.toFixed(1),dq:+rp.dq.toFixed(2),at:rp.at.map(v=>Math.round(v))}; continue; }
+          rv.ok++;
+          const qNear=rp.qs[rp.qs.length-1];
+          let dqEnd=0; for(let j=0;j<6;j++) dqEnd=Math.max(dqEnd,Math.abs(qNear[j]-q0[j]));
+          rv.minDqEnd=Math.min(rv.minDqEnd,dqEnd);
+          const limDq=(opts.maxdq==null?PHYS.MAX_DQ:opts.maxdq)*0.8;
+          if(dqEnd>limDq){ rv.rejDq++; continue; }
+          const qf=rp.qs.slice().reverse();
+          qf[0]=q0.slice();
+          /* 检查首段替换后的实际关节步长/余量 */
+          let mD=0, mC=_flipClear(arm,q0).min;
+          for(let i=1;i<qf.length;i++){
+            let d=0; for(let j=0;j<6;j++) d=Math.max(d,Math.abs(qf[i][j]-qf[i-1][j]));
+            mD=Math.max(mD,d);
+            const cc=_flipClear(arm,qf[i]).min; if(cc<mC) mC=cc;
+          }
+          const candPlan={ok:true, qs:qf, len:rp.len, maxDq:Math.max(rp.maxDq,mD),
+                minClr:Math.min(rp.minClr,mC), maxErr:rp.maxErr, n:rp.n, end:tp, _dqEnd:dqEnd};
+          const sm=_flipSmoothPlan(arm,candPlan,{keepClear:opts.keepClear});
+          if(!sm.ok){ rv.rejDq++; continue; }
+          if(!bestRev || sm.maxDq<bestRev.maxDq || (sm.maxDq===bestRev.maxDq && sm.minClr>bestRev.minClr)) bestRev=sm;
+        }
+        if(bestRev){ plan=bestRev; usedDir=dir; lastFail=null; }
+        PHYS.revDbg=rv;
+      }
     }
-    qcur=q.slice(); arm.q=q.slice();
-    const tcp=updateArm(arm);
+    if(plan) break;
+  }
+  if(!plan){
+    /* 回退1: 沿原 VHV 圆弧路点逐步换姿态(关节平滑桥接), 再垂直下降. */
+    if(horiz>=2.0){
+      for(const dir of dirs){
+        const pts=makePts(dir);
+        const rp=_flipPlanViaRoute(arm,pts,{tag:opts.tag,Z:Z,keepClear:opts.keepClear,maxdq:opts.maxdq});
+        PHYS.routeDbg=rp;
+        if(!rp.ok){ (PHYS.routeFails=PHYS.routeFails||[]).push({tag:opts.tag,dir:dir,why:rp.why,at:rp.at,err:+Number(rp.err||0).toFixed(1),clr:+Number(rp.clr||0).toFixed(1),dq:+Number(rp.dq||0).toFixed(2)}); }
+        if(rp.ok){
+          const sm=_flipSmoothPlan(arm,rp,{keepClear:opts.keepClear});
+          if(sm.ok){ plan=sm; usedDir='route'; lastFail=null; break; }
+          lastFail={ok:false,err:rp.maxErr,clr:sm.clr,dq:0,at:tp,n:rp.n,tag:opts.tag};
+        } else lastFail=rp;
+      }
+    }
+    /* 回退2: 升到高位 → 空中平滑换姿态 → 垂直下降 (不瞬间甩轴). */
+    if(!plan){
+      const kp=_flipPlanViaKeys(arm,tp,{tag:opts.tag,Z:Z,keepClear:opts.keepClear,maxdq:opts.maxdq});
+      if(kp.ok){
+        const sm=_flipSmoothPlan(arm,kp,{keepClear:opts.keepClear});
+        if(sm.ok){ plan=sm; usedDir='key'; lastFail=null; }
+        else lastFail={ok:false,err:kp.maxErr,clr:sm.clr,dq:0,at:tp,n:kp.n,tag:opts.tag};
+      } else lastFail=kp;
+    }
+  }
+  if(!plan){
+    throw new Error(ctx.side+' 臂轨迹不可行 ['+tp.map(v=>Math.round(v)).join(',')+'] '
+      +(lastFail?('err '+Number(lastFail.err||0).toFixed(1)+'mm clr '+Number(lastFail.clr||0).toFixed(1)+' dq '+Number(lastFail.dq||0).toFixed(2)+(lastFail.why?' '+lastFail.why:'')):'无解'));
+  }
+  plan._key=plan._key||(usedDir==='key');
+  const qs=plan.qs, N=qs.length;
+  if(N<2){ return {q:arm.q.slice(), plan:plan}; }
+  let mjSum=0;
+  for(let i=1;i<N;i++){ let m=0; for(let j=0;j<6;j++) m=Math.max(m,Math.abs(qs[i][j]-qs[i-1][j])); mjSum+=m; }
+  const speed=opts.speed||1000;
+  let dur=opts.dur || Math.max(160, plan.len/speed*1000, mjSum/2.8*1000);
+  dur=Math.min(Math.max(dur,120), 4000);
+  const qt=opts.quat||null;
+  const dzCarry=ctx.cupOff||0;
+  let frameMinClr=1e9, frameMaxStep=0, prevQ=q0.slice();
+  if(window.__FAST_MOTION){
+    arm.q=qs[N-1].slice(); const tcp=updateArm(arm);
+    if(ctx.carry){ ctx.carry.position.set(tcp.x,tcp.y,tcp.z-dzCarry); if(qt) ctx.carry.quaternion.copy(qt.to); ctx.carry.updateMatrixWorld(true); }
+    frameMinClr=plan.minClr; frameMaxStep=plan.maxDq; dur=1;
+  } else {
+  await _armAnim(gen, dur, (e,k)=>{
+    const sp=k*(N-1);
+    const i=Math.min(N-2, Math.floor(sp)), f=sp-i;
+    const q=new Array(6);
+    for(let j=0;j<6;j++) q[j]=qs[i][j]+(qs[i+1][j]-qs[i][j])*f;
+    let dq=0; for(let j=0;j<6;j++) dq=Math.max(dq,Math.abs(q[j]-prevQ[j]));
+    frameMaxStep=Math.max(frameMaxStep,dq); prevQ=q.slice();
+    const cc=_flipClear(arm,q).min; if(cc<frameMinClr) frameMinClr=cc;
+    arm.q=q; const tcp=updateArm(arm);
     if(ctx.carry){
-      ctx.carry.position.set(tcp.x,tcp.y,tcp.z);
+      ctx.carry.position.set(tcp.x,tcp.y,tcp.z-dzCarry);
       if(qt) ctx.carry.quaternion.slerpQuaternions(qt.from, qt.to, e);
     }
     draw();
   });
-  arm.q=q1.slice(); const tcp=updateArm(arm);
-  if(ctx.carry){ ctx.carry.position.set(tcp.x,tcp.y,tcp.z); if(qt) ctx.carry.quaternion.copy(qt.to); }
-  if(ctx.carry) ctx.carry.updateMatrixWorld(true);
-  return sol;
+  arm.q=qs[N-1].slice(); const tcp=updateArm(arm);
+  if(ctx.carry){
+    ctx.carry.position.set(tcp.x,tcp.y,tcp.z-dzCarry);
+    if(qt) ctx.carry.quaternion.copy(qt.to);
+    ctx.carry.updateMatrixWorld(true);
+  }
+  }
+  PHYS.log.push({tag:opts.tag||'', side:ctx.side, samples:plan.n, len:Math.round(plan.len),
+    minClr:+plan.minClr.toFixed(1), frameMinClr:+frameMinClr.toFixed(1),
+    maxDq:+plan.maxDq.toFixed(3), frameMaxStep:+frameMaxStep.toFixed(3),
+    maxErr:+plan.maxErr.toFixed(2), dur:Math.round(dur), dir:usedDir||'vertical'});
+  if(PHYS.log.length>600) PHYS.log.shift();
+  return {q:arm.q, plan:plan};
 }
 /* 找某侧后方灰桌绿色方盘里还在盘上的绿色拉环模块 + 前面 tray 空槽 */
 function _flipSrcSlots(side){
@@ -3927,10 +4575,14 @@ function _flipSrcSlots(side){
     for(let r=0;r<sp.nX;r++) for(let c=0;c<sp.nY;c++){
       const bit=(1<<(r*sp.nY+c));
       if(o.mask & bit) continue;
-      const p=traySlotWorld(cfg.trayId,[r,c]); if(!p) continue;
+      const p=traySlotWorld(cfg.trayId,[r,c]); if(!p || p[0]>700) continue;
       slots.push({rc:[r,c], xyz:p});
     }
   }
+  /* 左右手分侧取槽: 右手只用 tray 靠 -Y 侧的低 y 槽, 左手只用靠 +Y 侧的高 y 槽 ⇒ 两臂在 y 向拉开, 互不干扰 */
+  slots.sort((a,b)=> side==='R'
+    ? (a.xyz[1]-b.xyz[1] || a.xyz[0]-b.xyz[0])
+    : (b.xyz[1]-a.xyz[1] || b.xyz[0]-a.xyz[0]));
   return {cfg:cfg, src:src, slots:slots, unit:_flipUnit(cfg.unitId), trayId:cfg.trayId};
 }
 async function _flipSideRun(side, gen, limit){
@@ -3942,71 +4594,184 @@ async function _flipSideRun(side, gen, limit){
   const arm=ARMS[side], unit=info.unit;
   if(!arm || !unit) throw new Error(side+' 缺少机械臂或翻转电机');
   const ctx={side:side, arm:arm, unit:unit, carry:null};
+  const Z=PHYS.Z_FLIP;
+  const dir=(side==='R')?'cw':'ccw';   // 绕基座避开底座正上方, 右手 -Y 侧 / 左手 +Y 侧
+  /* 机械臂末端是竖直吸盘: 吸嘴端面在 TCP 下方 MOUTH; 吸住模块时模块上表面贴吸嘴端面,
+     模块中心比 TCP 低 MOUTH + H/2. 因此所有取放目标点都用 tcpAt(模块中心) 换算. */
+  const H=(D.module&&D.module.H)||10, MOUTH=Math.abs(arm.mouth||81.6);
+  const CUP=MOUTH+H/2;
+  const tcpAt=(p)=>[p[0],p[1],p[2]+CUP];
+  ctx.cupOff=CUP;
+  let lastSlot=null;
   for(let i=0;i<n;i++){
     if(gen!==FLIPLOAD.tok || !FLIPLOAD.on) throw {cancel:true};
     const item=src[i], slot=info.slots[i], g=item.mesh;
     const p=item.xyz;
     const qStart=g.getWorldQuaternion(new THREE.Quaternion());
     const yawQ=new THREE.Quaternion().setFromEuler(new THREE.Euler(0,0,unit.yawRad));
-    // ① 翻转电机回 0° (空叉, θ=0 叉朝下, 夹持中心 z=64mm)
-    if(Math.abs(unit.theta)>0.5) await _flipTheta(unit, unit.theta, 0, 550, gen);
+    // ① 翻转电机回 0° (空叉; 叉指始终沿 +X 朝黄色桌子, 夹持中心在旋转轴上 z=200)
+    if(Math.abs(unit.theta)>0.5) await _flipTheta(unit, unit.theta, 0, 500, gen);
     const c0=_flipClampWorld(unit, 0);
-    // ② 到后灰桌方盘取件 (从上方下降吸住, 扁放)
-    await _flipArmTo(arm, [p[0],p[1],p[2]+120], ctx, gen, {tag:side+' overPan'});
-    await _flipArmTo(arm, [p[0],p[1],p[2]+1], ctx, gen, {tag:side+' pick'});
+    // ② 吸盘下降到后灰桌方盘模块上方, 吸嘴端面贴模块上表面取件
+    await _flipArmTo(arm, tcpAt(p), ctx, gen, {tag:side+' pick', Z:Z, dir:dir});
     // 取件后必须先脱离方盘挂到 scene (保持世界坐标): 方盘组有位置+90°旋转, 若件仍挂在盘下,
     // 下面 ctx.carry.position.set(tcp) 写的是盘局部坐标 → 件被盘变换甩到场景另一侧 (看起来乱飞)。
     if(g.parent!==scene) scene.attach(g);
     ctx.carry=g; CARRY.add(g);
-    // ③ 抬起到夹爪上方, 同时把模块摆正到叉的朝向 (长轴沿 X, 扁放; 叉 yaw 决定 0°/180°)
-    await _flipArmTo(arm, [p[0],p[1],p[2]+100], ctx, gen, {tag:side+' lift'});
-    await _flipArmTo(arm, [c0[0],c0[1],c0[2]+95], ctx, gen, {tag:side+' overClamp', quat:{from:qStart, to:yawQ}});
-    // ④ 从上方送入两指之间 (z=64mm), 夹住 → 脱离吸盘挂到叉上 (局部 (0,0,clampZ), 随叉翻转)
-    await _flipArmTo(arm, [c0[0],c0[1],c0[2]], ctx, gen, {dur:520, tag:side+' clampIn', quat:{from:qStart, to:yawQ}});
-    ctx.carry=null;
+    // ③ 吸盘带着模块平移到翻转电机上方 → 平行下放, 模块贴到 θ=0° 两叉间 (模块中心在转轴 z=200)
+    await _flipArmTo(arm, tcpAt(c0), ctx, gen, {tag:side+' toClamp', Z:Z, dir:dir, quat:{from:qStart, to:yawQ}});
+    ctx.carry=null;                        // 吸盘松开, 模块留在翻转电机 0° 叉位
     unit.fork.attach(g);
-    g.position.set(0,0,unit.clampZ);
+    g.position.set(unit.clampX,0,0);
     g.quaternion.identity();
     g.updateMatrixWorld(true);
     unit._held=g;
     unit.clamp.visible=false;              // 真件占叉位, 隐藏示意假件 (防重叠幻影)
-    await _flipArmTo(arm, [c0[0],c0[1],c0[2]+95], ctx, gen, {dur:340, tag:side+' retract'});
-    // ⑤ 翻转 180°: 绕水平 X 轴 (模块长轴) 半圆扫掠; 绿环由底面翻到顶面
-    await _flipTheta(unit, 0, 180, 1250, gen);
-    // ⑥ 从上方再取翻转后的模块 (θ=180 夹持中心 z=336mm)
+    // ④ 空吸盘先垂直抬开 → 翻转电机 500ms 绕转轴 (两叉中心线) 翻 180°
+    await _flipArmTo(arm, [c0[0],c0[1],Z], ctx, gen, {tag:side+' retract', Z:Z, dir:dir});
+    await _flipTheta(unit, 0, 180, 500, gen);
+    // ⑤ 吸盘再次下降到翻转后的模块上方, 吸嘴端面贴模块上表面重新吸起来
     const c1=_flipClampWorld(unit, 180);
-    await _flipArmTo(arm, [c1[0],c1[1],c1[2]+105], ctx, gen, {tag:side+' overFlip'});
-    await _flipArmTo(arm, [c1[0],c1[1],c1[2]], ctx, gen, {dur:320, tag:side+' pickFlipped'});
+    await _flipArmTo(arm, tcpAt(c1), ctx, gen, {tag:side+' pickFlipped', Z:Z, dir:dir});
     scene.attach(g);
     ctx.carry=g;
     unit._held=null;
     const qFlip=g.getWorldQuaternion(new THREE.Quaternion());
-    // ⑦ 送到前黄桌 tray 空槽 (从上方下降放置; 保持翻转后姿态: 绿环在上, 长轴沿 X)
+    // ⑥ 吸盘带着翻转后的模块移到前黄桌 tray 空槽上方 → 垂直下放
     const s=slot.xyz;
-    await _flipArmTo(arm, [s[0],s[1],s[2]+95], ctx, gen, {tag:side+' overTray'});
-    await _flipArmTo(arm, [s[0],s[1],s[2]+70], ctx, gen, {tag:side+' alignTray'});
-    await _flipArmTo(arm, [s[0],s[1],s[2]], ctx, gen, {dur:440, tag:side+' place'});
+    await _flipArmTo(arm, tcpAt(s), ctx, gen, {tag:side+' place', Z:Z, dir:dir});
     ctx.carry=null;
     g.position.set(s[0],s[1],s[2]); g.quaternion.copy(qFlip);
     g.updateMatrixWorld(true);
     CARRY.delete(g);
     if(g.userData) delete g.userData._rel;
-    await _flipArmTo(arm, [s[0],s[1],s[2]+85], ctx, gen, {dur:300, tag:side+' retreat'});
-    // ⑧ 空叉回 0° 准备下一件
-    await _flipTheta(unit, 180, 0, 750, gen);
+    lastSlot=s;
     FLIPLOAD.done[side]=i+1;
     statEl.textContent='上料翻面 · R '+FLIPLOAD.done.R+'/'+FLIPLOAD.total.R
       +' · L '+FLIPLOAD.done.L+'/'+FLIPLOAD.total.L
-      +' · 绿环经翻转电机 θ 0→180° → 前 tray';
+      +' · 吸盘放上翻转电机(θ0) → 翻180°(500ms) → 吸盘再吸起 → 前 tray';
+    try{ refreshCnt(); }catch(e){}
+    draw();
+  }
+  // 空手抬回安全高度, 避免停在 tray 低位
+  if(lastSlot) await _flipArmTo(arm, [lastSlot[0],lastSlot[1],Z], ctx, gen, {tag:side+' park', Z:Z, dir:dir});
+}
+/* ── ② 上料: 后灰桌红色拉环方盘 → 前黄桌 tray 空槽 (不翻转, 直入; 全轨迹物理避障) ──
+   分区: 右臂用 GR_tab0(y=50) → R_tray1 低 y 槽; 左臂用 GR_tab1(y=450) → L_tray1 高 y 槽.
+   轨迹: 当前位 → 垂直抬到 Z_RED → 绕基座圆弧水平 → 垂直下降到件/槽; 不穿桌、不瞬移. */
+const REDLOAD={on:false, tok:0, done:{R:0,L:0}, total:{R:0,L:0}, note:''};
+let LAST_LOAD_KIND='red';   // 最近一次上料类型: red=②红环直入 / green=⑦绿环翻转; 安全通道/引力坑跟随它显示前后运动
+function _redSrcSlots(side){
+  const cfg = side==='R'
+    ? {panId:'GR_tab0', trayId:'R_tray1', y0:50,  dirSource:'cw',  dirTray:'ccw'}
+    : {panId:'GR_tab1', trayId:'L_tray1', y0:450, dirSource:'ccw', dirTray:'cw'};
+  const mods=(D.pan&&D.pan.mods?D.pan.mods:[]).filter(m=>m.ring==='red'
+    && m.pan_xyz && Math.abs(m.pan_xyz[0]+660)<1.5 && Math.abs(m.pan_xyz[1]-cfg.y0)<1.5);
+  const src=[];
+  mods.sort((a,b)=>a.k-b.k).forEach(m=>{
+    const g=MODBY_ID[m.id]; if(!g || !g.visible) return;
+    const p=wpos(g);
+    if(Math.abs(p[0]+660)>25 || Math.abs(p[1]-cfg.y0)>175 || p[2]>75) return;
+    src.push({m:m, mesh:g, xyz:p.slice()});
+  });
+  const sp=D.tray.spec, occ=trayOccupancy(), o=occ[side];
+  const slots=[];
+  if(o && TRAYBY_ID[cfg.trayId]){
+    for(let r=0;r<sp.nX;r++) for(let c=0;c<sp.nY;c++){
+      const bit=(1<<(r*sp.nY+c));
+      if(o.mask & bit) continue;
+      const p=traySlotWorld(cfg.trayId,[r,c]); if(!p || p[0]>700) continue;
+      slots.push({rc:[r,c], xyz:p});
+    }
+  }
+  slots.sort((a,b)=> side==='R'
+    ? (a.xyz[1]-b.xyz[1] || a.xyz[0]-b.xyz[0])
+    : (b.xyz[1]-a.xyz[1] || b.xyz[0]-a.xyz[0]));
+  return {cfg:cfg, src:src, slots:slots, trayId:cfg.trayId};
+}
+async function _redSideRun(side, gen, limit){
+  const info=_redSrcSlots(side);
+  const src=info.src, slots=info.slots;
+  const n=Math.min(src.length, slots.length, (limit!=null&&limit>0)?limit:1e9);
+  REDLOAD.total[side]=n; REDLOAD.done[side]=0;
+  if(!n) return;
+  const arm=ARMS[side]; if(!arm) throw new Error(side+' 缺少机械臂');
+  const ctx={side:side, arm:arm, carry:null};
+  const Z=PHYS.Z_RED;
+  const dSrc=info.cfg.dirSource, dTray=info.cfg.dirTray;
+  let lastSlot=null;
+  for(let i=0;i<n;i++){
+    if(gen!==REDLOAD.tok || !REDLOAD.on) throw {cancel:true};
+    const item=src[i], slot=slots[i], g=item.mesh;
+    const p=item.xyz, s=slot.xyz;
+    const qStart=g.getWorldQuaternion(new THREE.Quaternion());
+    // ① 到后灰桌红色拉环方盘取件 (不翻转, 保持平放姿态)
+    await _flipArmTo(arm, [p[0],p[1],p[2]+1], ctx, gen, {tag:side+' pickRed', Z:Z, dir:dSrc});
+    if(g.parent!==scene) scene.attach(g);   // 先脱离方盘(保留世界坐标), 防父级变换甩飞
+    ctx.carry=g; CARRY.add(g);
+    // ② 抬到 Z → 绕基座水平送到前 tray 空槽正上方 → 垂直下降放置
+    await _flipArmTo(arm, s, ctx, gen, {tag:side+' placeRed', Z:Z, dir:dTray});
+    ctx.carry=null;
+    g.position.set(s[0],s[1],s[2]);
+    g.quaternion.copy(qStart);
+    g.updateMatrixWorld(true);
+    CARRY.delete(g);
+    if(g.userData) delete g.userData._rel;
+    lastSlot=s;
+    REDLOAD.done[side]=i+1;
+    statEl.textContent='上料(红环直入) · R '+REDLOAD.done.R+'/'+REDLOAD.total.R
+      +' · L '+REDLOAD.done.L+'/'+REDLOAD.total.L
+      +' · 后灰桌红环 → 前 tray (不翻转)';
+    try{ refreshCnt(); }catch(e){}
+    draw();
+  }
+  if(lastSlot) await _flipArmTo(arm, [lastSlot[0],lastSlot[1],Z], ctx, gen, {tag:side+' parkRed', Z:Z, dir:dSrc});
+}
+async function runRedLoad(opts){
+  LAST_LOAD_KIND='red';
+  opts=opts||{};
+  _MIRROR_HOLD=performance.now();
+  if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动上料'; return; }
+  if(FLIPLOAD.on || REDLOAD.on){ statEl.textContent='动作进行中 (再点按钮可停止)'; return; }
+  try{ healOverlaps(); }catch(e){}
+  const infoR=_redSrcSlots('R'), infoL=_redSrcSlots('L');
+  const nR=Math.min(infoR.src.length, infoR.slots.length);
+  const nL=Math.min(infoL.src.length, infoL.slots.length);
+  const lim=(opts.limit!=null)?Math.max(0,+opts.limit|0):0;
+  if(!nR && !nL){ statEl.textContent='上料: 后灰桌红色拉环方盘里没有可取件 (或前 tray 无空槽)'; return; }
+  REDLOAD.on=true; REDLOAD.tok++; REDLOAD.done={R:0,L:0}; REDLOAD.total={R:0,L:0}; REDLOAD.err=null;
+  PHYS.log=[];
+  const gen=REDLOAD.tok;
+  statEl.textContent='上料: 后灰桌红色拉环方盘 → 前 tray 空槽 (不翻转, 避障轨迹) …';
+  const ps=[];
+  if(nR) ps.push(_redSideRun('R', gen, lim));
+  if(nL) ps.push(_redSideRun('L', gen, lim));
+  try{
+    await Promise.all(ps);
+    if(gen===REDLOAD.tok && REDLOAD.on){
+      statEl.textContent='✓ 上料完成 · R '+REDLOAD.done.R+'/'+REDLOAD.total.R
+        +' · L '+REDLOAD.done.L+'/'+REDLOAD.total.L
+        +' (后灰桌红色拉环直入前 tray, 不翻转; 无碰撞/无瞬移)';
+    }
+  }catch(e){
+    REDLOAD.err=(e&&e.message)||String(e);
+    if(e && e.cancel){ statEl.textContent='上料已停止'; }
+    else { statEl.textContent='上料失败: '+REDLOAD.err; }
+  }finally{
+    if(gen===REDLOAD.tok) REDLOAD.on=false;
     try{ refreshCnt(); }catch(e){}
     draw();
   }
 }
+window.__REDLOAD=REDLOAD;
+window.__runRedLoad=runRedLoad;
+window.__runFlipLoad=runFlipLoad;
 async function runFlipLoad(opts){
+  LAST_LOAD_KIND='green';
   opts=opts||{};
   _MIRROR_HOLD=performance.now();
   if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动上料翻面'; return; }
-  if(FLIPLOAD.on){ statEl.textContent='上料翻面进行中 (再点按钮可停止)'; return; }
+  if(FLIPLOAD.on || REDLOAD.on){ statEl.textContent='上料翻面进行中 (再点按钮可停止)'; return; }
   try{ healOverlaps(); }catch(e){}
   const infoR=_flipSrcSlots('R'), infoL=_flipSrcSlots('L');
   const nR=Math.min(infoR.src.length, infoR.slots.length);
@@ -4029,7 +4794,7 @@ async function runFlipLoad(opts){
     await Promise.all(ps);
     if(gen===FLIPLOAD.tok && FLIPLOAD.on){
       for(const u of FLIP_UNITS){
-        if(Math.abs(u.theta-u.defaultTheta)>0.5) await _flipTheta(u, u.theta, u.defaultTheta, 520, gen);
+        if(Math.abs(u.theta-u.defaultTheta)>0.5) await _flipTheta(u, u.theta, u.defaultTheta, 500, gen);
       }
       statEl.textContent='✓ 上料翻面完成 · R '+FLIPLOAD.done.R+'/'+FLIPLOAD.total.R
         +' · L '+FLIPLOAD.done.L+'/'+FLIPLOAD.total.L
@@ -4049,8 +4814,10 @@ async function runFlipLoad(opts){
   runFlipLoad();
 }; }
 window.__FLIPLOAD=FLIPLOAD;
+window.__PHYS=PHYS;
 function _flipAbort(){
   FLIPLOAD.tok++; FLIPLOAD.on=false;
+  REDLOAD.tok++; REDLOAD.on=false;
   FLIP_UNITS.forEach(u=>{
     try{
       if(u._held){ if(u._held.parent===u.fork) scene.attach(u._held); u._held=null; }
@@ -4507,6 +5274,19 @@ function _attraMark(){
   add(new THREE.RingGeometry(24, 30, 48), 0.95);
   add(new THREE.RingGeometry(58, 63, 64), 0.90);
   add(new THREE.RingGeometry(94, 98, 72), 0.80);
+  /* 文字标牌: 让"引力坑"在场景里可直接辨认 (Sprite 永远面向相机) */
+  try{
+    const cv=document.createElement('canvas'); cv.width=512; cv.height=128;
+    const x=cv.getContext('2d');
+    x.fillStyle='rgba(127,29,29,.82)'; x.fillRect(0,0,512,128);
+    x.strokeStyle='#fca5a5'; x.lineWidth=6; x.strokeRect(3,3,506,122);
+    x.fillStyle='#fee2e2'; x.font='bold 54px system-ui,"Noto Sans CJK SC",sans-serif';
+    x.textAlign='center'; x.textBaseline='middle'; x.fillText('◎ 引力坑',256,64);
+    const tex=new THREE.CanvasTexture(cv); tex.needsUpdate=true;
+    const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tex, transparent:true, depthTest:false, depthWrite:false}));
+    sp.scale.set(300,75,1); sp.position.set(0,0,70); sp.renderOrder=1000; sp.userData={noFit:true};
+    g.add(sp);
+  }catch(e){}
   g.visible = false; scene.add(g); ATTRA = g; return g;
 }
 function _setAttractor(x, y, z){
@@ -4534,6 +5314,8 @@ function _stepAttractor(step){
   }catch(e){ return null; }
 }
 function _syncStepAttractor(step){
+  /* 手动查看安全通道/引力坑且未播放时, 不要被全流程步号同步覆盖所选步的目标 */
+  if(!PLAY.on && (CORR.children.length || PIT_ON)) return;
   if(step===_OWN_STEP_SEEN) return;
   const first=(_OWN_STEP_SEEN===null);
   _OWN_STEP_SEEN=step;
@@ -4672,6 +5454,7 @@ setInterval(()=>{
   if(PLAY && PLAY.on) return;                        // 本窗在播时以本窗为准
   fetch('/space/tray/scene/step_state.json',{cache:'no-store'}).then(r=>r.json()).then(d=>{
     if(PLAY && PLAY.on) return;
+    if(!PLAY.on && (CORR.children.length || PIT_ON)) return;
     if(d && d.xyz && d.xyz.length===3 && d.age_s!=null && d.age_s<20)
       _setAttractor(d.xyz[0], d.xyz[1], d.xyz[2]);
   }).catch(()=>{});
@@ -4701,9 +5484,11 @@ function corrInfo(txt, ok){
 }
 function drawCorridor(d){
   corrClear();
-  if(!d||!d.ok){ corrInfo('通道计算失败: '+((d&&d.err)||'?'), false); return; }
+  if(!d||!d.ok){ corrInfo('通道计算失败: '+((d&&d.err)||'?'), false);
+    statEl.textContent='安全通道计算失败: '+((d&&d.err)||'?'); return; }
   CORR_LAST=d;
   _corrBtn(true);
+  if(PIT_ON) _applyPitFrom(d);
   const pts=d.path.map(q=>new THREE.Vector3(q[0],q[1],q[2]));
   const _camD = cam.position.distanceTo(pts[0]||new THREE.Vector3());
   const TUBE_R = Math.max(5.0, Math.min(34, _camD*0.0060));   // 紫色管比橙色货物轨迹粗一圈, 缩小视角也能看清边界
@@ -4718,13 +5503,14 @@ function drawCorridor(d){
     thin.renderOrder=998; thin.userData={noFit:true}; CORR.add(thin);
   }
   // 吸引子 = 目标槽位 (place 点, 不是后面的拔出点)
-  const place=d.wps&&d.wps[4]?new THREE.Vector3(...d.wps[4].xyz):pts[pts.length-1];
+  const place=d.goal ? new THREE.Vector3(...d.goal) : (d.wps&&d.wps[4]?new THREE.Vector3(...d.wps[4].xyz):pts[pts.length-1]);
   const goal=place, start=pts[0];
   const mk=(p,c,r)=>{ const m=new THREE.Mesh(new THREE.SphereGeometry(r,16,12),
       new THREE.MeshBasicMaterial({color:c, depthTest:false, transparent:true}));
       m.renderOrder=997; m.position.copy(p); m.userData={noFit:true}; CORR.add(m); return m; };
   mk(goal, 0xffb020, 9); mk(start, 0x0891b2, 7);
-  if(d.wps&&d.wps[5]){ const md=d.wps[5].xyz;
+  const _retw=d.wps&&(d.wps.find(w=>w.n==='retreat')||d.wps[5]);
+  if(_retw && _retw.xyz){ const md=_retw.xyz;
     const g2=new THREE.BufferGeometry().setFromPoints([place, new THREE.Vector3(md[0],md[1],md[2])]);
     const l2=new THREE.Line(g2, new THREE.LineDashedMaterial({color:0xb45309, dashSize:6, gapSize:4, transparent:true, opacity:.85}));
     l2.computeLineDistances(); l2.userData={noFit:true}; CORR.add(l2);
@@ -4781,6 +5567,71 @@ function drawCorridor(d){
     '<span style="color:#5b6673">全场 '+(d.field.attractors)+' 个吸引子 / 本次用到 '+d.field.obstacles_used+
     ' 个斥力盒 · 最近 '+(m.nearest||'—')+' @ '+(((m.min_at||[]).join(',')||'—'))+' · 松弛 '+m.iters+' 轮, 最大挪动 '+m.moved_mm+' mm</span>',
     m.pass);
+  _corrStat(d);
+}
+let PIT_ON=false, PIT_LAST=null;
+function _pitBtn(on){
+  PIT_ON=!!on;
+  const b=document.getElementById('bPit'); if(!b) return;
+  b.classList.toggle('on', !!on);
+  b.style.borderColor='#dc2626';
+  b.style.color = on ? '#fff' : '#dc2626';
+  b.style.background = on ? '#dc2626' : '';
+  b.textContent = on ? '◎ 引力坑 ✓' : '◎ 引力坑';
+}
+function _corrGoal(d){
+  if(!d) return null;
+  if(d.goal) return d.goal.slice();
+  if(d.wps && d.wps[4] && d.wps[4].xyz) return d.wps[4].xyz.slice();
+  if(d.cargo && d.cargo.place) return d.cargo.place.slice();
+  if(d.path && d.path.length) return d.path[d.path.length-1].slice();
+  return null;
+}
+function _applyPitFrom(d){
+  const g=_corrGoal(d); if(!g) return false;
+  _setAttractor(g[0],g[1],g[2]);
+  PIT_LAST={goal:g, step:d.step||{}, step_index:d.step_index, field:d.field||{}, metrics:d.metrics||{}, cargo:d.cargo||null};
+  return true;
+}
+function _corrStat(d){
+  try{
+    const m=d.metrics||{}, f=d.field||{}, eng=d.engine||'space_manifold_service.solve_corridor';
+    const head=d.step_index?('第 '+d.step_index+(d.n_steps?('/'+d.n_steps):'')+' 步 '):'';
+    const what=(d.step&&d.step.what)||'';
+    let s='🛡 安全通道 · 流形 '+eng+' ('+(d.engine_service||'/space/manifold')+') · '+head+what+
+      ' · 路径 '+m.length_mm+'mm · 包络 '+(m.env_mm!=null?m.env_mm:20)+'mm · 最小间隙 '+
+      (m.min_clearance_mm==null?'—':m.min_clearance_mm+'mm')+' '+(m.pass?'✓满足':'✗未达')+
+      ' · 斥力盒 '+(f.obstacles_used!=null?f.obstacles_used:0)+'（近邻 '+((d.near_obstacles||[]).length)+'）';
+    if(d.cargo) s+=' · 🟠货物轨 '+d.cargo.metrics.length_mm+'mm 间隙 '+d.cargo.metrics.min_clearance_mm+'mm';
+    statEl.textContent=s;
+  }catch(e){}
+}
+async function _pitToggleHandler(){
+  if(PIT_ON){
+    _pitBtn(false); PIT_LAST=null; _setAttractor(null,null,null);
+    statEl.textContent='◎ 引力坑已收起'; draw(true); return;
+  }
+  _pitBtn(true);
+  if(CORR.children.length && CORR_LAST && CORR_LAST.ok && _applyPitFrom(CORR_LAST)){
+    const g=PIT_LAST.goal, f=PIT_LAST.field||{};
+    statEl.textContent='◎ 引力坑 · 流形引擎 '+(CORR_LAST.engine||'space_manifold_service.solve_corridor')+
+      ' · 目标 ('+g.map(v=>+v.toFixed(1)).join(', ')+') · 吸引子/引力坑 '+(f.attractors||0)+
+      ' · 斥力盒 '+(f.obstacles_used||0);
+    draw(true); return;
+  }
+  try{
+    const r=await fetch('/space/tray/scene/corridor.json?side=R&flow=feed&ring='+LAST_LOAD_KIND,{cache:'no-store'});
+    const d=await r.json();
+    if(!d.ok){ _pitBtn(false); statEl.textContent='◎ 引力坑: '+(d.err||'流形引擎无结果'); return; }
+    if(_applyPitFrom(d)){
+      const g=PIT_LAST.goal, f=d.field||{}, m=d.metrics||{};
+      statEl.textContent='◎ 引力坑 · 流形引擎 '+(d.engine||'space_manifold_service.solve_corridor')+
+        ' · '+(d.step&&d.step.what||'')+
+        ' · 目标 ('+g.map(v=>+v.toFixed(1)).join(', ')+') · 吸引子/引力坑 '+(f.attractors||0)+
+        ' · 斥力盒 '+(f.obstacles_used||0)+' · 包络 '+(m.env_mm!=null?m.env_mm:20)+'mm';
+      draw(true);
+    } else { _pitBtn(false); statEl.textContent='◎ 引力坑: 这一步没有目标点'; }
+  }catch(e){ _pitBtn(false); statEl.textContent='◎ 引力坑取流形场失败: '+e; }
 }
 let CORR_STEP = -1, CORR_WALK = {ghost:null, path:null};
 function walkStep(){
@@ -4826,9 +5677,21 @@ async function showCorrTarget(t, tok){
     const r=await fetch('/space/tray/scene/corridor.json?side='+(t.side||'R')+qs,{cache:'no-store'});
     const d=await r.json();
     if(tok!=null && tok!==CORR_TOK) return;
-    if(!d.ok){ corrInfo('这一步没有可用轨迹: '+(d.err||'?'), false); return; }
+    if(!d.ok){ corrInfo('这一步没有可用轨迹: '+(d.err||'?'), false);
+      statEl.textContent='安全通道: 这一步没有可用轨迹 ('+(d.err||'?')+')'; return; }
     drawCorridor(d); draw(true);
-  }catch(e){ corrInfo('取通道失败: '+e, false); }
+  }catch(e){ corrInfo('取通道失败: '+e, false); statEl.textContent='安全通道取流形引擎失败: '+e; }
+}
+async function showFeedCorr(side, ring, tok){
+  ring = (ring==='green')?'green':'red';
+  try{
+    const r=await fetch('/space/tray/scene/corridor.json?side='+(side||'R')+'&flow=feed&ring='+ring,{cache:'no-store'});
+    const d=await r.json();
+    if(tok!=null && tok!==CORR_TOK) return;
+    if(!d.ok){ corrInfo('前后运动通道不可用: '+(d.err||'?'), false);
+      statEl.textContent='安全通道(前后运动): '+(d.err||'?'); return; }
+    drawCorridor(d); draw(true);
+  }catch(e){ corrInfo('取通道失败: '+e, false); statEl.textContent='安全通道(前后运动)取流形引擎失败: '+e; }
 }
 async function corridor(i){
   CORR_I = (i==null?0:i);
@@ -4851,25 +5714,32 @@ on('bCorr', async ()=>{
   if(CORR.children.length){
     CORR_TOK++;
     if(_seqSel){ try{ _seqSel.li.classList.remove('sel'); }catch(e){} _seqSel=null; }
-    corrClear(); draw(true); return;
+    corrClear(); _pitBtn(false); _setAttractor(null,null,null);
+    statEl.textContent='🛡 安全通道已收起'; draw(true); return;
   }
   const tok=++CORR_TOK;
   CORR_AUTO_STEP=null;
+  _pitBtn(true);
   let t=null;
   if(_seqSel && _seqSel.step!=null){
     t={side:_seqSel.side||'R', step:Math.max(0,(_seqSel.step|0)-1), frm:_seqSel.frm, to:_seqSel.to};
-  }else if(SIDES.length){
+    await showCorrTarget(t, tok);       // 动作行点选: 按该行起终点出通道
+    return;
+  }
+  if(PLAY.on && SIDES.length){
     const sd=SIDES.find(x=>x.arm==='R')||SIDES[0];
     let stp=null;
     if(sd.kf && sd.kf.length){ const cur=sd.kf[Math.max(0,Math.min(sd.kf.length-1, sd.k|0))]; if(cur) stp=cur.step; }
     if(stp==null){ const steps=((sd.plan||{}).steps)||[]; if(steps.length) stp=steps[0].i; }
-    t=_corrTargetForStep(stp, sd.arm||'R');
-  }else{
-    t={side:'R', step:0};
+    await showCorrTarget(_corrTargetForStep(stp, sd.arm||'R'), tok);
+    return;
   }
-  await showCorrTarget(t, tok);       // 打开: 当前步的通道; 播放中会自动跟着步号切换
+  const sd=SIDES.find(x=>x.arm==='R')||SIDES[0];
+  // 当前工序是「后灰桌 → 前 tray」前后运动: 默认按最近一次上料类型 (红环直入 / 绿环经翻转电机)
+  await showFeedCorr(sd? (sd.arm||'R') : 'R', LAST_LOAD_KIND, tok);
 });
-{ const _b=document.getElementById('bStop'); if(_b) _b.onclick=()=>{ PLAY_TOK++; _MIRROR_HOLD=performance.now(); try{ if(FLIPLOAD.on) _flipAbort(); }catch(e){} parkCarried(); PLAY.on=false; PLAY.loop=false;
+on('bPit', ()=>{ _pitToggleHandler(); });
+{ const _b=document.getElementById('bStop'); if(_b) _b.onclick=()=>{ PLAY_TOK++; _MIRROR_HOLD=performance.now(); try{ if(FLIPLOAD.on||REDLOAD.on) _flipAbort(); }catch(e){} parkCarried(); PLAY.on=false; PLAY.loop=false;
   ['R','L'].forEach(k=>{ const a=ARMS[k]; if(a){ a.q=a.q0.slice(); updateArm(a); } }); draw();
   statEl.textContent='已停止 (复位到当前真机姿态)'; }; }
 
@@ -5050,6 +5920,140 @@ document.getElementById('bCopy').onclick=async ()=>{
   setTimeout(()=>document.getElementById('bCopy').textContent='复制图片', 1600);
 };
 
+/* ---------- 场景录制 / 播放 / 停止 / 导出 ---------- */
+const REC={mr:null, stream:null, chunks:[], blob:null, url:null, t0:0, timer:null, raf:0, mime:'', opening:false, duration:0};
+const _recBtn=id=>document.getElementById(id);
+function _recPickMime(){
+  const cand=['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm','video/mp4'];
+  if(!window.MediaRecorder) return '';
+  for(const m of cand){ try{ if(MediaRecorder.isTypeSupported(m)) return m; }catch(e){} }
+  return '';
+}
+function _recFmtBytes(n){ return n>=1048576 ? (n/1048576).toFixed(2)+' MB' : Math.max(1,Math.round(n/1024))+' KB'; }
+function _recOverlayOpen(){ const ov=_recBtn('recOverlay'); return !!(ov && ov.style.display==='flex'); }
+function _recSync(){
+  const rec=!!(REC.mr && REC.mr.state && REC.mr.state!=='inactive');
+  const has=!!REC.url;
+  const bRec=_recBtn('bRec'), bPlay=_recBtn('bRecPlay'), bStop=_recBtn('bRecStop'), bDl=_recBtn('bRecDl');
+  if(bRec){ bRec.disabled=false; if(!rec) bRec.textContent='● 录制'; }
+  if(bPlay) bPlay.disabled=!has || rec;
+  if(bDl) bDl.disabled=!has || rec;
+  if(bStop) bStop.disabled=!(rec || _recOverlayOpen());
+}
+function _recCloseOverlay(){
+  const ov=_recBtn('recOverlay'), v=_recBtn('recVideo');
+  if(v){ try{ v.pause(); }catch(e){} }
+  if(ov) ov.style.display='none';
+  _recSync();
+}
+function _recTick(){
+  const sec=((performance.now()-REC.t0)/1000);
+  const b=_recBtn('bRec'); if(b) b.textContent='● 录制中 '+sec.toFixed(1)+'s';
+  const info=_recBtn('recInfo'); if(info && REC.mr && REC.mr.state!=='inactive') info.textContent='录制中 '+sec.toFixed(1)+'s';
+}
+function _recStart(){
+  if(REC.mr && REC.mr.state && REC.mr.state!=='inactive') return;
+  const cv=renderer.domElement;
+  if(!window.MediaRecorder || typeof cv.captureStream!=='function'){
+    statEl.textContent='当前浏览器不支持画布录制 (需要 MediaRecorder + canvas.captureStream)'; return;
+  }
+  _recCloseOverlay();
+  if(REC.url){ try{ URL.revokeObjectURL(REC.url); }catch(e){} REC.url=null; }
+  REC.blob=null; REC.chunks=[]; REC.mime=_recPickMime();
+  try{
+    REC.stream = cv.captureStream(30);
+  }catch(e){ statEl.textContent='录制启动失败: 无法 captureStream ('+e.message+')'; return; }
+  let mr;
+  try{
+    mr = REC.mime ? new MediaRecorder(REC.stream,{mimeType:REC.mime, videoBitsPerSecond:6_000_000})
+                  : new MediaRecorder(REC.stream);
+  }catch(e){
+    try{ REC.stream.getTracks().forEach(t=>t.stop()); }catch(_){}
+    REC.stream=null; statEl.textContent='录制启动失败: '+e.message; return;
+  }
+  REC.mr=mr; REC.t0=performance.now();
+  mr.ondataavailable=ev=>{ if(ev.data && ev.data.size) REC.chunks.push(ev.data); };
+  mr.onstop=()=>{
+    try{ REC.stream && REC.stream.getTracks().forEach(t=>t.stop()); }catch(e){}
+    REC.stream=null;
+    const type=(mr.mimeType||REC.mime||'video/webm');
+    REC.blob=new Blob(REC.chunks,{type:type});
+    REC.chunks=[];
+    if(REC.url){ try{ URL.revokeObjectURL(REC.url); }catch(e){} }
+    REC.url=URL.createObjectURL(REC.blob);
+    const sec=((performance.now()-REC.t0)/1000).toFixed(1);
+    REC.duration=+sec;
+    const ext=type.indexOf('mp4')>=0?'mp4':'webm';
+    const info=_recBtn('recInfo');
+    if(info) info.textContent='已录制 '+sec+'s · '+_recFmtBytes(REC.blob.size)+' · '+ext.toUpperCase()+' · 点 ▶ 播放 或 ⬇ 导出视频';
+    statEl.textContent='✓ 录制完成: '+sec+'s ('+_recFmtBytes(REC.blob.size)+') · 可播放 / 导出 '+ext.toUpperCase();
+    REC.mr=null;
+    _recSync();
+  };
+  // 录制期间强制逐帧渲染 (场景静止时捕获流也需要新帧)
+  const loop=()=>{
+    if(!REC.mr || REC.mr.state==='inactive') return;
+    try{ draw(true); }catch(e){}
+    REC.raf=requestAnimationFrame(loop);
+  };
+  mr.start(200);
+  if(REC.timer) clearInterval(REC.timer);
+  REC.timer=setInterval(_recTick, 120);
+  _recTick();
+  REC.raf=requestAnimationFrame(loop);
+  statEl.textContent='● 录制中… 点 ■ 停止 结束录制';
+  _recSync();
+}
+function _recStop(){
+  if(REC.timer){ clearInterval(REC.timer); REC.timer=null; }
+  if(REC.raf){ cancelAnimationFrame(REC.raf); REC.raf=0; }
+  if(REC.mr && REC.mr.state && REC.mr.state!=='inactive'){
+    try{ REC.mr.stop(); }catch(e){ statEl.textContent='停止录制失败: '+e.message; REC.mr=null; _recSync(); }
+    return;
+  }
+  _recCloseOverlay();
+  _recSync();
+}
+function _recPlay(){
+  if(!REC.url){ statEl.textContent='还没有录制视频: 先点 ● 录制, 再点 ■ 停止'; return; }
+  const ov=_recBtn('recOverlay'), v=_recBtn('recVideo'), info=_recBtn('recInfo');
+  if(!ov || !v) return;
+  REC.opening=true;
+  v.src=REC.url;
+  try{ v.load(); }catch(e){}
+  const show=()=>{ ov.style.display='flex'; try{ const p=v.play(); if(p&&p.catch) p.catch(()=>{}); }catch(e){} _recSync(); };
+  if(v.readyState>=1) show(); else {
+    v.addEventListener('loadedmetadata', ()=>{ show(); }, {once:true});
+    setTimeout(()=>{ if(ov.style.display!=='flex') show(); }, 500);
+  }
+  if(info) info.textContent='播放录制 · '+(REC.duration?REC.duration.toFixed(1)+'s · ':'')+_recFmtBytes(REC.blob?REC.blob.size:0);
+  v.onloadedmetadata=()=>{ if(info && REC.blob){
+    const ds=(Number.isFinite(v.duration)&&v.duration>0)? v.duration : (REC.duration||0);
+    info.textContent='回放 '+ (ds? ds.toFixed(1)+'s · ':'') + _recFmtBytes(REC.blob.size);
+  } };
+  v.onended=()=>{ if(info) info.textContent='播放完毕 · 可点 ⬇ 导出视频'; };
+}
+function _recDownload(){
+  if(!REC.blob || !REC.url){ statEl.textContent='还没有录制视频可导出'; return; }
+  const type=REC.blob.type||'video/webm';
+  const ext=type.indexOf('mp4')>=0?'mp4':'webm';
+  const d=new Date(), p=n=>String(n).padStart(2,'0');
+  const name='tray_scene_'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())+p(d.getSeconds())+'.'+ext;
+  const a=document.createElement('a'); a.href=REC.url; a.download=name;
+  document.body.appendChild(a); a.click(); a.remove();
+  const info=_recBtn('recInfo'); if(info) info.textContent='已导出: '+name+' · '+_recFmtBytes(REC.blob.size);
+  statEl.textContent='✓ 视频已导出: '+name+' ('+_recFmtBytes(REC.blob.size)+')';
+}
+if(_recBtn('bRec')) _recBtn('bRec').onclick=_recStart;
+if(_recBtn('bRecStop')) _recBtn('bRecStop').onclick=_recStop;
+if(_recBtn('bRecPlay')) _recBtn('bRecPlay').onclick=_recPlay;
+if(_recBtn('bRecDl')) _recBtn('bRecDl').onclick=_recDownload;
+if(_recBtn('bRecDl2')) _recBtn('bRecDl2').onclick=_recDownload;
+if(_recBtn('bRecClose')) _recBtn('bRecClose').onclick=_recCloseOverlay;
+{ const ov=_recBtn('recOverlay'); if(ov) ov.addEventListener('click', e=>{ if(e.target===ov) _recCloseOverlay(); }); }
+window.__REC=REC; window.__recStart=_recStart; window.__recStop=_recStop; window.__recPlay=_recPlay; window.__recDownload=_recDownload;
+_recSync();
+
 /* ---------- 顶部状态 + 对象清单 ---------- */
 function renderCard(){
   const pc=D.scene_src, aj=D.arms||{};
@@ -5175,6 +6179,9 @@ window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN
   play(on,speed){ PLAY.speed=1; if(on&&!PLAY.on){ const b=document.getElementById('bPlay'); if(b&&!PLAY.on) b.click(); }
                   else if(!on&&PLAY.on){ const b=document.getElementById('bPlay'); if(b) b.click(); } return {on:PLAY.on,speed:PLAY.speed}; }
 };
+
+/* 轨迹物理自检/离线调参句柄 (只读函数引用, 不参与交互) */
+window.__DBG={armPoints,urdfFK,ikSolve,ikSolveLocal,tcpOf,ARM_RAD,ARM_CH,ARMS,FLIP_UNITS};
 
 /* ---------- 🎮 关节 J1–J6 点动面板 (左/右臂各 6 关节独立 ±, 场景内 URDF FK 驱动, 非真机) ---------- */
 (function(){
