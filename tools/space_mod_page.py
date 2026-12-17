@@ -52,6 +52,8 @@ MOD_HTML = r"""<!DOCTYPE html>
  .btn:hover{background:#f2f6f8}
  .wrap{display:grid;grid-template-columns:1fr 1fr 1fr;grid-template-rows:1.25fr 1fr;gap:10px;padding:10px;height:calc(50vh - 26px);min-height:380px}
  .sec{padding:8px 15px 2px;font-size:13px;font-weight:600;color:#8f1d22;border-top:1px solid var(--ln);margin-top:4px}
+ body.redonly .wrap{height:calc(100vh - 74px);min-height:520px}
+ body.redonly .sec{display:none}
  .p{background:var(--pn);border:1px solid var(--ln);border-radius:8px;position:relative;overflow:hidden;
     box-shadow:0 1px 2px rgba(16,24,40,.04)}
  .p h2{position:absolute;left:10px;top:8px;margin:0;font-size:12px;color:var(--dim);font-weight:500;z-index:2}
@@ -81,6 +83,11 @@ MOD_HTML = r"""<!DOCTYPE html>
 </div>
 <script>
 const Q=new URLSearchParams(location.search);
+const ONLY_RED = /modred/.test(location.pathname) || Q.get('ring')==='red' || Q.get('only')==='red';
+if(ONLY_RED){ document.title='space/modred · 光模块 MOD30 (红拉环) 三视图'; document.body.classList.add('redonly');
+  const _h=document.querySelector('h1'); if(_h) _h.innerHTML='space/modred · <span id="nm">光模块 (红拉环)</span>';
+  const _w0=document.querySelector('.wrap'); if(_w0) _w0.style.display='none';
+  const _sec=document.querySelector('.sec'); if(_sec) _sec.style.display='none'; }
 /* ===== 光模块 MOD30 (8797 tcp-ar.html 同源) ===== */
 const S={L:149.7,W:22.58,H:10.0,fM:0.52,fP:0.72,ringH:3.0,holeLip:0.03,holeW:0.48};
 [['L','l'],['W','w'],['H','h'],['ringH','rh']].forEach(([k,q])=>{
@@ -300,7 +307,7 @@ Object.entries(CANV).forEach(([img,id])=>{
   });
 });
 document.getElementById('bCopy').onclick=()=>{
-  const rows=[['cFr','cSd','cTp','cIs'],['rFr','rSd','rTp','rIs']].map(r=>r.map(i=>document.getElementById(i)));
+  const rows=(ONLY_RED?[['rFr','rSd','rTp','rIs']]:[['cFr','cSd','cTp','cIs'],['rFr','rSd','rTp','rIs']]).map(r=>r.map(i=>document.getElementById(i)));
   const W=Math.max(...rows.map(r=>r.reduce((a,c)=>a+c.width,0))), H=rows.reduce((a,r)=>a+Math.max(...r.map(c=>c.height)),0);
   const o=document.createElement('canvas'); o.width=W; o.height=H;
   const g=o.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,W,H);

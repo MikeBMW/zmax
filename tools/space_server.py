@@ -1736,12 +1736,25 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _MD.MOD_HTML)
             except Exception as e:                                  # noqa: BLE001
                 return self._send(500, "mod page: %s" % e, "text/plain")
+        if p in ("/space/modred", "/space/modred.html", "/space/mod/red", "/space/module/red"):
+            try:
+                import space_mod_page as _MD
+                return self._send(200, _MD.MOD_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "modred page: %s" % e, "text/plain")
         if p in ("/space/mod.json", "/space/api/mod", "/space/module.json"):
             try:
                 import space_mod_page as _MD
                 return self._send(200, json.dumps(_MD.SPEC, ensure_ascii=False), "application/json")
             except Exception as e:                                  # noqa: BLE001
                 return self._send(500, "mod json: %s" % e, "text/plain")
+        if p in ("/space/modred.json", "/space/api/modred", "/space/module/red.json"):
+            try:
+                import space_mod_page as _MD
+                j = dict(_MD.SPEC); j["variant"] = "red"; j["ring_h_mm"] = 3.0
+                return self._send(200, json.dumps(j, ensure_ascii=False), "application/json")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "modred json: %s" % e, "text/plain")
         if p in ("/space/topcam", "/space/topcam.html", "/topcam", "/space/camtop", "/space/camtop.html",
                  "/space/topcamdual", "/space/topcam_dual", "/space/cameras", "/space/cameras.html"):
             try:
