@@ -882,9 +882,28 @@ SCENE_HTML = r"""<!DOCTYPE html>
  #seq li.cur{background:#e6f6f8;color:#0b7f8b;font-weight:600;border-radius:4px;box-shadow:0 0 0 2px #e6f6f8}
  #seq li.done{color:#93a0ad}
  #seq .ph{color:#b4530a;font-weight:600}
+ /* 关节 J1–J6 点动面板 */
+ #jog{position:absolute;left:12px;bottom:42px;z-index:8;width:262px;display:none;
+      background:rgba(255,255,255,.96);border:1px solid var(--ln);border-radius:8px;padding:8px 10px;
+      font:12px ui-monospace,monospace;box-shadow:0 2px 10px rgba(16,24,40,.14)}
+ #jog.on{display:block}
+ #jog .jh{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+ #jog .jh b{font:12px system-ui;color:#0f172a}
+ #jog .jh span{font:11px system-ui;color:#b4530a;font-weight:600}
+ #jog .jrow{display:flex;align-items:center;gap:6px;margin:3px 0}
+ #jog .jb{font:11px system-ui;padding:3px 7px;border:1px solid var(--ln);border-radius:5px;
+          background:#fff;cursor:pointer;color:var(--tx);min-width:24px;text-align:center;user-select:none}
+ #jog .jb:hover{background:#eef6f8;border-color:#b9d8de}
+ #jog .jb.on{background:#b4530a;border-color:#b4530a;color:#fff}
+ #jog .jn{width:24px;color:var(--dim);font:11px ui-monospace,monospace}
+ #jog .jv{flex:1;text-align:right;font:11.5px ui-monospace,monospace;font-variant-numeric:tabular-nums;color:#0f172a}
+ #jog .jstep .jb{flex:1}
+ #jog .jfoot{margin-top:5px;border-top:1px dotted #e2e8ee;padding-top:5px}
+ #jog .jtcp{flex:1;font:11px ui-monospace,monospace;color:#46525f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #jog .jnote{font:10.5px system-ui;color:var(--dim);margin-top:4px}
  /* ?hmi=1: 只留画布, 供 HMI 内嵌 (工具栏/清单/状态条全部收起) */
  body.embed #top,body.embed #btns,body.embed #stat,body.embed #card,body.embed #hint,
- body.embed #seqbtns,body.embed #seqList,body.embed #seqhdr{display:none!important}
+ body.embed #seqbtns,body.embed #seqList,body.embed #seqhdr,body.embed #jog{display:none!important}
  body.embed #stage{position:fixed;inset:0;height:auto!important;width:auto!important}
  body.embed{background:#070b10}
 </style></head><body>
@@ -913,12 +932,26 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" id="bShot" title="把当前画面(含件数看板)上传到服务端 zmax_data/screenshots/, 便于远端逐像素排查" style="border-color:#8a2be2;color:#8a2be2">📤 上报画面</button>
     <button class="b" id="bXls" title="导出节拍/UPH Excel (含甘特图)" style="border-color:#2e7d32;color:#2e7d32">⬇ 导出 Excel</button>
     <button class="b" id="bCorr" title="安全通道: 用 manifold 流形服务算一条搬运步的可行通道并渲染 (紫色=臂通道, 橙色=模块轨迹, 红框=膨胀障碍); 再点一次收起; 点左侧动作行可切到那一步" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
+    <button class="b" id="bJog" title="关节 J1–J6 点动: 选左/右臂, 每个关节独立 − / + 转动 (支持按住连点); 场景内 URDF 运动学驱动, 不是真机" style="border-color:#b4530a;color:#b4530a">🎮 关节 J1–J6</button>
   </div>
   <div id="stat">—</div>
   <div id="cnt" style="font:12px ui-monospace,monospace;color:#8fb3c9;padding:2px 10px 6px">件数看板 …</div>
   <div id="alarm" style="display:none;font:bold 12px ui-monospace,monospace;color:#fecaca;background:#7f1d1d;border:1px solid #ef4444;border-radius:4px;margin:0 10px 6px;padding:3px 8px"></div>
   <div id="seq"><h4>动作序列 <span id="seqSub" style="color:#5b6673;font-weight:400"></span></h4><ol id="seqList"></ol></div>
-  <div id="hint">拖动=旋转 · 滚轮=缩放 · 单击空白处无操作(场景只读)</div>
+  <div id="jog">
+    <div class="jh"><b>关节 J1–J6 点动</b><span id="jogArm">右臂 R</span></div>
+    <div class="jrow"><button class="jb on" data-arm="R">右臂 R</button><button class="jb" data-arm="L">左臂 L</button><span style="flex:1"></span><button class="jb" id="jHome" title="该臂回到待机位">↺ 回待机</button></div>
+    <div class="jrow jstep"><button class="jb" data-step="0.0174533">1°</button><button class="jb on" data-step="0.0872665">5°</button><button class="jb" data-step="0.174533">10°</button><button class="jb" data-step="0.523599">30°</button></div>
+    <div class="jrow"><span class="jn">J1</span><button class="jb" data-i="0" data-s="-1">−</button><span class="jv" id="jv0">—</span><button class="jb" data-i="0" data-s="1">+</button></div>
+    <div class="jrow"><span class="jn">J2</span><button class="jb" data-i="1" data-s="-1">−</button><span class="jv" id="jv1">—</span><button class="jb" data-i="1" data-s="1">+</button></div>
+    <div class="jrow"><span class="jn">J3</span><button class="jb" data-i="2" data-s="-1">−</button><span class="jv" id="jv2">—</span><button class="jb" data-i="2" data-s="1">+</button></div>
+    <div class="jrow"><span class="jn">J4</span><button class="jb" data-i="3" data-s="-1">−</button><span class="jv" id="jv3">—</span><button class="jb" data-i="3" data-s="1">+</button></div>
+    <div class="jrow"><span class="jn">J5</span><button class="jb" data-i="4" data-s="-1">−</button><span class="jv" id="jv4">—</span><button class="jb" data-i="4" data-s="1">+</button></div>
+    <div class="jrow"><span class="jn">J6</span><button class="jb" data-i="5" data-s="-1">−</button><span class="jv" id="jv5">—</span><button class="jb" data-i="5" data-s="1">+</button></div>
+    <div class="jrow jfoot"><span class="jtcp" id="jtcp">TCP —</span></div>
+    <div class="jnote">场景内运动学 (URDF FK 正解) · 非真机电机驱动 · 按住按钮可连续转</div>
+  </div>
+  <div id="hint">拖动=旋转 · 滚轮=缩放 · 🎮 关节 J1–J6 可点动 (± 步进) · 播放时点动会自动停播</div>
   <div id="err"></div>
 </div>
 <script type="module">
@@ -4561,6 +4594,48 @@ window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN
   play(on,speed){ PLAY.speed=1; if(on&&!PLAY.on){ const b=document.getElementById('bPlay'); if(b&&!PLAY.on) b.click(); }
                   else if(!on&&PLAY.on){ const b=document.getElementById('bPlay'); if(b) b.click(); } return {on:PLAY.on,speed:PLAY.speed}; }
 };
+
+/* ---------- 🎮 关节 J1–J6 点动面板 (左/右臂各 6 关节独立 ±, 场景内 URDF FK 驱动, 非真机) ---------- */
+(function(){
+  const btn=document.getElementById('bJog'), pn=document.getElementById('jog');
+  if(!btn||!pn||!window.__S) return;
+  let arm='R', step=5*Math.PI/180;
+  const W2D=180/Math.PI;
+  function refresh(){
+    pn.querySelectorAll('[data-arm]').forEach(b=>b.classList.toggle('on', b.dataset.arm===arm));
+    pn.querySelectorAll('[data-step]').forEach(b=>b.classList.toggle('on', Math.abs(parseFloat(b.dataset.step)-step)<1e-6));
+    document.getElementById('jogArm').textContent = (arm==='L'?'左臂 L':'右臂 R') + ' · 步长 '+ (step*W2D).toFixed(0)+'°';
+    fmt();
+  }
+  function fmt(){
+    const q=window.__S.armQ(arm)||[];
+    for(let i=0;i<6;i++){ const el=document.getElementById('jv'+i);
+      el.textContent = (q[i]!=null) ? (q[i]*W2D).toFixed(1)+'°' : '—'; }
+    const t=window.__S.armTcp(arm);
+    document.getElementById('jtcp').textContent = 'TCP '+(t?t.map(v=>v.toFixed(0)).join(', ')+' mm':'—');
+  }
+  function stopPlay(){ if(PLAY && PLAY.on){ try{ window.__S.play(false); }catch(e){} } }
+  function jog(i,s){ stopPlay(); const r=window.__S.setArmQ(arm,i,s*step); if(r===null){ return; } fmt(); }
+  btn.onclick=()=>{ pn.classList.toggle('on'); btn.classList.toggle('on'); if(pn.classList.contains('on')) refresh(); };
+  pn.querySelectorAll('[data-arm]').forEach(b=>b.onclick=()=>{ arm=b.dataset.arm; refresh(); });
+  pn.querySelectorAll('[data-step]').forEach(b=>b.onclick=()=>{ step=parseFloat(b.dataset.step); refresh(); });
+  pn.querySelectorAll('[data-i]').forEach(b=>{
+    const i=+b.dataset.i, s=+b.dataset.s;
+    let tm=null, it=null, downT=0;
+    const go=()=>jog(i,s);
+    const clear=()=>{ if(tm){clearTimeout(tm); tm=null;} if(it){clearInterval(it); it=null;} };
+    b.addEventListener('pointerdown', e=>{ e.preventDefault(); downT=Date.now(); go();
+      tm=setTimeout(()=>{ it=setInterval(go,90); }, 280); });
+    b.addEventListener('pointerup', clear); b.addEventListener('pointerleave', clear); b.addEventListener('pointercancel', clear);
+    b.addEventListener('click', e=>{ if(Date.now()-downT<700) return; go(); });   // 键盘/无障碍单击 (不重复计一步)
+  });
+  const jh=document.getElementById('jHome');
+  if(jh) jh.onclick=()=>{ stopPlay(); window.__S.resetArm(arm); fmt(); };
+  window.__JOG={ get arm(){return arm;}, set arm(v){ arm=(v==='L'?'L':'R'); refresh(); },
+                 get stepDeg(){return +(step*W2D).toFixed(2);}, set stepDeg(v){ step=(+v||5)/W2D; refresh(); },
+                 jog:(i,s)=>jog(i,s), refresh, open:(on)=>{ pn.classList.toggle('on', on!==false); btn.classList.toggle('on', on!==false); if(on!==false) refresh(); } };
+  refresh();
+})();
 
 resize();
 setViewRaw('iso');
