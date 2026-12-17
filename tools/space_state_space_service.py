@@ -479,6 +479,7 @@ RUN_NODES = {
     "manifold": {"id": "VEH.5.435", "name": "流形引擎", "service": "/space/manifold"},
     "flip":   {"id": "VEH.5.268", "name": "自动翻转", "service": "/space/skill/flip"},
     "place":  {"id": "VEH.5.270", "name": "放置", "service": "/space/skill/precision"},
+    "nav":    {"id": "VEH.5.422", "name": "物理世界导航", "service": "/space/tray/scene/nav"},
 }
 
 
@@ -926,12 +927,56 @@ def _run_flip(payload, reg, vis):
                                  "sides": prec_out}}, round((time.time() - t_all) * 1000, 1)
 
 
+def _run_nav(payload, reg):
+    """VEH.5.422 物理世界导航: 经 hook 服务 /space/tray/scene/nav 驱动场景里的
+    红/蓝车移动、换车、蓝车 tray 上车、红车 tray 下车 (场景页 80ms 轮询执行并回传)."""
+    payload = payload if isinstance(payload, dict) else {}
+    nid, ent = _need_hook(reg, "nav")
+    action = str(payload.get("action") or "status").strip().lower()
+    body = {"action": action}
+    for k in ("cart", "target", "speed"):
+        if payload.get(k) is not None:
+            body[k] = payload.get(k)
+    timeout = 15 if action in ("status", "nav_status", "state") else (
+        70 if action in ("move", "nav_move") else 110)
+    code, res, ms, tr = _svc_req("POST", "/space/tray/scene/nav", body, timeout=timeout)
+    res = res if isinstance(res, dict) else {"ok": False, "raw": str(res)[:300]}
+    ok = code == 200 and bool(res.get("ok"))
+    if MB is not None:
+        MB.put(nid, res, kind="service", target="/space/tray/scene/nav",
+               endpoint="POST /space/tray/scene/nav", transport=tr, ok=ok, ms=ms,
+               inputs_from=[])
+    st = res.get("state") if isinstance(res.get("state"), dict) else {}
+    route = res.get("route") if isinstance(res.get("route"), dict) else None
+    summ = {
+        "action": res.get("action") or action,
+        "cart": body.get("cart"), "target": body.get("target"),
+        "cmd_id": res.get("cmd_id"), "elapsed_ms": res.get("elapsed_ms"),
+        "stat": res.get("stat") or res.get("err"),
+        "station_cart": st.get("station_cart"),
+        "blue": st.get("blue"), "red": st.get("red"),
+        "desk_trays": st.get("desk_trays"),
+    }
+    if route:
+        summ["route"] = {k: route.get(k) for k in ("color", "from", "to", "moved", "route",
+                                                   "length_mm", "detour", "ms")}
+    steps = [{"node_id": nid, "name": RUN_NODES["nav"]["name"],
+              "hook_service": "/space/tray/scene/nav",
+              "endpoint": "POST /space/tray/scene/nav", "transport": tr,
+              "ok": ok, "ms": ms, "summary": summ}]
+    out = {"ok": ok, "service": "/space/tray/scene/nav", "node_id": nid,
+           "action": res.get("action") or action, "cmd_id": res.get("cmd_id"),
+           "state": st, "route": route, "stat": res.get("stat"),
+           "err": res.get("err")}
+    return steps, {"nav": out}, ms
+
+
 def run_pipeline(payload):
-    """POST /space/state-space/run {stage: vision|load|flip|all} — 真正按 hook 调服务跑数据流。"""
+    """POST /space/state-space/run {stage: vision|load|flip|nav|all} — 真正按 hook 调服务跑数据流。"""
     payload = payload if isinstance(payload, dict) else {}
     stage = str(payload.get("stage") or "all").lower()
-    if stage not in ("vision", "load", "flip", "all"):
-        raise ValueError("stage 只能是 vision / load / flip / all")
+    if stage not in ("vision", "load", "flip", "nav", "all"):
+        raise ValueError("stage 只能是 vision / load / flip / nav / all")
     with LOCK:
         _, flow_nodes, _ = _load_flow()
         reg = _ensure_registry(flow_nodes)
@@ -971,6 +1016,11 @@ def run_pipeline(payload):
             out["nodes"].extend(steps3)
             out["outputs"].update(out3)
             out["flip_ms"] = ms3
+        if stage == "nav":
+            steps_n, out_n, msn = _run_nav(payload, reg)
+            out["nodes"].extend(steps_n)
+            out["outputs"].update(out_n)
+            out["nav_ms"] = msn
         if MB is not None:
             b = MB.snapshot(with_value=False)
             out["memory_bus"] = {"scope": "inproc(8888)", "n": b["n"],
@@ -1173,6 +1223,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
   <button class="primary" id="bAuto" title="总调度 VEH.5.522: 自动 ①视觉引导 → ②上料 → ⑦上料翻面, 经 VEH.5.271 驱动 Three.js 场景">▶ 自动调度</button>
   <button id="bRunFlow" title="按已启用 hook 节点真调服务: ① 视觉引导 → ② 上料 → ⑦ 上料翻面">▶ 跑 ①→⑦ 数据流</button>
   <button id="bRunFlip" title="按已启用 hook 节点只跑 ⑦ 上料翻面: YOLO(252)→规划引导(261)→运动规划/IK(267)→自动翻转 SK13(268)→放置(270)">⑦ 上料翻面</button>
+  <button id="bRunNav" title="VEH.5.422 物理世界导航: 经 hook 服务 /space/tray/scene/nav 查场景导航状态 (红/蓝车位置、tray 归属); 场景页 ④⑤⑥ 与 /space/nav 的 move/swap/load_blue/unload_red 也全部走这个服务">▶ 422 物理导航</button>
   <button id="bRunBus" title="按画布 links 拓扑序跑全部已启用 hook (服务/功能/数据库), 上游输入从进程内记忆总线取">▶ 跑已启用(总线)</button>
   <button id="bBus" title="看进程内记忆总线 (每个 hook 节点最新一条记忆)">记忆总线</button>
   <span id="msg"></span>
@@ -1512,12 +1563,13 @@ svg{width:100%;height:100%;display:block;user-select:none}
   };
 
   async function runStageFlow(stage) {
-    const btn = $('bRunFlow'), bflip = $('bRunFlip'), out = $('runOut');
-    const label = stage === 'flip' ? '⑦ 上料翻面' : '① 视觉引导 → ② 上料 → ⑦ 上料翻面';
-    btn.disabled = true; if (bflip) bflip.disabled = true;
+    const btn = $('bRunFlow'), bflip = $('bRunFlip'), bnav = $('bRunNav'), out = $('runOut');
+    const label = stage === 'flip' ? '⑦ 上料翻面' : (stage === 'nav' ? '⑧ VEH.5.422 物理世界导航(状态)'
+      : '① 视觉引导 → ② 上料 → ⑦ 上料翻面');
+    btn.disabled = true; if (bflip) bflip.disabled = true; if (bnav) bnav.disabled = true;
     out.textContent = '运行中: ' + label + ' …'; msg('状态空间数据流运行中 (' + stage + ')…');
     try {
-      const j = await postJSON('/space/state-space/run', {stage});
+      const j = await postJSON('/space/state-space/run', Object.assign({stage}, stage === 'nav' ? {action:'status'} : {}));
       const lines = [];
       lines.push((j.ok ? '✓' : '✗') + ' 数据流 ' + j.stage + ' · ' + j.ms + ' ms' + (j.err ? ' · ' + j.err : ''));
       for (const n of (j.nodes || [])) {
@@ -1529,14 +1581,16 @@ svg{width:100%;height:100%;display:block;user-select:none}
         if (s.corridor_id) lines.push('   安全通道: ' + s.corridor_id + ' length=' + s.length_mm + 'mm clearance=' + s.min_clearance_mm + 'mm pass=' + s.pass + ' warn=' + s.correct_warning);
         if (s.converged != null && s.ticks != null) lines.push('   精准放置: converged=' + s.converged + ' ticks=' + s.ticks + ' target=' + JSON.stringify(s.target_xyz) + (s.sides ? ' sides=' + JSON.stringify(s.sides.map(x => ({side: x.side, converged: x.converged}))) : ''));
         if (s.skill === 'SK13') lines.push('   自动翻转: ' + s.skill + ' θ=' + JSON.stringify(s.theta) + ' ' + s.flip_ms + 'ms parallel=' + s.parallel + ' sides=' + JSON.stringify(s.sides));
+        if (s.action != null && (s.station_cart !== undefined || s.route)) lines.push('   物理导航: action=' + s.action + ' cmd#' + s.cmd_id + ' station=' + JSON.stringify(s.station_cart) + ' blue=' + JSON.stringify(s.blue) + ' red=' + JSON.stringify(s.red) + (s.route ? ' route=' + JSON.stringify(s.route) : ''));
       }
       out.textContent = lines.join('\n');
       msg(j.ok ? '数据流跑通 (' + stage + ')' : '数据流失败: ' + (j.err || ''), 6000);
     } catch (e) { out.textContent = '失败: ' + e.message; msg('数据流失败: ' + e.message, 8000); }
-    finally { btn.disabled = false; if (bflip) bflip.disabled = false; }
+    finally { btn.disabled = false; if (bflip) bflip.disabled = false; if (bnav) bnav.disabled = false; }
   }
   $('bRunFlow').onclick = () => runStageFlow('all');
   $('bRunFlip').onclick = () => runStageFlow('flip');
+  if ($('bRunNav')) $('bRunNav').onclick = () => runStageFlow('nav');
   $('bAuto').onclick = async () => {
     const btn = $('bAuto'), out = $('runOut');
     if (btn.disabled) return;

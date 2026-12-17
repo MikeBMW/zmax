@@ -237,6 +237,10 @@ def _inproc_call(path, method, body):
              "/space/skill/api/orchestrate", "/space/skill/api/orchestrate.json"):
         import space_orchestrator_service as OR
         return 200, (OR.orchestrate_api(b) if meth == "POST" else OR.status_payload())
+    if p in ("/space/tray/scene/nav", "/space/tray/scene/nav.json",
+             "/space/nav", "/space/nav.json"):
+        import space_nav_service as NV
+        return 200, (NV.nav_api(b) if meth == "POST" else NV.status_payload(live=True))
     if p in ("/space/tray/scene/scene.json", "/space/tray/scene/json"):
         import space_tray_scene_page as TS
         return 200, TS.scene_payload()

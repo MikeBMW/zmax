@@ -25,9 +25,10 @@ _SEQ = 0
 _CMDS = {}                 # id -> cmd dict
 _ORDER = []                # ids sorted
 _STATE = {
-    "page": {},            # 场景页最近一次 arm_state 上报
+    "page": {},            # 场景页最近一次 arm_state 上报 (仅接受带 client 的新版页面)
     "page_t": 0.0,
     "page_seq": 0,
+    "client": "",
 }
 MAX_HISTORY = 80
 
@@ -67,16 +68,24 @@ def submit(kind, replace=None, **kw):
         return dict(cmd)
 
 
-def poll(since=0):
-    """取 id>since 的最早 pending 指令."""
+def poll(since=0, client=None):
+    """取 id>since 的最早 pending 指令.
+
+    多标签页防抢指令: 只把指令发给「最近心跳上报且带 client 的页面」——
+    旧版/僵尸标签页的轮询 (无 client 或非当前 client) 拿不到任何指令, 不会把
+    新指令抢走回一个 unknown cmd kind。
+    """
     try:
         since = int(since or 0)
     except Exception:                                              # noqa: BLE001
         since = 0
     with _LOCK:
+        active = str(_STATE.get("client") or "")
+        if not client or not active or str(client) != active:
+            return None
         for cid in _ORDER:
             c = _CMDS.get(cid)
-            if c and c["id"] > since and c["status"] == "pending":
+            if (c and c["id"] > since and c["status"] == "pending"):
                 return dict(c)
     return None
 
@@ -144,8 +153,15 @@ def wait_cmd(cid, timeout=120.0, poll_s=0.08):
 def set_page_state(payload):
     if not isinstance(payload, dict):
         payload = {}
+    client = str(payload.get("client") or "").strip()
     with _LOCK:
+        # 旧版/僵尸标签页 (无 client) 的心跳直接忽略: 既不更新 active client,
+        # 也不覆盖新版页面状态, 防止它把指令抢走或把 page_connected 顶成假绿。
+        if not client:
+            return {"ok": True, "ignored": "legacy page heartbeat (no client)",
+                    "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
         _STATE["page"] = payload
+        _STATE["client"] = client
         _STATE["page_t"] = _now()
         _STATE["page_seq"] += 1
     return {"ok": True, "page_seq": _STATE["page_seq"],
@@ -162,7 +178,8 @@ def snapshot(include_history=10):
             "seq": _SEQ,
             "page": page,
             "page_age_s": round(now - _STATE["page_t"], 2) if _STATE["page_t"] else None,
-            "page_connected": bool(_STATE["page_t"] and (now - _STATE["page_t"]) < 3.0),
+            "page_connected": bool(_STATE.get("client") and _STATE["page_t"] and (now - _STATE["page_t"]) < 3.0),
+            "client": _STATE.get("client") or None,
             "page_seq": _STATE["page_seq"],
             "pending": sum(1 for c in _CMDS.values() if c.get("status") == "pending"),
             "running": sum(1 for c in _CMDS.values() if c.get("status") == "running"),
@@ -178,5 +195,5 @@ def reset():
         _CMDS.clear()
         _ORDER.clear()
         _SEQ = 0
-        _STATE.update({"page": {}, "page_t": 0.0, "page_seq": 0})
+        _STATE.update({"page": {}, "page_t": 0.0, "page_seq": 0, "client": ""})
     return {"ok": True}

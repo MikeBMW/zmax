@@ -849,6 +849,19 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(400, json.dumps({"ok": False, "err": str(e)}),
                                   "application/json; charset=utf-8")
+        if u.rstrip("/") in ("/space/tray/scene/nav", "/space/nav"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(min(max(0, n), 65536))
+                j = json.loads(raw.decode("utf-8")) if raw else {}
+                import space_nav_service as _NV
+                out = _NV.nav_api(j)
+                return self._send(200, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(400, json.dumps({"ok": False, "err": str(e)},
+                                                  ensure_ascii=False),
+                                  "application/json; charset=utf-8")
         if u.rstrip("/") in ("/space/skill/exec", "/space/skill/exec.json",
                              "/space/skill/api/exec", "/space/skill/api/exec.json"):
             try:
@@ -952,6 +965,18 @@ class H(BaseHTTPRequestHandler):
             r["ok"] = True
             r["age_s"] = round(_t.time() - float(r.get("t") or 0.0), 3) if r.get("t") else None
             return self._send(200, json.dumps(r, ensure_ascii=False), "application/json; charset=utf-8")
+        if p in ("/space/tray/scene/nav", "/space/tray/scene/nav.json",
+                 "/space/nav", "/space/nav.json"):
+            try:
+                import space_nav_service as _NV
+                live = str((qs.get("probe") or qs.get("live") or ["1"])[0]).lower() not in ("0", "false", "no")
+                out = _NV.status_payload(live=live)
+                return self._send(200, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "nav: %s" % e},
+                                                  ensure_ascii=False),
+                                  "application/json; charset=utf-8")
         if p in ("/space/tray/scene/cmd.json", "/space/tray/scene/cmd",
                  "/space/tray/scene/arm_state.json", "/space/tray/scene/arm_state"):
             try:
@@ -960,8 +985,12 @@ class H(BaseHTTPRequestHandler):
                     out = _CMD.snapshot(include_history=int(qs.get("h", ["8"])[0] or 8))
                 else:
                     since = int(qs.get("since", ["0"])[0] or 0)
-                    out = {"ok": True, "since": since, "cmd": _CMD.poll(since),
-                           "page_connected": _CMD.snapshot(include_history=1).get("page_connected")}
+                    client = (qs.get("client") or [None])[0]
+                    snap = _CMD.snapshot(include_history=1)
+                    out = {"ok": True, "since": since, "client": client,
+                           "seq": snap.get("seq"),
+                           "cmd": _CMD.poll(since, client=client),
+                           "page_connected": snap.get("page_connected")}
                 return self._send(200, json.dumps(out, ensure_ascii=False),
                                   "application/json; charset=utf-8")
             except Exception as e:                              # noqa: BLE001

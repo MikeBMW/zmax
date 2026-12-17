@@ -24,6 +24,12 @@ ITEMS = [
      "默认 suspended 不接入主体逻辑; GET status/nodes.json/hooks.json/services.json, POST hook/unhook/suspend_all/layout; "
      "hook 状态持久化 zmax_data/state_space_hooks.json, 不改核心画布 JSON/连线 · 源 tools/space_state_space_service.py + flows/state_space_obs.json",
      "2026-12-16 22:40"),
+    ("nav", "★ VEH.5.422 物理世界导航服务 · /space/nav (场景红/蓝车移动 + tray 上下车)",
+     "GET /space/nav 状态 · POST {action:status|move|swap|load_blue|unload_red} · 红车/蓝车 fwd/st/aft 绕行避让 · 蓝车上车 2→4 盘 · 红车下车 6→5 层",
+     "VEH.5.422 物理世界导航: hook 服务 /space/tray/scene/nav, 经 space_scene_cmd → /space/tray/scene 页面 80ms 轮询真实执行 Three.js 车体/料盘动画; "
+     "move 支持 cart=red|blue + target=station|fwd|aft|park, 直线会撞另一台车时自动走右侧绕行车道 (x+760, 4070mm); swap 站台车与停车车对开不交叉; "
+     "load_blue=蓝车 tray 上车, unload_red=红车 tray 下车; 场景页 ④⑤⑥ 按钮也改走本服务; 多标签页按 client 绑定最近心跳页, 旧页抢不到指令 · 源 tools/space_nav_service.py + space_scene_cmd.py + space_tray_scene_page.py",
+     "2026-12-18 07:45"),
     ("model", "★ 模型总览 · 全系统 8 个模型台账 (INTACT 已服务化)",
      "625M 论文权重 · ckpt recovery_delta_full_cube_s3072 · 内部 unix socket · 不占端口 · 对外只有 8888",
      "把 external/INTACT-JEPA 包成常驻服务: 依赖(hydra/stable_worldmodel/paper_runtime)、显存、崩溃全隔离在那个进程; "

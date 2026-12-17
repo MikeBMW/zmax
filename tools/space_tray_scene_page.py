@@ -5172,7 +5172,7 @@ async function runCart(){
       adopted+' 件 (不用机械臂)';
   }catch(e){ statEl.textContent='上车失败: '+e.message; }
 }
-document.getElementById('bCart').onclick=()=>runCart();
+document.getElementById('bCart').onclick=()=>navServiceCall({action:'load_blue'});
 let DPLAN=null, DIKS=null;
 /* 车上的盘飞到桌面后, 要"改判"成桌面托盘: 脱离车体、落到桌面世界坐标、重新登记 TRAYBY_ID/TRAYS,
    否则下一步上料还指着车上的旧对象 (件会往车里放)。 */
@@ -5241,7 +5241,7 @@ async function runUnload(){
       ' / L 剩 '+(((CART3||{}).stacks||{}).L||[]).length+') · 各 1 只空 tray 回桌面 · 件留在车上';
   }catch(e){ statEl.textContent='下车失败: '+e.message; }
 }
-document.getElementById('bDown').onclick=()=>runUnload();
+document.getElementById('bDown').onclick=()=>navServiceCall({action:'unload_red'});
 /* 自测/取证用只读句柄 (页面内置, 不影响交互) */
 /* 现场心跳: 每 3s 把"状态栏/播放进度/在飞请求/JS 报错"回传给服务端。
    用户报"卡住了"时, 不靠猜 —— 直接看他浏览器那一刻到底停在哪。 */
@@ -5383,7 +5383,170 @@ async function runSwap(){
   statEl.textContent='换车完成: 站台 = '+bn+' (两侧 2 只空 tray · 中央顶视相机) · '+an
     +' 已整台开走 (盘和件都在车上) → 点 ⑥ 下车 把新车空盘搬回桌面 · 桌面方盘 R'+c.panR+'/L'+c.panL;
 }
-document.getElementById('bSwap').onclick=()=>runSwap();
+document.getElementById('bSwap').onclick=()=>navServiceCall({action:'swap'});
+/* ── VEH.5.422 物理世界导航 (页面侧执行器) ───────────────────────────────
+   红/蓝车移动、换车、蓝车 tray 上车、红车 tray 下车 全部由导航服务
+   POST /space/tray/scene/nav 下发 (scene_cmd kind=nav) 到本段执行;
+   页面按钮也只调导航服务, 不再直接动场景。 */
+function _navSlotP(slot){
+  if(!PARK) return null;
+  const k=({station:'st',st:'st','站台':'st','站台位':'st',
+            fwd:'fwd',front:'fwd','前':'fwd','前位':'fwd',park_fwd:'fwd',
+            aft:'aft',rear:'aft','后':'aft','后位':'aft',park_aft:'aft'})[String(slot||'').toLowerCase()];
+  return k ? {key:k, pos:PARK[k].slice()} : null;
+}
+function _navAtSlot(cart, slot){
+  if(!cart || !PARK) return false;
+  const p=(typeof slot==='string')?_navSlotP(slot):null;
+  const q=p?p.pos:(PARK[slot]||null);
+  if(!q) return false;
+  return Math.hypot(cart.pos[0]-q[0], cart.pos[1]-q[1]) < 40;
+}
+function _navSlotOf(cart){
+  if(!cart || !PARK) return null;
+  for(const k of ['st','fwd','aft']){ if(Math.hypot(cart.pos[0]-PARK[k][0], cart.pos[1]-PARK[k][1])<40) return k; }
+  return null;
+}
+function _navCart(color){
+  const k=String(color||'').toLowerCase();
+  if(k==='red'||k==='r'||k==='红'||k==='红车') return {c:CART3, color:'red', name:'红车'};
+  if(k==='blue'||k==='b'||k==='蓝'||k==='蓝车') return {c:CART2, color:'blue', name:'蓝车'};
+  throw new Error('cart 必须是 red 或 blue');
+}
+function _navCartState(color){
+  const c=(color==='red')?CART3:CART2;
+  if(!c || !c.group) return null;
+  const g=c.group;
+  const trayKids=g.children.filter(o=>o && o.userData &&
+      (o.userData.kind==='tray' || o.userData.role==='cartTray' || o.userData.role==='deskTray')).length;
+  const r={color:color, pos:[Math.round(g.position.x), Math.round(g.position.y)], slot:_navSlotOf(c), tray_children:trayKids};
+  if(color==='red' && c.stacks) r.stacks={R:(c.stacks.R||[]).length, L:(c.stacks.L||[]).length};
+  return r;
+}
+function navState(){
+  let sc=null;
+  if(_navAtSlot(CART2,'st')) sc='blue'; else if(_navAtSlot(CART3,'st')) sc='red';
+  STATION_CART=sc;
+  const trayInfo=function(id){
+    const t=TRAYBY_ID[id]; if(!t) return null;
+    const p=t.getWorldPosition(new THREE.Vector3());
+    let parent='scene';
+    if(CART2 && t.parent===CART2.group) parent='blue_cart';
+    else if(CART3 && t.parent===CART3.group) parent='red_cart';
+    return {id:id, parent:parent, pos:[Math.round(p.x),Math.round(p.y),Math.round(p.z)], visible:!!t.visible};
+  };
+  const busy=!!( (typeof REDLOAD!=='undefined' && REDLOAD.on) || (typeof FLIPLOAD!=='undefined' && FLIPLOAD.on)
+      || (typeof PLAY!=='undefined' && PLAY && PLAY.on) || (typeof NAV_BUSY!=='undefined' && NAV_BUSY) );
+  return {ts:Date.now(), station_cart:STATION_CART, station_slot_cart:sc, busy:busy,
+    slots:{station:PARK?PARK.st.slice():null, fwd:PARK?PARK.fwd.slice():null, aft:PARK?PARK.aft.slice():null},
+    blue:_navCartState('blue'), red:_navCartState('red'),
+    desk_trays:{R:trayInfo('R_tray1'), L:trayInfo('L_tray1')},
+    stat:String(statEl.textContent||'')};
+}
+async function _navMove(color, target, opts){
+  opts=opts||{};
+  if(!PARK) throw new Error('停车位未初始化');
+  const cc=_navCart(color), c=cc.c, other=(cc.color==='blue')?CART3:CART2;
+  if(!c || !c.group) throw new Error(cc.name+'未建');
+  let tgt=String(target||'').toLowerCase();
+  let sp=_navSlotP(tgt);
+  if(!sp && (tgt==='park'||tgt==='parking'||tgt==='停车位'||tgt==='车位')){
+    const free=[];
+    if(!(other && _navAtSlot(other,'fwd'))) free.push('fwd');
+    if(!(other && _navAtSlot(other,'aft'))) free.push('aft');
+    free.sort((a,b)=>Math.abs(PARK[a][1]-c.pos[1])-Math.abs(PARK[b][1]-c.pos[1]));
+    if(!free.length) throw new Error('无空闲停车位 (两台车已占 fwd/aft)');
+    sp={key:free[0], pos:PARK[free[0]].slice()};
+  }
+  if(!sp) throw new Error('target 只能是 station / fwd / aft / park');
+  if(other && _navAtSlot(other, sp.key)){
+    throw new Error('目标车位 '+sp.key+' 被'+(cc.color==='blue'?'红车':'蓝车')+'占用; 先移动它, 或用 swap 换车');
+  }
+  if(_navAtSlot(c, sp.key)){
+    return {color:cc.color, from_slot:sp.key, to_slot:sp.key, moved:false, route:[c.pos.slice()],
+            length_mm:0, detour:false, ms:0};
+  }
+  const x0=+c.pos[0], y0=+c.pos[1], p1=sp.pos, x1=+p1[0], y1=+p1[1];
+  const speed=Math.max(120, Math.min(1200, +(opts.speed||420)));
+  let route=[[x0,y0],[x1,y1]], detour=false;
+  if(other && other.group){
+    const ox=+other.group.position.x, oy=+other.group.position.y;
+    const pad=40, hx=300+pad, hy=500+pad;
+    const sameLane=Math.abs(ox-x0) < (hx+hx);
+    const mMin=Math.min(y0,y1)-hy, mMax=Math.max(y0,y1)+hy;
+    const blockedY=(oy+hy > mMin) && (oy-hy < mMax);
+    if(sameLane && blockedY){
+      const laneX=x0+760;                     // 右侧绕行车道: 离另一台车净距 80mm, 离黄桌(x<=950)远
+      route=[[x0,y0],[laneX,y0],[laneX,y1],[x1,y1]];
+      detour=true;
+    }
+  }
+  const pts=[];
+  route.forEach(function(p){ if(!pts.length || Math.hypot(p[0]-pts[pts.length-1][0], p[1]-pts[pts.length-1][1])>2) pts.push(p.slice()); });
+  let len=0; for(let i=1;i<pts.length;i++) len+=Math.hypot(pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1]);
+  const fromSlot=_navSlotOf(c);
+  const t0=performance.now();
+  if(opts.dry) return {color:cc.color, from:fromSlot, to:sp.key, moved:false, dry:true,
+                       route:pts, length_mm:Math.round(len), speed_mm_s:speed, detour:detour, ms:0};
+  statEl.textContent='VEH.5.422 导航: '+cc.name+' 前往 '+sp.key+
+      (detour?' (右侧绕行避让另一台车)':'')+' · '+Math.round(len)+'mm @ '+speed+'mm/s …';
+  for(let i=1;i<pts.length;i++){
+    const seg=Math.hypot(pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1]);
+    await slideGroup(c.group, pts[i], Math.max(200, seg/speed*1000));
+  }
+  c.pos=[x1,y1];
+  try{ attachCargo(c); }catch(e){}
+  STATION_CART=null; try{ STATION_CART=(_navAtSlot(CART2,'st')?'blue':(_navAtSlot(CART3,'st')?'red':null)); }catch(e){}
+  statEl.textContent='VEH.5.422 导航完成: '+cc.name+' '+fromSlot+' → '+sp.key+
+      (detour?' (绕行)':'')+' · '+Math.round(len)+'mm · '+Math.round(performance.now()-t0)+'ms';
+  draw(true);
+  return {color:cc.color, from:fromSlot, to:sp.key, moved:true, route:pts,
+          length_mm:Math.round(len), speed_mm_s:speed, detour:detour,
+          ms:Math.round(performance.now()-t0)};
+}
+async function _navSwap(){
+  if(!CART2 || !CART3 || !PARK) throw new Error('车体未建');
+  let sc=_navAtSlot(CART2,'st')?'blue':(_navAtSlot(CART3,'st')?'red':null);
+  if(!sc) throw new Error('站台无车: 先 move 一台车到 station');
+  STATION_CART=sc;
+  const other=(sc==='blue')?CART3:CART2;
+  if(!_navAtSlot(other,'fwd') && !_navAtSlot(other,'aft')) throw new Error('另一台车不在停车位 (fwd/aft), 无法换车');
+  await runSwap();
+  const st=String(statEl.textContent||'');
+  if(st.indexOf('换车完成')<0) throw new Error(st||'换车失败');
+  try{ draw(true); }catch(e){}
+}
+async function _navLoadBlue(){
+  if(!_navAtSlot(CART2,'st')) throw new Error('蓝车不在站台: 先 move blue→station 或 swap');
+  await runCart();
+  const st=String(statEl.textContent||'');
+  if(st.indexOf('完成')<0) throw new Error(st||'蓝车上车失败');
+  try{ draw(true); }catch(e){}
+}
+async function _navUnloadRed(){
+  if(!_navAtSlot(CART3,'st')) throw new Error('红车不在站台: 先 move red→station 或 swap');
+  const nR=(((CART3||{}).stacks||{}).R||[]).length, nL=(((CART3||{}).stacks||{}).L||[]).length;
+  if(nR<=0 && nL<=0) throw new Error('红车上没有可下车的 tray');
+  await runUnload();
+  const st=String(statEl.textContent||'');
+  if(st.indexOf('完成')<0) throw new Error(st||'红车下车失败');
+  try{ draw(true); }catch(e){}
+}
+async function navServiceCall(body){
+  body=Object.assign({wait:true}, body||{});
+  try{
+    statEl.textContent='VEH.5.422 导航服务: '+(body.action||'status')+' …';
+    const r=await fetch('/space/tray/scene/nav',{method:'POST',cache:'no-store',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const j=await r.json().catch(()=>({}));
+    if(j.ok){ statEl.textContent=j.stat || (String(statEl.textContent||'')); }
+    else { statEl.textContent='VEH.5.422 导航失败: '+(j.err||('HTTP '+r.status)); }
+    try{ draw(true); }catch(e){}
+    return j;
+  }catch(e){ statEl.textContent='VEH.5.422 导航失败: '+e.message; }
+}
+window.__NAV={state:navState, move:_navMove, swap:_navSwap, loadBlue:_navLoadBlue,
+              unloadRed:_navUnloadRed, call:navServiceCall, get PARK(){return PARK;}};
 let FILLPLAN=null, FILLIKS=null;
 async function runFill(){
   if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动'; return; }
@@ -6526,15 +6689,18 @@ setTimeout(resize,150); setTimeout(resize,600);
    kind=joint|tcp: 直接写 ARMS[side].q (rAF 插值, 不瞬移, 不经过预录关键帧).
    kind=action: vision / load_red / load_green / stop / reset (复用页面真实工序链). */
 (function(){
+  const CLIENT='c'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+  window.__SCENE_CLIENT=CLIENT;
   const LAST={id:+(window.__SCENE_CMD_LAST||0), busy:false, lastRes:null, lastAt:null};
   const DRIVE_TOK={R:0, L:0}, DRIVE_BUSY={R:false, L:false};
+  let NAV_BUSY=false;
   window.__SCENE_CMD_LAST=LAST.id;
   const _slp=(ms)=>new Promise(r=>setTimeout(r,ms));
   async function _post(url, body){
     const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
     return await r.json().catch(()=>({}));
   }
-  function _sceneBusy(){ return !!(REDLOAD.on || FLIPLOAD.on || (PLAY&&PLAY.on) || DRIVE_BUSY.R || DRIVE_BUSY.L); }
+  function _sceneBusy(){ return !!(REDLOAD.on || FLIPLOAD.on || (PLAY&&PLAY.on) || DRIVE_BUSY.R || DRIVE_BUSY.L || NAV_BUSY); }
   function _driveQ(side, qGoal, ms){
     return new Promise(function(res, rej){
       const arm=ARMS[side]; if(!arm) return rej(new Error(side+' 缺少机械臂'));
@@ -6581,6 +6747,34 @@ setTimeout(resize,150); setTimeout(resize,600);
       if(err>6.0) throw new Error('tcp 不可达: IK 残差 '+err.toFixed(1)+'mm');
       await _driveQ(side, q, c.dur_ms==null?200:+c.dur_ms);
       return {ok:true, kind:'tcp', side, q:q.slice(), tcp:t, err_mm:+err.toFixed(2)};
+    }
+    if(kind==='nav'){
+      const act=String(c.action||'status').toLowerCase();
+      if(act==='status'){
+        return {ok:true, kind:'nav', action:'status', state:navState(), stat:String(statEl.textContent||'')};
+      }
+      if(_sceneBusy()) throw new Error('scene busy: 工艺/驱动动作进行中');
+      NAV_BUSY=true;
+      try{
+        if(act==='move'){
+          const route=await _navMove(c.cart, c.target, {speed:c.speed});
+          const st=String(statEl.textContent||'');
+          return {ok:true, kind:'nav', action:'move', route:route, state:navState(), stat:st};
+        }
+        if(act==='swap'){
+          await _navSwap();
+          return {ok:true, kind:'nav', action:'swap', state:navState(), stat:String(statEl.textContent||'')};
+        }
+        if(act==='load_blue' || act==='load'){
+          await _navLoadBlue();
+          return {ok:true, kind:'nav', action:'load_blue', state:navState(), stat:String(statEl.textContent||'')};
+        }
+        if(act==='unload_red' || act==='unload'){
+          await _navUnloadRed();
+          return {ok:true, kind:'nav', action:'unload_red', state:navState(), stat:String(statEl.textContent||'')};
+        }
+        throw new Error('unknown nav action: '+act);
+      } finally { NAV_BUSY=false; }
     }
     if(kind==='action'){
       const action=String(c.action||'').toLowerCase();
@@ -6634,9 +6828,11 @@ setTimeout(resize,150); setTimeout(resize,600);
     if(LAST.busy) return;
     LAST.busy=true;
     try{
-      const r=await fetch('/space/tray/scene/cmd.json?since='+LAST.id,{cache:'no-store'});
+      const r=await fetch('/space/tray/scene/cmd.json?since='+LAST.id+'&client='+encodeURIComponent(CLIENT),{cache:'no-store'});
       if(!r.ok) return;
       const j=await r.json(), c=j&&j.cmd;
+      // 服务重启后指令序号从 1 重排: 页面缓存的 since 比服务端 seq 大 ⇒ 清 since 重新收
+      if(j && typeof j.seq==='number' && j.seq < LAST.id){ LAST.id=0; window.__SCENE_CMD_LAST=0; return; }
       if(!c || !c.id || c.id<=LAST.id) return;
       LAST.id=c.id; window.__SCENE_CMD_LAST=LAST.id;
       await _post('/space/tray/scene/cmd_ack',{id:c.id,status:'running'});
@@ -6655,7 +6851,7 @@ setTimeout(resize,150); setTimeout(resize,600);
     if(_postBusy) return; _postBusy=true;
     try{
       const q=function(k){ const a=ARMS[k]; return a?{q:a.q.map(v=>+v.toFixed(5)), q_deg:a.q.map(v=>+(v*180/Math.PI).toFixed(2)), tcp:a.tcp?a.tcp.map(v=>+v.toFixed(2)):null}:null; };
-      const body={ts:Date.now(), action:String(statEl.textContent||''), busy:_sceneBusy(),
+      const body={ts:Date.now(), client:CLIENT, action:String(statEl.textContent||''), busy:_sceneBusy(),
         driving:{R:!!DRIVE_BUSY.R,L:!!DRIVE_BUSY.L}, R:q('R'), L:q('L'),
         active:{red:!!REDLOAD.on, flip:!!FLIPLOAD.on, play:!!(PLAY&&PLAY.on)},
         lastCmd:LAST.lastRes?{id:LAST.lastRes.id, ok:!!(LAST.lastRes.out&&LAST.lastRes.out.ok), action:LAST.lastRes.out&&LAST.lastRes.out.action}:null};
