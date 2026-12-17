@@ -1752,9 +1752,8 @@ class H(BaseHTTPRequestHandler):
             try:
                 import space_flipmotor_page as _FM
                 sp = dict(_FM.SPEC)
-                for k in ("bodyD", "bodyL", "rearL", "rearD", "ringL", "ringD", "ribD", "flangeD", "flangeH",
-                          "flangeBoltN", "flangePCD", "sqW", "sqL", "shaftD", "shaftL", "hubD", "hubL",
-                          "armLen", "armW", "armT", "armR0", "armHoleR1", "armHoleR2", "connD", "connL", "theta"):
+                for k in ("hubD", "hubL", "boltN", "boltPCD", "clampW", "clampL", "clampT", "beamT", "beamOver",
+                          "tineL", "tineW", "tineT", "stripW", "beltW", "screwN", "gap", "theta"):
                     if k in qs:
                         try:
                             sp[k] = float(qs[k][0])
