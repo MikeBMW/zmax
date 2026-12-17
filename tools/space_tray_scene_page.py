@@ -21,6 +21,7 @@
 
 import json
 import os
+import random
 import time
 import urllib.request
 
@@ -327,8 +328,14 @@ def scene_payload():
     for i, q in enumerate(pay["pan"]["pos_mm"]):
         side = "R" if q[1] < tcy else "L"
         pid = "%s_tab%d" % (side, i % 2)
-        stack_pos.append({"xyz": [q[0], q[1], q[2]], "lvl": 0, "id": pid, "side": side, "on": "table", "ring": "red"})
-        mods.extend(_mods_of(q, pid, side, 0, variant="red"))
+        # 黄桌桌面每盘 12 个件: 红色拉环减到 5 个, 其余 7 个绿色拉环, 5 个红位随机散布 (随机组合颜色摆放)
+        ms = _mods_of(q, pid, side, 0, variant="green")
+        red_ks = set(random.Random("yellowtab-mix:" + pid).sample(range(n_pm), 5))
+        for mi, m in enumerate(ms):
+            if mi in red_ks:
+                m["ring"] = "red"
+        stack_pos.append({"xyz": [q[0], q[1], q[2]], "lvl": 0, "id": pid, "side": side, "on": "table", "ring": "mixed"})
+        mods.extend(ms)
     # 后面的灰色桌子: 同样相对位置 (桌面中心线, 同一两排 y) 摆 2 只方盘, 每盘 12 个绿色拉环光模块
     gray_cx = (pay["cart"]["pos_mm"][0] - pay["cart"]["size_mm"][0] / 2.0 - 60.0
                - pay["table"]["size_mm"][0] / 2.0)
@@ -347,9 +354,11 @@ def scene_payload():
     pay["rack"] = racks["R"]
     pay["pan"]["stack_pos"] = stack_pos
     pay["pan"]["mods"] = mods
-    pay["pan"]["stack_note"] = ("四台三层架子车各 2 组 × %d 盘 + 黄桌桌面 4 盘 + 灰桌桌面 4 盘 (2绿+2红) = %d 只方盘, 共 %d 个模块"
-                                " (绿色 408 = 灰桌后 2 台架子车 384 + 灰桌桌面 2 绿盘 24; 红色 456 = 黄桌两端 2 台架子车 384 + 黄桌桌面 4 盘 48 + 灰桌桌面 2 红盘 24)"
-                                % (RACK_STACK_LEVELS, len(stack_pos), len(mods)))
+    n_g = sum(1 for m in mods if m.get("ring") == "green")
+    n_r = sum(1 for m in mods if m.get("ring") == "red")
+    pay["pan"]["stack_note"] = ("四台三层架子车各 2 组 × %d 盘 + 黄桌桌面 4 盘 (每盘 12 件: 红 5 + 绿 7, 红位随机散布) + 灰桌桌面 4 盘 (2绿+2红) = %d 只方盘, 共 %d 个模块"
+                                " (绿色 %d = 灰桌后 2 台架子车 384 + 灰桌桌面 2 绿盘 24 + 黄桌桌面 4 盘各 7 绿 28; 红色 %d = 灰桌后 2 台红架车 384 + 灰桌桌面 2 红盘 24 + 黄桌桌面 4 盘各 5 红 20)"
+                                % (RACK_STACK_LEVELS, len(stack_pos), len(mods), n_g, n_r))
     # tray 栈: 两侧各一塔, 各向上叠 6 只 (层距 10mm)
     trs = sorted(pay["tray"]["pos_mm"], key=lambda q: q[1])
     stacks = []
