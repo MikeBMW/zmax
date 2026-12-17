@@ -11,7 +11,7 @@
 ⚠ 真源口径: 唯一资料是现场照片 /home/ubuntu/Documents/翻转电机.jpg (3648×1680, 无任何尺寸标注)。
    照片可见: 左侧翻转电机 (EPAS 集成伺服, 输出端带银色夹持板); 右侧为长叉夹爪:
    两根平行长指 (每指=两条银条夹一条同步带, 内嵌齿形), 上端黑色滑座/横梁挂在上方安装板, 手指朝下,
-   量级: 手指长 ~420mm, 指宽 ~34mm, 两指开档 ~90mm (按 M4 螺钉头/带齿距比例估算)。
+   量级: 照片比例估算手指长 ~420mm; 2026-12-17 按用户要求改为指长 100mm (10cm), 指宽 ~34mm, 两指开档 ~90mm。
    ⇒ 全部尺寸为**按照片比例估算的示意口径** (不是图纸尺寸); 页面/JSON 显式标注, URL 可覆盖。
 """
 
@@ -19,12 +19,12 @@ SPEC = {
     "name": "长叉夹爪 (翻转电机驱动的双长指夹爪)",
     "src": "/home/ubuntu/Documents/翻转电机.jpg (现场照片, 无尺寸标注 → 几何为按照片比例估算的示意口径)",
     "note": "翻转轴毂 Ø84×26 (6×M6 @PCD70) + 夹持板 40×68×8 (2×M6, 接电机输出端) → 横梁 厚34 两端越出指宽 12 "
-            "→ 两根长指 420×34×22 (每指: 内银条 11 + 同步带 12(齿形) + 外银条 11, 外条 4×M4 螺钉) "
+            "→ 两根长指 100×34×22 (每指: 内银条 11 + 同步带 12(齿形) + 外银条 11, 外条 4×M4 螺钉; 指长按用户要求 2026-12-17 由 420 改 100mm) "
             "→ 两指间开档 gap=90 (滑块可调) · 整个长叉绕 X 翻转 θ=0..180° (滑块)。尺寸按照片比例估算(示意)。",
     "hubD": 84.0, "hubL": 26.0, "boltN": 6.0, "boltPCD": 70.0,
     "clampW": 40.0, "clampL": 68.0, "clampT": 8.0,
     "beamT": 34.0, "beamOver": 12.0,
-    "tineL": 420.0, "tineW": 34.0, "tineT": 22.0,
+    "tineL": 100.0, "tineW": 34.0, "tineT": 22.0,
     "stripW": 11.0, "beltW": 12.0, "screwN": 4.0,
     "gap": 90.0, "theta": 0.0,
 }
@@ -76,7 +76,7 @@ FM_HTML = r"""<!DOCTYPE html>
 const Q=new URLSearchParams(location.search);
 const S={hubD:84,hubL:26,boltN:6,boltPCD:70,
          clampW:40,clampL:68,clampT:8,beamT:34,beamOver:12,
-         tineL:420,tineW:34,tineT:22,stripW:11,beltW:12,screwN:4,gap:90,theta:0};
+         tineL:100,tineW:34,tineT:22,stripW:11,beltW:12,screwN:4,gap:90,theta:0};
 ["hubD","hubL","boltN","boltPCD","clampW","clampL","clampT","beamT","beamOver",
  "tineL","tineW","tineT","stripW","beltW","screwN","gap","theta"].forEach(k=>{
   const v=parseFloat(Q.get(k)); if(isFinite(v)) S[k]=v;

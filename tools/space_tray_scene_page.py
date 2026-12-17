@@ -402,34 +402,38 @@ def scene_payload():
                      "body": [25.0, 90.0, 25.0]}],
         "src": "space/topcam SPEC (body 90×25×25 / tilt 35°)"}
     # ── 翻转电机 + 长叉夹爪 ×2 (2026-12-17): 黑色机器人两侧桌面各 1 台, 4×M8 螺栓固定, 夹光模块翻转 180° ──
-    _flip_spec = {"tineL": 420.0, "tineW": 34.0, "tineT": 22.0, "beamT": 34.0,
+    _flip_spec = {"tineL": 100.0, "tineW": 34.0, "tineT": 22.0, "beamT": 34.0,
                   "hubD": 84.0, "hubL": 26.0, "clampW": 40.0, "clampL": 68.0, "clampT": 8.0,
-                  "gap_open": 90.0, "gap_clamped": 24.0, "axis_z": 520.0,
-                  "theta_range": [0, 180], "ctrl_axis": "X",
-                  "module": "光模块 149.7×22.58×10 竖夹在两长指间随叉翻转"}
+                  "gap_open": 90.0, "gap_clamped": 24.0, "axis_z": 200.0,
+                  "theta_range": [0, 180], "theta_default": 90.0, "ctrl_axis": "X",
+                  "mount": "卧式平躺: 底板贴桌面螺栓固定 + 低底块托电机, 电机/叉轴水平 (无高立柱)",
+                  "module": "光模块 149.7×22.58×10 横夹在两长指间 (长轴沿 X) 随叉翻转"}
     pay["flip_motors"] = {
-        "name": "翻转电机 (长叉夹爪) ×2 · 黑色机器人两侧桌面",
+        "name": "翻转电机 (长叉夹爪) ×2 · 黑色机器人两侧桌面 · 平躺安装",
         "note": "黑色机器人 (+X 黄桌 / −X 灰桌) 两侧各 1 台翻转电机 (EPAS 集成伺服) + 长叉夹爪: "
-                "叉轴沿 X, 夹住光模块 (长轴竖直) 后绕 X 轴翻转 θ=0..180° 翻正反面; "
-                "电机底座板用 4×M8 螺栓固定在桌面 (带平垫+六角头); 叉轴高 520mm → 长指 420 下垂尖端距桌面 24mm",
+                "卧式平躺装在桌面 (底板贴桌面 4×M8 螺栓固定, 低底块托住电机, 无高立柱), 默认 θ=90° 叉子水平平躺; "
+                "叉轴沿 X, 叉轴高 200mm; 长指 100mm (10cm) → θ=0 下垂尖端距桌面 24mm, 绕 X 轴 θ 0..180° 翻光模块正反面; "
+                "光模块横夹在两长指间 (gap=24) 长轴沿 X",
         "spec": _flip_spec,
         "units": [
-            {"id": "flipY", "table": "yellow (+X 黄桌)", "fork_axis": [600.0, -504.0, 520.0],
-             "yaw_deg": 0.0, "gap": 24.0,
+            {"id": "flipY", "table": "yellow (+X 黄桌)", "fork_axis": [600.0, -504.0, 200.0],
+             "yaw_deg": 0.0, "gap": 24.0, "theta_default": 90.0,
              "plate": {"size": [180.0, 80.0, 12.0], "center_local": [-90.0, 0.0],
                        "center_world": [510.0, -504.0, 6.0], "bolt": "M8×4"},
              "bolts_local": [[-160.0, -24.0], [-160.0, 24.0], [-20.0, -24.0], [-20.0, 24.0]],
              "bolts_world_xy": [[440.0, -528.0], [440.0, -480.0], [580.0, -528.0], [580.0, -480.0]],
-             "clearance": {"to_table_edge_y": 6.0, "to_pan_front_edge_y": 9.0, "tine_to_pan_mm": 3.0},
-             "mount_note": "黄桌前缘空条 y∈[-550,-455] (宽95), 底板 180×80 落在 y∈[-544,-464], x∈[420,600]; 避让前排行盘 (盘沿 y=-455) 3mm"},
-            {"id": "flipG", "table": "gray (−X 灰桌)", "fork_axis": [-450.0, 250.0, 520.0],
-             "yaw_deg": 0.0, "gap": 24.0,
+             "clearance": {"to_table_edge_y": 6.0, "to_pan_front_edge_y": 9.0, "tine_to_pan_mm": 3.0,
+                           "tine_tip_to_table_mm": 24.0},
+             "mount_note": "黄桌前缘空条 y∈[-550,-455] (宽95), 底板 180×80 落在 y∈[-544,-464], x∈[420,600]; 低底块 140×86×147 托电机; 默认 θ=90° 平躺"},
+            {"id": "flipG", "table": "gray (−X 灰桌)", "fork_axis": [-450.0, 250.0, 200.0],
+             "yaw_deg": 0.0, "gap": 24.0, "theta_default": 90.0,
              "plate": {"size": [180.0, 140.0, 16.0], "center_local": [-105.0, 0.0],
                        "center_world": [-555.0, 250.0, 8.0], "bolt": "M8×4"},
              "bolts_local": [[-175.0, -55.0], [-175.0, 55.0], [-35.0, -55.0], [-35.0, 55.0]],
              "bolts_world_xy": [[-625.0, 195.0], [-625.0, 305.0], [-485.0, 195.0], [-485.0, 305.0]],
-             "mount_note": "灰桌中央靠黑车侧, 底板 180×140 @(-555,250), x∈[-645,-465], y∈[180,320]"}],
-        "src": "space_flipmotor SPEC (长叉夹爪 420×34×22 ×2 · 开档 · 轴毂 φ84×26 · 夹持板 40×68×8) + 设计底座/立柱"}
+             "clearance": {"tine_tip_to_table_mm": 24.0},
+             "mount_note": "灰桌中央靠黑车侧, 底板 180×140 @(-555,250), x∈[-645,-465], y∈[180,320]; 低底块 140×86×143; 默认 θ=90° 平躺"}],
+        "src": "space_flipmotor SPEC (长叉夹爪 100×34×22 ×2 · 开档 · 轴毂 φ84×26 · 夹持板 40×68×8) + 设计底座/低底块 (平躺)"}
     return pay
 
 
@@ -1042,7 +1046,7 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <div class="jh"><b>翻转电机 · 长叉夹爪</b><span id="flipVal">θ 0°</span></div>
     <div class="jrow"><input type="range" id="flipRng" min="0" max="180" step="1" value="0" style="flex:1"></div>
     <div class="jrow"><button class="jb" data-th="0">0°</button><button class="jb" data-th="90">90°</button><button class="jb" data-th="180">180°</button><button class="jb" id="flipPlay" style="flex:1">▶ 演示 0→180°</button></div>
-    <div class="jnote">2 台: 黄桌前缘 (600,-500) / 灰桌靠黑车侧 (-450,250) · 底座板 4×M8 螺栓固定桌面 · 叉轴高 520 · 长指 420 夹住光模块竖立, 绕 X 轴翻转 180° 翻正反面</div>
+    <div class="jnote">2 台卧式平躺: 黄桌前缘 (600,-504) / 灰桌靠黑车侧 (-450,250) · 底板贴桌面 4×M8 螺栓固定 + 低底块托电机 (无高立柱) · 叉轴高 200 · 指长 100mm · 默认 θ=90° 叉子水平平躺 · θ 0..180° 绕 X 轴翻转光模块正反面</div>
   </div>
   <div id="hint">拖动=旋转 · 滚轮=缩放 · 🎮 关节 J1–J6 可点动 (± 步进) · 🔄 翻转电机 θ 0..180° · 播放时点动会自动停播</div>
   <div id="err"></div>
@@ -1985,13 +1989,9 @@ function buildFlipMotor(u){
     const hd=new THREE.Mesh(new THREE.CylinderGeometry(7.2,7.2,8.5,6),mBolt);
     hd.rotation.x=Math.PI/2; hd.position.set(bx,by,topZ+2.2+4.25); hd.name='boltM8'; g.add(hd);
   });
-  /* 立柱: 桌面(底板顶) → 电机底 (-41) */
+  /* 平躺低底块: 贴底板托住电机 (无高立柱; 140×86×H 低座, 电机卧式水平放上面) */
   const colTop=-41, colBot=topZ, colH=Math.max(1,colTop-colBot);
-  const col=box(56,50,colH,mDark); col.position.set(-105,0,(colTop+colBot)/2); col.name='standColumn'; g.add(col);
-  /* 加强筋 (两侧斜撑, 立柱→底板) */
-  [-1,1].forEach(sy=>{
-    const rb=box(96,7,26,mDark); rb.position.set(-105+ (96/2)*0.0, sy*31, topZ+13+13); rb.name='rib'; g.add(rb);
-  });
+  const col=box(140,86,colH,mDark); col.position.set(-96,0,(colTop+colBot)/2); col.name='motorBase'; g.add(col);
   /* 翻转电机本体 (EPAS 集成伺服): 长 150×82×82, 轴线沿 X; 后端盖 + 前端法兰 + 耦合 */
   const mb=box(150,82,82,mBlack); mb.position.set(-96,0,0); mb.name='flipMotorBody'; g.add(mb);
   [-1,1].forEach(sz=>{ for(let k=0;k<4;k++){ const fin=box(140,3,10,mDark);
@@ -2008,19 +2008,19 @@ function buildFlipMotor(u){
     const b=new THREE.Mesh(new THREE.CylinderGeometry(3.2,3.2,4,12),mBolt);
     b.rotation.z=Math.PI/2; b.position.set(14,35*Math.cos(a),35*Math.sin(a)); g.add(b);
   }
-  /* 长叉夹爪 (绕 X 轴旋转组): 横梁 + 双长指 420×34×22 (内银条7+同步带8+外银条7) + 4×M4; 光模块竖夹在两指间 */
+  /* 长叉夹爪 (绕 X 轴旋转组): 横梁 + 双长指 100×34×22 (内银条7+同步带8+外银条7) + 4×M4; 光模块横夹在两指间 */
   const fg=new THREE.Group(); fg.name='forkRot'; g.add(fg);
-  const gap=(u.gap!=null?u.gap:24), tW=34, tL=420, beamOver=12;
+  const gap=(u.gap!=null?u.gap:24), tW=34, tL=100, beamOver=12;
   const beam=box(26, 2*(gap/2+tW+beamOver), 34, mDark);
   beam.position.set(0,0,-59); beam.name='beam'; fg.add(beam);
   [-1,1].forEach(sg=>{
     const yc=sg*(gap/2+tW/2);
     [[-7.5,7,mSteel],[0,8,mBelt],[7.5,7,mSteel]].forEach(([xc,w,m])=>{
-      const t=box(w,tW,tL,m); t.position.set(xc,yc,-286); t.name='tine'; fg.add(t);
+      const t=box(w,tW,tL,m); t.position.set(xc,yc,-76-tL/2); t.name='tine'; fg.add(t);
     });
     for(let k=0;k<4;k++){
       const s=new THREE.Mesh(new THREE.CylinderGeometry(2.5,2.5,3,10),mBolt);
-      s.rotation.z=Math.PI/2; s.position.set(sg*12.4, yc, -150-k*90); s.name='m4'; fg.add(s);
+      s.rotation.z=Math.PI/2; s.position.set(sg*12.4, yc, -94 - k*((tL-36)/3)); s.name='m4'; fg.add(s);
     }
   });
   const mod=new THREE.Group(); mod.name='clampedModule';
@@ -2030,8 +2030,8 @@ function buildFlipMotor(u){
       m.position.set((x0+x1)/2,0,z||0); mod.add(m); };
     bx(xA,xB,H,matMetal); bx(xB,xC,H,matPlast); bx(xC,xD,rh,matRing,(rh-H)/2);
   }
-  mod.rotation.y=-Math.PI/2;      // 模块长边→竖直, 厚 10→X, 宽 22.58→Y (正好卡在两指间 gap 24)
-  mod.position.set(0,0,-410); fg.add(mod);
+  // 长指改 100mm 后: 光模块横夹 (长轴沿 X 穿过指间, 宽 22.58 沿 Y 正好卡进 gap 24, 厚 10 沿 Z)
+  mod.position.set(0,0,-76-tL*0.60); fg.add(mod);
   return {group:g, fork:fg};
 }
 (D.flip_motors&&Array.isArray(D.flip_motors.units)?D.flip_motors.units:[]).forEach(u=>{
@@ -2039,7 +2039,8 @@ function buildFlipMotor(u){
   o.group.position.set(u.fork_axis[0],u.fork_axis[1],u.fork_axis[2]);
   o.group.rotation.z=(u.yaw_deg||0)*Math.PI/180;
   scene.add(o.group);
-  FLIP_UNITS.push({id:u.id, group:o.group, fork:o.fork, axis:u.fork_axis.slice(), theta:0, gap:(u.gap!=null?u.gap:24)});
+  FLIP_UNITS.push({id:u.id, group:o.group, fork:o.fork, axis:u.fork_axis.slice(), theta:0,
+                   defaultTheta:(u.theta_default!=null?+u.theta_default:90), gap:(u.gap!=null?u.gap:24)});
 });
 window.__TSC=window.__TSC||{}; window.__TSC.flipMotors=FLIP_UNITS;
 function setFlipTheta(d){
@@ -2058,11 +2059,12 @@ function setFlipTheta(d){
   btn.onclick=()=>{ const on=!pn.classList.contains('on'); pn.classList.toggle('on',on); btn.classList.toggle('on',on); };
   if(rng) rng.oninput=()=>setFlipTheta(rng.value);
   pn.querySelectorAll('[data-th]').forEach(b=>b.onclick=()=>setFlipTheta(+b.dataset.th));
-  if(pb) pb.onclick=()=>{ const t0=performance.now(), dur=1400; pb.disabled=true;
+  if(pb) pb.onclick=()=>{ const t0=performance.now(), dur=1600; pb.disabled=true; setFlipTheta(0);
     (function step(t){ const f=Math.min(1,(t-t0)/dur); const e=f<0.5?2*f*f:1-Math.pow(-2*f+2,2)/2;
-      setFlipTheta((+rng.value||0)<90 ? 180*e : 180*(1-e));
-      if(f<1) requestAnimationFrame(step); else { setFlipTheta((+rng.value||0)<90?180:0); pb.disabled=false; } })(t0);
+      setFlipTheta(180*e);
+      if(f<1) requestAnimationFrame(step); else { setFlipTheta(180); pb.disabled=false; } })(t0);
   };
+  setFlipTheta(FLIP_UNITS.length?FLIP_UNITS[0].defaultTheta:90);   /* 默认 θ=90°: 长叉水平平躺 */
 })();
 
 const JV=(URDF.joints||[]).filter(j=>j.type==='revolute'||j.type==='continuous');
