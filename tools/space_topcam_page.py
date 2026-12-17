@@ -20,8 +20,13 @@ SPEC = {
     "flangeD": 189.0, "flangeH": 12.0,                # 底座法兰 Ø189 (R×1.35) × 12
     "bodyW": 90.0, "bodyH": 25.0, "bodyD": 25.0,      # 相机机身: 宽(沿Y) 90 · 高(Z) 25 · 厚(X) 25
     "gap": 6.0, "tilt": 35.0, "fovH": 87.0, "fovV": 58.0,
+    # 新增: 前后双视相机 (前视 + 后视, 关于 x=0 镜像, 俯角相同 ⇒ 前后对称)
+    "dualC": 13.0,                                    # 每台机身中心沿 ±X 偏 13mm (背部净距 = 2*13 - 25*... ≈ 5.5mm)
+    "dualGap": 5.5,
+    "dualMode": 0,                                    # 0=单前视(原) 1=前后双视
     "src": "tools/web/tcp-ar.html · TCAM + axis1H (URDF joint_1 z=0.328)",
-    "note": "立柱 Ø140 h328 (=1轴高) @ x0/y+250 · 法兰 Ø189×12 · 相机 D435 模板 90×25×25 俯角 35° FOV 87°×58°",
+    "note": "立柱 Ø140 h328 (=1轴高) @ x0/y+250 · 法兰 Ø189×12 · 相机 D435 模板 90×25×25 俯角 35° FOV 87°×58° · "
+            "新增前后双视: 前视(朝+X) + 后视(朝−X) 关于 x=0 镜像, 各俯 35°, 中座 30×44, 背部净距 5.5mm",
 }
 
 TOPCAM_HTML = r"""<!DOCTYPE html>
@@ -39,6 +44,11 @@ TOPCAM_HTML = r"""<!DOCTYPE html>
  .val{color:var(--cy);font-variant-numeric:tabular-nums;font-weight:600}
  .btn{font:12px system-ui;padding:5px 10px;border:1px solid var(--ln);background:#fff;border-radius:6px;cursor:pointer}
  .btn:hover{background:#f2f6f8}
+ .btn.on{background:var(--cy);border-color:var(--cy);color:#fff}
+ .seg{display:inline-flex;gap:0}
+ .seg .btn{border-radius:0;margin-left:-1px}
+ .seg .btn:first-child{border-radius:6px 0 0 6px;margin-left:0}
+ .seg .btn:last-child{border-radius:0 6px 6px 0}
  .wrap{display:grid;grid-template-columns:1fr 1fr .96fr;grid-template-rows:1fr 1fr;gap:10px;padding:10px;height:calc(100vh - 52px)}
  .p{background:var(--pn);border:1px solid var(--ln);border-radius:8px;position:relative;overflow:hidden;
     box-shadow:0 1px 2px rgba(16,24,40,.04)}
@@ -49,7 +59,9 @@ TOPCAM_HTML = r"""<!DOCTYPE html>
 </style></head><body>
 <header>
   <h1>space/topcam · <span id="nm">顶视相机 (具身智能第三视角)</span></h1>
+  <span class="seg"><button class="btn on" id="bSingle" title="原单前视相机 (朝 +X)">① 单前视</button><button class="btn" id="bDual" title="新增: 前视+后视双相机, 关于 x=0 镜像, 前后对称">② 前后双视</button></span>
   <span class="tag">立柱 φ<span class="val" id="vD"></span> × 高 <span class="val" id="vH"></span> mm (1 轴高) · 法兰 φ<span class="val" id="vF"></span>×12 · 机身 <span class="val" id="vW"></span>×25×25 · 俯角 <span class="val" id="vT"></span>° · FOV <span class="val" id="vFH"></span>°×<span class="val" id="vFV"></span>°</span>
+  <span class="tag" id="dualTag" style="display:none">双视: 前视+后视 对称 ±<span class="val" id="vDC"></span>mm · 背净距 <span class="val" id="vDG"></span>mm</span>
   <button class="btn" id="bCopy" title="右键任意视图 → 复制图片; 点这里复制四联整图">📋 复制整图</button>
 </header>
 <div class="wrap">
@@ -61,9 +73,10 @@ TOPCAM_HTML = r"""<!DOCTYPE html>
 <script>
 const Q=new URLSearchParams(location.search);
 const S={colD:140,colH:328,colY:250,flangeD:189,flangeH:12,
-         bodyW:90,bodyH:25,bodyD:25,gap:6,tilt:35,fovH:87,fovV:58};
-["colD","colH","colY","flangeD","flangeH","bodyW","bodyH","bodyD","gap","tilt","fovH","fovV"]
+         bodyW:90,bodyH:25,bodyD:25,gap:6,tilt:35,fovH:87,fovV:58,dualC:13,dualGap:5.5};
+["colD","colH","colY","flangeD","flangeH","bodyW","bodyH","bodyD","gap","tilt","fovH","fovV","dualC","dualGap"]
   .forEach(k=>{const v=parseFloat(Q.get(k)); if(isFinite(v)) S[k]=v;});
+let MODE=(Q.get('mode')==='dual'||Q.get('dual')==='1')?'dual':'single';
 vD.textContent=S.colD; vH.textContent=S.colH; vF.textContent=S.flangeD;
 vW.textContent=S.bodyW; vT.textContent=S.tilt; vFH.textContent=S.fovH; vFV.textContent=S.fovV;
 
@@ -72,26 +85,41 @@ const R=S.colD/2, RF=S.flangeD/2, H=S.colH, CY=S.colY, FH=S.flangeH;
 const TILT=S.tilt*Math.PI/180, CT=Math.cos(TILT), ST=Math.sin(TILT);
 const ORG=[0,CY,H+S.gap];                                   // 相机局部原点 (立柱顶 +6)
 function CW(p){ return [ORG[0]+p[0]*CT+p[2]*ST, ORG[1]+p[1], ORG[2]-p[0]*ST+p[2]*CT]; }
-const CC=[[-S.bodyD/2,-S.bodyW/2,0],[S.bodyD/2,-S.bodyW/2,0],[S.bodyD/2,S.bodyW/2,0],[-S.bodyD/2,S.bodyW/2,0],
-          [-S.bodyD/2,-S.bodyW/2,S.bodyH],[S.bodyD/2,-S.bodyW/2,S.bodyH],[S.bodyD/2,S.bodyW/2,S.bodyH],[-S.bodyD/2,S.bodyW/2,S.bodyH]]
-         .map(CW);
+const CCL=[[-S.bodyD/2,-S.bodyW/2,0],[S.bodyD/2,-S.bodyW/2,0],[S.bodyD/2,S.bodyW/2,0],[-S.bodyD/2,S.bodyW/2,0],
+           [-S.bodyD/2,-S.bodyW/2,S.bodyH],[S.bodyD/2,-S.bodyW/2,S.bodyH],[S.bodyD/2,S.bodyW/2,S.bodyH],[-S.bodyD/2,S.bodyW/2,S.bodyH]];
+const CC=CCL.map(CW);
 const FACES=[[0,1,2,3],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]];
 const BFILL=['#1d2733','#3f4d5c','#232f3c','#1b2430','#232f3c','#28323d'];
 const LENS=CW([S.bodyD/2,0,S.bodyH/2]);
+/* ── 新增 ② 前后双视相机: 前视(朝+X) + 后视(朝−X, 绕 Z 转 180°) 关于 x=0 镜像, 俯角同为 35° ⇒ 前后对称 ── */
+const DX=S.dualC;
+function CWF(p){ const q=CW(p); return [q[0]+DX, q[1], q[2]]; }      // 前视机身 (整体 +DX)
+function CWR(p){ const q=CWF(p); return [-q[0], q[1], q[2]]; }     // 后视机身 = 前视关于 x=0 镜像
+const CF=CCL.map(CWF), CR=CCL.map(CWR);
+const LENS_F=CWF([S.bodyD/2,0,S.bodyH/2]), LENS_R=CWR([S.bodyD/2,0,S.bodyH/2]);
+const MOUNT=[ [-15,CY-22,H-10],[15,CY-22,H-10],[15,CY+22,H-10],[-15,CY+22,H-10],
+              [-15,CY-22,H+S.gap],[15,CY-22,H+S.gap],[15,CY+22,H+S.gap],[-15,CY+22,H+S.gap] ];
 /* ── 视锥: 87°×58° 打到台面 z=0 的覆盖区 (与 tcp-ar.html drawTopCam 同式) ── */
 const FWD=[CT,0,-ST], RGT=[0,1,0], UPV=[ST,0,CT];
+const FWD_R=[-CT,0,-ST], RGT_R=[0,-1,0], UPV_R=[-ST,0,CT];
 const TH=Math.tan(S.fovH*Math.PI/360), TV=Math.tan(S.fovV*Math.PI/360);
-function hitZ0(sx,sy){
-  const d=[FWD[0]+RGT[0]*TH*sx+UPV[0]*TV*sy,
-           FWD[1]+RGT[1]*TH*sx+UPV[1]*TV*sy,
-           FWD[2]+RGT[2]*TH*sx+UPV[2]*TV*sy];
+const SGN=[[-1,-1],[1,-1],[1,1],[-1,1]];
+function hitRay(L,sx,sy,fr){
+  const F=fr.f, R_=fr.r, U=fr.u;
+  const d=[F[0]+R_[0]*TH*sx+U[0]*TV*sy,
+           F[1]+R_[1]*TH*sx+U[1]*TV*sy,
+           F[2]+R_[2]*TH*sx+U[2]*TV*sy];
   if(d[2]>=-1e-9) return null;
-  const t=-LENS[2]/d[2];
-  return [LENS[0]+d[0]*t, LENS[1]+d[1]*t, 0];
+  const t=-L[2]/d[2];
+  return [L[0]+d[0]*t, L[1]+d[1]*t, 0];
 }
-const FP=[[-1,-1],[1,-1],[1,1],[-1,1]].map(s=>hitZ0(s[0],s[1]));
-const XN=Math.min(...FP.map(p=>p[0])), XF=Math.max(...FP.map(p=>p[0]));
-const YN=[Math.min(FP[0][1],FP[1][1]),Math.max(FP[0][1],FP[1][1])];
+const FR_S={f:FWD,r:RGT,u:UPV}, FR_D={f:FWD_R,r:RGT_R,u:UPV_R};
+const FP=SGN.map(s=>hitRay(LENS,s[0],s[1],FR_S));
+const covOf=ps=>{ const xn=Math.min(...ps.map(p=>p[0])), xf=Math.max(...ps.map(p=>p[0]));
+  return {xn,xf,yn:[Math.min(ps[0][1],ps[1][1]),Math.max(ps[0][1],ps[1][1])]}; };
+const CV=covOf(FP), XN=CV.xn, XF=CV.xf, YN=CV.yn;
+const FPF=SGN.map(s=>hitRay(LENS_F,s[0],s[1],FR_S)), FPR=SGN.map(s=>hitRay(LENS_R,s[0],s[1],FR_D));
+const CVF=covOf(FPF), CVR=covOf(FPR);
 /* ── 基础工具 ── */
 function setup(id){
   const cv=document.getElementById(id), dpr=Math.min(devicePixelRatio||1,2);
@@ -163,64 +191,124 @@ function mkFit(view,pts,w,h,pad){
 function circle3(n,cx,cy,r,z){const o=[];for(let i=0;i<n;i++){const a=2*Math.PI*i/n;o.push([cx+r*Math.cos(a),cy+r*Math.sin(a),z]);}return o;}
 const COLTOP=circle3(36,0,CY,R,H), COLBOT=circle3(36,0,CY,R,0);
 const FLTOP=circle3(36,0,CY,RF,FH), FLBOT=circle3(36,0,CY,RF,0);
-function bodyFaces(V2,F){
-  return FACES.map((f,i)=>({i,p:f.map(k=>F.P(CC[k])),
-      d:f.reduce((a,k)=>a+V2.d(CC[k]),0)/4})).sort((a,b)=>b.d-a.d);
+function bodyFaces(V2,F,P8){
+  const B=P8||CC;
+  return FACES.map((f,i)=>({i,p:f.map(k=>F.P(B[k])),
+      d:f.reduce((a,k)=>a+V2.d(B[k]),0)/4})).sort((a,b)=>b.d-a.d);
+}
+const BOXEDG=[[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+function polyBox(g,F,P8,fill,stroke,lw){
+  poly(g,[0,1,2,3].map(k=>F.P(P8[k])),fill,stroke,lw);
+  poly(g,[4,5,6,7].map(k=>F.P(P8[k])),fill,stroke,lw);
+  BOXEDG.forEach(([a,b])=>{const p=F.P(P8[a]),q=F.P(P8[b]);
+    g.beginPath();g.moveTo(p[0],p[1]);g.lineTo(q[0],q[1]);g.strokeStyle=stroke||'#8aa0b8';g.lineWidth=lw||1;g.stroke();});
+}
+function raySet(g,F,L,pts,col,dash){
+  const s0=F.P(L);
+  (pts||[]).forEach(p3=>{
+    if(!p3) return;
+    const s=F.P(p3);
+    g.setLineDash(dash||[5,4]); g.strokeStyle=col||'rgba(13,148,136,.75)'; g.lineWidth=1.1;
+    g.beginPath(); g.moveTo(s0[0],s0[1]); g.lineTo(s[0],s[1]); g.stroke(); g.setLineDash([]);
+  });
+  return s0;
+}
+function lensDot(g,F,L,r){
+  const s=F.P(L);
+  g.beginPath(); g.arc(s[0],s[1],Math.max(2.5,(r||5)*F.s),0,7); g.fillStyle=C('--lens'); g.fill();
+  g.strokeStyle='#c9d1d9'; g.lineWidth=1; g.stroke();
+  return s;
 }
 /* ═════════════════ 主视: X–Z (沿 −Y 看) ═════════════════ */
 function drawFront(){
   const {g,w,h}=setup('cFr');
+  const dual=MODE==='dual';
   const pad={l:150,r:64,t:58,b:110};
-  const F=mkFit(V.Fr,[...COLTOP,...COLBOT,...FLBOT,...CC,LENS],w,h,pad);
+  const fitPts=dual?[...COLTOP,...COLBOT,...FLBOT,...CC,...CF,...CR,LENS_F,LENS_R]
+                   :[...COLTOP,...COLBOT,...FLBOT,...CC,LENS];
+  const F=mkFit(V.Fr,fitPts,w,h,pad);
   const A=(x,z)=>F.xy(x,z);
   const y0=A(0,0)[1];
-  // 台面线 (到画布右缘 → 表示覆盖继续)
+  // 台面线 (左右到画布边 → 覆盖继续)
   g.strokeStyle='#c6ced8'; g.lineWidth=1;
-  g.beginPath(); g.moveTo(A(-RF-70,0)[0], y0); g.lineTo(w-8, y0); g.stroke();
+  g.beginPath(); g.moveTo(8, y0); g.lineTo(w-8, y0); g.stroke();
   lbl(g,A(-RF-72,0)[0]+4,y0+14,'台面 z=0','#94a3b8','left');
-  // 视锥先画 (压在柱体后面也无妨: 半透明虚线)
-  const L=F.P(LENS);
-  FP.forEach(p3=>{
-    const s=F.P(p3);
-    g.setLineDash([5,4]); g.strokeStyle='rgba(13,148,136,.75)'; g.lineWidth=1.1;
-    g.beginPath(); g.moveTo(L[0],L[1]); g.lineTo(s[0],s[1]); g.stroke(); g.setLineDash([]);
-  });
+  // 视锥先画 (半透明虚线)
+  if(dual){
+    raySet(g,F,LENS_F,FPF); raySet(g,F,LENS_R,FPR);
+  } else {
+    raySet(g,F,LENS,FP);
+  }
   // 法兰 + 立柱
   poly(g,[A(-RF,0),A(RF,0),A(RF,FH),A(-RF,FH)],'#202a35',C('--edge'),1.4);
   poly(g,[A(-R,FH),A(R,FH),A(R,H),A(-R,H)],C('--steel'),C('--edge'),1.6);
   g.fillStyle='rgba(255,255,255,.07)'; g.fillRect(A(-R*0.62,FH)[0],A(0,H)[1]+2,Math.max(3,R*0.42*F.s),(H-FH)*F.s-4);
   g.beginPath(); g.moveTo(...A(0,FH+4)); g.lineTo(...A(0,H));
   g.setLineDash([8,3,2,3]); g.strokeStyle='rgba(210,225,240,.8)'; g.lineWidth=1; g.stroke(); g.setLineDash([]);
-  // 相机机身
-  bodyFaces(V.Fr,F).forEach(o=>poly(g,o.p,BFILL[o.i],'#8aa0b8',1.1));
-  // 镜头点
-  g.beginPath(); g.arc(L[0],L[1],Math.max(2.5,5*F.s),0,7); g.fillStyle=C('--lens'); g.fill();
-  g.strokeStyle='#c9d1d9'; g.lineWidth=1; g.stroke();
-  // 俯角弧
-  const ax2=F.xy(LENS[0]+70*CT,LENS[2]-70*ST);
-  g.setLineDash([3,3]); g.strokeStyle=C('--or'); g.lineWidth=1;
-  g.beginPath(); g.moveTo(L[0],L[1]); g.lineTo(...F.xy(LENS[0]+105,LENS[2])); g.stroke(); g.setLineDash([]);
-  const a1=Math.atan2(L[1]-ax2[1],ax2[0]-L[0]);
-  g.beginPath(); g.arc(L[0],L[1],28,a1,0); g.strokeStyle=C('--or'); g.lineWidth=1.2; g.stroke();
-  lbl(g,L[0]+34,L[1]+18,S.tilt+'° 俯角',C('--or'));
-  // 相机标注 (左上引出)
-  const bTop=F.P(CC[7]);
-  lbl(g,bTop[0]-14,bTop[1]-26,'相机 '+S.bodyW+'×'+S.bodyH+'×'+S.bodyD,'#334155','right');
-  leader(g,bTop[0]-12,bTop[1]-22,bTop[0]-2,bTop[1]-6);
+  if(dual){
+    // 中座 (x±15 y±22 z H−10..H+6)
+    polyBox(g,F,MOUNT,'rgba(32,42,53,.9)',C('--edge'),1.1);
+    // 前视 + 后视 机身 (关于 x=0 镜像)
+    bodyFaces(V.Fr,F,CF).forEach(o=>poly(g,o.p,BFILL[o.i],'#8aa0b8',1.1));
+    bodyFaces(V.Fr,F,CR).forEach(o=>poly(g,o.p,BFILL[o.i],'#8aa0b8',1.1));
+    const Lf=lensDot(g,F,LENS_F,5), Lr=lensDot(g,F,LENS_R,5);
+    // 俯角弧 (前 +X 侧; 后镜像)
+    [[Lf,LENS_F,+1],[Lr,LENS_R,-1]].forEach(([L3,P3,sg])=>{
+      const ax2=F.xy(P3[0]+sg*70*CT, P3[2]-70*ST);
+      g.setLineDash([3,3]); g.strokeStyle=C('--or'); g.lineWidth=1;
+      g.beginPath(); g.moveTo(L3[0],L3[1]); g.lineTo(...F.xy(P3[0]+sg*105,P3[2])); g.stroke(); g.setLineDash([]);
+      const a1=Math.atan2(L3[1]-ax2[1],ax2[0]-L3[0]);
+      g.beginPath(); g.arc(L3[0],L3[1],28, sg>0?a1:Math.PI, sg>0?0:a1);
+      g.strokeStyle=C('--or'); g.lineWidth=1.2; g.stroke();
+    });
+    lbl(g,Lf[0]+34,Lf[1]+18,S.tilt+'° 俯角 →+X',C('--or'));
+    lbl(g,Lr[0]-34,Lr[1]+18,S.tilt+'° 俯角 →−X (镜像)',C('--or'),'right');
+    // 机身标注
+    const bF=F.P(CF[7]), bR=F.P(CR[7]);
+    lbl(g,bF[0]+10,bF[1]-26,'前视 '+S.bodyW+'×'+S.bodyH+'×'+S.bodyD,'#334155','left');
+    lbl(g,bR[0]-10,bR[1]-26,'后视 '+S.bodyW+'×'+S.bodyH+'×'+S.bodyD+' (镜像)','#334155','right');
+    // 尺寸: 对称 + 净距
+    dimH(g,A(-DX,H)[0],A(DX,H)[0],y0+70,'前后对称 ±'+S.dualC+' · 背净距 '+S.dualGap+'mm');
+  } else {
+    // 相机机身
+    bodyFaces(V.Fr,F).forEach(o=>poly(g,o.p,BFILL[o.i],'#8aa0b8',1.1));
+    // 镜头点
+    const L=lensDot(g,F,LENS,5);
+    // 俯角弧
+    const ax2=F.xy(LENS[0]+70*CT,LENS[2]-70*ST);
+    g.setLineDash([3,3]); g.strokeStyle=C('--or'); g.lineWidth=1;
+    g.beginPath(); g.moveTo(L[0],L[1]); g.lineTo(...F.xy(LENS[0]+105,LENS[2])); g.stroke(); g.setLineDash([]);
+    const a1=Math.atan2(L[1]-ax2[1],ax2[0]-L[0]);
+    g.beginPath(); g.arc(L[0],L[1],28,a1,0); g.strokeStyle=C('--or'); g.lineWidth=1.2; g.stroke();
+    lbl(g,L[0]+34,L[1]+18,S.tilt+'° 俯角',C('--or'));
+    // 相机标注 (左上引出)
+    const bTop=F.P(CC[7]);
+    lbl(g,bTop[0]-14,bTop[1]-26,'相机 '+S.bodyW+'×'+S.bodyH+'×'+S.bodyD,'#334155','right');
+    leader(g,bTop[0]-12,bTop[1]-22,bTop[0]-2,bTop[1]-6);
+  }
   // 尺寸
   dimV(g,A(0,FH)[1],A(0,H)[1],A(-RF,0)[0]-26,'立柱 φ'+S.colD,-1);
   dimV(g,A(0,0)[1],A(0,H)[1],A(-RF,0)[0]-68,'高 '+S.colH+' (1轴高)',-1);
   dimH(g,A(-RF,0)[0],A(RF,0)[0],y0+40,'法兰 φ'+S.flangeD+'×'+S.flangeH);
   // 视锥注记 (右侧)
-  lbl(g,w-12,A(0,0)[1]-14,'视锥 '+S.fovH+'°×'+S.fovV+'°','#0d9488','right');
-  note(g,12,h-26,'主视 · 立柱 φ'+S.colD+' h'+S.colH+' (=1轴高 joint_1 z=0.328) · 法兰 φ'+S.flangeD+'×'+S.flangeH);
-  note(g,12,h-8,'俯角 '+S.tilt+'° 朝 +X · 台面 z=0 覆盖: 近边 x≈'+Math.round(XN)+' / 远边 x≈'+Math.round(XF)+' mm');
+  if(dual){
+    lbl(g,w-12,pad.t-12,'视锥 '+S.fovH+'°×'+S.fovV+'° (前→+X / 后→−X)','#0d9488','right');
+    note(g,12,h-26,'双视主视 · 前视→+X + 后视→−X 关于 x=0 镜像 · 俯角 '+S.tilt+'° · 机身×2');
+    note(g,12,h-8,'覆盖 前 '+Math.round(CVF.xn)+'..'+Math.round(CVF.xf)+' / 后 '+Math.round(CVR.xn)+'..'+Math.round(CVR.xf)+' mm · 净距 '+S.dualGap);
+  } else {
+    lbl(g,w-12,A(0,0)[1]-14,'视锥 '+S.fovH+'°×'+S.fovV+'°','#0d9488','right');
+    note(g,12,h-26,'主视 · 立柱 φ'+S.colD+' h'+S.colH+' (=1轴高 joint_1 z=0.328) · 法兰 φ'+S.flangeD+'×'+S.flangeH);
+    note(g,12,h-8,'俯角 '+S.tilt+'° 朝 +X · 台面 z=0 覆盖: 近边 x≈'+Math.round(XN)+' / 远边 x≈'+Math.round(XF)+' mm');
+  }
 }
 /* ═════════════════ 左视: Y–Z (沿 +X 看, 看镜头面) ═════════════════ */
 function drawSide(){
   const {g,w,h}=setup('cSd');
+  const dual=MODE==='dual';
   const pad={l:96,r:96,t:74,b:96};
-  const F=mkFit(V.Sd,[...COLTOP,...COLBOT,...FLBOT,...CC,LENS],w,h,pad);
+  const fitPts=dual?[...COLTOP,...COLBOT,...FLBOT,...CC,...CF,...CR,LENS_F,LENS_R]
+                   :[...COLTOP,...COLBOT,...FLBOT,...CC,LENS];
+  const F=mkFit(V.Sd,fitPts,w,h,pad);
   const A=(y,z)=>F.xy(y,z);
   const y0=A(0,0)[1];
   g.strokeStyle='#c6ced8'; g.lineWidth=1;
@@ -229,7 +317,14 @@ function drawSide(){
   poly(g,[A(CY-R,FH),A(CY+R,FH),A(CY+R,H),A(CY-R,H)],C('--steel'),C('--edge'),1.6);
   g.beginPath(); g.moveTo(...A(CY,FH+4)); g.lineTo(...A(CY,H));
   g.setLineDash([8,3,2,3]); g.strokeStyle='rgba(210,225,240,.8)'; g.lineWidth=1; g.stroke(); g.setLineDash([]);
-  bodyFaces(V.Sd,F).forEach(o=>poly(g,o.p,BFILL[o.i],'#8aa0b8',1.1));
+  if(dual){
+    // 左视沿 +X 看: 前视镜头面朝观察者; 后视与它在 Y–Z 投影完全重合 (被前视/立柱挡住) → 用虚线叠画示意
+    polyBox(g,F,MOUNT,'rgba(32,42,53,.9)',C('--edge'),1.1);
+    bodyFaces(V.Sd,F,CR).forEach(o=>poly(g,o.p,'rgba(60,80,100,.35)','rgba(13,148,136,.75)',1,[4,3]));
+    bodyFaces(V.Sd,F,CF).forEach(o=>poly(g,o.p,BFILL[o.i],'#8aa0b8',1.1));
+  } else {
+    bodyFaces(V.Sd,F).forEach(o=>poly(g,o.p,BFILL[o.i],'#8aa0b8',1.1));
+  }
   // 镜头面 (正对观察者): 左IR / RGB / 右IR + 红外投射器
   [[-S.bodyW/2+14,'#0b0f14'],[0,'#1d4ed8'],[S.bodyW/2-14,'#0b0f14']].forEach(kv=>{
     const s=F.P(CW([S.bodyD/2+1,kv[0],S.bodyH/2]));
@@ -241,34 +336,70 @@ function drawSide(){
   // 注释 (右引出, 两行)
   const bp=F.P(CC[6]);
   leader(g,bp[0]+2,bp[1]+2,bp[0]+26,bp[1]+26);
-  lbl(g,bp[0]+30,bp[1]+22,'左IR · RGB · 右IR','#334155','left');
-  lbl(g,bp[0]+30,bp[1]+38,'红点 = 红外投射器','#ef476f','left');
+  lbl(g,bp[0]+30,bp[1]+22, dual?'前视 IR·RGB·IR':'左IR · RGB · 右IR','#334155','left');
+  lbl(g,bp[0]+30,bp[1]+38, dual?'虚线=后视(重合)':'红点 = 红外投射器','#ef476f','left');
   // 尺寸
   dimH(g,A(CY-S.bodyW/2,H)[0],A(CY+S.bodyW/2,H)[0],A(0,H)[1]-26,'机身宽 '+S.bodyW);
   dimV(g,A(0,0)[1],A(0,H)[1],A(CY+RF,0)[0]+32,'高 '+S.colH,1);
   dimH(g,A(CY-RF,0)[0],A(CY+RF,0)[0],y0+38,'法兰 φ'+S.flangeD);
-  note(g,12,h-26,'左视 · 沿 +X 看 ⇒ 镜头面朝向观察者 · 立柱 φ'+S.colD+' × h'+S.colH);
-  note(g,12,h-8,'机身 '+S.bodyW+'×'+S.bodyH+'×'+S.bodyD+' 坐在 y=+'+S.colY+' 中线上 · 俯角 '+S.tilt+'°');
+  if(dual){
+    note(g,12,h-26,'双视左视(沿+X) · 前视镜头面朝观察者 · 虚线=后视(投影重合)');
+    note(g,12,h-8,'对称 ±'+S.dualC+' 净距 '+S.dualGap+' · 同步俯 '+S.tilt+'° · 立柱 φ'+S.colD+'×h'+S.colH);
+  } else {
+    note(g,12,h-26,'左视 · 沿 +X 看 ⇒ 镜头面朝向观察者 · 立柱 φ'+S.colD+' × h'+S.colH);
+    note(g,12,h-8,'机身 '+S.bodyW+'×'+S.bodyH+'×'+S.bodyD+' 坐在 y=+'+S.colY+' 中线上 · 俯角 '+S.tilt+'°');
+  }
 }
 /* ═════════════════ 俯视: X–Y ═════════════════ */
 function drawTop(){
   const {g,w,h}=setup('cTp');
+  const dual=MODE==='dual';
   const pad={l:78,r:92,t:52,b:104};
   const near0=[XN,YN[0],0], near1=[XN,YN[1],0];
-  const F=mkFit(V.Tp,[...COLTOP,...FLBOT,...CC,LENS,[XN,CY,0]],w,h,pad);
+  const fitPts=dual?[...COLTOP,...FLBOT,...CC,...CF,...CR,LENS_F,LENS_R,
+                     [CVF.xn,CVF.yn[0],0],[CVF.xn,CVF.yn[1],0],
+                     [CVR.xf,CVR.yn[0],0],[CVR.xf,CVR.yn[1],0]]
+                   :[...COLTOP,...FLBOT,...CC,LENS,[XN,CY,0]];
+  const F=mkFit(V.Tp,fitPts,w,h,pad);
   const A=(x,y)=>F.xy(x,y);
-  // 近边覆盖线 + 覆盖延伸箭头
-  const n0=F.P(near0), n1=F.P(near1);
-  g.setLineDash([5,4]); g.strokeStyle='rgba(13,148,136,.85)'; g.lineWidth=1.3;
-  g.beginPath(); g.moveTo(n0[0],n0[1]); g.lineTo(n1[0],n1[1]); g.stroke();
-  g.strokeStyle='rgba(13,148,136,.35)'; g.lineWidth=1;
-  [near0,near1].forEach(p=>{const s=F.P(p); g.beginPath(); g.moveTo(...F.P(LENS)); g.lineTo(s[0],s[1]); g.stroke();});
-  g.setLineDash([]);
-  // 覆盖继续
-  const sa=F.P([XN,CY,0]), ea=F.P([XN+160,CY,0]);
-  g.strokeStyle='rgba(13,148,136,.9)'; g.fillStyle='rgba(13,148,136,.9)';
-  arrow(g,sa[0],sa[1],ea[0],ea[1],4);
-  lbl(g,w-10,pad.t+22,'覆盖 → x≈'+Math.round(XF),'#0d9488','right');
+  // 覆盖近边 + 覆盖延伸箭头
+  if(dual){
+    // 前视 (→ +X)
+    const fn0=F.P([CVF.xn,CVF.yn[0],0]), fn1=F.P([CVF.xn,CVF.yn[1],0]);
+    g.setLineDash([5,4]); g.strokeStyle='rgba(13,148,136,.85)'; g.lineWidth=1.3;
+    g.beginPath(); g.moveTo(fn0[0],fn0[1]); g.lineTo(fn1[0],fn1[1]); g.stroke();
+    g.strokeStyle='rgba(13,148,136,.22)'; g.lineWidth=0.9;
+    [[CVF.xn,CVF.yn[0],0],[CVF.xn,CVF.yn[1],0]].forEach(p=>{const s=F.P(p);
+      g.beginPath(); g.moveTo(...F.P(LENS_F)); g.lineTo(s[0],s[1]); g.stroke();});
+    // 后视 (→ −X, 镜像)
+    const rn0=F.P([CVR.xf,CVR.yn[0],0]), rn1=F.P([CVR.xf,CVR.yn[1],0]);
+    g.setLineDash([5,4]); g.strokeStyle='rgba(13,148,136,.85)'; g.lineWidth=1.3;
+    g.beginPath(); g.moveTo(rn0[0],rn0[1]); g.lineTo(rn1[0],rn1[1]); g.stroke();
+    g.strokeStyle='rgba(13,148,136,.22)'; g.lineWidth=0.9;
+    [[CVR.xf,CVR.yn[0],0],[CVR.xf,CVR.yn[1],0]].forEach(p=>{const s=F.P(p);
+      g.beginPath(); g.moveTo(...F.P(LENS_R)); g.lineTo(s[0],s[1]); g.stroke();});
+    g.setLineDash([]);
+    // 外扩箭头
+    const sa=F.P([CVF.xn,CY,0]), ea=F.P([CVF.xn+160,CY,0]);
+    g.strokeStyle='rgba(13,148,136,.9)'; g.fillStyle='rgba(13,148,136,.9)';
+    arrow(g,sa[0],sa[1],ea[0],ea[1],4);
+    const sb=F.P([CVR.xf,CY,0]), eb=F.P([CVR.xf-160,CY,0]);
+    arrow(g,sb[0],sb[1],eb[0],eb[1],4);
+    lbl(g,w-10,pad.t+22,'前视覆盖 → x≈'+Math.round(CVF.xf),'#0d9488','right');
+    lbl(g,10,pad.t+22,'后视覆盖 → x≈'+Math.round(CVR.xn),'#0d9488','left');
+  } else {
+    const n0=F.P(near0), n1=F.P(near1);
+    g.setLineDash([5,4]); g.strokeStyle='rgba(13,148,136,.85)'; g.lineWidth=1.3;
+    g.beginPath(); g.moveTo(n0[0],n0[1]); g.lineTo(n1[0],n1[1]); g.stroke();
+    g.strokeStyle='rgba(13,148,136,.35)'; g.lineWidth=1;
+    [near0,near1].forEach(p=>{const s=F.P(p); g.beginPath(); g.moveTo(...F.P(LENS)); g.lineTo(s[0],s[1]); g.stroke();});
+    g.setLineDash([]);
+    // 覆盖继续
+    const sa=F.P([XN,CY,0]), ea=F.P([XN+160,CY,0]);
+    g.strokeStyle='rgba(13,148,136,.9)'; g.fillStyle='rgba(13,148,136,.9)';
+    arrow(g,sa[0],sa[1],ea[0],ea[1],4);
+    lbl(g,w-10,pad.t+22,'覆盖 → x≈'+Math.round(XF),'#0d9488','right');
+  }
   // 法兰(虚线) + 立柱
   const cc=A(0,CY);
   g.beginPath(); g.arc(cc[0],cc[1],RF*F.s,0,7);
@@ -280,19 +411,33 @@ function drawTop(){
   for(let k=0;k<6;k++){ const a=k*Math.PI/3;
     g.beginPath(); g.arc(cc[0]+cr*0.68*Math.cos(a),cc[1]+cr*0.68*Math.sin(a),Math.max(1.8,3.2*F.s),0,7);
     g.fillStyle='#7d8ea1'; g.fill(); }
-  // 相机俯视投影 (顶面 25×90, 倾斜后沿 X 缩短)
-  poly(g,[CC[4],CC[5],CC[6],CC[7]].map(p=>F.P(p)),'rgba(27,36,48,.92)','#8aa0b8',1.3);
-  const lp=F.P(LENS);
-  g.beginPath(); g.arc(lp[0],lp[1],Math.max(2.5,5*F.s),0,7); g.fillStyle=C('--lens'); g.fill();
-  g.strokeStyle='#c9d1d9'; g.lineWidth=1; g.stroke();
-  // 标注
-  const bp=F.P(CC[5]);
-  lbl(g,bp[0]+10,bp[1]+22,'相机 '+Math.round(S.bodyD*CT)+'×'+S.bodyW,'#334155','left');
-  leader(g,bp[0]+8,bp[1]+18,bp[0]+3,bp[1]+3);
-  lbl(g,cc[0]-cr-10,cc[1],'轴心 (0,+'+S.colY+')','#334155','right','middle');
-  // 尺寸 (立柱/法兰 尺寸见主视/左视)
-  note(g,12,h-26,'俯视 · X 右 = 工作区 (+X) · Y 上 · 相机沿 X 投影 '+Math.round(S.bodyD*CT));
-  note(g,12,h-8,'覆盖近边 x≈'+Math.round(XN)+' (宽 '+Math.round(YN[1]-YN[0])+') · 远边 x≈'+Math.round(XF)+' · 只画近区');
+  if(dual){
+    // 中座俯视 (30×44)
+    polyBox(g,F,MOUNT,'rgba(32,42,53,.9)',C('--edge'),1.1);
+    poly(g,[CF[4],CF[5],CF[6],CF[7]].map(p=>F.P(p)),'rgba(27,36,48,.92)','#8aa0b8',1.3);
+    poly(g,[CR[4],CR[5],CR[6],CR[7]].map(p=>F.P(p)),'rgba(27,36,48,.92)','#8aa0b8',1.3);
+    lensDot(g,F,LENS_F,5); lensDot(g,F,LENS_R,5);
+    const bF=F.P(CF[5]), bR=F.P(CR[4]);
+    lbl(g,bF[0]+12,bF[1]+2,'前视 →+X','#334155','left','middle');
+    lbl(g,bR[0]-12,bR[1]+2,'后视 →−X','#334155','right','middle');
+    lbl(g,cc[0],cc[1]+cr+15,'轴心 (0,+'+S.colY+')','#334155','center','top');
+    note(g,12,h-26,'双视俯视 · 前→+X / 后→−X 关于 x=0 镜像 · 各偏 ±'+S.dualC+' 净距 '+S.dualGap);
+    note(g,12,h-8,'覆盖近边 前 '+Math.round(CVF.xn)+' / 后 '+Math.round(CVR.xf)+' · 远边 '+Math.round(CVF.xf)+' / '+Math.round(CVR.xn)+' mm');
+  } else {
+    // 相机俯视投影 (顶面 25×90, 倾斜后沿 X 缩短)
+    poly(g,[CC[4],CC[5],CC[6],CC[7]].map(p=>F.P(p)),'rgba(27,36,48,.92)','#8aa0b8',1.3);
+    const lp=F.P(LENS);
+    g.beginPath(); g.arc(lp[0],lp[1],Math.max(2.5,5*F.s),0,7); g.fillStyle=C('--lens'); g.fill();
+    g.strokeStyle='#c9d1d9'; g.lineWidth=1; g.stroke();
+    // 标注
+    const bp=F.P(CC[5]);
+    lbl(g,bp[0]+10,bp[1]+22,'相机 '+Math.round(S.bodyD*CT)+'×'+S.bodyW,'#334155','left');
+    leader(g,bp[0]+8,bp[1]+18,bp[0]+3,bp[1]+3);
+    lbl(g,cc[0]-cr-10,cc[1],'轴心 (0,+'+S.colY+')','#334155','right','middle');
+    // 尺寸 (立柱/法兰 尺寸见主视/左视)
+    note(g,12,h-26,'俯视 · X 右 = 工作区 (+X) · Y 上 · 相机沿 X 投影 '+Math.round(S.bodyD*CT));
+    note(g,12,h-8,'覆盖近边 x≈'+Math.round(XN)+' (宽 '+Math.round(YN[1]-YN[0])+') · 远边 x≈'+Math.round(XF)+' · 只画近区');
+  }
 }
 /* ═════════════════ 轴测 ═════════════════ */
 function _hull(P){
@@ -304,7 +449,10 @@ function _hull(P){
 }
 function drawIso(){
   const {g,w,h}=setup('cIs');
-  const F=mkFit(V.Is,[...COLTOP,...COLBOT,...FLBOT,...CC,LENS],w,h,{l:74,r:66,t:44,b:76});
+  const dual=MODE==='dual';
+  const fitPts=dual?[...COLTOP,...COLBOT,...FLBOT,...CC,...CF,...CR,LENS_F,LENS_R]
+                   :[...COLTOP,...COLBOT,...FLBOT,...CC,LENS];
+  const F=mkFit(V.Is,fitPts,w,h,{l:74,r:66,t:44,b:76});
   const M=(x,y,z)=>F.P([x,y,z]);
   const ky=Math.sin(Math.PI/6);
   // 法兰
@@ -317,21 +465,45 @@ function drawIso(){
   const tc=M(0,CY,H);
   g.beginPath(); g.ellipse(tc[0],tc[1],R*F.s,R*F.s*ky,0,0,7);
   g.fillStyle='#3f4d5c'; g.fill(); g.strokeStyle='#7d8ea1'; g.lineWidth=1.2; g.stroke();
-  // 相机
-  bodyFaces(V.Is,F).forEach(o=>poly(g,o.p,BFILL[o.i],'#8aa0b8',1.1));
-  // 视向 (短射线, 截到 x=280)
-  const L=F.P(LENS);
-  FP.forEach(p3=>{
-    let t=(280-LENS[0])/(p3[0]-LENS[0]);
-    t=Math.max(0.05,Math.min(1,isFinite(t)&&t>0?t:1));
-    const pt=LENS.map((v,k)=>v+(p3[k]-v)*t);
-    const s=F.P(pt);
-    g.setLineDash([4,4]); g.strokeStyle='rgba(13,148,136,.75)'; g.lineWidth=1;
-    g.beginPath(); g.moveTo(L[0],L[1]); g.lineTo(s[0],s[1]); g.stroke(); g.setLineDash([]);
-  });
-  lbl(g,L[0]+20,L[1]+30,'→ +X 视向','#0d9488','left');
-  note(g,10,h-26,'立柱 φ'+S.colD+'×h'+S.colH+' + 法兰 φ'+S.flangeD+'×'+S.flangeH);
-  note(g,10,h-8,'相机 '+S.bodyW+'×'+S.bodyH+'×'+S.bodyD+' 俯角 '+S.tilt+'° (结构件为设计口径)');
+  if(dual){
+    polyBox(g,F,MOUNT,'rgba(32,42,53,.9)',C('--edge'),1.1);
+    bodyFaces(V.Is,F,CR).forEach(o=>poly(g,o.p,BFILL[o.i],'#8aa0b8',1.1));
+    bodyFaces(V.Is,F,CF).forEach(o=>poly(g,o.p,BFILL[o.i],'#8aa0b8',1.1));
+    // 视向: 前视 +X / 后视 −X 各 4 条短射线 (截到 |x|=300)
+    [ [LENS_F,FPF,+1], [LENS_R,FPR,-1] ].forEach(([L3,PS,sg])=>{
+      const L=F.P(L3);
+      PS.forEach(p3=>{
+        let t=((sg>0?300:-300)-L3[0])/(p3[0]-L3[0]);
+        if(!isFinite(t)||t<=0) t=1;
+        t=Math.max(0.05,Math.min(1,t));
+        const pt=L3.map((v,k)=>v+(p3[k]-v)*t);
+        const s=F.P(pt);
+        g.setLineDash([4,4]); g.strokeStyle='rgba(13,148,136,.75)'; g.lineWidth=1;
+        g.beginPath(); g.moveTo(L[0],L[1]); g.lineTo(s[0],s[1]); g.stroke(); g.setLineDash([]);
+      });
+    });
+    const Lf=F.P(LENS_F), Lr=F.P(LENS_R);
+    lbl(g,Lf[0]+16,Lf[1]+26,'前视 → +X','#0d9488','left');
+    lbl(g,Lr[0]-16,Lr[1]+26,'后视 → −X','#0d9488','right');
+    note(g,10,h-26,'双视轴测 · 前+后 关于 x=0 镜像 · 各俯 '+S.tilt+'° · 机身×2 '+S.bodyW+'×'+S.bodyH+'×'+S.bodyD);
+    note(g,10,h-8,'立柱 φ'+S.colD+'×h'+S.colH+' + 法兰 φ'+S.flangeD+'×'+S.flangeH+' + 中座 30×44');
+  } else {
+    // 相机
+    bodyFaces(V.Is,F).forEach(o=>poly(g,o.p,BFILL[o.i],'#8aa0b8',1.1));
+    // 视向 (短射线, 截到 x=280)
+    const L=F.P(LENS);
+    FP.forEach(p3=>{
+      let t=(280-LENS[0])/(p3[0]-LENS[0]);
+      t=Math.max(0.05,Math.min(1,isFinite(t)&&t>0?t:1));
+      const pt=LENS.map((v,k)=>v+(p3[k]-v)*t);
+      const s=F.P(pt);
+      g.setLineDash([4,4]); g.strokeStyle='rgba(13,148,136,.75)'; g.lineWidth=1;
+      g.beginPath(); g.moveTo(L[0],L[1]); g.lineTo(s[0],s[1]); g.stroke(); g.setLineDash([]);
+    });
+    lbl(g,L[0]+20,L[1]+30,'→ +X 视向','#0d9488','left');
+    note(g,10,h-26,'立柱 φ'+S.colD+'×h'+S.colH+' + 法兰 φ'+S.flangeD+'×'+S.flangeH);
+    note(g,10,h-8,'相机 '+S.bodyW+'×'+S.bodyH+'×'+S.bodyD+' 俯角 '+S.tilt+'° (结构件为设计口径)');
+  }
 }
 /* ── 发布 / 绑定 / 整图 ── */
 function publish(id){
@@ -352,7 +524,9 @@ function composite(){
   const cv=document.createElement('canvas'); cv.width=cw*2+pad*3; cv.height=ch*2+pad*3+44;
   const g=cv.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,cv.width,cv.height);
   g.fillStyle='#151a21'; g.font='bold 22px system-ui';
-  g.fillText('顶视相机 · 立柱 φ'+S.colD+'×h'+S.colH+' · 相机 '+S.bodyW+'×'+S.bodyH+'×'+S.bodyD+' 俯角 '+S.tilt+'°', pad, 32);
+  g.fillText(MODE==='dual'
+    ? '前后双视相机 (前视+后视 · 关于 x=0 对称) · 立柱 φ'+S.colD+'×h'+S.colH+' · 机身 '+S.bodyW+'×'+S.bodyH+'×'+S.bodyD+' ×2 俯角 '+S.tilt+'°'
+    : '顶视相机 · 立柱 φ'+S.colD+'×h'+S.colH+' · 相机 '+S.bodyW+'×'+S.bodyH+'×'+S.bodyD+' 俯角 '+S.tilt+'°', pad, 32);
   const pos=[[pad,44+pad],[pad+cw+pad,44+pad],[pad,44+pad+ch+pad],[pad+cw+pad,44+pad+ch+pad]];
   ids.forEach((id,i)=>g.drawImage(document.getElementById(id),pos[i][0],pos[i][1],cw,ch));
   return cv;
@@ -374,7 +548,33 @@ function openBig(cv){
   const im=d.createElement('img'); im.src=cv.toDataURL('image/png');
   im.style.maxWidth='100vw'; d.body.appendChild(im);
 }
-addEventListener('load',()=>{setTimeout(()=>{try{bCopy.onclick=showAll;}catch(e){}},400);});
+function applyMode(){
+  const dual=MODE==='dual';
+  const bS=document.getElementById('bSingle'), bD=document.getElementById('bDual');
+  if(bS) bS.classList.toggle('on',!dual);
+  if(bD) bD.classList.toggle('on',dual);
+  const nm=document.getElementById('nm');
+  if(nm) nm.textContent = dual ? '前后双视相机 (前视 + 后视 · 前后对称)' : '顶视相机 (具身智能第三视角)';
+  const dt=document.getElementById('dualTag');
+  if(dt) dt.style.display = dual ? '' : 'none';
+  document.title = dual ? 'space/topcam · 前后双视相机 (前+后 · 对称) 三视图' : 'space/topcam · 顶视相机 Ø140 h328 · 相机 90×25×25 俯角 35°';
+  [['cFr',drawFront],['cSd',drawSide],['cTp',drawTop],['cIs',drawIso]].forEach(([id,fn])=>{
+    const host=document.getElementById(id).parentElement;
+    if(host&&host.clientWidth>40&&host.clientHeight>40){ fn(); publish(id); }
+  });
+}
+function setMode(m){ const v=(m==='dual')?'dual':'single'; if(v===MODE) return; MODE=v; applyMode(); }
+addEventListener('load',()=>{
+  setTimeout(()=>{try{bCopy.onclick=showAll;}catch(e){}},400);
+  try{
+    const s=parseFloat(Q.get('dualC')); document.getElementById('vDC').textContent=S.dualC;
+    document.getElementById('vDG').textContent=S.dualGap;
+    bSingle.onclick=()=>setMode('single');
+    bDual.onclick=()=>setMode('dual');
+  }catch(e){}
+  applyMode();
+});
 bind('cFr',drawFront); bind('cSd',drawSide); bind('cTp',drawTop); bind('cIs',drawIso);
-window.__TC={S,FP,XN,XF,YN,LENS,CC,drawFront,drawSide,drawTop,drawIso,publish};
+window.__TC={S,FP,XN,XF,YN,LENS,CC,CF,CR,LENS_F,LENS_R,CV,CVF,CVR,MOUNT,drawFront,drawSide,drawTop,drawIso,publish,applyMode,setMode};
+window.__MODE=()=>MODE;
 </script></body></html>"""

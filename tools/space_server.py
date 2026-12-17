@@ -1730,7 +1730,7 @@ class H(BaseHTTPRequestHandler):
                 import space_topcam_page as _TC
                 sp = dict(_TC.SPEC)
                 for k in ("colD", "colH", "colY", "flangeD", "flangeH", "bodyW", "bodyH", "bodyD",
-                          "gap", "tilt", "fovH", "fovV"):
+                          "gap", "tilt", "fovH", "fovV", "dualC", "dualGap"):
                     if k in qs:
                         try:
                             sp[k] = float(qs[k][0])
