@@ -84,12 +84,14 @@ swapoff 后 `used` 会明显上升、`free` 变小，这是正常的（页回到
   chrome renderer。**取"改后"数字前先 `about:blank`**，否则会把自产负载当成残留问题。
 - 无人值守长跑（自进化 `--rounds 0`、训练轮）是最大头：每轮拉起 6~8 个 worker（各 1.3G）+ 吃满 GPU。
   处理＝`systemctl stop <unit>`（**不 disable**，也别 `kill -9` 父进程留孤儿 worker），并在交付里附恢复命令。
+- 🔴 `ps %CPU` 可显示 0.0、`pmon` 也可能暂时不列该 PID，但停掉 `zmax-evolve-ar` 这类 `--rounds 0` 服务后，整卡 GPU util 仍可能从 90% 掉到 1%（显存 4.4→3.2GB、温度 68→61°C）。清理前先停它，再重取 GPU 数字，不能因 `ps` 显示 0 就跳过。
 - 遗留的 `debugpy` 适配器（几小时前的调试会话）会一直挂着 ~1G swap + 一个 CUDA context，可安全 kill。
 
 ## 6. 清理次序与"别删数据"
 
 - 先停负载（RAM/GPU 立刻回来），再动磁盘：`sudo journalctl --vacuum-size=200M`（典型几百 MB）·
   `sudo apt-get clean` · `rm -rf ~/.cache/pip`。这些都可再生，先做。
+- 只清磁盘缓存（journal/apt/pip/jedi/thumbnails）通常只回收几百 MB，不会改变体感；若 swap 仍被 GUI/远程桌面吃满（如单个 `studio.py` RSS 4.5G + swap 7.8G），如实说明需用户点名停 GUI 并 `swapoff/swapon`，不要用“已清理”暗示已恢复流畅。`--vacuum-size` 未降到目标时按实际值报告（活跃 journal 文件不会被压缩）。
 - 盘 50% 上下时**不要**为了"清理"去删训练产物（几百代 `gen_*`）。先报清单与体积（`ls -d gen_* | wc -l` + `du -sh`），
   让用户点头；真要删就保留最近 N 代 + `ledger.json`/best 权重。
 - 交付格式：改前/改后三组数字（GPU util+显存+温度 / swap / available / load）、停了什么（可逆 + 恢复命令）、
