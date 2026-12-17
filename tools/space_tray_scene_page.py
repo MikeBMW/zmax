@@ -6511,6 +6511,156 @@ new ResizeObserver(()=>{ resize();
     setTimeout(()=>{ if(!_userTouched) setViewRaw('iso'); }, 120); }
 }).observe(host);
 setTimeout(resize,150); setTimeout(resize,600);
+
+/* ───────── 状态空间 → 场景实时驱动通道 (VEH.5.271 动作执行器 / VEH.5.522 总调度) ─────────
+   页面轮询 /space/tray/scene/cmd.json?since=N; 收到指令立即执行并 cmd_ack.
+   kind=joint|tcp: 直接写 ARMS[side].q (rAF 插值, 不瞬移, 不经过预录关键帧).
+   kind=action: vision / load_red / load_green / stop / reset (复用页面真实工序链). */
+(function(){
+  const LAST={id:+(window.__SCENE_CMD_LAST||0), busy:false, lastRes:null, lastAt:null};
+  const DRIVE_TOK={R:0, L:0}, DRIVE_BUSY={R:false, L:false};
+  window.__SCENE_CMD_LAST=LAST.id;
+  const _slp=(ms)=>new Promise(r=>setTimeout(r,ms));
+  async function _post(url, body){
+    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+    return await r.json().catch(()=>({}));
+  }
+  function _sceneBusy(){ return !!(REDLOAD.on || FLIPLOAD.on || (PLAY&&PLAY.on) || DRIVE_BUSY.R || DRIVE_BUSY.L); }
+  function _driveQ(side, qGoal, ms){
+    return new Promise(function(res, rej){
+      const arm=ARMS[side]; if(!arm) return rej(new Error(side+' 缺少机械臂'));
+      if(!Array.isArray(qGoal) || qGoal.length!==6 || qGoal.some(v=>!isFinite(+v))) return rej(new Error('joint q[6] invalid'));
+      const q1=qGoal.map(Number), q0=arm.q.slice(), tok=(DRIVE_TOK[side]||0)+1;
+      DRIVE_TOK[side]=tok; DRIVE_BUSY[side]=true;
+      const dur=Math.max(0, +ms||0), t0=performance.now();
+      const finish=function(ok,cancel){
+        if(DRIVE_TOK[side]===tok) DRIVE_BUSY[side]=false;
+        if(ok){ arm.q=q1.slice(); updateArm(arm); try{draw(true);}catch(e){} res({cancelled:!!cancel}); }
+        else rej(new Error('drive cancelled'));
+      };
+      if(dur<=4){ finish(true,false); return; }
+      function step(now){
+        if(DRIVE_TOK[side]!==tok){ finish(true,true); return; }
+        const f=Math.min(1,Math.max(0,(now-t0)/dur)), e=f<0.5?2*f*f:1-Math.pow(-2*f+2,2)/2;
+        arm.q=q0.map((v,i)=>v+(q1[i]-v)*e);
+        updateArm(arm); try{draw();}catch(err){}
+        if(f<1) requestAnimationFrame(step); else finish(true,false);
+      }
+      requestAnimationFrame(step);
+    });
+  }
+  async function _execSceneCmd(c){
+    const kind=String(c.kind||'').toLowerCase();
+    const side=(String(c.side||'R').toUpperCase()==='L')?'L':'R';
+    if(kind==='joint' || kind==='q'){
+      if(REDLOAD.on || FLIPLOAD.on || (PLAY&&PLAY.on)) throw new Error('scene busy: 工艺动作进行中');
+      let q=(Array.isArray(c.q)?c.q:[]).map(v=>+v);
+      if(q.length!==6 || q.some(v=>!isFinite(v))) throw new Error('joint q[6] invalid');
+      if(c.deg) q=q.map(v=>v*Math.PI/180);
+      await _driveQ(side, q, c.dur_ms==null?120:+c.dur_ms);
+      return {ok:true, kind:'joint', side, q:ARMS[side].q.slice(), tcp:ARMS[side].tcp, deg:true};
+    }
+    if(kind==='tcp'){
+      if(REDLOAD.on || FLIPLOAD.on || (PLAY&&PLAY.on)) throw new Error('scene busy: 工艺动作进行中');
+      const arm=ARMS[side]; const xyz=(c.xyz||[]).map(Number);
+      if(xyz.length!==3 || xyz.some(v=>!isFinite(v))) throw new Error('tcp xyz[3] invalid');
+      const rel=[xyz[0]-arm.base[0], xyz[1]-arm.base[1], xyz[2]-arm.base[2]];
+      let q=ikSolve(arm.q.slice(), rel, 80, 2.0);
+      let t=tcpOf(q, arm.base), err=Math.hypot(t[0]-xyz[0],t[1]-xyz[1],t[2]-xyz[2]);
+      for(let r=0;r<3 && err>2.0;r++){ q=ikSolve(q, rel, 120, 1.5); t=tcpOf(q,arm.base);
+        err=Math.hypot(t[0]-xyz[0],t[1]-xyz[1],t[2]-xyz[2]); }
+      if(err>6.0) throw new Error('tcp 不可达: IK 残差 '+err.toFixed(1)+'mm');
+      await _driveQ(side, q, c.dur_ms==null?200:+c.dur_ms);
+      return {ok:true, kind:'tcp', side, q:q.slice(), tcp:t, err_mm:+err.toFixed(2)};
+    }
+    if(kind==='action'){
+      const action=String(c.action||'').toLowerCase();
+      if(action==='stop'){
+        REDLOAD.tok++; REDLOAD.on=false; FLIPLOAD.tok++; FLIPLOAD.on=false;
+        if(PLAY) PLAY.on=false;
+        try{ _flipAbort(); }catch(e){}
+        statEl.textContent='已停止 (VEH.5.271 指令)';
+        return {ok:true, action:'stop', stat:statEl.textContent};
+      }
+      if(action==='reset'){
+        REDLOAD.tok++; REDLOAD.on=false; FLIPLOAD.tok++; FLIPLOAD.on=false; if(PLAY) PLAY.on=false;
+        try{ _flipAbort(); }catch(e){}
+        try{ if(typeof resetScene==='function') resetScene(); else { ['R','L'].forEach(k=>{const a=ARMS[k]; if(a){a.q=a.q0.slice(); updateArm(a);}}); } }catch(e){}
+        try{ draw(true); }catch(e){}
+        return {ok:true, action:'reset', stat:statEl.textContent};
+      }
+      if(action==='vision'){
+        if(_sceneBusy()) throw new Error('scene busy: 动作进行中');
+        PLAN_RUN=null; PLAN_RUN_IK=null; ROUNDTASK=null; ROUNDIKS=null;
+        runVision();
+        const t0=performance.now(); let st='';
+        while(performance.now()-t0 < 40000){
+          await _slp(120); st=String(statEl.textContent||'');
+          if(PLAN_RUN) break;
+          if(st.indexOf('失败')>=0 || st.indexOf('不可用')>=0 || st.indexOf('方盘已空')>=0) break;
+        }
+        const ok=!!PLAN_RUN;
+        const r=ROUNDTASK&&ROUNDTASK.round||{};
+        return {ok, action:'vision', frozen:ok,
+                n_mod:(r.n_mod!=null?r.n_mod:null), steps:r.steps_per_side||null,
+                stat:String(statEl.textContent||''), err: ok?undefined:String(statEl.textContent||'视觉引导未生成计划')};
+      }
+      if(action==='load_red' || action==='load_green'){
+        if(_sceneBusy()) throw new Error('scene busy: 动作进行中');
+        window.__LAST_LOAD_ERR=null;
+        const opt={}; if(c.limit!=null) opt.limit=Math.max(0,+c.limit|0);
+        if(action==='load_red') await runRedLoad(opt); else await runFlipLoad(opt);
+        const st=String(statEl.textContent||'');
+        const done=(action==='load_red'?REDLOAD.done:FLIPLOAD.done)||{R:0,L:0};
+        const total=(action==='load_red'?REDLOAD.total:FLIPLOAD.total)||{R:0,L:0};
+        const ok=st.indexOf('✓')===0 && !window.__LAST_LOAD_ERR;
+        return {ok, action, done, total, limit:(opt.limit!=null?opt.limit:null), stat:st,
+                err: ok?undefined:(window.__LAST_LOAD_ERR||st)};
+      }
+      throw new Error('unknown action: '+action);
+    }
+    throw new Error('unknown cmd kind: '+kind);
+  }
+  async function _pollCmd(){
+    if(LAST.busy) return;
+    LAST.busy=true;
+    try{
+      const r=await fetch('/space/tray/scene/cmd.json?since='+LAST.id,{cache:'no-store'});
+      if(!r.ok) return;
+      const j=await r.json(), c=j&&j.cmd;
+      if(!c || !c.id || c.id<=LAST.id) return;
+      LAST.id=c.id; window.__SCENE_CMD_LAST=LAST.id;
+      await _post('/space/tray/scene/cmd_ack',{id:c.id,status:'running'});
+      let out={ok:false,err:'no result'};
+      try{ out=await _execSceneCmd(c); }
+      catch(e){ out={ok:false,err:String((e&&e.message)||e)}; }
+      LAST.lastRes={id:c.id, at:Date.now(), cmd:c, out}; LAST.lastAt=Date.now();
+      window.__SCENE_CMD_LAST_RES=LAST.lastRes;
+      await _post('/space/tray/scene/cmd_ack',{id:c.id,status:out.ok?'done':'error',ok:!!out.ok,result:out,err:out.ok?null:(out.err||'failed')});
+    }catch(e){ /* 服务重启中: 下个周期重试 */ }
+    finally{ LAST.busy=false; }
+  }
+  setInterval(_pollCmd, 80);
+  let _postBusy=false, _lastStateAt=0;
+  async function _pushState(){
+    if(_postBusy) return; _postBusy=true;
+    try{
+      const q=function(k){ const a=ARMS[k]; return a?{q:a.q.map(v=>+v.toFixed(5)), q_deg:a.q.map(v=>+(v*180/Math.PI).toFixed(2)), tcp:a.tcp?a.tcp.map(v=>+v.toFixed(2)):null}:null; };
+      const body={ts:Date.now(), action:String(statEl.textContent||''), busy:_sceneBusy(),
+        driving:{R:!!DRIVE_BUSY.R,L:!!DRIVE_BUSY.L}, R:q('R'), L:q('L'),
+        active:{red:!!REDLOAD.on, flip:!!FLIPLOAD.on, play:!!(PLAY&&PLAY.on)},
+        lastCmd:LAST.lastRes?{id:LAST.lastRes.id, ok:!!(LAST.lastRes.out&&LAST.lastRes.out.ok), action:LAST.lastRes.out&&LAST.lastRes.out.action}:null};
+      await _post('/space/tray/scene/arm_state', body);
+      _lastStateAt=Date.now();
+    }catch(e){}
+    finally{ _postBusy=false; }
+  }
+  setInterval(_pushState, 250);
+  _pollCmd(); _pushState();
+  window.__SCENE_CMD={get lastId(){return LAST.id;}, get result(){return LAST.lastRes;},
+    poll:()=>_pollCmd(), pushState:()=>_pushState(),
+    drive:(side,q,dur)=>_driveQ(side,q,dur), exec:(c)=>_execSceneCmd(c)};
+})();
 </script>
 </body></html>
 """

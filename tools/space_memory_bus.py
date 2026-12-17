@@ -229,6 +229,14 @@ def _inproc_call(path, method, body):
              "/space/skill/api/flip", "/space/skill/api/flip.json"):
         import space_flip_service as FL
         return 200, FL.flip_api(b)
+    if p in ("/space/skill/exec", "/space/skill/exec.json",
+             "/space/skill/api/exec", "/space/skill/api/exec.json"):
+        import space_exec_service as EX
+        return 200, (EX.exec_api(b) if meth == "POST" else EX.status_payload())
+    if p in ("/space/skill/orchestrate", "/space/skill/orchestrate.json",
+             "/space/skill/api/orchestrate", "/space/skill/api/orchestrate.json"):
+        import space_orchestrator_service as OR
+        return 200, (OR.orchestrate_api(b) if meth == "POST" else OR.status_payload())
     if p in ("/space/tray/scene/scene.json", "/space/tray/scene/json"):
         import space_tray_scene_page as TS
         return 200, TS.scene_payload()

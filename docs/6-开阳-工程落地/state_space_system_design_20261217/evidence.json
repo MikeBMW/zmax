@@ -1,0 +1,834 @@
+{
+ "generated_at": "2026-12-17 23:05:55 +0800",
+ "service_base": "http://127.0.0.1:8888",
+ "state_space": {
+  "n_nodes": 97,
+  "n_links": 251,
+  "enabled": 9,
+  "suspended": 88,
+  "enabled_nodes": [
+   {
+    "id": "VEH.5.252",
+    "name": "🎯 YOLO 目标检测",
+    "service": "/space/model/yolo",
+    "method": "GET"
+   },
+   {
+    "id": "VEH.5.501",
+    "name": "📦 数据源 (AR场景 ⇄ 仿真 ⇄ 真机)",
+    "service": "/space/tray/scene",
+    "method": "GET"
+   },
+   {
+    "id": "VEH.5.435",
+    "name": "🧮 流形引擎 (Manifold Engine · 编码→投影→度量→导航→反馈)",
+    "service": "/space/manifold",
+    "method": "GET"
+   },
+   {
+    "id": "VEH.5.270",
+    "name": "放置",
+    "service": "/space/skill/precision",
+    "method": "GET"
+   },
+   {
+    "id": "VEH.5.267",
+    "name": "运动规划",
+    "service": "/space/plan/ik",
+    "method": "GET"
+   },
+   {
+    "id": "VEH.5.271",
+    "name": "⚙️ 动作执行器 (L2 收口 · 授权/闸/到位)",
+    "service": "/space/skill/exec",
+    "method": "GET"
+   },
+   {
+    "id": "VEH.5.261",
+    "name": "🧭 测地线规划引导",
+    "service": "/space/plan",
+    "method": "GET"
+   },
+   {
+    "id": "VEH.5.268",
+    "name": "⑬ 自动翻转 · SK13",
+    "service": "/space/skill/flip",
+    "method": "POST"
+   },
+   {
+    "id": "VEH.5.522",
+    "name": "🧭 总调度 Orchestrator (L2看清·L3理解·L4预测·11D保命 · 分层仲裁/降级)",
+    "service": "/space/skill/orchestrate",
+    "method": "GET"
+   }
+  ],
+  "updated_at": "2026-12-17T22:57:06+0800"
+ },
+ "orchestrator": {
+  "running": false,
+  "run_id": 1,
+  "task": "auto",
+  "limit": 1,
+  "stages": [
+   {
+    "name": "vision",
+    "action": "vision",
+    "ok": true,
+    "ms": 6707.8,
+    "cmd_id": 3,
+    "started_at": "2026-12-17T22:52:56+0800",
+    "err": null,
+    "result": {
+     "action": "vision",
+     "frozen": true,
+     "stat": "✓ 视觉引导(YOLO) · 计划冻结 R7/L11 (18件) → 点 ② 上料"
+    },
+    "finished_at": "2026-12-17T22:53:03+0800"
+   },
+   {
+    "name": "red",
+    "action": "load_red",
+    "ok": true,
+    "ms": 22346.5,
+    "cmd_id": 4,
+    "started_at": "2026-12-17T22:53:03+0800",
+    "err": null,
+    "result": {
+     "action": "load_red",
+     "done": {
+      "R": 1,
+      "L": 1
+     },
+     "total": {
+      "R": 1,
+      "L": 1
+     },
+     "limit": 1,
+     "stat": "✓ 上料完成 · R 1/1 · L 1/1 (后灰桌红色拉环直入前 tray, 不翻转; 无碰撞/无瞬移)"
+    },
+    "done": {
+     "R": 1,
+     "L": 1
+    },
+    "total": {
+     "R": 1,
+     "L": 1
+    },
+    "finished_at": "2026-12-17T22:53:25+0800"
+   },
+   {
+    "name": "green",
+    "action": "load_green",
+    "ok": true,
+    "ms": 25952.8,
+    "cmd_id": 5,
+    "started_at": "2026-12-17T22:53:25+0800",
+    "err": null,
+    "result": {
+     "action": "load_green",
+     "done": {
+      "R": 1,
+      "L": 1
+     },
+     "total": {
+      "R": 1,
+      "L": 1
+     },
+     "limit": 1,
+     "stat": "✓ 上料翻面完成 · R 1/1 · L 1/1 (绿环经翻转电机 0→180° 翻到上表面后放入前 tray 空槽)"
+    },
+    "done": {
+     "R": 1,
+     "L": 1
+    },
+    "total": {
+     "R": 1,
+     "L": 1
+    },
+    "finished_at": "2026-12-17T22:53:51+0800"
+   }
+  ],
+  "ok": true,
+  "err": null,
+  "started_at": "2026-12-17T22:52:56+0800",
+  "finished_at": "2026-12-17T22:53:51+0800",
+  "ms": 55007.1,
+  "source": "VEH.5.522",
+  "scene": {
+   "ts": 1797519231037,
+   "action": "上料翻面 · R 1/1 · L 1/1 · 吸盘放上翻转电机(θ0) → 翻180°(500ms) → 吸盘再吸起 → 前 tray",
+   "busy": true,
+   "driving": {
+    "R": false,
+    "L": false
+   },
+   "R": {
+    "q": [
+     -0.40734,
+     0.26089,
+     -1.23213,
+     -2.33675,
+     1.33911,
+     -0.11482
+    ],
+    "q_deg": [
+     -23.34,
+     14.95,
+     -70.6,
+     -133.89,
+     76.73,
+     -6.58
+    ],
+    "tcp": [
+     649.93,
+     -119.08,
+     430.01
+    ]
+   },
+   "L": {
+    "q": [
+     0.37634,
+     0.2479,
+     -1.16512,
+     -2.90693,
+     1.89518,
+     -1.51498
+    ],
+    "q_deg": [
+     21.56,
+     14.2,
+     -66.76,
+     -166.55,
+     108.59,
+     -86.8
+    ],
+    "tcp": [
+     485.2,
+     619.07,
+     430.01
+    ]
+   },
+   "active": {
+    "red": false,
+    "flip": true,
+    "play": false
+   },
+   "lastCmd": {
+    "id": 4,
+    "ok": true,
+    "action": "load_red"
+   }
+  }
+ },
+ "measured": {
+  "vision_s": 6.7078,
+  "red_s": 22.3465,
+  "green_s": 25.9528,
+  "total_s": 55.0071,
+  "pieces": 4,
+  "vision_yolo_ms": 3016,
+  "vision_server_ms": 4132,
+  "vision_client_ms": 4262,
+  "vision_nBox": 19,
+  "vision_perSide": {
+   "R": 7,
+   "L": 11
+  },
+  "plan_ms": 3.9,
+  "ik_ms": 2036,
+  "joint_direct_dur_ms": 300,
+  "joint_direct_roundtrip_ms": 480.6,
+  "red_side_sum_ms": {
+   "R": 5776,
+   "L": 6267
+  },
+  "green_side_sum_ms": {
+   "R": 6247,
+   "L": 6694
+  }
+ },
+ "uph_model": {
+  "single_cycle": {
+   "n": 4,
+   "t_s": 55.007,
+   "per_piece_s": 13.752,
+   "uph": 261.8
+  },
+  "batch_12": {
+   "n": 12,
+   "t_s": 151.606,
+   "per_piece_s": 12.634,
+   "uph": 284.9
+  },
+  "batch_24": {
+   "n": 24,
+   "t_s": 296.504,
+   "per_piece_s": 12.354,
+   "uph": 291.4
+  },
+  "batch_60": {
+   "n": 60,
+   "t_s": 731.197,
+   "per_piece_s": 12.187,
+   "uph": 295.4
+  },
+  "steady_asymptotic": {
+   "per_piece_s": 12.075,
+   "uph": 298.1
+  },
+  "design_target_uph": 300.0,
+  "design_target_piece_s": 12.0
+ },
+ "action_breakdown": [
+  {
+   "tag": "R pickRed",
+   "side": "R",
+   "stage": "red",
+   "dur_ms": 2777,
+   "len_mm": 1987,
+   "minClr_mm": 203.2,
+   "frameMaxStep": 0.05,
+   "planMs": 12
+  },
+  {
+   "tag": "L pickRed",
+   "side": "L",
+   "stage": "red",
+   "dur_ms": 2864,
+   "len_mm": 2036,
+   "minClr_mm": 99.2,
+   "frameMaxStep": 0.05,
+   "planMs": 7
+  },
+  {
+   "tag": "R placeRed",
+   "side": "R",
+   "stage": "red",
+   "dur_ms": 2567,
+   "len_mm": 1947,
+   "minClr_mm": 137.2,
+   "frameMaxStep": 0.05,
+   "planMs": 10
+  },
+  {
+   "tag": "R parkRed",
+   "side": "R",
+   "stage": "red",
+   "dur_ms": 432,
+   "len_mm": 295,
+   "minClr_mm": 137.2,
+   "frameMaxStep": 0.05,
+   "planMs": 1
+  },
+  {
+   "tag": "L placeRed",
+   "side": "L",
+   "stage": "red",
+   "dur_ms": 3074,
+   "len_mm": 2291,
+   "minClr_mm": 99.2,
+   "frameMaxStep": 0.05,
+   "planMs": 8
+  },
+  {
+   "tag": "L parkRed",
+   "side": "L",
+   "stage": "red",
+   "dur_ms": 329,
+   "len_mm": 295,
+   "minClr_mm": 215.8,
+   "frameMaxStep": 0.05,
+   "planMs": 1
+  },
+  {
+   "tag": "R pick",
+   "side": "R",
+   "stage": "green",
+   "dur_ms": 2315,
+   "len_mm": 1800,
+   "minClr_mm": 270.0,
+   "frameMaxStep": 0.05,
+   "planMs": 5
+  },
+  {
+   "tag": "L pick",
+   "side": "L",
+   "stage": "green",
+   "dur_ms": 2629,
+   "len_mm": 1985,
+   "minClr_mm": 227.2,
+   "frameMaxStep": 0.05,
+   "planMs": 5
+  },
+  {
+   "tag": "R toClamp",
+   "side": "R",
+   "stage": "green",
+   "dur_ms": 1431,
+   "len_mm": 1239,
+   "minClr_mm": 270.0,
+   "frameMaxStep": 0.05,
+   "planMs": 4
+  },
+  {
+   "tag": "R retract",
+   "side": "R",
+   "stage": "green",
+   "dur_ms": 202,
+   "len_mm": 143,
+   "minClr_mm": 270.0,
+   "frameMaxStep": 0.05,
+   "planMs": 0
+  },
+  {
+   "tag": "L toClamp",
+   "side": "L",
+   "stage": "green",
+   "dur_ms": 1552,
+   "len_mm": 1261,
+   "minClr_mm": 227.2,
+   "frameMaxStep": 0.05,
+   "planMs": 4
+  },
+  {
+   "tag": "L retract",
+   "side": "L",
+   "stage": "green",
+   "dur_ms": 208,
+   "len_mm": 143,
+   "minClr_mm": 270.0,
+   "frameMaxStep": 0.05,
+   "planMs": 0
+  },
+  {
+   "tag": "R flip",
+   "side": "R",
+   "stage": "green",
+   "dur_ms": 500,
+   "len_mm": 0,
+   "minClr_mm": null,
+   "frameMaxStep": null,
+   "planMs": null
+  },
+  {
+   "tag": "L flip",
+   "side": "L",
+   "stage": "green",
+   "dur_ms": 500,
+   "len_mm": 0,
+   "minClr_mm": null,
+   "frameMaxStep": null,
+   "planMs": null
+  },
+  {
+   "tag": "R pickFlipped",
+   "side": "R",
+   "stage": "green",
+   "dur_ms": 202,
+   "len_mm": 143,
+   "minClr_mm": 270.0,
+   "frameMaxStep": 0.05,
+   "planMs": 1
+  },
+  {
+   "tag": "L pickFlipped",
+   "side": "L",
+   "stage": "green",
+   "dur_ms": 208,
+   "len_mm": 143,
+   "minClr_mm": 270.0,
+   "frameMaxStep": 0.05,
+   "planMs": 0
+  },
+  {
+   "tag": "R place",
+   "side": "R",
+   "stage": "green",
+   "dur_ms": 1232,
+   "len_mm": 1064,
+   "minClr_mm": 256.8,
+   "frameMaxStep": 0.05,
+   "planMs": 3
+  },
+  {
+   "tag": "L place",
+   "side": "L",
+   "stage": "green",
+   "dur_ms": 1169,
+   "len_mm": 919,
+   "minClr_mm": 266.2,
+   "frameMaxStep": 0.05,
+   "planMs": 3
+  },
+  {
+   "tag": "R park",
+   "side": "R",
+   "stage": "green",
+   "dur_ms": 365,
+   "len_mm": 338,
+   "minClr_mm": 256.8,
+   "frameMaxStep": 0.05,
+   "planMs": 1
+  },
+  {
+   "tag": "L park",
+   "side": "L",
+   "stage": "green",
+   "dur_ms": 428,
+   "len_mm": 338,
+   "minClr_mm": 266.2,
+   "frameMaxStep": 0.05,
+   "planMs": 1
+  }
+ ],
+ "scene_geometry": {
+  "work_area": {
+   "x": [
+    -960.0,
+    950.0
+   ],
+   "y": [
+    -550.0,
+    1050.0
+   ],
+   "size": [
+    1910.0,
+    1600.0
+   ]
+  },
+  "table": {
+   "name": "实验桌(工作台)",
+   "L": 1600.0,
+   "Dd": 600.0,
+   "T": 30.0,
+   "H": 750.0,
+   "leg": 50.0,
+   "inset": 60.0,
+   "brace": 40.0,
+   "src": "place_cells: cell.structure.table [600,1600,30] @z-15, 地面 -750"
+  },
+  "table_pos": [
+   650.0,
+   250.0,
+   -15.0
+  ],
+  "chassis_cell": {
+   "pos_mm": [
+    0.0,
+    250.0,
+    -375.0
+   ],
+   "size_mm": [
+    600.0,
+    800.0,
+    750.0
+   ],
+   "kind": "structure"
+  },
+  "cam_ring": {
+   "note": "黑色机器人顶视相机 (立柱 φ140×328 + 法兰 φ189×12) 上方装 φ200 环形圈: OD200/ID168/厚14, z 433..447 (立柱顶 328 / 相机顶 ~359 之上); 环 +X 前 / −X 后 各装 1 只相机 90×25×25, 俯角 35°, 分别向前/向后看; 两侧细长钢条 22×4×L118 从立柱 φ140 两侧抱箍 (z=306..326) 斜上到环底 (y=±74→±88), 抱箍每侧 2×M5 夹紧 + 环顶每侧 2×M5 压紧",
+   "cart_pos_mm": [
+    0.0,
+    250.0
+   ],
+   "column_axis_local": [
+    0.0,
+    0.0
+   ],
+   "ring": {
+    "OD": 200.0,
+    "ID": 168.0,
+    "band_w": 16.0,
+    "thk": 14.0,
+    "z": [
+     433.0,
+     447.0
+    ],
+    "center_z": 440.0
+   },
+   "strips": [
+    {
+     "side": "+Y",
+     "size": [
+      22.0,
+      4.0,
+      117.8
+     ],
+     "bottom": [
+      0.0,
+      74.0,
+      316.0
+     ],
+     "top": [
+      0.0,
+      88.0,
+      433.0
+     ]
+    },
+    {
+     "side": "-Y",
+     "size": [
+      22.0,
+      4.0,
+      117.8
+     ],
+     "bottom": [
+      0.0,
+      -74.0,
+      316.0
+     ],
+     "top": [
+      0.0,
+      -88.0,
+      433.0
+     ]
+    }
+   ],
+   "clamp": {
+    "type": "抱箍",
+    "r": 73.0,
+    "z": [
+     306.0,
+     326.0
+    ],
+    "bolt": "M5",
+    "per_strip": 2
+   },
+   "cameras": [
+    {
+     "name": "camFront",
+     "pos": [
+      86.0,
+      0.0,
+      453.0
+     ],
+     "lens_dir": "+X",
+     "tilt_deg": 35.0,
+     "body": [
+      25.0,
+      90.0,
+      25.0
+     ]
+    },
+    {
+     "name": "camBack",
+     "pos": [
+      -86.0,
+      0.0,
+      453.0
+     ],
+     "lens_dir": "-X",
+     "tilt_deg": 35.0,
+     "body": [
+      25.0,
+      90.0,
+      25.0
+     ]
+    }
+   ],
+   "src": "space/topcam SPEC (body 90×25×25 / tilt 35°)"
+  },
+  "flip_motors": {
+   "tineL": 100.0,
+   "tineW": 34.0,
+   "tineT": 22.0,
+   "beamT": 34.0,
+   "hubD": 84.0,
+   "hubL": 26.0,
+   "clampW": 40.0,
+   "clampL": 68.0,
+   "clampT": 8.0,
+   "gap_open": 90.0,
+   "gap_clamped": 24.0,
+   "axis_z": 200.0,
+   "theta_range": [
+    0,
+    180
+   ],
+   "theta_default": 90.0,
+   "ctrl_axis": "X",
+   "mount": "卧式平躺: 底板贴桌面螺栓固定 + 低底块托电机, 电机/叉轴水平 (无高立柱)",
+   "module": "光模块 149.7×22.58×10 横夹在两长指间 (长轴沿 X) 随叉翻转"
+  },
+  "flip_units": [
+   {
+    "id": "flipN",
+    "fork_axis": [
+     0.0,
+     860.0,
+     200.0
+    ],
+    "yaw_deg": 0.0,
+    "gap": 24.0,
+    "theta_default": 90.0,
+    "fork_dir": "+X (朝向黄色桌子)",
+    "clearance": {
+     "plate_x": [
+      -160.0,
+      0.0
+     ],
+     "base_plate_x": [
+      -160.0,
+      0.0
+     ],
+     "fork_tip_x": 140.0,
+     "clamp_x": 120.0,
+     "to_yellow_table_edge_x": 210.0
+    },
+    "mount_note": "中间平板 +Y 侧 (x∈[-359.5,349.5], y∈[650.5,1049.5], 厚12, 顶面 z=0): 与 flipS 同向, 底板 160×120 落在 x∈[-160,0], y∈[800,920], 4×M8 固定; 两长叉沿 +X 指向黄色桌子, 叉尖 x=140 离黄桌边(x=350) 210mm; 两叉中心线与旋转轴 X 重合; 模块夹持中心靠叉尖 x=120"
+   },
+   {
+    "id": "flipS",
+    "fork_axis": [
+     0.0,
+     -360.0,
+     200.0
+    ],
+    "yaw_deg": 0.0,
+    "gap": 24.0,
+    "theta_default": 90.0,
+    "fork_dir": "+X (朝向黄色桌子)",
+    "clearance": {
+     "plate_x": [
+      -160.0,
+      0.0
+     ],
+     "base_plate_x": [
+      -160.0,
+      0.0
+     ],
+     "fork_tip_x": 140.0,
+     "clamp_x": 120.0,
+     "to_yellow_table_edge_x": 210.0
+    },
+    "mount_note": "中间平板 −Y 侧 (x∈[-359.5,349.5], y∈[-549.5,-150.5], 厚12, 顶面 z=0): 与 flipN 同向, 底板落在 x∈[-160,0], y∈[-420,-300], 4×M8 固定; 两长叉沿 +X 指向黄色桌子, 叉尖 x=140 离黄桌边(x=350) 210mm; 两叉中心线与旋转轴 X 重合; 模块夹持中心靠叉尖 x=120"
+   }
+  ],
+  "arms": {
+   "R": {
+    "base_mm": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "q_deg": [
+     -21.0,
+     28.7,
+     -118.6,
+     -130.1,
+     79.1,
+     -6.4
+    ],
+    "q_rad": [
+     -0.366519,
+     0.500909,
+     -2.06996,
+     -2.270673,
+     1.380555,
+     -0.111701
+    ],
+    "q_real_deg": [
+     -18.76,
+     36.98,
+     -110.74,
+     136.9,
+     -23.56,
+     -108.24
+    ],
+    "pose": "home_saved"
+   },
+   "L": {
+    "base_mm": [
+     0.0,
+     500.0,
+     0.0
+    ],
+    "q_deg": [
+     14.0,
+     38.7,
+     -98.6,
+     -170.1,
+     109.1,
+     -86.4
+    ],
+    "q_rad": [
+     0.244346,
+     0.675442,
+     -1.720895,
+     -2.968805,
+     1.904154,
+     -1.507964
+    ],
+    "q_real_deg": [
+     46.47,
+     29.16,
+     -131.12,
+     65.61,
+     37.68,
+     18.08
+    ],
+    "pose": "home_saved"
+   }
+  },
+  "module": {
+   "L": 149.7,
+   "W": 22.58,
+   "H": 10.0,
+   "n": 12,
+   "fMetal": 0.52,
+   "fPlast": 0.72,
+   "ring_h": 3.0,
+   "holeL": 32.9,
+   "holeW": 10.84,
+   "hole_thk": 0.6,
+   "ring_align": "bottom",
+   "metal": "#cdd5dd",
+   "plast": "#2b333d",
+   "ring": "#2ee05f",
+   "hole": "#0d2f16",
+   "src": "8797 MOD30 / tcp-ar drawModOne: 沿长边 52% 金属壳 / 20% 塑料尾 / 28% 绿拉环(高 3.0, 底边与模块底边平行/齐平)",
+   "fill_side": "neg"
+  },
+  "tray_spec": {
+   "name": "左盘",
+   "Lx": 545.0,
+   "Ly": 380.0,
+   "T": 10.0,
+   "nX": 3,
+   "nY": 10,
+   "mX": 149.7,
+   "mY": 22.58,
+   "gap": 15.0
+  },
+  "pan_stack": {
+   "levels": 1,
+   "pitch_mm": 40.0,
+   "side": "neg",
+   "note": "上料盘(近端两只)向上堆叠 8 盘 × 2 处 = 16 盘; 节距 = 盘高 40mm 贴叠"
+  }
+ },
+ "executor_status": {
+  "ok": true,
+  "node_id": "VEH.5.271",
+  "service": "/space/skill/exec",
+  "hooked_scene": "/space/tray/scene",
+  "real_send": false,
+  "calls": 0,
+  "scene_connected": true,
+  "page_age_s": 0.03,
+  "pending": 0,
+  "running": 0,
+  "page_R_tcp": [
+   276.19,
+   79.87,
+   109.85
+  ]
+ },
+ "deliverables_verified": {
+  "service_restart": "zmax-space-8888 active",
+  "state_space_bAuto_live": true,
+  "orchestrate_last_json_http": 200,
+  "exec_scene_connected": true,
+  "scene_page_js_errors": 0
+ }
+}

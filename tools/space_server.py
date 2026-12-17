@@ -833,6 +833,48 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": str(e)}, ensure_ascii=False),
                                   "application/json; charset=utf-8")
+        if u in ("/space/tray/scene/cmd_ack", "/space/tray/scene/arm_state"):
+            try:
+                import space_scene_cmd as _CMD
+                n = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(max(0, min(n, 65536)))
+                j = json.loads(raw.decode("utf-8")) if raw else {}
+                if u.endswith("/cmd_ack"):
+                    out = _CMD.ack(j.get("id"), status=j.get("status"),
+                                   ok=j.get("ok"), result=j.get("result"), err=j.get("err"))
+                else:
+                    out = _CMD.set_page_state(j)
+                return self._send(200, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(400, json.dumps({"ok": False, "err": str(e)}),
+                                  "application/json; charset=utf-8")
+        if u.rstrip("/") in ("/space/skill/exec", "/space/skill/exec.json",
+                             "/space/skill/api/exec", "/space/skill/api/exec.json"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(max(0, min(n, 1024 * 1024)))
+                j = json.loads(raw.decode("utf-8")) if raw else {}
+                import space_exec_service as _EX
+                out = _EX.exec_api(j)
+                return self._send(200, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "skill exec post: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
+        if u.rstrip("/") in ("/space/skill/orchestrate", "/space/skill/orchestrate.json",
+                             "/space/skill/api/orchestrate", "/space/skill/api/orchestrate.json"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(max(0, min(n, 1024 * 1024)))
+                j = json.loads(raw.decode("utf-8")) if raw else {}
+                import space_orchestrator_service as _OR
+                out = _OR.orchestrate_api(j)
+                return self._send(200, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "orchestrate post: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
         if u != "/space/tray/scene/shot":
             return self._send(404, "404", "text/plain")
         try:
@@ -910,6 +952,21 @@ class H(BaseHTTPRequestHandler):
             r["ok"] = True
             r["age_s"] = round(_t.time() - float(r.get("t") or 0.0), 3) if r.get("t") else None
             return self._send(200, json.dumps(r, ensure_ascii=False), "application/json; charset=utf-8")
+        if p in ("/space/tray/scene/cmd.json", "/space/tray/scene/cmd",
+                 "/space/tray/scene/arm_state.json", "/space/tray/scene/arm_state"):
+            try:
+                import space_scene_cmd as _CMD
+                if p.endswith("/arm_state.json") or p.endswith("/arm_state"):
+                    out = _CMD.snapshot(include_history=int(qs.get("h", ["8"])[0] or 8))
+                else:
+                    since = int(qs.get("since", ["0"])[0] or 0)
+                    out = {"ok": True, "since": since, "cmd": _CMD.poll(since),
+                           "page_connected": _CMD.snapshot(include_history=1).get("page_connected")}
+                return self._send(200, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "scene cmd: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
         if p in ("/space/tray/scene/beat", "/space/tray/scene/beats"):
             global _BEAT
             d = qs.get("d", [""])[0]
@@ -1224,6 +1281,34 @@ class H(BaseHTTPRequestHandler):
                 import space_flip_service as _FL
                 return self._send(200, json.dumps(_FL.health(), ensure_ascii=False),
                                   "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": str(e)}), "application/json")
+        if p.rstrip("/") in ("/space/skill/exec", "/space/skill/exec.json",
+                             "/space/skill/api/exec", "/space/skill/api/exec.json"):
+            try:
+                import space_exec_service as _EX
+                return self._send(200, json.dumps(_EX.status_payload(), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "skill exec: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
+        if p.rstrip("/") in ("/space/skill/orchestrate", "/space/skill/orchestrate.json",
+                             "/space/skill/api/orchestrate", "/space/skill/api/orchestrate.json"):
+            try:
+                import space_orchestrator_service as _OR
+                return self._send(200, json.dumps(_OR.status_payload(), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "orchestrate: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
+        if p.rstrip("/") in ("/space/skill/orchestrate/last.json", "/space/skill/api/orchestrate/last.json"):
+            try:
+                import space_orchestrator_service as _OR
+                import os as _os
+                if _os.path.exists(_OR.RUN_PATH):
+                    return self._send(200, open(_OR.RUN_PATH, "rb").read(),
+                                      "application/json; charset=utf-8")
+                return self._send(200, json.dumps({"ok": True, "have_run": False}), "application/json")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": str(e)}), "application/json")
         if p.rstrip("/") in ("/space/skill/precision", "/space/skill/precision.json",
