@@ -1,20 +1,20 @@
 # -*- coding: utf-8 -*-
-"""流形 6 窗 HMI —— 把 11D 拆成 5 个子空间 + 总能量 V 同时展示
+"""流形 6 窗 HMI 数据服务：输出 5 个子空间与总能量 V 的同源采样序列。
 
-  R³  3D 物理沙盘      (iframe 复用 /space/tray/scene)
-  S³  姿态流形球       四元数虚部 → 球面上的点 (翻转时沿极轴滑动)
-  F³  力觉示波器       势场斥力 Fx/Fy/Fz  ← 几何计算, 不是传感器 (页面上标注)
+  R³  3D 物理场景      （复用 /space/tray/scene）
+  S³  姿态流形球       四元数虚部映射为球面点，翻转时沿极轴移动
+  F³  力觉示波器       势场斥力 Fx/Fy/Fz 由几何计算得到，非力传感器读数
   T¹  节拍时间轴       逐步甘特 + 当前游标 + UPH
   C¹  代价仪表盘       V_total 归一化指针 (绿/黄/红区)
   V   总能量曲线       V = V_R3 + V_S3 + V_F + V_T + V_C
 
-数据口径 (每块都标来源):
+数据口径（各面板均标注来源）：
   位置/时间/阶段   plan.json 真值 (74 步, 每步 wps + t_s + rot_deg)
   距离 d_min        到全部 432 个模块盒面的最小距离 (Minkowski: 盒半尺寸)
-  F³                势场斥力 k*(1-d/env), 上限 ±18N —— 与 manifold11d 同一势函数形式
+  F³                势场斥力 k*(1-d/env)，上限 ±18N，与 manifold11d 采用同一势函数形式
   S³                plan 的 rot_deg (0/180°) 构造四元数, 取虚部方向投影到球面
   T¹                plan 的累计 t_s
-  全部是 npy 预计算, 客户端只播放; 以后接真机遥测就把 series.json 换掉
+  全部数据来自 npy 预计算，客户端按时间播放；接入真机遥测时替换 series.json。
 
 单独开窗口: /space/tray/hmi/manifold?only=att|force|time|cost|v|3d
 """
@@ -169,7 +169,7 @@ def series_payload(fps: float = 5.0, side: str = "R", env_mm: float = 20.0,
     for rk in (d.get("racks") or {}).values():
         _rect(rk, (rk or {}).get("spec"), "rack")
     # 方盘轮廓: 按盘内 12 个模块的实际包络定朝向。orient='V' 时模块沿 Y 排,
-    # 盘的长边(315)在 Y —— 直接拿 spec L 当 X 会把框画成 315×230, 沿 Y 比 12 个模块还小。
+    # 盘的长边（315）沿 Y；若将 spec L 作为 X 则轮廓变为 315×230，小于沿 Y 排列的 12 个模块长度。
     _pp = (d.get("pan") or {})
     _ps = _pp.get("spec") or {}
     _pl, _pw = float(_ps.get("L") or 315.0), float(_ps.get("W") or 230.0)
@@ -329,7 +329,7 @@ function drawField(){ const cv=$('cField'); if(!cv) return; const {w,h,g}=fit(cv
   if(!S||!S.world) return;
   const Wd=S.world, n=S.t.length, i=idx();
   const cur=S.xyz[Math.min(i,n-1)], st=S.gantt[S.step[i]]||{}, gl=st.goal||cur;
-  // 固定视窗 (桌+方盘+tray 轮廓), 播放全过程恒定 —— 只有本步轨迹在换, 视角不跟着跳
+  // 固定视窗覆盖桌面、方盘与料盘轮廓，播放全程保持不变，仅当前步轨迹变化。
   const Vw=(/[?&]view=all\b/.test(location.search)?Wd:(S.view||Wd));   // 默认固定视窗; ?view=all 看全场
   const cy0=Vw.y0, cy1=Vw.y1, cx0=Vw.x0, cx1=Vw.x1;
   const spanY=Math.max(200,cy1-cy0), spanX=Math.max(160,cx1-cx0), pad=10, legendH=14;

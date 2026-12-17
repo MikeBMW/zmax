@@ -1,21 +1,21 @@
 # -*- coding: utf-8 -*-
-"""11D 流形引擎 —— HTTP 微服务 (挂在 8888 /space/manifold 下)
+"""11D 流形引擎 HTTP 微服务（挂载于 8888 /space/manifold）。
 
-设计口径 (与老倪给的 API 对齐):
-    POST /space/manifold/api/v1/manifold/constraints   配公差/权重/限速  → config_id
-    POST /space/manifold/api/v1/manifold/plan          起终点 → 安全管道   → corridor_id + trajectory(带 radius)
-    POST /space/manifold/api/v1/manifold/correct       当前位姿+力 → Δξ    (高频闭环)
-    GET  /space/manifold/api/v1/manifold/status        能量 V / 是否注入 / 计数
+接口组成：
+    POST /space/manifold/api/v1/manifold/constraints   配置公差、权重与限速，返回 config_id
+    POST /space/manifold/api/v1/manifold/plan          输入起终点，生成安全管道与逐点半径
+    POST /space/manifold/api/v1/manifold/correct       输入当前位姿与六维力，计算单拍修正量
+    GET  /space/manifold/api/v1/manifold/status        返回引擎状态、能量、注入标志与计数
 
-真实计算 (不是占位数值):
-  · 管道几何 = 统一由 solve_corridor() 实现 (场景页 /space/tray/scene/corridor.json 与本服务 /plan 共用):
-    航点折线 (6 航点 approach/pick/lift/over/place/retreat) → 每 4mm 采样 → 模块盒做斥力
-    (Minkowski 盒面距离) → 迭代松弛到 ≥ env_mm 包络
-  · radius  = 该点到最近障碍盒面的真实距离 (mm), 封顶 env_mm —— 就是"这条管道的可用半径"
-  · correct = 误差 e = target - current, 度规 W = diag(1/σxy², 1/σxy², 1/σz²)
-              Δ = clip(-α·e + admittance(F), ±σ盒, |Δ|≤rate_cap)
-              V = 0.5·eᵀWe + 0.5·(|F|/F_gate)²
-  · 只依赖 numpy + 系统 python3 (space_server 不能 import torch)
+计算定义：
+  · 管道几何由 solve_corridor() 统一实现，场景页 /space/tray/scene/corridor.json 与本服务 /plan 共用：
+    六航点折线（approach/pick/lift/over/place/retreat）按 4mm 采样，对模块盒计算 Minkowski 盒面距离，
+    对小于 env_mm 包络的采样点执行斥力松弛，直至满足包络约束。
+  · radius 为采样点到最近障碍盒面的距离（mm），上限为 env_mm，表示该点可用半径。
+  · correct 使用误差 e = target - current、度规 W = diag(1/σxy², 1/σxy², 1/σz²)，
+    修正量 Δ = clip(-α·e + admittance(F), ±σ包络, |Δ|≤rate_cap)，
+    能量 V = 0.5·eᵀWe + 0.5·(|F|/F_gate)²。
+  · 运行时依赖 NumPy 与系统 Python 3，不导入 torch。
 """
 from __future__ import annotations
 
@@ -344,8 +344,8 @@ def post_correct(body: dict) -> tuple[int, dict]:
                 prev = d
                 i0 = k
         c["cursor"] = i0
-    # 预瞄默认 0: 修正量只负责把机器人压回管道, 沿轨迹推进是轨迹发生器的活。
-    # (预瞄 12mm 会让稳态误差恒等于 12mm —— 那是"追着跑", 不是修正)
+    # 预瞄距离默认 0：/correct 将当前位置收敛到管道参考点，沿管道推进由轨迹生成器执行。
+    # 预瞄 12mm 时稳态误差保持 12mm。
     look = max(0.0, min(30.0, float(body.get("lookahead_mm") or 0.0)))
     s_t = min(ds[-1], ds[i0] + look)
     j = int(np.searchsorted(ds, s_t))
@@ -358,10 +358,10 @@ def post_correct(body: dict) -> tuple[int, dict]:
     W = np.array([1.0 / (sr * sr), 1.0 / (sr * sr), 1.0 / (sa * sa)], float)
 
     # 3) 修正律 (两条, body.law 选)
-    #    law="natural_gradient" (默认): 欧氏误差 V=½‖e‖², 度规 g=diag(1/σ²)
-    #       ⇒ δ = −g⁻¹∇V ∝ g⁻¹e; 再按最大增益归一 (最敏感轴满步, 其余按 (σ_min/σ_i)² 衰减)
-    #       σr=0.3 / σa=6 ⇒ 轴向只走 0.25% —— 就是"径向极度敏感、轴向宽容"的代码形态
-    #    law="proportional": δ = α·e (各向同性, Z 也照修; 插装类动作该用这条)
+    #    law="natural_gradient"（默认）：V=½‖e‖²，度规 g=diag(1/σ²)，
+    #       δ = −g⁻¹∇V ∝ g⁻¹e，按最大增益归一后最敏感轴满步，其余轴按 (σ_min/σ_i)² 衰减；
+    #       σr=0.3mm、σa=6mm 时轴向步长占比为 0.25%。
+    #    law="proportional"：δ = α·e，各向同性，适用于插装类动作。
     law = str(body.get("law") or "natural_gradient").lower()
     if law in ("natural_gradient", "natural", "metric"):
         law = "natural_gradient"
@@ -556,12 +556,12 @@ a{color:#22d3ee;text-decoration:none}
 #navCard a{color:#7dd3fc}
 </style></head><body><div id="w">
 <h1>流形引擎 · <b>安全管道（安全层）+ 每拍纠偏</b></h1>
-<div class="sub">一句话：先给机械臂规划一条不撞东西的安全通道，之后每 0.1 秒看它偏了多少、碰到多大力，只回 3 个毫米级修正量。单位 mm / N · 包络 20mm · 单拍最多修 2mm · 力栅栏 18N</div>
+<div class="sub">功能：安全通道规划与 0.1 秒周期纠偏；输出 3 项毫米级修正量（Δx、Δy、Δz）。单位 mm / N · 包络 20mm · 单拍修正上限 2mm · 力栅栏 18N</div>
 <div class="card" id="navCard" style="border-color:#334155"><h2>整体方案 · 阅读顺序 <span class="m">先看几何，再看切面，再看因果，最后看接口</span></h2>
 <ol>
 <li><a href="#layers">层级定位</a>：本服务只做安全通道与每拍纠偏；落槽精度归独立 skill 层。</li>
 <li><a href="#mfCard">几何主体</a>：真实安全管道（solve_corridor，20mm 包络）+ 11 维状态 + 3 维物理容差椭球。</li>
-<li><a href="#ellCard">为什么是椭球</a>：度规 g → 单位球 ||Δ||²_g≤1 → 轴对齐椭球；推导、2D/3D 图与等势面。</li>
+<li><a href="#ellCard">椭球推导</a>：度规 g → 单位球 ||Δ||²_g≤1 → 轴对齐椭球；推导、二维/三维图与等势面。</li>
 <li><a href="#sliceCard">高维整体</a>：任选二维切面 + 11 轴平行坐标；整条 11D 状态向量可逐点跟随。</li>
 <li><a href="#causalBox">因果关系</a>：t/step → xyz → 距离/力/势/cost → 纠偏 δ；σ 只定度规与容差。</li>
 <li><a href="#what">服务手册</a>：能力清单、调用步骤、每拍公式、参数与返回字段。</li>
@@ -599,7 +599,7 @@ a{color:#22d3ee;text-decoration:none}
 </div>
 
 <div class="card" id="ellCard" style="border-color:#34d39955">
-<h2>为什么“单位球”就是椭球 <span class="m">从 11 维度规 g 推导容差椭球；图全部按真实 σr=0.3mm / σa=6mm 与真实度规画</span></h2>
+<h2>度规单位球与椭球几何 <span class="m">从 11 维度规 g 推导容差椭球；图按真实 σr=0.3mm / σa=6mm 与真实度规绘制</span></h2>
 <div class="ell-wrap">
   <div class="ell-steps">
     <div class="ell-step"><b>① 状态向量</b>　11 维状态 <code>s = [x, y, z, t, fx, fy, fz, σr, σa, confidence, cost]</code>；相对参考点取偏差 <code>Δ = s − s_ref</code>。</div>
@@ -615,7 +615,7 @@ a{color:#22d3ee;text-decoration:none}
     <canvas id="ellWhyLevel"></canvas>
   </div>
 </div>
-<div class="m" style="margin-top:8px;padding:6px 9px;border:1px solid #1a2a3a;border-radius:6px;background:#0a1420"><b>那为什么不是卡拉比-丘那样的“曲面 + 孔洞”？</b>　因为两者不是同一类对象：本页 11D 是 <b>平坦状态空间 R¹¹ + 常值对角度规</b>，二维切面取二次型等值线，结果必是轴对齐椭圆；而卡拉比-丘是 <b>复 3 维（实 6 维）紧致 Ricci 平坦 Kähler 流形</b>，由非线性复代数/几何条件定义，具有非平凡曲率与拓扑循环（Hodge 数/Betti 数，俗称“孔洞”）。本页只借用 CY “高维整体取切面看”的方法，几何模型不冒充 CY：若要让度规弯曲或出现孔洞，需要随状态变化的非线性 g(s) 或额外的全局约束曲面，当前不是这种模型。</div>
+<div class="m" style="margin-top:8px;padding:6px 9px;border:1px solid #1a2a3a;border-radius:6px;background:#0a1420"><b>与卡拉比-丘流形的模型差异</b>　因为两者不是同一类对象：本页 11D 是 <b>平坦状态空间 R¹¹ + 常值对角度规</b>，二维切面取二次型等值线，结果必是轴对齐椭圆；而卡拉比-丘是 <b>复 3 维（实 6 维）紧致 Ricci 平坦 Kähler 流形</b>，由非线性复代数/几何条件定义，具有非平凡曲率与拓扑循环（Hodge 数/Betti 数，俗称“孔洞”）。本页只借用 CY “高维整体取切面看”的方法，几何模型不冒充 CY：若要让度规弯曲或出现孔洞，需要随状态变化的非线性 g(s) 或额外的全局约束曲面，当前不是这种模型。</div>
 </div>
 
 <div class="card" id="sliceCard" style="border-color:#a78bfa55">
@@ -635,7 +635,7 @@ a{color:#22d3ee;text-decoration:none}
   <div class="sl-right">
     <div class="m" style="margin-bottom:4px">11 维整体：平行坐标（每根轴 = 一个维度；青线=当前选点，灰线=契约轨迹采样；Δ 间距 = null 缺真值）</div>
     <canvas id="pc11"></canvas>
-    <div class="m" style="margin-top:4px"><b>灰线怎么读</b>：每条灰线 = 契约轨迹在 1 个采样时刻的整条 11 维状态向量（约 70 条），不是维度之间的两两相关/因果连线；相邻两轴间的斜率只表示该时刻这两维的相对变化方向。范围：各维取契约轨迹 min~max（±5% 边距）；σr/σa 是配置常量；confidence 无真值 → null 断线，不编造。</div>
+    <div class="m" style="margin-top:4px"><b>平行坐标读图说明</b>：每条灰线 = 契约轨迹在 1 个采样时刻的整条 11 维状态向量（约 70 条），不是维度之间的两两相关/因果连线；相邻两轴间的斜率只表示该时刻这两维的相对变化方向。范围：各维取契约轨迹 min~max（±5% 边距）；σr/σa 是配置常量；confidence 无真值 → null 断线，不编造。</div>
   </div>
 </div>
 <div class="m" style="margin-top:8px;padding:6px 8px;border:1px solid #1a2a3a;border-radius:6px;background:#0a1420"><b>11 维整体长什么样</b>：本工程的 11D = 状态向量 + 对角度规 g=diag(1/σr²,1/σr²,1/σa²,1,…,1)。这里长度平方定义为 ||Δ||²=ΔᵀgΔ=Σg_iΔ_i²，所以“单位球” {Δ: Σg_iΔ_i²≤1} 就是轴对齐椭球，半轴 = 1/√g_i = σ_i（x/y/z 为 0.3/0.3/6mm），即 (Δx/0.3)²+(Δy/0.3)²+(Δz/6)²≤1 → 沿 Z 拉长 20:1 的针状椭球；这只是度规二次型的几何意义，不代表 11 维有同一套物理空间坐标。其余 8 维权重=1 为中性维，没有容差判据。二维切面是它在两个维度平面的截面（选不同维才有面积；选同一维会退化成直线）；平行坐标是 11 维整体的投影视图。参考卡拉比-丘：CY 是 6 维弯曲复流形靠二维切面展示；本 11D 是对角度规椭球，不是 CY 那种弯曲曲面，不虚构曲率。</div>
@@ -656,18 +656,18 @@ a{color:#22d3ee;text-decoration:none}
       <tr><td style="padding:4px 6px;border-top:1px solid #14212e"><b>confidence → 无</b></td><td style="padding:4px 6px;border-top:1px solid #14212e">采集只有 pose/joint，没有置信度真值，因此值为 `null`，平行坐标在该轴断线；度规给它中性权重 1.0，不参与判据与纠偏。</td><td style="padding:4px 6px;border-top:1px solid #14212e">debug_state 1669 行</td></tr>
     </tbody>
   </table>
-  <div class="m" style="margin-top:6px">一句话：一条灰线 = 同一时刻的一整行 11 维数据；上述箭头才是“谁算谁”——t/step 选段，x/y/z 定几何距离，距离生虚拟力与势，距离+力+姿态生成 cost，σ 只定度规与容差，δ 是最终动作输出，null 一律不参与。</div>
+  <div class="m" style="margin-top:6px">说明：一条灰线 = 同一时刻的一整行 11 维数据；上述箭头才是“谁算谁”——t/step 选段，x/y/z 定几何距离，距离生虚拟力与势，距离+力+姿态生成 cost，σ 只定度规与容差，δ 是最终动作输出，null 一律不参与。</div>
 </div>
 </div>
 
-<div class="card" id="what"><h2>一、这是什么？为什么要有它？</h2>
+<div class="card" id="what"><h2>一、功能范围与设计背景</h2>
 <div style="font-size:12px;line-height:1.85;color:#c7d4e2">
-<p><b>要解决的问题</b>：摆盘工位在一张桌上摆着 432 个光模块（装在 36 只方盘里）、2 座 6 层料盘塔、2 台箱体小车、2 台顶视相机。只是告诉机械臂“从 A 点走到 B 点”会有三个毛病：① 两点拉直线会撞到东西；② 机械臂执行总有毫米级偏差；③ 插装时顶住工件，硬顶会坏。所以需要“先规划一条不撞的路，走的时候再实时微调”。</p>
+<p><b>设计背景</b>：摆盘工位在一张桌上摆着 432 个光模块（装在 36 只方盘里）、2 座 6 层料盘塔、2 台箱体小车、2 台顶视相机。仅下发起终点时存在三项限制：① 两点拉直线会撞到东西；② 机械臂执行总有毫米级偏差；③ 插装时顶住工件，硬顶会坏。所以需要“先规划一条不撞的路，走的时候再实时微调”。</p>
 <p><b>这个服务做的三件事</b>：<br>
 ① <b>规划安全管道（低频，一次）</b>：给起点和终点，生成一条“先抬高 50mm → 走到目标上方 → 插下去 → 再抬起”的通道，途中用其余 431 个模块盒（排除起点处正在搬的那一件）做斥力，把通道推到离每个盒面至少 20mm，存成一条“管道”（corridor）。<br>
-② <b>每拍纠偏（高频，每 0.1 秒）</b>：把机器人当前位姿和测到的接触力送进来，服务算出它相对管道参考点偏了多少、按“哪个方向更要紧”分配修正量，只回 <code>Δx, Δy, Δz</code> 三个数（mm），执行侧把这三个数加到当前位姿上就行。<br>
+② <b>每拍纠偏（高频，每 0.1 秒）</b>：把机器人当前位姿和测到的接触力送进来，服务计算相对管道参考点的偏差，并按度规权重分配修正量，只回 <code>Δx, Δy, Δz</code> 三个数（mm），执行侧把这三个数加到当前位姿上就行。<br>
 ③ <b>安全判定</b>：力超过 18N 或离障碍太近会报警（warning）；力超门限时 <code>is_injected=false</code>，外围应停下 / 退让，不要硬走。</p>
-<p><b>“流形 / 度规 / 自然梯度”到底指什么？</b>（不用数学基础）<br>
+<p><b>术语定义（流形、度规、自然梯度）</b><br>
 · <b>11 维状态</b>：服务把此刻的状态写成 11 个数：位置 x,y,z；时间 t；三轴力 fx,fy,fz；XY 容差 σr；Z 容差 σa；置信度 confidence（暂无真值，填 null，不编数）；代价 cost。<br>
 · <b>度规 = 每个方向有多严格</b>：σr=0.3mm 表示 XY 只许偏 0.3mm，σa=6mm 表示 Z 许偏 6mm。服务用 <code>W = diag(1/σr², 1/σr², 1/σa²)</code> 打分：同样偏 1mm，在 XY 算严重 11.1 分，在 Z 只算 0.028 分（差 400 倍）。<br>
 · <b>自然梯度修正</b>：把误差按分数归一化后分配修正量，增益 = (1, 1, 0.0025)：XY 全力拉回，Z 只走 0.25% 慢慢修。说白了就是“在尺度不一样的空间里，沿最陡下降方向走”。<br>
@@ -693,7 +693,7 @@ a{color:#22d3ee;text-decoration:none}
 <tr><td>可视化页面</td><td>/space/manifold（本页）<br>/space/tray/hmi/manifold（六窗 HMI）</td><td>看场景图、时间游标、点单步测试接口。</td></tr>
 </table></div>
 
-<div class="card" id="how"><h2>三、怎么用（3 步，可直接照抄）</h2>
+<div class="card" id="how"><h2>三、接口调用步骤</h2>
 <pre style="max-height:none">BASE=http://127.0.0.1:8888/space/manifold/api/v1/manifold
 
 # 第 1 步：配约束 → 拿 config_id（换任务/换容差时才调）
@@ -716,7 +716,7 @@ curl -s "$BASE/debug/state?i=1184"      # 第 i 点 11 维状态（i=t*5）
 curl -s $BASE/status                    # 引擎参数 / 计数 / 最近结果</pre>
 <div class="sub" style="margin-top:6px">本页下方 1 / 2 / 3 号卡片的输入框就是上面第 1/2/3 步，点「发一次」是真调；页面打开会自动按默认输入跑一遍（同一个 plan → 同一个参考点 → 数字与下面手算一致）。</div></div>
 
-<div class="card" id="math"><h2>四、每一拍怎么算（公式与含义）</h2>
+<div class="card" id="math"><h2>四、单拍计算流程（公式与含义）</h2>
 <pre style="max-height:none">① 找参考点 : 沿管道弧长单调推进的游标（从当前游标只向前扫，遇到第一个局部最近点就停，不后退）
               target = 游标点 + lookahead_mm(默认 0)
               说明: 沿进度往前走; 防止路径“下插→抬起”在同一 XY 折返时参考点来回跳
@@ -775,7 +775,7 @@ curl -s $BASE/status                    # 引擎参数 / 计数 / 最近结果</
 <table>
 <tr><th>字段</th><th>含义</th></tr>
 <tr><td>delta_x / delta_y / delta_z</td><td>这一拍给执行侧的修正量 (mm)，已限幅 ≤2mm，直接叠加到当前位姿</td></tr>
-<tr><td>is_injected</td><td>能不能注入：‖F‖≤18N 且 ‖δ‖&gt;0.01mm</td></tr>
+<tr><td>is_injected</td><td>注入条件：‖F‖≤18N 且 ‖δ‖&gt;0.01mm</td></tr>
 <tr><td>warning</td><td>正常 ok；异常可组合：near_obstacle(净空&lt;20mm) / force_over_gate(‖F‖&gt;18N) / out_of_tolerance(超 σ 盒) / converged(‖e‖&lt;0.5mm)</td></tr>
 <tr><td>index / s_mm</td><td>游标参考点在管道上的序号 / 累计弧长 mm</td></tr>
 <tr><td>target</td><td>该拍参考点 xyz (mm)</td></tr>
@@ -1775,10 +1775,10 @@ def contract_summary(side="R"):
 
 
 # ════════════════════════════════════════════════════════════════════════
-# 11D 调试口: 把"藏在黑盒里的 11 维矩阵"摊开 —— 每一维都标 provenance
+# 11D 调试接口：输出状态向量、逐分量 provenance 与派生量。
 #   GET /space/manifold/api/v1/manifold/debug/state?i=1184&side=R
-# 口径: Φ = 0.5[(Δx/σr)²+(Δy/σr)²+(Δz/σa)²] + Σ_k 0.5·(18·max(0,1-d_k/gate))²
-#       ∇Φ 用中心差分 h=0.5mm;  自然梯度 δ = g⁻¹∇Φ (src/lerobot/manifold/core/metric_field.py 同式)
+# 定义：Φ = 0.5[(Δx/σr)²+(Δy/σr)²+(Δz/σa)²] + Σ_k 0.5·(18·max(0,1-d_k/gate))²，
+#       ∇Φ 采用中心差分 h=0.5mm，自然梯度 δ = g⁻¹∇Φ（与 metric_field.py 同式）。
 # ════════════════════════════════════════════════════════════════════════
 def _metric_field(dim, weights):
     import os as _os, sys as _sys
