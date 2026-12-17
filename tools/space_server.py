@@ -1325,6 +1325,17 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _M6.series_bytes(_fps, _sd), "application/json; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "manifold series: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/scene/home", "/space/tray/scene/home_pose"):
+            try:
+                import space_tray_scene_page as _TS
+                hp, at = _TS.load_home_pose()
+                return self._send(200, json.dumps(
+                    {"ok": True, "saved": hp is not None, "saved_at": at,
+                     "R": hp["R"] if hp else None, "L": hp["L"] if hp else None},
+                    ensure_ascii=False), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": str(e)}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
         if p in ("/space/tray/scene/scene.json", "/space/tray/scene/json"):
             try:
                 import space_tray_scene_page as _TS

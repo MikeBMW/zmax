@@ -4100,6 +4100,7 @@ setInterval(()=>{
   if(!SIDES.length || !SIDES[0].kf) return;
   fetch('/space/tray/scene/anim_state.json',{cache:'no-store'}).then(r=>r.json()).then(async d=>{
     if(!d || !d.ok || !d.sides || d.age_s==null || d.age_s>2.5) return;
+    if(!d.on) return;      /* 只镜像「正在播放」的窗口; 静止/单步停在某步的窗口不把别人的默认姿态带偏 */
     if(_MIRROR_HOLD && performance.now()-_MIRROR_HOLD<6000) return;
     if(PLAY && PLAY.on) return;
     const psig=String(d.psig||'');
@@ -4119,6 +4120,7 @@ setInterval(()=>{
 function _applyAnimState(m){
   if(PLAY.on) return;
   if(!m||!m.sides) return;
+  if(!m.on) return;      /* 同镜像轮询: 只看在播的源头, 静止态不覆盖本窗姿态 */
   if((m.psig||'') !== SIDES.map(sd=>sd.kf?sd.kf.length:0).join(',')) return;   // 不同计划不同步
   try{ if(JSON.stringify(m.sides)===JSON.stringify(_animSnapshot().sides)) return; }catch(e){}
   let any=false;
@@ -4626,7 +4628,8 @@ window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN
   wristFrame(side,w,h){ return renderViewFrame(side,w,h); },
   viewFrame(name,w,h){ return renderViewFrame(name,w,h); },
   viewSig(){ return SIDES.map(sd=>((sd.k|0)+':'+((sd.f||0).toFixed(3))+':'+(sd.done?1:0))).join(',')+'|'
-                    +(ATTRA&&ATTRA.visible?ATTRA.position.x.toFixed(0)+','+ATTRA.position.y.toFixed(0):'-'); },
+                    +(ATTRA&&ATTRA.visible?ATTRA.position.x.toFixed(0)+','+ATTRA.position.y.toFixed(0):'-')
+                    +'|q:'+['R','L'].map(k=>ARMS[k]?ARMS[k].q.map(v=>v.toFixed(3)).join(','):'').join(';'); },
   seekStep(step){ let n=0; SIDES.forEach(sd=>{ const kf=sd.kf; if(!kf) return; let i=0;
                     while(i<kf.length-1 && kf[i].step<step) i++;
                     sd.k=i; sd.t=0; sd.done=false; setMods(sd,i,0,null); n++; });

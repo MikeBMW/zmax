@@ -983,7 +983,7 @@ function renderCtl(){
       row.dataset.j=j;
     }
     const rf=ce('button'); rf.textContent='复位此臂'; rf.style.cssText='width:100%;height:24px;margin-top:6px;font-size:11px';
-    rf.onclick=()=>{ const s=S(); if(!s){log('场景未就绪','warn');return;} s.resetArm(side); log('机械臂 '+side+' 复位'); refreshArms(); };
+    rf.onclick=()=>{ const s=S(); if(!s){log('场景未就绪','warn');return;} s.resetArm(side); log('机械臂 '+side+' 复位'); refreshArms(); try{ updateWristFeeds(true); }catch(e){} };
     box.appendChild(rf);
   });
 }
@@ -992,7 +992,7 @@ function jog(side,j,dir){
   if(!s||typeof s.setArmQ!=='function'){ log('场景未就绪, 无法点动','warn'); return; }
   const d=dir*3*Math.PI/180;
   s.setArmQ(side,j,d);
-  refreshArms();
+  refreshArms(); try{ updateWristFeeds(true); }catch(e){}
   const q=s.armQ(side);
   if(q && Math.abs(q[j])>2.75) alarm('轴 J'+(j+1)+' ('+side+') 接近软限位: '+q[j].toFixed(2)+' rad','MOTION_LIMIT_WARN');
 }
@@ -1263,6 +1263,35 @@ async function boot(){
   }catch(e){ alarm('计划数据取不到: '+e.message,'PLAN_FETCH'); }
   setInterval(poll,300);
   poll();
+  setInterval(syncHomePose, 2000); syncHomePose();
+}
+
+/* ── 姿态同步: 默认姿态以 /space/tray/scene 保存的 space_tray_scene_home.json 为准 (scene 点 💾 保存默认 后 HMI 跟着切) ── */
+let HOME_AT=undefined, HOME_BUSY=false;
+async function syncHomePose(){
+  if(HOME_BUSY) return;
+  const f=$('#scene'), w=sceneWin(), s=S();
+  if(!s||!f||!f.src) return;
+  HOME_BUSY=true;
+  try{
+    const r=await fetch('/space/tray/scene/home',{cache:'no-store'});
+    const j=await r.json();
+    if(j&&j.saved&&j.R&&j.L){
+      const q0=s.data&&s.data.arms&&s.data.arms.arms&&s.data.arms.arms.R&&s.data.arms.arms.R.q_deg;
+      const same=q0&&q0.length===6&&q0.every((v,i)=>Math.abs(v-j.R[i])<0.02);
+      if(HOME_AT===undefined){
+        if(same){ HOME_AT=j.saved_at; }
+        else { try{ f.contentWindow.location.reload(); }catch(e){} HOME_AT=j.saved_at; log('姿态同步: 场景默认姿态 → 已保存姿态 ('+j.saved_at+')'); }
+      } else if(HOME_AT!==j.saved_at){
+        let on=false; try{ const si=s.stepInfo?s.stepInfo():null; on=!!(si&&si.on); }catch(e){}
+        if(!on){
+          try{ f.contentWindow.location.reload(); }catch(e){}
+          HOME_AT=j.saved_at; log('姿态同步: 默认姿态已更新 ('+j.saved_at+')');
+        }
+      }
+    }
+  }catch(e){}
+  HOME_BUSY=false;
 }
 
 /* ── URL 参数: ?figure=1 免登录出图 / ?pane=ctl|flw|cfg|ov / ?demo=<步> / ?print=1 只打文档 ── */
