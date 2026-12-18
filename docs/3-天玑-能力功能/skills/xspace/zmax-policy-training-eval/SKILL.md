@@ -1132,6 +1132,12 @@ print(len(B), len(nz), max(float(v.abs().max()) for v in B.values()))
 - ⇒ **诊断组件本身必须被验证**: 判据写错会同时制造**假警报**(好训练判成坏)和**假绿**(没训判成训了),
   代价高于没有判据。收口汇报只给"真实权重变化数字 + 逐族非零条数", 不给"我训过了"; `rc=0` 也不等于训到了。
 
+## 场景闭环线上推理调优 (SmolVLA/INTACT)
+
+- 先用 CDP 抓活体每步（目标/动作位移/相位验证）再判断“没趋势”；若每步 ~1.3s 一顿一顿，先查是否每步重复 VLM 编码 → 按 side 缓存 embeds（TTL≈8s）可到 ~0.65s/步；缓存前先做视觉消融：`shuffled≈actual` 说明视觉内容不敏感，`zero_visual` 常 OOD 崩塌，不能拿零向量替换真实 embeds。对齐参考起点的首包必须有页面状态提示，别静默 5s。
+- 模型动作要加闭环安全兜底而不是冒充模型提升：距目标 >30mm 且 action 方向余弦 <0.5（或步长 <10mm）时退回目标方向增量，响应记 `fallback/goal_dist_mm`；离线同时报无/有兜底的 cycle_max_mean · p95 · success，并写明兜底步占比（实测 1.6% 步换离群 86.9→37.0mm）。
+- 视觉 token dropout 微调按“实际视觉条件成功率不降”设门槛：零视觉成功率变好但 actual 下降（如 81.9%→76.4%）就不部署；选模与报告口径同源，不拿改善的 ablated 数当归档结果。
+
 ## 关键文件
 - tools/eval_insert.py (run_episode 评估, _load_stats 按模型)
 - tools/gen_metaworld_data.py (--stop-after-grab/--rel-vec/--grab-only/--far)
@@ -1160,6 +1166,9 @@ print(len(B), len(nz), max(float(v.abs().max()) for v in B.values()))
   gen 脚本骨架 + 布局常量 + 模块库 flow 按钮 + offscreen 验证 (hardware_toolbox/dual_brain/transfer_adaptive 三实例)
 - references/condition-channel-finetune.md — 给已训练 policy 加条件通道 (p_cond/l4_cond_proj):
   动手前两问 (出口是否 numpy / 显存够不够反传主干) + 两条替代路线 + 三行判据 + 零初始化口径
+- references/scene-closedloop-dagger-full5330.md — 场景闭环/DAgger 全量 5330 训练与线上闭环:
+  INTACT 24d skill-only DiT / SmolVLA action head 目标与选模、VLM embeds 缓存(步间隔 1.3s→0.65s)、
+  方向余弦安全兜底(离群 86.9→37.0mm)、视觉 token 消融(actual≈shuffled, zero OOD) 与不部署门槛
 
 ## 场景需求 → 大屏动作级监督 (2026-08-10 老倪: 39D状态机 → 工厂精细操作场景 + 指标大屏监督)
 

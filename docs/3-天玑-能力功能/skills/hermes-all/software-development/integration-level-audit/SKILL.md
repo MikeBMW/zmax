@@ -483,6 +483,15 @@ DB 的 `canvas_links` 行可能 `src/dst` 全 NULL (build 缺陷) —— 拿它�
 `fatal: pathspec ... is beyond a symbolic link` 并**中止整批 add**（前面正在加的也白加）。
 按 `readlink -f` 的真路径 add；真路径在 `.gitignore` 的 `data/` 下时用 `git add -f`（配置真源是小文件，不算大文件红线）。
 
+## 「这个 F5 / 调试配置是全部最新模型都串线么」——入口脚本审计
+
+用户拿 F5/launch 配置名当真源（「全流程 · 97 节点 + 全模型 → HMI 摆盘」）来问时，逐层核四件：
+
+1. **脚本实际调用的函数与默认权重路径**：`grep` 入口脚本里的每个模型调用；新旧入口并存时以响应元数据确认，不能只信配置名或 docstring。典型：旧 806d `_chain_flow`（`intact_scene_dit`）vs 最新 24d skill-only `_chain_flow_goal`（`intact_scene_dit_dagger`）；同时核 `smolvla_model_service.SCENE_HEAD_DEFAULT`、YOLO `DEFAULT_WEIGHTS` 等默认路径，确认 launch env 没有旧路径覆盖。
+2. **输入口径与 live 同源**：图像 224、state 39、skill_ctx 24、q0 等要与页面/服务当前合同一致。debug 脚本里残留的 480 图、旧 state_mode 文案、旧“未微调”提示都是漂移信号，修权重时一起改。
+3. **把「模型真前向」与「模型动作驱动」分开报**：in-process 前向只证明权重真跑；若阶段 4 的 HMI 摆盘走 `/space/skill/orchestrate`（YOLO→规划→IK→翻转/放置），INTACT/SmolVLA 的动作只被计算记录、没有被执行 —— 不能把「阶段 2 模型都串线」说成「全模型驱动 HMI」。要模型动作真驱动，只有页面按钮/专门执行链。
+4. **修完用服务回读验证**：`py_compile` 之外，直接 `POST /space/model/api/intact/chain/flow_goal` 读回 `dit_weights`/`cond_dim`/`action_source`，`GET /space/model/api/smolvla/status` 读回 `scene_head.path`/`missing`/`l4_state`；不要凭启动日志或配置名宣称最新。
+
 ## 回答模板 (老倪认这种结构)
 
 > 「节点级已集成: 注册 / 单步真跑 / 防假闸 三项都有实测 (贴数字)。
