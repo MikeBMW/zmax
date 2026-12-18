@@ -93,6 +93,13 @@ pdftoppm -f <页> -l <页> -r 100 -png /tmp/v/*.pdf /tmp/v/g
 
 回读断言建议：`逐步明细` 行数 = 步数 + 1；甘特区块标题齐四个（①单件 ②全流程 ③逐件 ④双臂）；着色格计数非零（蓝/橙/绿各 >0）。截图确认"阶梯形状"（每件比上一件右移一格）出来，才说明时间轴真按累计时间排。
 
+## 5b. openpyxl 多表版式验收（转 PDF 才能发现）
+
+- 每张表先设打印：`fitToPage=True`；总览 `fitToWidth=1, fitToHeight=1`（确保单页），明细/甘特 `fitToHeight=0`。
+- `soffice --headless --convert-to pdf` 后用 `pdfinfo | grep Pages` 对每张表的预期页数；不对就是某表溢出或合并区撑高。
+- 生成后两层验收：① `zipfile`/`openpyxl` 回读表名、关键数值、关键单元格；② `pdftoppm -png` 逐页视觉检查 `Err:501`、`#NAME?`、截断、表头换行、合并格压字。
+- 长说明列别只靠列宽：合并说明区设 `wrap_text=True` + 足够行高；汇总表缺列（如产出/阶段单件）要在生成器里补显式列，不靠读者猜。
+
 ## 6. 交付路由（挂在已有 web 服务上）
 
 ```python

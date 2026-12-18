@@ -955,6 +955,35 @@ xvfb-run -a ./gui-venv311/bin/python tools/ss_level_tests.py [--level L2|L3|L4]
 **物理放行 = 授权/安全闸**(在图外，没授权臂一动不动); `ssobs` 是**全局相位度规**(收敛度 |w| / 层间非交换)，不是调度器。
 任何"总调度压在单节点上"的说法，一查 links 就露。
 
+### 总调度/场景动作执行器 hook（VEH.5.522 / VEH.5.271）
+
+`/space/state-space` 节点 hook 也能挂动作服务，但必须分两层：
+- `/space/skill/orchestrate`（522）负责按 `task:auto` 编排 ①视觉引导→②红环上料→⑦绿环上料翻面；`/space/skill/exec`（271）把指令通过场景页轮询通道 `/space/tray/scene/cmd.json?since=N` 交给浏览器 Three.js 场景（`cmd_ack`/`arm_state` 回执）。
+- 🔴 GET hook 必须无副作用，动作只走显式 POST；🔴 被驱动的场景页必须保持打开，从场景页跳状态空间要用新标签（`window.open(...,'_blank')`），同标签会断连；场景未连接时总调度应立刻 `ok:false`，不要空等超时。
+- 场景页的“自动调度”按钮（原“状态空间”按钮）直接 `POST /space/skill/orchestrate {task:'auto',limit:1}` 调 VEH.5.522，不再 `window.open('/space/state-space')`；场景页留在原位轮询 `cmd.json` 执行 ①视觉引导→②上料→⑦上料翻面，按钮显示 `调度中 n/3`、状态栏汇总各阶段 ms/件数，完成后恢复。状态空间页“▶ 自动调度”是同一服务的另一入口。不要声称能由状态空间重新生成 Word/PPT/Excel——那些是离线脚本交付物。
+- 🔴 **被驱动的场景页必须是当前可见标签页**：页面 `arm_state` 心跳带 `visible: document.visibilityState!=='hidden'`，`space_scene_cmd.set_page_state()` 丢弃 `visible!=true`（含无该字段的旧版页）的心跳；否则旧版/后台僵尸标签页即使有 client 也会抢走 `cmd`，表现是点自动调度立刻 `scene busy: 动作进行中` 或 `unknown cmd kind`。改完要重启服务并让用户 F5。
+- 完整 hook 契约、实测数字与 `do_GET` 局部 import 坑见 `references/memory-bus.md`。
+
+### 物理世界导航 hook（VEH.5.422 / `/space/tray/scene/nav`）
+
+- 真源是 `tools/space_nav_service.py`（别名 `/space/nav`、`/space/tray/scene/nav`）；`GET` 查状态（有页面连接时实时 `kind=nav action=status`），`POST {action}`：`status` / `move {cart:"red"|"blue", target:"station"|"fwd"|"aft"|"park"}` / `swap` / `load_blue`（蓝车 tray 上车）/ `unload_red`（红车 tray 下车）。
+- 执行链固定为 导航服务 → `space_scene_cmd` 指令通道（`kind:"nav"`）→ `/space/tray/scene` 页面 80ms 轮询执行 Three.js 车体/料盘动画 → `cmd_ack` 回传车位置/车位/盘数/路点。**场景页 ④ 上车 / ⑤ 换车 / ⑥ 下车 按钮也必须调该服务**，不要直接调 `runCart/runSwap/runUnload`；页面暴露 `window.__NAV` 自查。
+- `move` 直线路径会被另一台车挡住时走右侧绕行车道 `x+760`（四段路点，实测 4070mm / ~10s），目标车位被占直接拒绝并报错，不允许瞬移或穿车。
+- 🔴 **`state_space_hooks.json` 是顶层元数据 + `nodes` 嵌套字典**：读/写 hook 必须用 `data["nodes"]["VEH.5.422"]`，不是顶层 `data["VEH.5.422"]`；否则 hook 明明 `enabled`，导航服务却报“尚未注册/hook”。hook 用 `POST` + `body:{"action":"status"}`（`GET`/查询无副作用），动作走 `POST /space/state-space/run {"stage":"nav","action":...}` 或 `bus/call`。
+- 🔴 **多标签页会抢指令**：旧版/僵尸 scene 标签页仍轮询 `cmd.json?since=N`，会把 `kind=nav` 抢走并 ack `unknown cmd kind`。`space_scene_cmd` 必须把指令只发给“最近心跳、带 `client` 的页面”：新版页面生成随机 `client` 随 `cmd.json?...&client=` 和 `arm_state` 上报；`set_page_state()` 忽略无 `client` 或 `visible!=true`（旧版/后台标签页）的心跳，`poll()` 校验 `client == active`，`page_connected` 也必须建立在带 client 的可见页心跳上；页面心跳必须带 `visible: document.visibilityState!=='hidden'`，否则后台/旧标签会抢走 `cmd`（现象是自动调度立刻 `scene busy` 或 `unknown cmd kind`）。
+- 🔴 **服务重启会让指令序号归零**：页面缓存的 `LAST.id` 大于服务端 `seq` 时新指令永远收不到。`cmd.json` 响应必须带 `seq`，页面发现 `j.seq < LAST.id` 就把 `LAST.id=0` 重收；验收要重启服务但不刷新页面再发一条 status，确认能在秒级完成。
+- 验收口径（全部实测过再报完成）：`curl GET /space/nav` 状态 `enabled:true`；`POST /space/nav {"action":"load_blue"}` 蓝车盘数 2→4；`move red fwd→aft` 返回 `detour:true`/四路点；`swap` 后站台换车；`unload_red` 每边 6→5；`POST /space/state-space/run {"stage":"nav"}` 与 `POST /space/state-space/bus/call {"node_id":"VEH.5.422"}` 都 `ok:true`。状态空间页按钮 `bRunNav` 查状态。旧场景标签页要按 F5/新开页才能拿到新 client。
+- 边界：这里驱动的是 `/space/tray/scene` 浏览器内 Three.js 车体，不是现场真车 AGV 控制器下发；面客必须说明。
+
+### 左右手不同末端（右单吸盘 / 左 ee4 4 吸盘）在场景里的执行口径
+
+- 右手 `_redSideRun('R')` 单件逐取；左手 `_redSideRun4L('L')` 每批 4 件（`ceil(limit/4)` 批）。`limit:1` 时红环阶段是 `R 1` + `L 4`（左手一批），两个阶段并行执行。
+- 左手吸附前与放料前都调 `_ee4PitchTo()` 自动改杯距（clamp 24–40mm）：方盘实际相邻件距 `24.58mm`（略低于 ee4 页标称 26 下限，模块净隙仍 >0），前 tray 槽距 `37.58mm`；放料按 4 个连续空槽、同一 pitch 对准后一起放下。
+- 承载统一走 `_carryApply(ctx,tcp,dzCarry,qt,e)`：批量 `ctx.carryMany` 按 `k*pitch` 沿 Y 偏置，单件 `ctx.carry` 按 `ctx.cupK*pitch` 偏置。
+- 🔴 **左手 ee4 没有中心杯**（杯位 `±0.5p, ±1.5p`）：绿环单件翻面不能再让 TCP 对准件中心（件会悬在四杯中间）。`_flipSideRun` 对 `arm.ee4` 用内侧杯对位：`ctx.cupK=0.5` 且 `tcpAt(p)=[p.x, p.y-0.5*pitch, p.z+CUP]`，取/放全程保持该偏置，放下时写回真实槽位中心。
+- 4 杯共用 1 台 OVEH-10 真空发生器 ⇒ 场景按整批同时吸/同时放建模，没有单杯独立阀；要独立吸取需每杯加阀+压力传感器，不在场景动画里伪装。
+- 自证：特写从 +X（垂直于 4 杯排布轴 Y）看才数得到 4 杯 4 件；从 +Y 看会前后重合只剩 1 个。实测红环全量 `R12/L12`、tray 占用各 12、最小安全余量 `116.9mm`、全轮 `285s`；自动调度 `limit:1` 总时长 `59.4s`（vision 4.8s、red 25.2s、green 29.4s）。
+
 `su2` 的数学主张可当场自证(`group_axiom_selftest()` 返回逐条实测误差，不是写死通过): 酉性/det/结合律/逆元 ~4e-16 ·
 测地三角形不违反 · 平均对易子角 1.32 rad(≈76°) · 同四层换序 θ 差 4.05° · 不可交换矩阵 L3|L4=1.194 rad vs L2|L5=0.042 rad。
 

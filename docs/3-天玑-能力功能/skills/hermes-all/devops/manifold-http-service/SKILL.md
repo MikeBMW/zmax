@@ -88,6 +88,8 @@ metadata:
 - **两套轨迹口径不要混**：滑块的选点是 `/plan` 的 corridor 采样点（`trajectory[].s`），而 `/debug/state?i=` 只接受契约 `trajectory_stream` 的点序号（`i≈t*5`）。选点时按 xyz 找最近契约点，并在 UI 明写“最近契约点 i=…”，同时说明 `in_tolerance / error` 是相对契约点所属任务的 attractor，不是相对这段 `/plan` 管道的误差；不要把它当成管道纠偏误差展示。
 - 实现方式：在 PAGE 末尾追加独立 `<script>` IIFE 调 `/scene`、`/constraints`、`/plan`、`/debug/state`，不要改原有自动跑一遍的交互卡 JS；JS 里不要出现 `</script>`。改完 `py_compile` + `sudo systemctl restart zmax-space-8888` + `curl` 200 + 浏览器 console 无报错；用 JS 把 `#mfCard` 之外的 `.card` 设 `display:none` 再截图检查排版（全页截图字太小看不清）。验证滑块：设 `#mfRange.value` 并 `dispatchEvent(new Event('input'))`，确认 `#mfPt` / `#mfInfo` 的选点坐标和 `i=` 都变化。
 - `solve_corridor()` 与 `/correct` 算法零改动；可视化只是读 `/plan`、`/scene`、`debug/state` 的现有返回。
+- **几何主体卡的起终点/视角口径**：演示用 `/plan` 不再写死小距坐标（旧 765,-163→814.7,-119 只有 66mm，等轴测下 n 型被压成竖条），改为从 `/scene` 的 `dynamic_schedule.tasks` 里挑 `kind=='mod'` 中起终点 XY 跨度最大的一条（当前 step 35 mod/load，535,-310.8,81 → 814.7,219.1,5，跨度 599.2mm）作 `/plan` 起终点；同时把 `YAW` 设为 `atan2(-(dy), dx)` 让起终点方向在画布上横向展开（否则方位角与移动方向近乎共线，n 型看起来又窄又高）。`YAW` 因此是 `let` 不能再写 `const`；左下 X/Y/Z 轴箭头也要用 `rawProj` 的方向差重算，不能写死屏幕箭头。验收：`mfInfo` 有“起点→终点 XY 跨度”与 step 号、画布上通道横贯整个宽度、console 无 `__ERRLOG`、拖滑块 `#mfPt/#mfInfo/#slInfo` 仍联动。
+- **起终点容器也要画**（否则终点看着像被扔到盘外）：从 `/scene` 的 `static_terrain.geometry` 里用 rect 包含性找 start 的 `kind=='pan'`（料盘，高 40，z 0..40，绿框）与 goal 的 `kind=='tray'`（方盘 tray_1 545×380×10，z 0..10，黄框）+ 包含 goal 的 `kind=='slot'`（落槽位，粉虚线矩形画在 tray 顶面 z=10）。几何 rect 格式是 `[cx, cy, w, h]`（不是 x0y0x1y1）；这些矩形四角要加进 `fitPts` 否则会被裁到画布外；`mfInfo` 同时写出“终点落在 tray_1 方盘 / 落槽 slot_R_tray1_30”。
 
 ## 高维切面视角卡（参考卡拉比-丘看 11D 整体）
 

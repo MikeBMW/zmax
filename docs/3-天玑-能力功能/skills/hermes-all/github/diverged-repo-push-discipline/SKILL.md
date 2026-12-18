@@ -100,6 +100,12 @@ trigger: "Use when `git push` is rejected non-fast-forward, when the same repo i
 temp 里反复把文件重新改脏** (`core.autocrlf` / 行尾 warning 一大片), stash 永远不会给你一棵干净的树。
    这种仓**不要绕 rebase/stash**, 直接上 worktree; worktree 刚检出时本身也会显示几处 “M” (行尾差异),
    所以只能 `git add` 你自己那几个文件, 绝不当成自己的改动提交进去。
+   若确认差异只是换行 (`git diff --stat` 增删行数相等、`git diff` 每处只有 CRLF/LF) 且远端未改这些文件，可临时
+   `git update-index --assume-unchanged <噪声文件...>` 让就地 `git rebase origin/main` 通过，push 后立刻 `--no-assume-unchanged` 恢复；
+   **判 EOL-only 的硬判据是 `git diff --ignore-all-space --stat` 空 + 逐文件 `--numstat` 插入数==删除数**；确认后直接
+   `git checkout -- <那些文件>` 清掉噪声再 rebase，反复 stash 只会被 clean filter 重新改脏。
+   `pull --rebase --autostash` 失败可能留下只含 `autostash` 的 `.git/rebase-merge/`，使后续 rebase 报
+   “already a rebase-merge directory”：确认其中没有 `head-name`/`onto` 后 `rm -rf .git/rebase-merge .git/rebase-apply` 再重试。
    🔴 推完要**回读远端确认**，不能只看 `git push` 的退出码：弱网下 `fetch` 会超时，本地 ref 停在旧位置，
    `git log origin/main` 看不到刚推的提交，容易误判"没推上去"。直接问托管端：
    ```bash
@@ -125,6 +131,10 @@ temp 里反复把文件重新改脏** (`core.autocrlf` / 行尾 warning 一大�
        紧接着的 `git push` 要么 non-fast-forward、要么推了个空，而你还以为“已推”。push 前 `git log -1` 对一下
        hash 是不是你那条（不是 `git status` 干净就算数）。
    - 真的是两份内容分歧（两个任务混在一条提交里）⇒ `--abort` + 回 6 如实报，别手工解。
+5.1 **只落自己那条、本地还带一条不想上远端的同步提交**: `git rebase --onto origin/main <旧基线> <你的提交>`
+   只重放你的提交，把本地同步提交甩在后面；rebase 后 HEAD 是 detached，push `HEAD:main` 后若本地 `main` 还停在旧提交，
+   先把被甩掉的提交存成分支 `git branch backup/<name> <sha>`，再 `git checkout main && git reset --hard origin/main`
+   （reset 前 `git diff --name-only origin/main <旧HEAD>` 必须只列你的文件）。别把 detached HEAD 当正常分支留在工作区。
 6. **落不了就如实报**: 「已本地提交 · 未推 · 分歧 N/M · rebase 在 <别人的文件> 冲突已 abort 复原」
    是合格交付。不要为了推上去 merge 别人的半成品, 也不要用 `--force`。
 

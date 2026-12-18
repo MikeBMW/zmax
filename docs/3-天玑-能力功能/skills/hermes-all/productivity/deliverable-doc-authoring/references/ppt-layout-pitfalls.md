@@ -45,3 +45,14 @@ for tag in ("a:ea", "a:cs"):
 用户要求「不写技术缩写」时, 光看图不够 —— 表格单元格里的字图上看不全。
 对最终 pptx 把所有 `shape.text_frame.text` **加** 表格 `cell.text` 拼起来跑黑名单,
 只读 slide 文本会漏掉表格里的层级缩写。
+
+## 6. `add_shape` 的坐标/尺寸必须套 `Inches()`
+裸 float 传给 `s.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, 13.333, 0.92)` 不会报错，
+python-pptx 把它按 EMU 存成 `cx=13, cy=0` ⇒ 标题栏/强调条全部消失，白色标题字落在白底上——
+生成日志、页数、文本 outline 全绿，只有渲染图能看出来。写 helper 时每个参数都 `Inches(x)`；
+渲染后如果整页找不到蓝条，先 dump slide XML 查前几个 shape 的 `<a:ext cx/cy>`，再改代码。
+
+## 7. 标题必须单行落在 0.92in 蓝条内
+24pt 粗标题混合中英文超过约 34~38 字就会折行，第二行掉到 Accent 线和副标题上；
+修法优先缩短标题（去掉 `/space/`、双引号长解释），或按标题长度缩到 21~22pt；
+不要把标题栏加高——正文/图区页页都有固定 y，会连带压下去。改完对每张渲染页看标题行是否只占一行。

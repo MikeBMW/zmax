@@ -81,6 +81,8 @@ zmax_data/release_<ver>_<YYYYMMDD>/
 
 验收(缺这条等于没验): 在归档目录里 `sha256sum -c sha256sums.txt` **全 OK** + 报文件数与体积。
 
+- **只说「保存数据，推送代码」且没给版本号/不涉及关机/发版**：不改号、不打 tag。做一份场景快照 `zmax_data/snapshots/<area>_<YYYYMMDD_HHMM>/{code,data,MANIFEST.md,sha256sums.txt}`：`code/` 只放本轮改过的源码，`data/` 放场景/状态/IK json，`MANIFEST.md` 写主题+commit+实测数字；`find . -type f ! -name sha256sums.txt | sort | xargs sha256sum > sha256sums.txt && sha256sum -c --quiet sha256sums.txt`。代码若已在 HEAD 且已推送，`git push origin HEAD` 后必须回读 `git rev-parse HEAD == git ls-remote origin refs/heads/main | cut -f1`，并逐文件 `git hash-object <f> == git rev-parse origin/main:<path>`；工作区里并行 session 的脏 `M`/`??` 不 add、不 commit，汇报点名。
+
 - **远端在役代码先 `scp` 到 staging 目录, 归档脚本只从 staging 拷** —— 脚本里不嵌 `ssh`（嵌了就没法重跑、
   也没法在远端掉线时看出缺件）。staging 用 `~/.hermes/cache/scratch/rel<ver>/{orin,intel}/`。
 - 🔴 **`scp` 一次传多个文件会部分失败而不报错**: 必须 `ls` 回读 staging 清单, 逐个对名字。

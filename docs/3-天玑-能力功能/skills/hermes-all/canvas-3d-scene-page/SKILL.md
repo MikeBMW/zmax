@@ -119,6 +119,8 @@ canvas 里 `fillStyle`/描边/底板只能救"对比度不够", 救不了"压根
 - 交互自检: 切模式后颜色族要变 (如机器人臂的琥珀色从 0.00% → 0.06%), 目标点与 IK 解的末端差 < 0.06 m。
 - 截图: `chromium --headless=new --disable-gpu --no-sandbox --window-size=2400,1300 --virtual-time-budget=6000 --screenshot=<路径> URL`。
   🔴 **输出路径必须指到 `$HOME`**: snap 版 chromium 的 `/tmp` 是它自己的私有挂载, 报 "bytes written to file /tmp/x.png" 而主机上并**没有这个文件**。
+  - 🔴 **WebGL 场景 `browser_vision` 白屏 ≠ 场景没画**: 截图会触发视口 resize，`resize()` 清空画布后 `draw()` 被 30fps 节流跳过（空闲页没有 rAF 循环补画）⇒ `renderer.info.render.triangles` 仍正常而截图全白。自定义相机要改 `TARGET/V/place()` 的轨道参数（直接写 `cam.position` 会被 `place()` 覆盖），且截图期间用 `setInterval(()=>__CAM_LOOK(...),80)` 持续重绘、截完 `clearInterval`。
+  - **拍运动中间态**: 在 `browser_console` 轮询到目标物理日志 tag 后，把 `window.requestAnimationFrame` 换成把回调排队并置 `__RAF_HOLD=true` 冻结 `_armAnim`，相机 interval 继续画，截图后恢复原 rAF 并 pump 队列。特写多件并排末端时相机必须垂直于排布轴（4 杯沿 Y ⇒ 从 +X 看），沿排布轴看会前后重合只剩 1 件。
 - 页面自己暴露一个 `window.__X={ready,stats(),scene(),setMode()}` 探针, 用 `browser_console` 一次拿全 (面数/标注数/fps/语义字段)。
   浏览器工具偶尔报一条 **空 message 的 exception**, 而 `chromium --headless --enable-logging=stderr` 里 `grep -i uncaught` 是 0 ⇒ 那是工具侧伪影,
   用后者定性, 别为它改代码。
@@ -751,6 +753,52 @@ if p == "/station/x/echo":        # POST {boxes:[[x1,y1,x2,y2],...]}
 - **额外的那个 token（CLS）不能塞进网格里**：放在网格**左上方之外**（`CLS_X=-(J/2)*GAP-1.2`, `CLS_Y=(I-1)/2*GAP+1.5`）+ 金色 + 各视图 `ext()` 半宽/半高预留到 ~10.6，
   主视里是一颗金块、左视/俯视里各一条金线、轴测里一条金带 —— 四个视图都看得见；贴进网格内部则会被其它行遮挡，用户只会问「CLS 呢」。
 - **表格口径要写清**：`维度 d=0：下面 16×16 是 patch token(t=1..256)，另有 CLS(t=0)=0.239`，TSV 第一行就是 CLS 列（`t=0`），导出 257 行而非 256。
+
+### §14j 单件模组 → N 件并列扩展模组（多吸盘/多爪）
+
+用户口径：「`<已有页>` 这个是单吸盘的，再做一个 4 吸盘并列的模组，你能理解么？」——交付是在同一 8888 服务再开一页，不是改坏原单件页。
+
+- **先读原页模块与 SPEC，再判排布轴**：复制原页的厂商件几何/重量/接口与 `SPEC`，不要另编一套；并列轴按「一吸盘一工件」定——
+  若每杯各吸 1 个工件，杯必须沿**工件宽度方向**排（光模块 149.7×22.58×10 ⇒ 4 个模块长轴沿 X 平行排列、4 杯沿 Y 排），
+  不要沿长轴排（那会变成 4 杯共吸 1 件或模块互相叠压，用户会直接纠正「这 4 个吸盘是可以吸取 4 个光模块」）。
+  只有当明确是「多杯共吸同一件」时才沿长轴排，并在页面标题/注记写明口径。
+- **一吸盘一工件的视图口径**：主视沿模块宽度方向看 4 件重合，只画 1 件并注明「正视重合，见左视/俯视」；左视（Y–Z）画 M1..Mn 与各自吸盘，俯视画 N 条平行虚线工件，轴测画 N 个吸盘+N 件。
+  共用 1 台真空发生器时脚注写「共用真空腔，4 杯需同时贴合；单杯独立/缺件判定需每杯加阀+压力传感器」。
+- **新增的转接件必须标「设计补充/估算」**：原厂只给了真空发生器与吸盘，1 进 N 出歧管条、质量、总高是本次设计；
+  页脚和汇报都写明「歧管条为设计补充，质量估算 ~g」，不把估算混进厂商样本口径。
+- **共用 vs 独立要说清**：默认 1 台真空发生器经歧管带 N 个吸盘（名义吸力 N×单杯，注明 @-0.7 bar 与实际密封相关）；
+  用户若要 N 台独立发生器是另一方案，交付时点明假设。
+- 🔴 **用户说「各件间距可以变化，画出最大和最小间距」⇒ 参数化 + 两端极点同屏**：歧管条改长槽 + N 个滑块（例：150(Y)×30(X)×14 条 + 4×(20(Y)×24(X)×18) 滑块，M4 锁紧、滑块带 G1/8 口），节距 `p` 由一个 `setPitch(p)` 进全部视图；控件给滑块 + 「最小」「最大」按钮 + `?pitch=`（默认 35，范围按工件反算，例 26–40）。
+  **最小间距按工件算**：`max(工件宽度+最小净隙, 滑块宽+滑块隙)`，不是按杯径（光模块宽 22.58 ⇒ 最小 26，模块净距 3.42、滑块隙 6；杯径 15 只在 22.58 内留边 3.79）；
+  **最大间距按条半长扣外沿**：四杯等距时外件外沿 = `1.5p + 工件宽/2 ≤ 条半长`，即 `p ≤ (条半长 − 工件宽/2)/1.5`，同时滑块外沿 `1.5p + 滑块宽/2 ≤ 条半长`；两者取小后向下取整并留余量（150 条半长 75，p=40 → 模块外沿 ±71.29、余量 3.71；滑块外沿 ±70、余量 5；p=42 只剩 0.71，取 40）。
+  **底部固定并排两张夹持区侧视局部对比图 `cMin`/`cMax`** 共用同一绘制函数、始终画两端极点，标题写极值与净距/外沿跨度；宽面板里别用正方形俯视对比（会被高度限制缩成小块），侧视局部（歧管条+滑块+吸盘+工件，约 44mm 高）可按宽放大到填满面板，`dimH` 标中间相邻两杯节距。
+  四个视图与探针同源：`window.__X={geom,spec,getPitch(),getCupY()}`，`getCupY()` 返回 `±p/2, ±3p/2`（p=26→±13/±39；p=40→±20/±60）；旧变量/旧范围（`CUPX`、`22–40`、`最小 22`）全文件清干净。
+- **轴测被头部挡住吸盘时降仰角**：宽大的 OVEH 头（107×50×49.6）在标准等轴测 `P=[(x−y)cos30, z−(x+y)0.5]` 下会盖住下面吸盘，只剩 2 个可见 ⇒ 把 z 项系数降到 `0.15`（`P=[(x−y)cos30, z−(x+y)0.15]`），4 个吸盘与 4 个工件都露出且保留 3D 纵深；标题改「ISO · 低仰角」，验收以左视/对比图为准。
+- 🔴 **页面高度用 min-height 不要 `height:100vh;overflow:hidden`**：加入底部对比区后，后者会把对比图压出视口（实测整条被挤没）；`html{height:100%}` + `body{min-height:100vh}` + `.wrap{min-height:<够放主面板>px}`，视口矮于内容就滚动。
+- 🔴 **`.shot` 右键复制层与 canvas 只能留一套可见像素**：canvas 仍可见时，headless/用户截图会把 canvas 与 `<img class="shot">` 按各自缩放叠在一起，出现重影/文字叠两份；定式 `canvas{visibility:hidden}` + `.shot{position:absolute;inset:0;width:100%;height:100%;object-fit:fill}`，每次 draw 后更新 `im.src=cv.toDataURL('image/png')`（`getImageData` 仍可读隐藏 canvas 的绘制缓冲）。
+- **从原页给入口**：原页 header 加 `<a class="btn" href="/space/ee4">…</a>`，新页加返回链接；同时登记
+  `space_index_page.py::ITEMS`、`space_server.py` 的页面路由/别名与 `/space/x.json`，跑 `python3 tools/space_resource_scan.py` 看 `issues=[]`。
+- 🔴 **紧凑三列里外侧 callout 必被 pad.l 裁掉**：标注文字宽度 > `pad.l` 会贴画布左缘截断；能进页脚注记的数值不要挂外侧 leader，
+  删除冗余 callout 比加大 pad 更清晰。页脚注记用 `ctx.measureText` 在 11px mono 下按 `canvas.width-2*14` 逐行验宽
+  （实测 415px 画布只容 ≤~380px，长句必须拆 5~6 行）；`pad.b` 要把这些行数和尺寸线一起算，尺寸线与注记留 ≥10px。
+  宽扁件（130×30 歧管条）放在窄列上下叠时，把上方面板所在行加高（如 `grid-template-rows:1.25fr 1fr`），别在 245px 高里硬塞三条尺寸线加两行注记。
+- **Python 字符串页面改完必须重启**：页面模块是 `tools/space_<物>_page.py` 的字符串时，改它等于改服务端模块；
+  `py_compile` → `systemctl restart zmax-space-8888` → `curl` 新/旧路由 → 浏览器带 `?v=N` 强刷。`?v=N` 不能省，同文档导航不重载。
+- 🔴 **N 杯模组装进场景后，做单件动作时没有中心杯**: 4 杯在 `±0.5p, ±1.5p`，单件取放若 TCP 对准件中心会变成件悬在四杯之间。单件用一只杯时必须把 TCP 沿排布轴偏置 `-k·p`（靠内侧杯 `ctx.cupK=0.5`），取/放全程保持偏置，放置时写回真实槽位中心；批量承载按 `k·p`、单件承载按 `cupK·p`，同一个承载函数要同时吃这两种偏移。批量 4 件放 tray 前先按槽距 `setPitch()`，方盘间距可能略低标称下限（模块宽 22.58 净隙仍 >0），用自适应 clamp 范围并在汇报说明。
+- **验收三件**：页面探针 `window.__X={geom,spec}` 读回几何常量；四个 canvas 各自 `getImageData` 非背景占比 >0 且
+  `<img>.naturalWidth>0`（右键复制通道）；`browser_console` 报 0 error。
+- **可调控件逐个点过再算完**：`browser_console` 点「最小/最大」后读 `getPitch()/getCupY()` 与当前画布非背景像素数，都要真的变化（不是只看按钮高亮）；`?pitch=26/40` 直链读回初始节距；最后 `systemctl restart zmax-space-8888`、`python3 tools/space_resource_scan.py` 报 `issues=[]`、`/space/x.json` 200。
+- **右键复制**：`.shot` 覆盖层必须 `display:block` 并在每次 draw 后 `im.src=cv.toDataURL('image/png')`；
+  canvas 同时设 `visibility:hidden`（否则重影，见上），只写 `.shot{display:none}` 或忘记更新 src，用户右键就没有图片。
+
+### §14k 工位场景在线按钮：调服务而非开新页 · 换盘按真实世界位置
+
+- 场景页的「自动调度」按钮直接 `POST /space/skill/orchestrate {task:'auto',limit:1}` 并轮询 `GET /space/skill/orchestrate` 显示阶段进度，**不得 `window.open` 状态空间页**；场景页必须保持在线，由 522/271 通过 cmd 通道驱动它。运行中阶段 `ok` 为 `null` 时显示 `…` 不是 `✗`；浏览器快照出现按钮不代表 `onclick` 已绑定，点击测试前要确认。
+- 多标签命令归属只认可见页：页面心跳带 `visible: document.visibilityState!=='hidden'`，服务端 `set_page_state` 丢弃没有 `visible:true` 或 `client` 的旧/后台标签；服务重启后 `cmd.json` 返回 `seq`，页面遇到 `seq<LAST.id` 要把缓存序号归零。
+- 换盘/补盘（后灰桌空盘→架子车中层，架子车顶层同色满盘→灰桌槽位）只按当前世界坐标找盘/找件：槽位盘 id 换过后的满盘模块元数据仍是旧 `pan_xyz`，②/⑦ 上料源必须按 `ring + 实际位置` 过滤，否则换来的新满盘永远找不到。
+- 页面 JS 由服务端 Python 字符串生成：改完 `py_compile` → 重启服务 → 带 `?v=N` 强刷；F5 会复位浏览器内场景（空盘状态丢失），交付说明要讲清先取空再换盘的顺序。
+
+更细的命令、槽位坐标、架子车对应与自测步骤：`references/scene-live-action-buttons.md`。
 
 一页的模块骨架、helper 清单、路由/`?param=` 映射写法与已交付十页（tray / pan / table / eeprom / gripper / operator / rack / switch / bi）的真源对照表：
 `references/space-three-view-pages.md`。

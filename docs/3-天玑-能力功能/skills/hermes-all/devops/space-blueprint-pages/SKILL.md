@@ -13,10 +13,11 @@ description: Use when 在 8888 space 加/改三视图页、场景页或 /space/p
 - 给 space 页加「导出 Excel / PDF / CSV」按钮、节拍与 UPH 统计、甘特图。
 - 页面看着不对(黑屏 / 缺件 / 清单少一行)时定位是代码、派缓存还是服务没起。
 - 新建/修改 `/space/state-space` 状态空间整体工程服务或节点 hook（默认全部挂起；启用=服务替代节点原代码；独立注册表不改画布 JSON）→ `references/state-space-service-hooks.md`。
+- 光模块→references/mod-page.md；车/盘/翻面/安全轨迹→references/tray-scene-racks-modules.md、flip-load-green.md、tray-scene-safe-arm-motion.md。
 
 一个 stdlib HTTP 服务承载所有 `/space/*` 三视图页，每页一个页面模块，几何数值集中在 `SPEC`。
 
-**场景页 UI 极简（用户反复要求）**：只保留 ①~⑥ 动作、视图切换、导出/复制/上报/Excel、🛡 安全通道；无倍速按钮（固定 1×，`PLAY.speed=1` 不除倍速）；不要播放全流程/停止/复位场景/全流程/顶视相机/复位按钮、右侧场景对象边栏、加载后「规划就绪…」提示。删按钮/容器必须同步给 `getElementById(...).onclick=`、`listEl.innerHTML` 加存在性判断或删逻辑，否则顶层 TypeError 整页不初始化；改完浏览器 console 无报错。
+**场景页 UI 极简**：只保留 ①~⑦ 动作、视图切换、导出/复制/上报/Excel、🛡 安全通道、录制回放（见 references/tray-scene-recording.md）；无倍速/自动全流程播放/复位场景/顶视相机/复位按钮、右侧栏、加载提示。删按钮必同步删 `getElementById(...).onclick=`/`innerHTML`，否则 TypeError 整页不初始化；改完 console 无报错。
 
 ## 资源登记与巡检（每个 /space 页/服务都要做）
 
