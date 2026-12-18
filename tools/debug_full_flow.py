@@ -484,6 +484,12 @@ def stage_drive(limit=1, timeout=240.0, no_drive=False, reset=False):
         for stg in (run.get("stages") or []):
             log(f"    stage {stg.get('action')}: ok={stg.get('ok')} ms={stg.get('ms')} "
                 f"res={json.dumps(stg.get('result'), ensure_ascii=False)[:300] if stg.get('result') is not None else ''}")
+        if not res.get("ok"):
+            out["err"] = (run.get("err") or res.get("err")
+                          or "；".join("%s: %s" % (s.get("action"), s.get("err"))
+                                      for s in (run.get("stages") or []) if s.get("err"))
+                          or "orchestrate failed")
+            log(f"  [HMI 失败] {out['err']}")
 
     # 等页面把最后一条指令 ack 完 (orchestrate wait=True 应在完成时返回)
     for _ in range(20):
@@ -607,4 +613,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    _code = int(main() or 0)
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:  # noqa: BLE001
+        pass
+    os._exit(_code)

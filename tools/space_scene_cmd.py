@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import os
 import threading
 import time
 
@@ -31,6 +32,10 @@ _STATE = {
     "client": "",
 }
 MAX_HISTORY = 80
+# 活跃页面粘性窗口: 当前 active client 在 STICKY_S 秒内持续心跳时, 其它可见标签页/无头页的
+# 心跳只忽略不抢占, 避免多页面(例如遗留的无头 CDP 场景页)每隔几百毫秒轮流改 active client,
+# 导致 reset/load_red/load_green 被拆到不同页面执行(状态错位, load_green 报无件可取).
+STICKY_S = float(os.environ.get("ZMAX_SCENE_STICKY_S", "3.0"))
 
 
 def _now():
@@ -162,6 +167,12 @@ def set_page_state(payload):
                     "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
         if payload.get("visible") is not True:
             return {"ok": True, "ignored": "hidden/legacy tab heartbeat (visible!=true)",
+                    "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        cur = str(_STATE.get("client") or "")
+        now = _now()
+        if cur and cur != client and _STATE.get("page_t") and (now - _STATE["page_t"]) < STICKY_S:
+            return {"ok": True, "ignored": "another active scene page is alive (sticky client)",
+                    "active_client": cur,
                     "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
         _STATE["page"] = payload
         _STATE["client"] = client
