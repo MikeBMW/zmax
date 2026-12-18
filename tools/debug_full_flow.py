@@ -173,7 +173,7 @@ def stage_models():
     for p in hist + [goal]:
         if not os.path.isfile(p):
             raise RuntimeError("场景训练帧缺失: %s" % p)
-    scene_input = {"hist": hist, "goal": goal, "skill_ctx": s["skill_ctx"],
+    scene_input = {"hist": hist, "goal": goal, "image_path": goal, "skill_ctx": s["skill_ctx"],
                    "prev_action": s["prev_action"], "q0": s["q0"]}
     log(f"场景样本: index={pick_i} k={s['k']} hist={len(hist)} 帧 goal={os.path.basename(goal)}")
     out["scene_sample"] = {"index": pick_i, "k": s["k"], "hist": hist, "goal": goal}
@@ -212,16 +212,19 @@ def stage_models():
     log(f"  VEH.5.438 /chain/manifold: ok={mani.get('ok')} manifold6={mani.get('manifold6')} ms={mani.get('ms')}")
     out["chain_manifold"] = _safe_json(_brief(mani, ["ok", "stage", "node", "manifold6", "ms", "reason"]))
 
+    # 最新 live 口径: skill-only SceneGoalDiT (intact_scene_dit_dagger/weights.pt, 24d skill_ctx)
+    # 旧版 806d _chain_flow 仅用于历史对照, 不再作为调试主链路.
     flow_req = {"scene_input": scene_input, "steps": 16, "seed": 0,
                 "n_samples": 8, "q0": s["q0"]}
-    flow = IM._chain_flow(flow_req)
-    log(f"  VEH.5.348 /chain/flow: ok={flow.get('ok')} shape={flow.get('action_chunk_shape')} "
-        f"cond={flow.get('cond_source')} ood={flow.get('out_of_domain')} ms={flow.get('ms')}")
-    log(f"     action[0]={flow.get('action')}")
+    flow = IM._chain_flow_goal(flow_req)
+    log(f"  VEH.5.348 /chain/flow_goal (最新 skill-only DAgger DiT): ok={flow.get('ok')} "
+        f"shape={flow.get('action_chunk_shape')} cond_dim={flow.get('cond_dim')} "
+        f"weights={flow.get('dit_weights')} src={flow.get('action_source')} ms={flow.get('ms')}")
+    log(f"     cond={flow.get('cond_source')} action[0]={flow.get('action')}")
     log(f"     q_target_pred={flow.get('q_target_pred')}")
     out["chain_flow"] = _safe_json(_brief(flow, [
         "ok", "stage", "node", "action", "action_chunk_shape", "action_source", "flow_matching_dit",
-        "cond_dim", "cond_source", "skill_ctx_used", "out_of_domain", "manifold6",
+        "dit_weights", "cond_dim", "cond_source", "skill_ctx_used", "out_of_domain", "manifold6",
         "q0_source", "q_target_pred", "ms", "reason"]))
     out["chain_flow_action"] = flow.get("action")
     out["chain_flow_chunk0"] = (flow.get("action_chunk") or [None])[0]
@@ -238,8 +241,12 @@ def stage_models():
         import smolvla_model_service as SM
         import space_smolvla_bridge as SB
         sw = SM._warmup()
+        _sh = sw.get("scene_head")
+        if not isinstance(_sh, dict):
+            _sh = {}
         log(f"SmolVLA warmup: ok={sw.get('ok')} load={sw.get('load_s')}s device={sw.get('device')} "
-            f"params={sw.get('params_m')}M")
+            f"params={sw.get('params_m')}M scene_head={_sh.get('path')} missing={_sh.get('missing')} "
+            f"l4_cond={_sh.get('l4_state')}")
         if not sw.get("ok"):
             raise RuntimeError("SmolVLA 未就绪: %s" % (sw.get("reason") or sw))
         fpath = os.path.join(ROOT, "zmax_data", "state_space", "scene_vision_frames.json")
@@ -250,7 +257,7 @@ def stage_models():
         if not frames:
             raise RuntimeError("scene_vision_frames.json 里没有 frames")
         frame = next((f for f in frames if str(f.get("side")).upper() == "R"), frames[0])
-        img, rgb = SB.decode_scene_image(frame.get("img"), 480)
+        img, rgb = SB.decode_scene_image(frame.get("img"), 224)
         st = SB.scene_state_39([650.0, -95.0, 430.0])
         t_sm = time.time()
         enc = SM._stage_encode({"tensors": {"image": img},
@@ -271,14 +278,15 @@ def stage_models():
                 "embeds_shape": list(np.asarray(emb).shape), "chunk_shape": list(np.asarray(acts).shape),
                 "used_queue": False, "out_npz": pol.get("out_npz")}
         log(f"  SmolVLA 看场景图: frames_from={fj.get('updated_at')} side={frame.get('side')} "
-            f"image_hw=[480,480] ViT embeds={list(np.asarray(emb).shape)} "
-            f"encode_ms={enc.get('ms')} head_ms={pol.get('ms')}")
-        log(f"    action={action} delta_mm={sinf['delta_mm']} (state_mode=scene_proxy_39d, 未在Z-MAX场景微调)")
+            f"image_hw=[224,224] ViT embeds={list(np.asarray(emb).shape)} "
+            f"encode_ms={enc.get('ms')} head_ms={pol.get('ms')} head={_sh.get('path')}")
+        log(f"    action={action} delta_mm={sinf['delta_mm']} (state_mode=scene_proxy_39d, head=smolvla_scene_head_dagger l4_cond=True)")
         out["smolvla"] = _safe_json({
             "warmup": _brief(sw, ["ok", "load_s", "device", "params_m"]),
+            "scene_head": _brief(_sh, ["path", "missing", "unexpected", "l4_state", "l4_state_dim", "meta"]),
             "scene_sample": {"frames_from": fj.get("updated_at"), "side": frame.get("side"),
                              "image_source": "scene_vision_frames.json (场景页渲染)",
-                             "image_hw": [480, 480], "state_mode": "scene_proxy_39d"},
+                             "image_hw": [224, 224], "state_mode": "scene_proxy_39d"},
             "infer": _brief(sinf, ["ok", "action", "delta_mm", "encode_ms", "head_ms",
                                    "ms", "embeds_shape", "chunk_shape", "used_queue", "out_npz"]),
         })
