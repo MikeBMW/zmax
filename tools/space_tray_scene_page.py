@@ -1244,7 +1244,7 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" id="bShot" title="把当前画面(含件数看板)上传到服务端 zmax_data/screenshots/, 便于远端逐像素排查" style="border-color:#8a2be2;color:#8a2be2">📤 上报画面</button>
     <button class="b" id="bXls" title="导出节拍/UPH Excel (含甘特图)" style="border-color:#2e7d32;color:#2e7d32">⬇ 导出 Excel</button>
     <button class="b" id="bState" title="自动调度: 调用状态空间 VEH.5.522 /space/skill/orchestrate (task=auto): ①视觉引导(YOLO) → 全模型(INTACT 链 + DiT Flow-Matching + SmolVLA 看本帧场景图) → ②上料(右手单吸盘 + 左手 ee4 4吸盘) → ⑦上料翻面; 由 VEH.5.271 驱动本场景执行; 不打开新页面" style="border-color:#0369a1;color:#0369a1">自动调度</button>
-    <button class="b" id="bSmolvla" title="SmolVLA 看场景图连续驱动: 页面渲染 480×480 真帧 → 同进程 SmolVLA → action [dx,dy,dz,grip] → 目标 TCP → IK → Three.js 右臂; 点击开始连续循环, 运行中再点一次停止 (代理状态: metaworld 量纲投影, 未在 Z-MAX 场景微调)" style="border-color:#7c3aed;color:#7c3aed">🤖 SmolVLA 看场景驱动</button>
+    <button class="b" id="bSmolvla" title="SmolVLA 看场景图连续驱动: 页面顶视渲染 224×224 真帧(与场景轨迹同口径) → 同进程 SmolVLA (VLM 原权重 + 场景轨迹 fine-tune 的 action head/state_encoder) → action [dx,dy,dz,grip] → 朝锁存 goal_tcp 的 TCP 增量(±45mm/步) → IK → Three.js 右臂; 点击开始连续循环, 运行中再点一次停止" style="border-color:#7c3aed;color:#7c3aed">🤖 SmolVLA 看场景驱动</button>
     <button class="b" id="bIntact" title="INTACT + DiT 看场景图连续驱动: 页面顶视渲染 224×224 真帧(与场景训练同口径 viewFrame('top',224,224)) + 当前关节 q0 → /space/tray/scene/intact_action → GoalDiT(216d: z_t+live skill_ctx, 锁存最近轨迹目标) → action_chunk 单步关节增量 → 限幅 ±0.35rad/步 → Three.js 右臂; 点击开始连续循环, 再点停止" style="border-color:#0f766e;color:#0f766e">🧠 INTACT 看场景驱动</button>
     <button class="b" id="bCorr" title="安全通道: 用 manifold 流形服务算一条搬运步的可行通道并渲染 (紫色=臂通道, 橙色=模块轨迹, 红框=膨胀障碍); 再点一次收起; 点左侧动作行可切到那一步" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
     <button class="b" id="bPit" title="引力坑: 用 /space/manifold 流形引擎的当前目标/吸引子 (势场引力坑), 在场景中显示红色引力坑标记; 再点一次收起" style="border-color:#dc2626;color:#dc2626">◎ 引力坑</button>
@@ -7105,14 +7105,17 @@ setTimeout(resize,150); setTimeout(resize,600);
     draw(true);
     return dataUrl;
   }
-  async function _smolvlaStep(side, durMs, stopFn){
+  async function _smolvlaStep(side, durMs, stopFn, firstStep){
     const arm=ARMS[side]; if(!arm) throw new Error(side+' 缺少机械臂');
     const tcp0=(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice());
     if(typeof stopFn==='function' && stopFn()){ const e0=new Error('smolvla stop'); e0.code='SMOLVLA_STOP'; throw e0; }
-    const img=await _smolvlaRenderFrame(side);
+    const img=(window.__S && typeof window.__S.viewFrame==='function')
+      ? await window.__S.viewFrame('top',224,224)
+      : await _smolvlaRenderFrame(side);
     if(typeof stopFn==='function' && stopFn()){ const e0=new Error('smolvla stop'); e0.code='SMOLVLA_STOP'; throw e0; }
     const r=await _post('/space/tray/scene/smolvla_action',{side:side, image:img, tcp:tcp0,
-      arm_q:arm.q.slice(), source:'/space/tray/scene', instruction:'put the optical module into the tray slot'});
+      arm_q:arm.q.slice(), source:'/space/tray/scene/top', latch_goal:true, reset_goal:!!firstStep,
+      instruction:'put the optical module into the tray slot'});
     if(!r || !r.ok) throw new Error((r&&(r.err||r.reason))||'smolvla_action failed');
     if(typeof stopFn==='function' && stopFn()){ const e0=new Error('smolvla stop'); e0.code='SMOLVLA_STOP'; throw e0; }
     const tgt=(r.target_xyz||[]).map(Number);
@@ -7128,6 +7131,8 @@ setTimeout(resize,150); setTimeout(resize,600);
     return {ok:true, kind:'smolvla', side:side, action:r.action, delta_mm:r.delta_mm,
       target_xyz:tgt, tcp_before:tcp0.map(v=>+v.toFixed(2)), tcp_after:tcpAfter.map(v=>+v.toFixed(2)),
       q:arm.q.slice(), ik_err_mm:+err.toFixed(2), state_mode:r.state_mode,
+      goal_xyz:r.goal_xyz, goal_latched:r.goal_latched, nearest_sample:r.nearest_sample,
+      state_stats_used:r.state_stats_used, model:r.model, scene_head:r.scene_head,
       image_hw:r.image_hw, image_source:r.image_source, infer_ms:r.infer_ms,
       out_npz:r.out_npz, evidence_image:r.evidence_image, evidence_json:r.evidence_json};
   }
@@ -7140,7 +7145,7 @@ setTimeout(resize,150); setTimeout(resize,600);
     const rows=[];
     try{
       for(let i=0;i<steps;i++){
-        const one=await _smolvlaStep(side, opts.dur_ms);
+        const one=await _smolvlaStep(side, opts.dur_ms, null, i===0);
         rows.push(one);
         statEl.textContent='SmolVLA 看场景图 → '+side+'臂 第 '+(i+1)+'/'+steps+' 步 · action '+JSON.stringify(one.action)+' · TCP Δ'+JSON.stringify(one.delta_mm)+'mm';
       }
@@ -7172,7 +7177,7 @@ setTimeout(resize,150); setTimeout(resize,600);
       while(SMOLVLA_LOOP.on && SMOLVLA_LOOP.tok===tok){
         let one;
         try{
-          one=await _smolvlaStep(side, opts.dur_ms, ()=>!SMOLVLA_LOOP.on || SMOLVLA_LOOP.tok!==tok);
+          one=await _smolvlaStep(side, opts.dur_ms, ()=>!SMOLVLA_LOOP.on || SMOLVLA_LOOP.tok!==tok, rows.length===0);
         }catch(e){
           if(e && e.code==='SMOLVLA_STOP') break;
           throw e;

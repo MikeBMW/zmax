@@ -44,6 +44,10 @@ for _p in (ROOT, os.path.join(ROOT, "src"), HERE):
         sys.path.insert(0, _p)
 
 CKPT_DEFAULT = os.path.join(ROOT, "outputs/train/smolvla_lew_v10_1h/checkpoints/004000/pretrained_model")
+# 场景轨迹 fine-tune 的 action_model+state_encoder 叠加权重 (VLM 仍用原 ckpt);
+# 路径由 SMOLVLA_SCENE_HEAD 指定, 置 "0" 关闭; 存在则 _warmup 时叠加并记录在 status.scene_head.
+SCENE_HEAD_DEFAULT = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints",
+                                  "smolvla_scene_head", "action_model.pt")
 DS_DEFAULT = os.path.join(ROOT, "external/lerobot-smolvla-lew/data/smolvla_peg_v8_d1")
 
 # 中间张量袋子落内存盘 (与 INTACT 服务同一套: tmpfs, 不碰物理硬盘)
@@ -167,6 +171,32 @@ def _warmup() -> dict:
             pol.model.action_model.float()
         except Exception:                                    # noqa: BLE001
             pass
+        # 🎯 场景轨迹 fine-tune 叠加 (只替换 action_model+state_encoder, VLM/LEW 原权重冻结):
+        #    来源 tools/train_smolvla_scene_head.py; 不存在或 SMOLVLA_SCENE_HEAD=0 时零改动.
+        scene_head = None
+        _sh_env = os.environ.get("SMOLVLA_SCENE_HEAD", "")
+        if _sh_env != "0":
+            _sh_path = _sh_env or SCENE_HEAD_DEFAULT
+            if os.path.isfile(_sh_path):
+                try:
+                    _sh = torch.load(_sh_path, map_location="cpu", weights_only=False)
+                    if _sh.get("l4_state"):
+                        # L4 条件通道 (state→额外 cross-attn token) 必须在该 config 上懒创建;
+                        # 本 config action_num_layers=1 只有 cross-attn, state token 在 _build_inputs 里不起作用.
+                        pol.model.action_model.ensure_l4_cond(int(_sh.get("l4_state_dim") or 39),
+                                                              out_dim=960)
+                    _r = pol.model.action_model.load_state_dict(_sh["state_dict"], strict=False)
+                    pol.model.action_model.float()
+                    scene_head = {"path": _sh_path,
+                                  "missing": list(getattr(_r, "missing_keys", [])),
+                                  "unexpected": list(getattr(_r, "unexpected_keys", [])),
+                                  "meta": _sh.get("meta"),
+                                  "action_space": _sh.get("action_space"),
+                                  "token_pool": _sh.get("token_pool"),
+                                  "l4_state": _sh.get("l4_state"),
+                                  "l4_state_dim": _sh.get("l4_state_dim")}
+                except Exception as _e:                      # noqa: BLE001
+                    scene_head = {"path": _sh_path, "error": "%s: %s" % (type(_e).__name__, _e)}
         cfg = pol.config
         lew = getattr(pol.model, "le_world_model", None)
         resize = getattr(cfg, "resize_images_to", None)
@@ -190,7 +220,7 @@ def _warmup() -> dict:
         }
         _P["p"] = pol
         _ST.update({"loaded": True, "loading": False, "load_s": round(time.time() - t0, 2),
-                    "reason": None, "dims": dims,
+                    "reason": None, "dims": dims, "scene_head": scene_head,
                     "params_m": round(sum(p.numel() for p in pol.parameters()) / 1e6, 1),
                     "device": dev})
         sys.stderr.write("[smolvla-model] loaded %.2fs params=%.1fM device=%s lew=%s\n"
@@ -219,6 +249,7 @@ def _status() -> dict:
         "device": _ST["device"],
         "params_m": _ST["params_m"],
         "dims": _ST["dims"],
+        "scene_head": _ST.get("scene_head"),
         "ckpt": _ST["ckpt"],
         "ckpt_realpath": _ST["ckpt_realpath"],
         "ckpt_bytes": _ST["ckpt_bytes"],
@@ -462,6 +493,10 @@ def _stage_policy(req: dict) -> dict:
     dev = next(p.parameters()).device
     dt = torch.float32
     e = torch.from_numpy(np.asarray(emb, dtype="float32")).to(dev, dt)
+    _sh = _ST.get("scene_head") or {}
+    _tp = int(_sh.get("token_pool") or 0)
+    if _tp > 0 and e.shape[1] != _tp:
+        e = torch.nn.functional.adaptive_avg_pool1d(e.transpose(1, 2), _tp).transpose(1, 2).contiguous()
     st = None
     if "state" in bag:
         st = torch.from_numpy(np.asarray(bag["state"], dtype="float32")).to(dev, dt)
@@ -471,6 +506,8 @@ def _stage_policy(req: dict) -> dict:
     l4 = None
     if "l4_cond" in bag:
         l4 = torch.from_numpy(np.asarray(bag["l4_cond"], dtype="float32")).to(dev, dt)
+        if l4.ndim == 1:
+            l4 = l4.unsqueeze(0)
     t0 = time.time()
     with torch.no_grad():
         acts = p.model.action_model.predict_action(conditioning_tokens=e, state=st, l4_cond=l4)
@@ -509,6 +546,8 @@ def _stage_pipeline(req: dict) -> dict:
     pt = {"embeds": emb}
     if st is not None:
         pt["state"] = np.asarray(st, dtype="float32").reshape(1, -1) if np.asarray(st).ndim == 1 else st
+        if (_ST.get("scene_head") or {}).get("l4_state"):
+            pt["l4_cond"] = np.asarray(st, dtype="float32").reshape(1, -1) if np.asarray(st).ndim == 1 else np.asarray(st, dtype="float32")[..., :39]
     po = _stage_policy({"tensors": pt})
     if not po.get("ok"):
         return po

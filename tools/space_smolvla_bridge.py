@@ -24,6 +24,74 @@ LAST_JSON = os.path.join(REPORT_DIR, "smolvla_scene_last.json")
 
 MM_PER_UNIT = float(os.environ.get("SMOLVLA_MM_PER_ACTION", "180"))
 MAX_STEP_MM = float(os.environ.get("SMOLVLA_MAX_STEP_MM", "45"))
+SCENE_HEAD_STATS = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints",
+                                "smolvla_scene_head", "state_stats.json")
+_META_CACHE = {}
+_GOAL_CACHE = {}
+_STATS_CACHE = {"stats": None, "loaded": False}
+
+
+def _scene_stats():
+    """本场景 fine-tune 的 state z-score 统计 (与 tools/train_smolvla_scene_head.py 同口径);
+    文件不存在时返回 None (保持旧 proxy 原始量纲)."""
+    if _STATS_CACHE["loaded"]:
+        return _STATS_CACHE["stats"]
+    _STATS_CACHE["loaded"] = True
+    try:
+        import numpy as np
+        d = json.load(open(SCENE_HEAD_STATS, encoding="utf-8"))
+        _STATS_CACHE["stats"] = {
+            "mean": np.asarray(d["state_mean"], dtype="float32"),
+            "std": np.asarray(d["state_std"], dtype="float32"),
+            "l4_state": bool(d.get("l4_state")),
+            "token_pool": int(d.get("token_pool") or 0),
+        }
+    except Exception:                                       # noqa: BLE001
+        _STATS_CACHE["stats"] = None
+    return _STATS_CACHE["stats"]
+
+
+def _sample_bank():
+    if _META_CACHE.get("samples") is not None:
+        return _META_CACHE
+    import numpy as np
+    S = json.load(open(os.path.join(ROOT, "zmax_data", "scene_train", "samples_meta.json"),
+                       encoding="utf-8"))["samples"]
+    by = {"R": [], "L": []}
+    for i, s in enumerate(S):
+        if s.get("tcp") is None or s.get("goal_tcp") is None or s.get("side") not in by:
+            continue
+        by[s["side"]].append(i)
+    _META_CACHE.update({"samples": S, "by_side": by,
+                        "tcp": {k: np.asarray([S[i]["tcp"] for i in v], dtype="float32") for k, v in by.items()},
+                        "goal": {k: np.asarray([S[i]["goal_tcp"] for i in v], dtype="float32") for k, v in by.items()}})
+    return _META_CACHE
+
+
+def _pick_goal(side, tcp, latch_goal=False, reset_goal=False):
+    """按钮启动时按当前 TCP 选最近同侧场景轨迹目标 goal_tcp 并锁存 (避免逐步换目标跳变)."""
+    import numpy as np
+    try:
+        bank = _sample_bank()
+        idxs = bank["by_side"].get(side) or []
+        if not idxs:
+            return None, None, None
+        need_new = reset_goal or (side not in _GOAL_CACHE) or (not latch_goal)
+        if need_new:
+            q = np.asarray(tcp, dtype="float32").reshape(3)
+            T = bank["tcp"][side]
+            d = np.linalg.norm(T - q[None, :], axis=1)
+            j = int(idxs[int(d.argmin())])
+            s = bank["samples"][j]
+            info = {"index": j, "side": side, "k": s.get("k"), "wp": s.get("wp"),
+                    "dist_tcp_mm": round(float(d.min()), 2),
+                    "tcp": s.get("tcp"), "goal_tcp": s.get("goal_tcp")}
+            if latch_goal:
+                _GOAL_CACHE[side] = info
+            return list(s["goal_tcp"]), info, bool(latch_goal)
+        return list(_GOAL_CACHE[side]["goal_tcp"]), _GOAL_CACHE[side], True
+    except Exception:                                       # noqa: BLE001
+        return None, None, False
 
 
 def decode_scene_image(data_url, size=480):
@@ -109,18 +177,27 @@ def smolvla_scene_action(body: dict) -> dict:
     img_src = body.get("image") or body.get("image_b64") or body.get("image_data")
     if not img_src:
         return {"ok": False, "reason": "缺少 image (场景页渲染的 dataURL)"}
-    img, rgb = decode_scene_image(img_src, 480)
+    img, rgb = decode_scene_image(img_src, 224)
     tcp = [float(v) for v in (body.get("tcp") or [650.0, -95.0, 80.0])[:3]]
     arm_q = body.get("arm_q")
     obj = body.get("object_xyz")
     goal = body.get("goal_xyz")
+    latched = None
+    if goal is None:
+        goal, latched, _lat = _pick_goal(str(body.get("side") or "R").upper(), tcp,
+                                         bool(body.get("latch_goal")), bool(body.get("reset_goal")))
     state = body.get("state")
     if isinstance(state, (list, tuple)) and len(state) == 39:
         st = np.asarray(state, dtype="float32")
         state_mode = "caller_39d"
     else:
         st = scene_state_39(tcp, arm_q=arm_q, object_xyz=obj, goal_xyz=goal)
-        state_mode = "scene_proxy_39d(metaworld量纲投影, 未在Z-MAX场景微调)"
+        state_mode = ("scene_goal_39_norm(13×3 TCP+锁存goal_tcp, 本场景 fine-tune 训练 stats z-score)"
+                      if _scene_stats() is not None else
+                      "scene_proxy_39d(metaworld量纲投影, 未在Z-MAX场景微调)")
+        sc = _scene_stats()
+        if sc is not None:
+            st = ((st - sc["mean"]) / sc["std"]).astype("float32")
     mod = _get_smolvla()
     if not mod._ST.get("loaded"):
         return {"ok": False, "reason": "SmolVLA 未加载: %s" % (mod._ST.get("reason") or "未知")}
@@ -135,11 +212,17 @@ def smolvla_scene_action(body: dict) -> dict:
                     return {"ok": False, "reason": "SmolVLA encode 失败: %s"
                             % (enc.get("reason") or enc)}
                 emb = np.load(enc["out_npz"])["embeds"]
-                pol = mod._stage_policy({"tensors": {"embeds": emb, "state": st}})
+                _pt = {"embeds": emb, "state": st}
+                if (_scene_stats() or {}).get("l4_state"):
+                    _pt["l4_cond"] = st
+                pol = mod._stage_policy({"tensors": _pt})
         else:
             enc = mod._stage_encode({"tensors": {"image": img}, "instruction": instr})
             emb = np.load(enc["out_npz"])["embeds"]
-            pol = mod._stage_policy({"tensors": {"embeds": emb, "state": st}})
+            _pt = {"embeds": emb, "state": st}
+            if (_scene_stats() or {}).get("l4_state"):
+                _pt["l4_cond"] = st
+            pol = mod._stage_policy({"tensors": _pt})
         if not pol.get("ok"):
             return {"ok": False, "reason": "SmolVLA policy 失败: %s"
                     % (pol.get("reason") or pol)}
@@ -177,6 +260,10 @@ def smolvla_scene_action(body: dict) -> dict:
         "image_source": "scene_page_render",
         "state_mode": state_mode,
         "state_39": [round(float(v), 5) for v in st.tolist()],
+        "goal_xyz": goal,
+        "goal_latched": bool(latched is not None),
+        "nearest_sample": latched,
+        "state_stats_used": _scene_stats() is not None,
         "state_mapping": "13×3: [eef_xyz(3), quat/aux(4), obj_xyz(3), goal_xyz(3)]; "
                          "x∈[350,950]mm→[0.005,0.083], y∈[-550,1050]mm→[0.528,0.673], z∈[0,400]mm→[0.10,0.20]",
         "tcp_before": tcp,
@@ -194,9 +281,16 @@ def smolvla_scene_action(body: dict) -> dict:
         "used_queue": False,
         "instruction": out.get("instruction"),
         "out_npz": out.get("out_npz"),
-        "model": "smolvla_lew_v10_1h/004000",
-        "note": "SmolVLA ViT 看的是场景页真实离屏渲染图; 状态为 Metaworld 量纲代理投影; "
-                "动作按 180mm/单位换算并限幅 ±45mm, 由场景页 IK 驱动 Three.js",
+        "model": ("smolvla_lew_v10_1h/004000 + smolvla_scene_head(action_model fine-tuned on scene trajectories; "
+                  "VLM frozen; visual tokens pool16; state injected via l4_cond token because action_num_layers=1 has no self-attn)"
+                  if _scene_stats() is not None else "smolvla_lew_v10_1h/004000"),
+        "scene_head": (mod._ST.get("scene_head") if hasattr(mod, "_ST") else None),
+        "note": ("SmolVLA VLM 看场景页顶视 224 真帧; action head 在 800 条正确场景轨迹子集上 fine-tune "
+                 "(target=朝锁存 goal_tcp 的 TCP 增量/180 限 ±0.25, ±45mm/步); 同源 val K4 TCP 误差 15.9mm "
+                 "vs 原 head 69.3mm / zero 64.6mm; 夹爪头未学好(acc~0.40) 不作能力宣称; VLM 冻结"
+                 if _scene_stats() is not None else
+                 "SmolVLA ViT 看的是场景页真实离屏渲染图; 状态为 Metaworld 量纲代理投影; "
+                 "动作按 180mm/单位换算并限幅 ±45mm, 由场景页 IK 驱动 Three.js"),
         "ms": round((time.time() - t_all) * 1000.0, 1),
     }
     # 留证: 最新场景图 + 推理结果落盘 (便于逐帧排查)
