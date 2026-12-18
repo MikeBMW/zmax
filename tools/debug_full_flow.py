@@ -258,23 +258,46 @@ def stage_models():
         log("  SmolVLA FAIL: %s: %s" % (type(e).__name__, e))
         traceback.print_exc()
 
-    # ---- 2.4 YOLO 2D (进程内真前向, 输入=场景顶视真帧) ----
+    # ---- 2.4 场景 YOLO 视觉引导模型 (真实 /space/tray/scene ① 同款权重) ----
+    # 权重 models/yolo_tray_mod3d_pose.pt (YOLO11n-Pose: 2 类 + 4 顶面角点 + PnP/平面约束)
+    # 输入为场景①当前保存的 R/L 顶视帧; 在本调试进程内真前向 (同 tray_yolo_3d_batch.run_frames)。
     try:
-        import yolo_model_service as YM
-        yw = YM._warmup()
-        log(f"YOLO-2D warmup: ok={yw.get('ok')} load={yw.get('load_s')}s device={str(YM._ST.get('device'))}")
-        if not yw.get("ok"):
-            raise RuntimeError("YOLO 未就绪: %s" % (yw.get("reason") or yw))
-        yimg = goal
-        yinf = YM._infer({"image_path": yimg})
-        dets = yinf.get("detections") or yinf.get("dets") or []
-        log(f"  YOLO-2D /infer: ok={yinf.get('ok')} n={len(dets) if isinstance(dets, list) else yinf.get('n')} "
-            f"ms={yinf.get('ms')} image={os.path.basename(yimg)}")
-        out["yolo2d"] = {"warmup": _safe_json(_brief(yw, ["ok", "load_s", "device", "weights"])),
-                         "infer": _safe_json(_brief(yinf, ["ok", "in", "ms", "n", "detections", "reason"]))}
+        import tray_yolo_3d_batch as Y3
+        from ultralytics import YOLO
+        fpath = os.path.join(ROOT, "zmax_data", "state_space", "scene_vision_frames.json")
+        if not os.path.isfile(fpath):
+            raise RuntimeError("缺少场景顶视帧: %s (先在 /space/tray/scene 点 ① 视觉引导)" % fpath)
+        fj = json.load(open(fpath, encoding="utf-8"))
+        frames = fj.get("frames") or []
+        if not frames:
+            raise RuntimeError("scene_vision_frames.json 里没有 frames")
+        weights = os.path.join(ROOT, "models", "yolo_tray_mod3d_pose.pt")
+        log(f"场景 YOLO-3D 视觉引导: frames={len(frames)} from={fpath} "
+            f"updated_at={fj.get('updated_at')} weights=models/yolo_tray_mod3d_pose.pt")
+        ymodel = YOLO(weights)
+        yr = Y3.run_frames(frames, weights=weights, imgsz=768, conf=0.25, model=ymodel)
+        counts = [{"side": f.get("side"), "n": f.get("n")} for f in (yr.get("frames") or [])]
+        boxes = []
+        for f in (yr.get("frames") or []):
+            boxes.extend(f.get("boxes_3d") or [])
+        n_pan = sum(1 for b in boxes if b.get("class_id") == 0)
+        n_tray = sum(1 for b in boxes if b.get("class_id") == 1)
+        mean_conf = round(sum(float(b.get("conf") or 0) for b in boxes) / len(boxes), 4) if boxes else 0.0
+        log(f"  YOLO-3D 真前向: ok={yr.get('ok')} weights={yr.get('weights')} counts={counts} "
+            f"nBox={len(boxes)} (pan={n_pan}, tray={n_tray}) conf={mean_conf} ms={yr.get('ms')}")
+        if boxes:
+            b0 = boxes[0]
+            log(f"  样例 3D box: cls={b0.get('class_name')} conf={b0.get('conf')} "
+                f"center_mm={b0.get('center_mm')} yaw_deg={b0.get('yaw_deg')}")
+        out["scene_yolo3d"] = _safe_json({
+            "weights": yr.get("weights"), "ms": yr.get("ms"), "frames_from": fj.get("updated_at"),
+            "counts": counts, "nBox": len(boxes), "nPan": n_pan, "nTray": n_tray,
+            "mean_conf": mean_conf,
+            "samples": boxes[:3],
+        })
     except Exception as e:  # noqa: BLE001
-        out["errors"].append("yolo2d: %s: %s" % (type(e).__name__, e))
-        log("  YOLO-2D FAIL: %s: %s" % (type(e).__name__, e))
+        out["errors"].append("scene_yolo3d: %s: %s" % (type(e).__name__, e))
+        log("  YOLO-3D FAIL: %s: %s" % (type(e).__name__, e))
         traceback.print_exc()
 
     out["ok"] = not out["errors"]
