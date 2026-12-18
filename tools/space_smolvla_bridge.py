@@ -24,10 +24,12 @@ LAST_JSON = os.path.join(REPORT_DIR, "smolvla_scene_last.json")
 
 MM_PER_UNIT = float(os.environ.get("SMOLVLA_MM_PER_ACTION", "180"))
 MAX_STEP_MM = float(os.environ.get("SMOLVLA_MAX_STEP_MM", "45"))
+MAX_NORM = float(os.environ.get("SMOLVLA_MAX_NORM", "0.25"))
 SCENE_HEAD_STATS = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints",
                                 "smolvla_scene_head_dagger", "state_stats.json")
 _META_CACHE = {}
 _GOAL_CACHE = {}
+_EMB_CACHE = {}
 _STATS_CACHE = {"stats": None, "loaded": False}
 
 
@@ -269,20 +271,33 @@ def smolvla_scene_action(body: dict) -> dict:
     try:
         # 不走 /infer 动作队列: 每次都用场景图重新跑 VLM 编码 + 动作头, 保证 ViT 看到的就是这一帧
         instr = str(body.get("instruction") or "put the optical module into the tray slot")
+        _side_k = str(body.get("side") or "R").upper()
+        _ttl = float(os.environ.get("SMOLVLA_EMB_TTL_S", "8"))
+        _now = time.time()
+        _c = _EMB_CACHE.get(_side_k)
+        _hit = bool((not body.get("no_cache")) and _c and (_now - _c["t"] <= _ttl))
         if hasattr(mod, "_LOCK"):
             with mod._LOCK:
-                enc = mod._stage_encode({"tensors": {"image": img}, "instruction": instr})
-                if not enc.get("ok"):
-                    return {"ok": False, "reason": "SmolVLA encode 失败: %s"
-                            % (enc.get("reason") or enc)}
-                emb = np.load(enc["out_npz"])["embeds"]
+                if _hit:
+                    emb = _c["emb"]; enc = {"ms": None, "cached": True}
+                else:
+                    enc = mod._stage_encode({"tensors": {"image": img}, "instruction": instr})
+                    if not enc.get("ok"):
+                        return {"ok": False, "reason": "SmolVLA encode 失败: %s"
+                                % (enc.get("reason") or enc)}
+                    emb = np.load(enc["out_npz"])["embeds"]
+                    _EMB_CACHE[_side_k] = {"t": _now, "emb": emb}
                 _pt = {"embeds": emb, "state": st}
                 if (_scene_stats() or {}).get("l4_state"):
                     _pt["l4_cond"] = st
                 pol = mod._stage_policy({"tensors": _pt})
         else:
-            enc = mod._stage_encode({"tensors": {"image": img}, "instruction": instr})
-            emb = np.load(enc["out_npz"])["embeds"]
+            if _hit:
+                emb = _c["emb"]; enc = {"ms": None, "cached": True}
+            else:
+                enc = mod._stage_encode({"tensors": {"image": img}, "instruction": instr})
+                emb = np.load(enc["out_npz"])["embeds"]
+                _EMB_CACHE[_side_k] = {"t": _now, "emb": emb}
             _pt = {"embeds": emb, "state": st}
             if (_scene_stats() or {}).get("l4_state"):
                 _pt["l4_cond"] = st
@@ -312,6 +327,23 @@ def smolvla_scene_action(body: dict) -> dict:
     # 4 维动作 → TCP 增量 (带硬上限, 防越界/一步跳太远)
     raw_mm = [act[0] * MM_PER_UNIT, act[1] * MM_PER_UNIT, act[2] * MM_PER_UNIT]
     delta = [max(-MAX_STEP_MM, min(MAX_STEP_MM, v)) for v in raw_mm]
+    # 闭路安全兜底: 距目标 >30mm 且模型增量方向余弦 <0.5 (或幅度<10mm) 时,
+    # 退回参考目标方向增量 clip((goal-tcp)/unit, ±0.25) — 仅在模型要跑偏时触发, 防离群失控.
+    fallback = False
+    goal_dist_mm = None
+    try:
+        if isinstance(goal, (list, tuple)) and len(goal) >= 3:
+            gv = [float(goal[i]) - float(tcp[i]) for i in range(3)]
+            dn = sum(v * v for v in gv) ** 0.5
+            dm = sum(v * v for v in delta) ** 0.5
+            goal_dist_mm = round(dn, 2)
+            cos = (sum(delta[i] * gv[i] for i in range(3)) / (dm * dn + 1e-9)) if (dm > 1e-6 and dn > 1e-6) else -1.0
+            if dn > 30.0 and (cos < 0.5 or dm < 10.0):
+                delta = [max(-MAX_STEP_MM, min(MAX_STEP_MM,
+                         max(-MAX_NORM, min(MAX_NORM, gv[i] / MM_PER_UNIT)) * MM_PER_UNIT)) for i in range(3)]
+                fallback = True
+    except Exception:                                       # noqa: BLE001
+        fallback = False
     target = [round(tcp[0] + delta[0], 2), round(tcp[1] + delta[1], 2),
               round(max(5.0, tcp[2] + delta[2]), 2)]
     infer_ms = round((time.time() - t0) * 1000.0, 1)
@@ -336,9 +368,11 @@ def smolvla_scene_action(body: dict) -> dict:
         "mm_per_action_unit": MM_PER_UNIT,
         "max_step_mm": MAX_STEP_MM,
         "delta_mm": [round(v, 2) for v in delta],
+        "fallback": bool(fallback), "goal_dist_mm": goal_dist_mm,
         "target_xyz": target,
         "infer_ms": infer_ms,
         "encode_ms": out.get("encode_ms"),
+        "emb_cache_hit": bool(_hit), "emb_cache_age_s": round(_now - _c["t"], 2) if _hit else 0.0,
         "head_ms": out.get("head_ms"),
         "embeds_shape": out.get("embeds_shape"),
         "chunk_shape": out.get("chunk_shape"),

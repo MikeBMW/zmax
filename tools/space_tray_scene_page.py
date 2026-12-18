@@ -7113,6 +7113,7 @@ setTimeout(resize,150); setTimeout(resize,600);
     // 首次启动先平滑对齐到参考轨迹 approach 起点 (非模型驱动); 否则 head 在 OOD 起点会停在半路.
     if(firstStep){
       try{
+        if(statEl) statEl.textContent='SmolVLA 对齐参考起点中…';
         const ra=await _post('/space/tray/scene/smolvla_action',{side:side, tcp:tcp0, align:true});
         if(ra && ra.ok && ra.align && Array.isArray(ra.ref_q0) && ra.ref_q0.length===6){
           const qS=arm.q.slice(); const qR=ra.ref_q0.map(Number);
