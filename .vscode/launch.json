@@ -235,7 +235,7 @@
       "python": "/home/ubuntu/zmax/gui-venv311/bin/python",
       "cwd": "/home/ubuntu/zmax",
       "console": "integratedTerminal",
-      "justMyCode": true,
+      "justMyCode": false,
       "subProcess": false,
       "stopOnEntry": false,
       "args": [
