@@ -217,12 +217,12 @@ box(s,9.27,5.25,3.5,1.05,RGBColor(0xFF,0xF7,0xED),line=RGBColor(0xFD,0xBA,0x74),
 tx(s,9.38,5.32,3.3,0.9,"注意：HMI ②为演示取景48°/943；③为虚拟88°俯视，非实体相机；⑥/⑦为实体环相机 35° 位姿。",9.8,False,RGBColor(0x9A,0x34,0x12))
 
 # 9 arm page
-s=slide(); header(s,"/space/arm 单臂三视图与左右腕部相机视图","URDF 外形 + 当前 6 轴姿态/TCP；手臂相机用于取/放/翻转对位与复检",9)
+s=slide(); header(s,"/space/arm 单臂带腕部相机三视图与左右腕部相机视图","URDF 外形 + 当前姿态/TCP；三视图/轴测已画腕部相机（右腕/左腕/关切换，FOV58° 视锥），用于取放/翻转对位与复检",9)
 pic(s,os.path.join(FIGV,"shot_arm.png"),0.35,1.48,6.15,4.95)
 box(s,6.95,1.58,5.95,2.15,C_LIGHT,radius=True)
 tx(s,7.12,1.7,5.65,0.4,"/space/arm 页面",14,True,C_BLUE)
 bullets(s,7.12,2.12,5.65,1.5,[
- ("三视图 + 轴测显示 URDF 外形；当前姿态来自 8797 TCP 遥测（可能 stale，需判鲜）",11.5),
+ ("三视图 + 轴测显示 URDF 外形与腕部相机；当前姿态来自 8797 遥测，缺关节时按 URDF 零位并标 stale",11.5),
  ("用于核对机械臂本体、末端安装与工作空间关系；不冒充伺服/动力学",11.5),
 ],gap=3)
 box(s,6.95,3.95,5.95,2.55,C_LIGHT,radius=True)

@@ -262,9 +262,9 @@ h("4.5 左右手臂相机（腕部 eye-in-hand）与 /space/tray/hmi 多视角",
 for b in [
  "手臂相机（腕部/eye-in-hand）：左右臂各装 1 只，随腕部运动。仿真口径：由 flange（p6）到 TCP 的工具轴定义，相机位置 = p6 −28mm·工具轴 ±52mm·侧向（右臂 +52 / 左臂 −52，镜像），光轴指向 TCP 沿工具轴前方 +170mm，FOV 58°；高度随臂姿态变化，不能按固定高度标定，需实机手眼标定。",
  "安装位置与遮挡：相机在法兰后方 28mm、侧面 52mm，视线沿吸嘴前方，避开吸盘/模块遮挡；取/放/翻转工位需在动作前静止位拍照，带时间戳/帧龄上报。",
- "/space/arm 页面展示单臂（URDF 点云 + 当前 6 轴姿态 + TCP）三视图/轴测，用于手臂本体与末端空间关系核对；手臂相机在方案中以 HMI ④/⑤ 的实时 eye-in-hand 视图呈现（真机相机装机后接入同一多视角架构）。",
+ "/space/arm 页面展示单臂（URDF 点云 + 当前姿态 + TCP）三视图/轴测，并已画出腕部相机（eye-in-hand 仿真）：可在顶部切换 右腕(+52mm)/左腕(−52mm)/关相机，相机画在法兰后 28mm·工具轴 + 侧偏 52mm 处，带光轴、FOV58° 视锥与“腕部相机”标注；同一关系在 HMI ④/⑤ 实时显示（真机相机装机后接入同一多视角架构）。",
 ]: bullet(b, 9.0)
-fig(os.path.join(FIGV,"shot_arm.png"), 110, "图 5  /space/arm 单臂三视图 + 轴测（URDF 外形/当前 8797 TCP 遥测；相机安装关系见 4.5 与 HMI）")
+fig(os.path.join(FIGV,"shot_arm.png"), 110, "图 5  /space/arm 单臂含腕部相机三视图 + 轴测（URDF 外形/当前姿态；右腕/左腕 ±52mm 可切换，带 FOV58° 视锥）")
 fig(os.path.join(FIGV,"shot_hmi_fig.png"), 168, "图 6  /space/tray/hmi 多视角（1 大 + 6 小：①场景3D、②前视、③俯视、④左腕、⑤右腕、⑥环前、⑦环后）")
 para("HMI 多视角窗口定义（/space/tray/hmi，?figure=1 可免登录出图；?pane=ctl|flw|cfg|ov 切页）：", 9.1, True)
 table(["窗口","名称","数据源/机位","实体口径 vs 演示口径","用途"],[

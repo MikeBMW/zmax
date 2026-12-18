@@ -68,12 +68,20 @@ ARM_HTML = r"""<!DOCTYPE html>
  .shot{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none;cursor:context-menu}
  .btn{font:12px system-ui;padding:5px 10px;border:1px solid var(--ln);background:#fff;border-radius:6px;cursor:pointer}
  .btn:hover{background:#f2f6f8}
+ .segb.on{background:#0b7f8b;border-color:#0b7f8b;color:#fff}
+ .sep{width:1px;height:20px;background:var(--ln);margin:0 2px}
 </style></head><body>
 <header>
   <h1>space/arm · <span id="nm">单臂 (XMS5-R800) 当前姿势</span></h1>
   <span class="tag">关节 q = <span class="val" id="vQ"></span> rad · TCP <span class="val" id="vT"></span> mm</span>
   <button class="btn" id="bRe">🔄 重新取姿态</button>
   <button class="btn" id="bCopy" title="右键任意视图 → 复制图片；点这里复制四联整图">📋 复制整图</button>
+  <span class="sep"></span>
+  <span class="tag">腕部相机：</span>
+  <button class="btn segb on" id="bCamR">右腕 (+52mm)</button>
+  <button class="btn segb" id="bCamL">左腕 (−52mm)</button>
+  <button class="btn segb" id="bCamOff">关相机</button>
+  <span class="tag" id="vCam"></span>
 </header>
 <div class="wrap">
   <div class="p" id="pFr"><h2>主视图 (FRONT) · X–Z · 沿 −Y 看</h2><canvas id="cFr"></canvas><img id="iFr" class="shot" alt="主视图"></div>
@@ -83,7 +91,7 @@ ARM_HTML = r"""<!DOCTYPE html>
 </div>
 <script>
 const CSS=getComputedStyle(document.documentElement), C=k=>CSS.getPropertyValue(k).trim();
-let URDF=null, POSE=null, CHAIN=null, Q=null;
+let URDF=null, POSE=null, CHAIN=null, Q=null, CAM_SIDE='R';
 function setup(id){
   const cv=document.getElementById(id), dpr=Math.min(devicePixelRatio||1,2);
   const host=cv.parentElement;
@@ -175,14 +183,91 @@ function proj(view,p){                       // p 单位米 (base 系)
   if(view==='side')  return [p[1], p[2]];    // Y 右, Z 上
   return [p[0], p[1]];                       // top: X 右, Y 上
 }
+/* ---------- 腕部相机 (eye-in-hand 仿真，与场景页 wristPose 同口径) ---------- */
+const V3={
+  sub:(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],
+  add:(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]],
+  mul:(a,s)=>[a[0]*s,a[1]*s,a[2]*s],
+  cross:(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],
+  norm:a=>{const l=Math.hypot(a[0],a[1],a[2])||1; return [a[0]/l,a[1]/l,a[2]/l];}
+};
+function armTcp(){
+  let t=[POSE.tcp[0],POSE.tcp[1],POSE.tcp[2]];
+  const p6=CHAIN&&CHAIN.flange;
+  if(p6&&CHAIN.M&&CHAIN.M['tool1']){
+    const t1=CHAIN.M['tool1'].t;
+    const d=Math.hypot(t[0]-p6[0],t[1]-p6[1],t[2]-p6[2]);
+    if(!(d>0.05&&d<0.35)) t=t1.slice();
+  }
+  return t;
+}
+function camRig(){
+  if(!CHAIN||CAM_SIDE==='off') return null;
+  const p6=CHAIN.flange || (CHAIN.M&&CHAIN.M['tool0']&&CHAIN.M['tool0'].t);
+  if(!p6) return null;
+  const tcp=armTcp();
+  const ax=V3.norm(V3.sub(tcp,p6));
+  let lat=V3.cross(ax,[0,1,0]);
+  if(Math.hypot(lat[0],lat[1],lat[2])<1e-4) lat=V3.cross(ax,[1,0,0]);
+  lat=V3.norm(lat);
+  const sgn=CAM_SIDE==='R'?52:-52;
+  const pos=[p6[0]-0.028*ax[0]+lat[0]*sgn/1000, p6[1]-0.028*ax[1]+lat[1]*sgn/1000, p6[2]-0.028*ax[2]+lat[2]*sgn/1000];
+  const tgt=[tcp[0]+0.170*ax[0], tcp[1]+0.170*ax[1], tcp[2]+0.170*ax[2]];
+  return {p6,tcp,ax,lat,pos,tgt,look:V3.norm(V3.sub(tgt,pos))};
+}
+function camGeo(rig){
+  if(!rig) return null;
+  const l=rig.look;
+  let r=V3.cross(l,[0,0,1]); if(Math.hypot(r[0],r[1],r[2])<1e-4) r=V3.cross(l,[0,1,0]); r=V3.norm(r);
+  const u=V3.norm(V3.cross(r,l));
+  const hw=0.022,hh=0.012,hd=0.014, body=[];
+  for(const a of [-1,1]) for(const b of [-1,1]) for(const c of [-1,1]){
+    body.push([rig.pos[0]+r[0]*hw*a+u[0]*hh*b+l[0]*hd*c,
+               rig.pos[1]+r[1]*hw*a+u[1]*hh*b+l[1]*hd*c,
+               rig.pos[2]+r[2]*hw*a+u[2]*hh*b+l[2]*hd*c]);
+  }
+  const D=0.20, rad=D*Math.tan(29*Math.PI/180);
+  const cone=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>[
+    rig.pos[0]+l[0]*D+r[0]*rad*a+u[0]*rad*b,
+    rig.pos[1]+l[1]*D+r[1]*rad*a+u[1]*rad*b,
+    rig.pos[2]+l[2]*D+r[2]*rad*a+u[2]*rad*b]);
+  return {body,cone,r,u,l};
+}
+function drawRig(g,P2,rig,CG,big){
+  if(!rig||!CG) return;
+  const cp=P2(rig.pos), poly=CG.cone.map(P2);
+  g.save();
+  g.beginPath(); poly.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1])); g.closePath();
+  g.fillStyle='rgba(245,158,11,.08)'; g.fill();
+  g.strokeStyle='rgba(180,83,9,.55)'; g.lineWidth=1; g.setLineDash([4,3]);
+  poly.forEach(p=>{g.beginPath(); g.moveTo(cp[0],cp[1]); g.lineTo(p[0],p[1]); g.stroke();});
+  g.beginPath(); poly.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1])); g.closePath(); g.stroke();
+  g.setLineDash([]);
+  const tp=P2(rig.tgt);
+  g.beginPath(); g.moveTo(cp[0],cp[1]); g.lineTo(tp[0],tp[1]);
+  g.strokeStyle='rgba(180,83,9,.75)'; g.setLineDash([5,3]); g.stroke(); g.setLineDash([]);
+  const hl=hull2(CG.body.map(P2));
+  g.beginPath(); hl.forEach((p,k)=>k?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1])); g.closePath();
+  g.fillStyle='rgba(245,158,11,.95)'; g.fill(); g.strokeStyle='#92400e'; g.lineWidth=1.4; g.stroke();
+  const lp=P2(V3.add(rig.pos,V3.mul(rig.look,0.014)));
+  g.beginPath(); g.arc(lp[0],lp[1],3.2,0,7); g.fillStyle='#7c2d12'; g.fill();
+  g.strokeStyle='#fff'; g.lineWidth=1; g.stroke();
+  g.font='bold '+(big?11:10)+'px ui-monospace,monospace'; g.textAlign='left'; g.textBaseline='bottom';
+  g.lineWidth=3.2; g.strokeStyle='rgba(255,255,255,.95)'; g.strokeText('腕部相机', cp[0]+8, cp[1]-8);
+  g.fillStyle='#92400e'; g.fillText('腕部相机', cp[0]+8, cp[1]-8);
+  g.restore();
+}
 /* 单幅视图绘制 */
 function drawView(id, view, big){
   const {g,w,h}=setup(id);
   if(!CHAIN){ return; }
   const padL=big?86:66, padR=big?96:74, padT=big?46:42, padB=big?62:56;
-  // 范围: base 原点 + 全部点
+  // 范围: base 原点 + 全部点 + 腕部相机/视锥
+  const RIG=camRig(), CG=camGeo(RIG), TP=armTcp();
   let mn=[1e9,1e9], mx=[-1e9,-1e9];
-  const all=CHAIN.pts.map(o=>proj(view,o.p)).concat([[0,0]]);
+  let all=CHAIN.pts.map(o=>proj(view,o.p)).concat([[0,0]]);
+  if(RIG){ all.push(proj(view,RIG.pos)); all.push(proj(view,RIG.tgt));
+    CG.body.forEach(p=>all.push(proj(view,p))); CG.cone.forEach(p=>all.push(proj(view,p))); }
   all.forEach(q=>{ mn[0]=Math.min(mn[0],q[0]); mn[1]=Math.min(mn[1],q[1]);
                    mx[0]=Math.max(mx[0],q[0]); mx[1]=Math.max(mx[1],q[1]); });
   if(view==='top'){                            // 俯视把底盘 600×800 也纳入
@@ -246,14 +331,16 @@ function drawView(id, view, big){
     const fl=P2(CHAIN.flange);
     g.strokeStyle='rgba(190,18,60,.75)'; g.lineWidth=1.3; g.setLineDash([5,3]);
     g.beginPath(); g.moveTo(fl[0],fl[1]);
-    const t0=P2([POSE.tcp[0],POSE.tcp[1],POSE.tcp[2]]); g.lineTo(t0[0],t0[1]); g.stroke();
+    const t0=P2(TP); g.lineTo(t0[0],t0[1]); g.stroke();
     g.setLineDash([]);
     g.save(); g.translate(fl[0],fl[1]); g.rotate(-Math.PI/2);
     g.fillStyle='rgba(90,102,114,.9)'; g.font='9px ui-monospace,monospace';
     g.textAlign='center'; g.textBaseline='bottom'; g.fillText('法兰',0,-2); g.restore();
   }
+  // 腕部相机（eye-in-hand 仿真）: 画在法兰下方/侧面，带 FOV 视锥与光轴
+  drawRig(g,P2,RIG,CG,big);
   // TCP
-  const tcp=P2([POSE.tcp[0], POSE.tcp[1], POSE.tcp[2]]);   // API 单位: 米
+  const tcp=P2(TP);   // 有效末端（URDF 零位/遥测一致）
   g.beginPath(); g.arc(tcp[0],tcp[1],5,0,7); g.fillStyle='#e11d48'; g.fill();
   g.strokeStyle='#7f1d1d'; g.lineWidth=1.2; g.stroke();
   g.fillStyle='#be123c'; g.font='bold 10px ui-monospace,monospace';
@@ -277,7 +364,7 @@ function drawView(id, view, big){
   g.fillStyle=C('--dim'); g.font='bold 10px ui-monospace,monospace';
   g.textAlign='right'; g.textBaseline='bottom'; g.fillText('O', O[0]-5, O[1]+13);
   // 尺寸
-  const tcpM=[POSE.tcp[0], POSE.tcp[1], POSE.tcp[2]];      // 米
+  const tcpM=[TP[0], TP[1], TP[2]];      // 米
   if(view==='front'){ dimH(g, P2([0,0,0])[0], tcp[0], P2([0,0,0])[1]+46, 'X '+(tcpM[0]*1000).toFixed(0)+' mm'); }
   if(view==='top'){   dimV(g, P2([0,0,0])[1], tcp[1], w-26, 'Y '+(tcpM[1]*1000).toFixed(0)+' mm', 1); }
   if(view==='side'){  dimH(g, P2([0,0,0])[0], tcp[0], P2([0,0,0])[1]+46, 'Y '+(tcpM[1]*1000).toFixed(0)+' mm'); }
@@ -292,9 +379,11 @@ function drawView(id, view, big){
 function drawIso(){
   const {g,w,h}=setup('cIso');
   if(!CHAIN) return;
+  const RIG=camRig(), CG=camGeo(RIG), TP=armTcp();
   const c=Math.cos(Math.PI/6), sn=Math.sin(Math.PI/6);
   const P=(p)=>[(p[0]-p[1])*c,(p[0]+p[1])*sn-p[2]];
-  const all=CHAIN.pts.map(o=>P(o.p)).concat([P([0,0,0])]);
+  let all=CHAIN.pts.map(o=>P(o.p)).concat([P([0,0,0])]);
+  if(RIG){ all.push(P(RIG.pos)); all.push(P(RIG.tgt)); CG.body.forEach(p=>all.push(P(p))); CG.cone.forEach(p=>all.push(P(p))); }
   const xs=all.map(q=>q[0]), ys=all.map(q=>q[1]);
   const s=Math.min((w-90)/(Math.max(...xs)-Math.min(...xs)),(h-80)/(Math.max(...ys)-Math.min(...ys)));
   const ox=(w-(Math.max(...xs)-Math.min(...xs))*s)/2-Math.min(...xs)*s;
@@ -324,11 +413,12 @@ function drawIso(){
     g.textAlign='left'; g.textBaseline='bottom'; g.fillText('J'+(i+1), p[0]+4, p[1]-3);
   });
   if(CHAIN.flange){
-    const fl=M(CHAIN.flange), t1=M([POSE.tcp[0],POSE.tcp[1],POSE.tcp[2]]);
+    const fl=M(CHAIN.flange), t1=M(TP);
     g.strokeStyle='rgba(190,18,60,.75)'; g.lineWidth=1.3; g.setLineDash([5,3]);
     g.beginPath(); g.moveTo(fl[0],fl[1]); g.lineTo(t1[0],t1[1]); g.stroke(); g.setLineDash([]);
   }
-  const tcp=M([POSE.tcp[0],POSE.tcp[1],POSE.tcp[2]]);      // 米
+  drawRig(g,M,RIG,CG,false);
+  const tcp=M(TP);      // 米
   g.beginPath(); g.arc(tcp[0],tcp[1],5,0,7); g.fillStyle='#e11d48'; g.fill();
   g.fillStyle='#be123c'; g.font='bold 10px ui-monospace,monospace'; g.textAlign='left'; g.textBaseline='top';
   g.fillText('TCP', tcp[0]+7, tcp[1]+2);
@@ -342,8 +432,8 @@ function drawIso(){
     g.fillText(nm, e[0]+4, e[1]);
   });
   g.fillStyle=C('--dim'); g.font='11px ui-monospace,monospace'; g.textAlign='left'; g.textBaseline='top';
-  g.fillText('单臂 · URDF 点云外形 · 当前真机 6 轴姿态 · TCP ('+(POSE.tcp[0]*1000).toFixed(0)+', '+
-             (POSE.tcp[1]*1000).toFixed(0)+', '+(POSE.tcp[2]*1000).toFixed(0)+') mm', 12, h-20);
+  g.fillText('单臂 · URDF 点云 · '+(RIG?('腕部相机 '+CAM_SIDE+'腕 '+(-28)+'mm轴/±52mm侧向 · FOV58° 仿真'):'相机已关')+
+             ' · TCP ('+(TP[0]*1000).toFixed(0)+', '+(TP[1]*1000).toFixed(0)+', '+(TP[2]*1000).toFixed(0)+') mm', 12, h-20);
 }
 function publish(id){
   const cv=document.getElementById(id), im=document.getElementById('i'+id.slice(1));
@@ -366,11 +456,14 @@ async function load(){
   if(!URDF||!URDF.ok||!URDF.links){ document.getElementById('vQ').textContent='URDF 取不到'; return; }
   Q=(POSE&&POSE.joints&&POSE.joints.length>=6)?POSE.joints.slice(0,6):[0,0,0,0,0,0];
   CHAIN=buildChain(Q);
-  const D=180/Math.PI;
-  document.getElementById('vQ').textContent=Q.map(v=>(v*D).toFixed(1)).join(', ');
-  document.getElementById('vT').textContent='('+(POSE.tcp[0]*1000).toFixed(0)+', '+
-      (POSE.tcp[1]*1000).toFixed(0)+', '+(POSE.tcp[2]*1000).toFixed(0)+')';
-  document.title='space/arm · 单臂 当前姿态 TCP('+(POSE.tcp[0]*1000).toFixed(0)+','+(POSE.tcp[1]*1000).toFixed(0)+','+(POSE.tcp[2]*1000).toFixed(0)+')';
+  const D=180/Math.PI, TP=armTcp();
+  const stale=!(POSE&&POSE.joints&&POSE.joints.length>=6);
+  document.getElementById('vQ').textContent=Q.map(v=>(v*D).toFixed(1)).join(', ')+(stale?' (8797遥测缺关节→URDF零位)':'');
+  document.getElementById('vT').textContent='('+(TP[0]*1000).toFixed(0)+', '+
+      (TP[1]*1000).toFixed(0)+', '+(TP[2]*1000).toFixed(0)+')';
+  document.getElementById('vCam').textContent = CAM_SIDE==='off'?'腕部相机: 关':
+      ('腕部相机: '+(CAM_SIDE==='R'?'右腕 +52mm':'左腕 −52mm')+' · p6−28mm·工具轴 → 看 TCP+170mm · FOV58° (仿真)');
+  document.title='space/arm · 带腕部相机 '+CAM_SIDE+' · TCP('+(TP[0]*1000).toFixed(0)+','+(TP[1]*1000).toFixed(0)+','+(TP[2]*1000).toFixed(0)+')';
   drawAll();
 }
 /* 复制四联图 */
@@ -403,9 +496,19 @@ function openBig(cv){
   const im=d.createElement('img'); im.src=cv.toDataURL('image/png');
   im.style.maxWidth='100vw'; d.body.appendChild(im);
 }
+function setCamSide(v){
+  CAM_SIDE=v;
+  [['R','bCamR'],['L','bCamL'],['off','bCamOff']].forEach(([k,id])=>document.getElementById(id).classList.toggle('on',k===v));
+  document.getElementById('vCam').textContent = v==='off'?'腕部相机: 关':
+      ('腕部相机: '+(v==='R'?'右腕 +52mm':'左腕 −52mm')+' · p6−28mm·工具轴 → 看 TCP+170mm · FOV58° (仿真)');
+  if(CHAIN) drawAll();
+}
 addEventListener('resize',()=>{ if(CHAIN) drawAll(); });
 bRe.onclick=()=>load();
 bCopy.onclick=showAll;
+bCamR.onclick=()=>setCamSide('R');
+bCamL.onclick=()=>setCamSide('L');
+bCamOff.onclick=()=>setCamSide('off');
 load();
 setInterval(()=>{ if(!document.hidden) load(); }, 4000);
 </script></body></html>"""
