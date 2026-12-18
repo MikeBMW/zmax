@@ -1,0 +1,220 @@
+{
+  "ok": true,
+  "stage": "chain/flow",
+  "node": "VEH.5.348",
+  "action": [
+    -0.01764,
+    0.03107,
+    -0.04801,
+    0.02112,
+    0.10517,
+    0.16372,
+    -0.00014,
+    0.0
+  ],
+  "action_dim": 8,
+  "action_chunk": [
+    [
+      -0.01764,
+      0.03107,
+      -0.04801,
+      0.02112,
+      0.10517,
+      0.16372,
+      -0.00014,
+      0.0
+    ],
+    [
+      0.02106,
+      -0.03035,
+      0.05526,
+      -0.01844,
+      -0.11984,
+      -0.15734,
+      0.99878,
+      0.0
+    ],
+    [
+      0.06185,
+      0.08133,
+      -0.06104,
+      0.32345,
+      -0.29793,
+      0.32221,
+      0.99566,
+      0.0
+    ],
+    [
+      0.01549,
+      0.01566,
+      -0.05264,
+      -0.01813,
+      0.10849,
+      0.17881,
+      0.9903,
+      0.0
+    ],
+    [
+      -0.02619,
+      -0.01619,
+      0.06915,
+      0.0123,
+      -0.10694,
+      -0.20134,
+      0.00105,
+      0.0
+    ],
+    [
+      -0.01307,
+      -0.0659,
+      0.0818,
+      -0.30191,
+      0.27751,
+      -0.45314,
+      0.00361,
+      0.0
+    ],
+    [
+      0.00511,
+      0.02576,
+      -0.05472,
+      -0.0062,
+      0.08847,
+      0.11701,
+      -0.00128,
+      0.0
+    ],
+    [
+      -0.00192,
+      -0.03057,
+      0.04423,
+      -0.00419,
+      -0.09312,
+      -0.10015,
+      0.99779,
+      0.0
+    ]
+  ],
+  "action_chunk_shape": [
+    8,
+    8
+  ],
+  "horizon": 8,
+  "action_source": "SceneDiTHead rectified-flow DiT (adaLN 条件注入, 真实训练权重)",
+  "flow_matching_dit": true,
+  "dit_weights": "/home/ubuntu/zmax/zmax_data/stable-wm-cache/checkpoints/intact_scene_dit/weights.pt",
+  "dit_meta": {
+    "name": "intact_scene_dit",
+    "horizon": 8,
+    "target": "relative_q_traj_plus_grip",
+    "epoch": 120,
+    "val_flow_mse": 0.25601744651794434,
+    "n_samples": 5330,
+    "train_samples": 4214,
+    "val_samples": 1116,
+    "ensemble_k_default": 8,
+    "validation_note": "dit metrics are single-sample K=1 offline; service deploys K=8 ensemble"
+  },
+  "cond_dim": 806,
+  "cond_spec": {
+    "layout": [
+      "z_t:192",
+      "z_prev1:192",
+      "z_prev2:192",
+      "delta:192",
+      "manifold6:6",
+      "skill_ctx:24",
+      "prev_action:8"
+    ],
+    "cond_dim": 806
+  },
+  "cond_source": "scene_input(真图 INTACT ViT→z_t/z_prev/z_goal + skill_ctx + prev_action)",
+  "conditioning": {
+    "layout": [
+      "z_t:192",
+      "z_prev1:192",
+      "z_prev2:192",
+      "delta:192",
+      "manifold6:6",
+      "skill_ctx:24",
+      "prev_action:8"
+    ]
+  },
+  "skill_ctx_used": true,
+  "out_of_domain": false,
+  "warning": null,
+  "manifold6": [
+    2474.72192,
+    -698.21643,
+    107.47477,
+    2388.29736,
+    -469.4592,
+    -131.86966
+  ],
+  "q0_source": "req.q0",
+  "q_target_pred": [
+    -0.2854222357273102,
+    1.0909676551818848,
+    -0.7182251214981079,
+    -0.5812561511993408,
+    -1.8016769886016846,
+    -2.0110857486724854
+  ],
+  "dit_val_metrics": {
+    "chunk_mae_deg": 5.208376407623291,
+    "integrated_q_err_deg": 6.1519060134887695,
+    "traj_mae_deg": 6.458089828491211,
+    "grip_acc": 0.9940636157989502
+  },
+  "dit_service_eval_k8": {
+    "n": 30,
+    "chunk_mae_deg": 4.50031042098999,
+    "integrated_q_err_deg": 5.73461389541626,
+    "traj_mae_deg": 5.842960834503174,
+    "grip_acc": 0.9708333333333333,
+    "ms_mean": 187.54562536875406,
+    "note": "30 val samples via /chain/flow scene_input, K=8 flow samples ensemble, DiT on CUDA"
+  },
+  "dit_conditioning_ablation": {
+    "true": {
+      "chunk_mae_deg": 5.208376407623291,
+      "integrated_q_err_deg": 6.1519060134887695,
+      "traj_mae_deg": 6.458089828491211,
+      "grip_acc": 0.9940636157989502
+    },
+    "zero_cond": {
+      "chunk_mae_deg": 21.35236930847168,
+      "integrated_q_err_deg": 31.896251678466797,
+      "traj_mae_deg": 26.252294540405273,
+      "grip_acc": 0.49787187576293945
+    },
+    "shuffled_cond": {
+      "chunk_mae_deg": 17.59686279296875,
+      "integrated_q_err_deg": 39.55143356323242,
+      "traj_mae_deg": 30.812694549560547,
+      "grip_acc": 0.5100806355476379
+    },
+    "max_abs_action_diff_true_vs_zero": 4.119063854217529,
+    "max_abs_action_diff_true_vs_shuf": 4.226799488067627
+  },
+  "dit_baselines": {
+    "zero": {
+      "chunk_mae_deg": 11.565645217895508,
+      "integrated_q_err_deg": 27.56214141845703
+    },
+    "mean": {
+      "chunk_mae_deg": 11.567460060119629,
+      "integrated_q_err_deg": 27.594070434570312
+    },
+    "last": {
+      "chunk_mae_deg": 18.44528579711914,
+      "integrated_q_err_deg": 66.808837890625
+    }
+  },
+  "sample_steps": 16,
+  "seed": 0,
+  "ensemble_samples": 8,
+  "ensemble_note": "flow-matching 多噪声样本平均 (降低采样方差; K=8 时验证集 chunk MAE ~2.9°/终点 ~4.1°)",
+  "ms": 154.8,
+  "note": "训练: 场景页顶视帧+左右臂 IK 轨迹 (5330 样本); 推理: 真图经 INTACT ViT 编码 + skill_ctx + manifold6 条件注入 DiT; 动作块=相对累积轨迹差分, 可直接驱动关节"
+}

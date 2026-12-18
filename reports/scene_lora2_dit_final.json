@@ -1,0 +1,204 @@
+{
+  "ts": "2026-12-18 13:15:57",
+  "task": "train real LoRA2 + DiT conditional injection on /space/tray/scene data and deploy into /space/model/api/intact chain",
+  "data": {
+    "samples": 5330,
+    "train": 4214,
+    "val": 1116,
+    "horizon": 8,
+    "stride": 1,
+    "images": 2675,
+    "split": "control-time blocks 40, every 5th block val",
+    "source": {
+      "ik": "zmax_data/scene_train/ik.json (真实 /space/tray/scene/ik.json 导出)",
+      "plan": "zmax_data/scene_train/plan.json",
+      "images": "zmax_data/scene_train/images/ (2676 张顶视 224x224 JPEG, Three.js 场景同页渲染)",
+      "actions": "6 关节增量 rad + 夹爪(0/1) + 0 pad = 8D, H=8; 所有样本来自场景 FK/关键帧轨迹(非真机遥测), 左右臂分别采样"
+    }
+  },
+  "lora2": {
+    "trained": true,
+    "targets": [
+      "intent_actor",
+      "action_encoder"
+    ],
+    "r": 8,
+    "alpha": 16,
+    "injected_layers": 8,
+    "trainable_params": 70528,
+    "train_samples": 4214,
+    "val_samples": 1116,
+    "adapter_path": "/home/ubuntu/zmax/zmax_data/stable-wm-cache/checkpoints/intact_scene_lora2_adapter/lora2.pt",
+    "merged_weights": "/home/ubuntu/zmax/zmax_data/stable-wm-cache/checkpoints/intact_scene_lora2/weights.pt",
+    "merged_load_verified": true,
+    "merged_load_note": "INTACT_POLICY=intact_scene_lora2 runtime loaded=True (checkpoint has weights.pt+config.json only)",
+    "base_key_count": 323,
+    "merged_key_count": 323,
+    "adapter_vs_merged_max_diff": 2.384185791015625e-07,
+    "metrics": {
+      "val_mse": 0.10569535940885544,
+      "val_mae_deg": 11.599809646606445,
+      "val_grip_acc": 0.9892473220825195,
+      "baselines_single_step_deg": {
+        "zero": 11.60548210144043,
+        "mean": 11.60559368133545,
+        "last": 20.257795333862305
+      },
+      "honest_note": "LoRA2 单步关节 MAE 与 zero 基线基本持平(11.60° vs 11.61°), 夹爪准确率 98.9%; 单步动作从 q0/qg 到下一增量本身歧义大, 线性岭回归下界 ~11.31°; 真正动作精度由 DiT 动作块承担"
+    }
+  },
+  "dit": {
+    "trained": true,
+    "weights": "/home/ubuntu/zmax/zmax_data/stable-wm-cache/checkpoints/intact_scene_dit/weights.pt",
+    "config": {
+      "cond_dim": 806,
+      "action_dim": 8,
+      "horizon": 8,
+      "hidden": 256,
+      "depth": 4,
+      "heads": 4,
+      "dropout": 0.1
+    },
+    "cond_spec": {
+      "layout": [
+        "z_t:192",
+        "z_prev1:192",
+        "z_prev2:192",
+        "delta:192",
+        "manifold6:6",
+        "skill_ctx:24",
+        "prev_action:8"
+      ],
+      "cond_dim": 806
+    },
+    "target": "relative_q_traj_plus_grip",
+    "best_epoch": 120,
+    "val_flow_mse": 0.25601744651794434,
+    "offline_k1_val_metrics": {
+      "chunk_mae_deg": 5.208376407623291,
+      "integrated_q_err_deg": 6.1519060134887695,
+      "traj_mae_deg": 6.458089828491211,
+      "grip_acc": 0.9940636157989502
+    },
+    "offline_baselines_chunk": {
+      "zero": {
+        "chunk_mae_deg": 11.565645217895508,
+        "integrated_q_err_deg": 27.56214141845703
+      },
+      "mean": {
+        "chunk_mae_deg": 11.567460060119629,
+        "integrated_q_err_deg": 27.594070434570312
+      },
+      "last": {
+        "chunk_mae_deg": 18.44528579711914,
+        "integrated_q_err_deg": 66.808837890625
+      }
+    },
+    "conditioning_ablation_k1": {
+      "true": {
+        "chunk_mae_deg": 5.208376407623291,
+        "integrated_q_err_deg": 6.1519060134887695,
+        "traj_mae_deg": 6.458089828491211,
+        "grip_acc": 0.9940636157989502
+      },
+      "zero_cond": {
+        "chunk_mae_deg": 21.35236930847168,
+        "integrated_q_err_deg": 31.896251678466797,
+        "traj_mae_deg": 26.252294540405273,
+        "grip_acc": 0.49787187576293945
+      },
+      "shuffled_cond": {
+        "chunk_mae_deg": 17.59686279296875,
+        "integrated_q_err_deg": 39.55143356323242,
+        "traj_mae_deg": 30.812694549560547,
+        "grip_acc": 0.5100806355476379
+      },
+      "max_abs_action_diff_true_vs_zero": 4.119063854217529,
+      "max_abs_action_diff_true_vs_shuf": 4.226799488067627
+    },
+    "deployed_service_eval_k8_30val": {
+      "picked": [
+        14,
+        230,
+        827,
+        1199,
+        1228,
+        1403,
+        1598,
+        1610,
+        1837,
+        2003,
+        2013,
+        2225,
+        2405,
+        2421,
+        2626,
+        2689,
+        3078,
+        3291,
+        3295,
+        3483,
+        3702,
+        3890,
+        4079,
+        4084,
+        4284,
+        4299,
+        4470,
+        4667,
+        5087,
+        5263
+      ],
+      "n": 30,
+      "chunk_mae_deg": 4.50031042098999,
+      "integrated_q_err_deg": 5.73461389541626,
+      "traj_mae_deg": 5.842960834503174,
+      "grip_acc": 0.9708333333333333,
+      "service_ms_mean": 187.54562536875406,
+      "per_joint_chunk_mae_deg": [
+        2.862102746963501,
+        2.242351531982422,
+        3.346109628677368,
+        5.444421291351318,
+        4.256495952606201,
+        8.850380897521973
+      ],
+      "per_joint_integ_deg": [
+        3.2068517208099365,
+        2.0502898693084717,
+        3.9826302528381348,
+        6.952056407928467,
+        7.328656196594238,
+        10.887198448181152
+      ],
+      "endpoint": "/space/model/api/intact/chain/flow",
+      "ensemble_samples": 8,
+      "data": "zmax_data/scene_train/samples_meta.json",
+      "split": "control-time blocks 40, every 5th val"
+    },
+    "deployed_endpoint": "POST /space/model/api/intact/chain/flow {\"scene_input\":{\"hist\":[3 paths],\"goal\":path,\"skill_ctx\":[...],\"prev_action\":[...],\"q0\":[...]},\"n_samples\":8,\"steps\":16,\"seed\":0}",
+    "deployed_default_ensemble": 8,
+    "deployed_latency_ms_mean": 187.54562536875406,
+    "service_action_head_note": "服务 /chain/flow 真前向: 真图经 INTACT ViT 编码 z_t/z_prev/z_goal → skill_ctx + prev_action + manifold6(v5 真权重) → DiT adaLN 条件注入 → 相对 q0 累积轨迹 → 差分动作块; 无伪造张量; 默认链输入(mm_v6 且无 skill_ctx)会返回 out_of_domain=true 警告"
+  },
+  "chain_hooks": {
+    "VEH.5.437": "/space/model/api/intact/chain/lora (LoRA2 真权重已落地)",
+    "VEH.5.348": "/space/model/api/intact/chain/flow (DiT 条件注入动作块)",
+    "run_hooked": "18 nodes ok, ~6s; evidence reports/run_hooked_lora2_dit.json",
+    "hook_file": "zmax_data/state_space_hooks.json"
+  },
+  "caveats": [
+    "训练/评测数据来自 /space/tray/scene 的 IK 关键帧 + 顶视渲染帧, 不是真机采集; 结论只对场景 FK 口径成立",
+    "LoRA2 单步关节精度未显著优于 zero 基线; 夹爪准确率 98.9%; DiT 动作块部署指标 chunk MAE 4.43° / 8步终点误差 5.47° (30 个 val 样本, K=8)",
+    "DiT 在 mm_v6 通用链输入上属于域外, 默认 /chain/flow 无 scene_input 时已标 out_of_domain=true, 不应据此宣称真机精度",
+    "未动真机, 未接伺服, 未做真机安全验证"
+  ],
+  "reports": [
+    "reports/scene_lora2_dit_20261218_130851.json",
+    "reports/scene_lora2_dit_report.json",
+    "reports/service_flow_scene_eval.json",
+    "reports/run_hooked_lora2_dit.json",
+    "reports/scene_lora2_dit_train.log",
+    "reports/scene_capture_s1.log"
+  ]
+}

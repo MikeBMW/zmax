@@ -1,0 +1,92 @@
+{
+  "ts": "20261218_130851",
+  "data": {
+    "samples": 5330,
+    "train": 4214,
+    "val": 1116,
+    "horizon": 8,
+    "stride": 1,
+    "images": 2675,
+    "split": "control-time blocks 40, every 5th block val"
+  },
+  "base": {
+    "policy": "intact_l4_current",
+    "keys": 323
+  },
+  "lora2": {
+    "name": "intact_scene_lora2",
+    "base_policy": "intact_l4_current",
+    "targets": [
+      "intent_actor",
+      "action_encoder"
+    ],
+    "r": 8,
+    "alpha": 16,
+    "dataset": "/home/ubuntu/zmax/zmax_data/scene_train/samples_meta.json",
+    "n_samples": 5330,
+    "train_samples": 4214,
+    "val_samples": 1116,
+    "val_mae_deg": 11.599809646606445,
+    "val_grip_acc": 0.9892473220825195,
+    "best_epoch": 40,
+    "injected_layers": 8,
+    "trainable_params": 70528,
+    "val_mse": 0.10569535940885544,
+    "baselines_single_step": {
+      "zero": 11.60548210144043,
+      "mean": 11.60559368133545,
+      "last": 20.257795333862305
+    },
+    "adapter_path": "/home/ubuntu/zmax/zmax_data/stable-wm-cache/checkpoints/intact_scene_lora2/lora2.pt",
+    "merged_weights": "/home/ubuntu/zmax/zmax_data/stable-wm-cache/checkpoints/intact_scene_lora2/weights.pt",
+    "adapter_vs_merged_max_diff": 2.384185791015625e-07
+  },
+  "dit": {
+    "epoch": 120,
+    "val_flow_mse": 0.25601744651794434,
+    "metrics": {
+      "chunk_mae_deg": 5.208376407623291,
+      "integrated_q_err_deg": 6.1519060134887695,
+      "traj_mae_deg": 6.458089828491211,
+      "grip_acc": 0.9940636157989502
+    },
+    "baselines_chunk": {
+      "zero": {
+        "chunk_mae_deg": 11.565645217895508,
+        "integrated_q_err_deg": 27.56214141845703
+      },
+      "mean": {
+        "chunk_mae_deg": 11.567460060119629,
+        "integrated_q_err_deg": 27.594070434570312
+      },
+      "last": {
+        "chunk_mae_deg": 18.44528579711914,
+        "integrated_q_err_deg": 66.808837890625
+      }
+    },
+    "conditioning": {
+      "true": {
+        "chunk_mae_deg": 5.208376407623291,
+        "integrated_q_err_deg": 6.1519060134887695,
+        "traj_mae_deg": 6.458089828491211,
+        "grip_acc": 0.9940636157989502
+      },
+      "zero_cond": {
+        "chunk_mae_deg": 21.35236930847168,
+        "integrated_q_err_deg": 31.896251678466797,
+        "traj_mae_deg": 26.252294540405273,
+        "grip_acc": 0.49787187576293945
+      },
+      "shuffled_cond": {
+        "chunk_mae_deg": 17.59686279296875,
+        "integrated_q_err_deg": 39.55143356323242,
+        "traj_mae_deg": 30.812694549560547,
+        "grip_acc": 0.5100806355476379
+      },
+      "max_abs_action_diff_true_vs_zero": 4.119063854217529,
+      "max_abs_action_diff_true_vs_shuf": 4.226799488067627
+    },
+    "weights": "/home/ubuntu/zmax/zmax_data/stable-wm-cache/checkpoints/intact_scene_dit/weights.pt"
+  },
+  "elapsed_s": 264.0
+}

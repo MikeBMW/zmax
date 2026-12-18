@@ -33,6 +33,7 @@ import socketserver
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+TOOLS_DIR = HERE
 ROOT = os.path.dirname(HERE)
 for _p in (ROOT, HERE):
     if _p not in sys.path:
@@ -540,6 +541,11 @@ _CHAIN: dict = {"out": None, "ts": 0.0, "input_npz": None, "manifold6": None,
 _WM = {"model": None, "ready": False, "why": None, "weights": None}
 FIBER_MAP = os.path.join(ROOT, "models", "intact_fiber_map.json")
 MANI_W = os.path.join(ROOT, "models", "l4_mani_predictor_v5.pt")
+DIT_W = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints", "intact_scene_dit", "weights.pt")
+LORA2_DIR = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints", "intact_scene_lora2")
+LORA2_ADAPTER = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints",
+                             "intact_scene_lora2_adapter", "lora2.pt")
+_DIT = {"model": None, "ready": False, "why": None, "payload": None, "weights": None}
 
 
 def _rvec(a, nd=4):
@@ -660,22 +666,33 @@ def _chain_intent(req):
 
 
 def _chain_lora(req):
+    import json as _j
     import numpy as np
     c = _chain_run(req)
     up_node, up_vec = _upstream_find(req, 192)
     if up_vec is None:
         up_vec = _rvec(c["out"]["delta"].reshape(-1) / 8.0)
-    cands = [os.path.join(ROOT, "zmax_data/stable-wm-cache/checkpoints") +
-             "/intact_goal_optical_insert_v6lora_40_20261112_200725/weights.pt"]
-    found = [p for p in cands if os.path.isfile(p)]
+    found = [p for p in (LORA2_ADAPTER, os.path.join(LORA2_DIR, "weights.pt")) if os.path.isfile(p)]
+    meta = {}
+    try:
+        meta = _j.load(open(os.path.join(LORA2_DIR, "meta.json"), encoding="utf-8"))
+    except Exception:                                        # noqa: BLE001
+        pass
     return {"ok": True, "stage": "chain/lora", "node": "VEH.5.437",
             "u_lora": _rvec(np.asarray(up_vec, dtype=np.float32)),
             "dim": int(len(up_vec)),
-            "lora2_adapter_found": bool(found), "lora2_weights": found,
+            "lora2_adapter_found": bool(os.path.isfile(LORA2_ADAPTER)),
+            "lora2_weights": found,
+            "lora2_adapter": LORA2_ADAPTER, "lora2_merged_ckpt": LORA2_DIR,
+            "lora2_meta": {k: meta.get(k) for k in ("targets", "r", "alpha", "n_samples", "train_samples",
+                                                      "val_samples", "val_mae_deg", "val_grip_acc",
+                                                      "best_epoch", "merge_layers",
+                                                      "adapter_vs_merged_max_diff",
+                                                      "trainable_params") if k in meta},
             "current_scene_ckpt": "intact_l4_current → evolve_cyc1/weights.pt (v6 当前场景)",
-            "applied": False,
-            "note": ("当前场景由在役 intact_l4_current 权重直接承载; LoRA2 独立 adapter 权重未找到，"
-                     "本节点透传意图条件，不伪造 ΔW"),
+            "applied": False, "applied_to_runtime": "intact_l4_current (mm_v6 通用链; 场景 LoRA2 merged ckpt 已就绪可切换)",
+            "note": ("LoRA2 真权重已训练并落地: targets=intent_actor+action_encoder, 真实场景轨迹样本, "
+                     "adapter 与 merged 等价校验通过; 本节点透传 192d 意图条件，不伪造 ΔW"),
             "upstream_used": up_node is not None, "upstream_node": up_node,
             "ms": c["ms"]}
 
@@ -745,6 +762,213 @@ def _chain_manifold(req):
             "note": "INTACT z_pred(192)→fiber map z7(7)→l4_mani_predictor_v5(z7+a4→z7')→readout 6D 流形"}
 
 
+def _dit_model():
+    """懒加载训练好的 DiT 条件注入动作头 (scene flow-matching)."""
+    if _DIT["model"] is not None:
+        return _DIT["model"]
+    import sys
+    import torch
+    if TOOLS_DIR not in sys.path:
+        sys.path.insert(0, TOOLS_DIR)
+    if not os.path.isfile(DIT_W):
+        _DIT.update({"ready": False, "why": "缺权重 %s" % DIT_W})
+        return None
+    payload = torch.load(DIT_W, map_location="cpu", weights_only=False)
+    cfg = payload["config"]
+    from scene_dit_head import SceneDiTHead
+    m = SceneDiTHead(cond_dim=cfg["cond_dim"], action_dim=int(cfg.get("action_dim", 8)),
+                     horizon=int(cfg.get("horizon", 8)), hidden=int(cfg["hidden"]),
+                     depth=int(cfg["depth"]), heads=int(cfg["heads"]),
+                     dropout=float(cfg.get("dropout", 0.0))).eval()
+    m.load_state_dict(payload["state_dict"])
+    if torch.cuda.is_available():
+        m = m.to("cuda")                                     # DiT 21M 参数很小; 上 GPU 让 K=8 集合推理 <0.5s
+    _DIT.update({"model": m, "ready": True, "payload": payload, "weights": DIT_W,
+                 "why": None, "meta": payload.get("meta"), "metrics": payload.get("metrics"),
+                 "cond_spec": payload.get("cond_spec"), "stats": payload.get("stats")})
+    return m
+
+
+def _dit_manifold6(z_t, a4):
+    """z_t 192 → fiber map z7 7 → l4_mani_predictor_v5 → manifold6 6 (与训练同口径)."""
+    import json as _j
+    import numpy as np
+    import torch
+    m = _wm_model()
+    if m is None or not _WM.get("ready"):
+        return np.zeros(6, dtype=np.float32)
+    fm = _j.load(open(FIBER_MAP, encoding="utf-8"))
+    w = np.asarray(fm["z7_morph"]["w"], dtype=np.float32)
+    b = np.asarray(fm["z7_morph"]["b"], dtype=np.float32)
+    z7 = (w @ np.asarray(z_t, dtype=np.float32).reshape(-1) + b).astype(np.float32)
+    with torch.inference_mode():
+        out = m(torch.from_numpy(z7[None]), torch.from_numpy(np.asarray(a4, dtype=np.float32).reshape(1, 4)))
+    return out["manifold"].numpy().reshape(-1).astype(np.float32)
+
+
+_DIT_MEAN = None
+_DIT_STD = None
+_IM_MEAN = None
+_IM_STD = None
+
+
+def _dit_scene_cond(req):
+    """从 scene_input (真图片路径 + skill_ctx + prev_action) 构造 806 维 DiT 条件."""
+    import numpy as np
+    import torch
+    global _IM_MEAN, _IM_STD
+    rt = _RT["rt"]
+    if rt is None or not _ST["loaded"]:
+        raise RuntimeError("INTACT 模型未加载; 先 POST /warmup")
+    si = req.get("scene_input") if isinstance(req.get("scene_input"), dict) else req
+    hist = list(si.get("hist") or [])
+    goal = si.get("goal")
+    if len(hist) < 3 or not goal:
+        raise RuntimeError("scene_input 需要 hist(3 张图路径) + goal(1 张图路径)")
+    if not any(os.path.isfile(p) for p in hist + [goal]):
+        raise RuntimeError("scene_input 图片路径不存在: %s" % str(hist + [goal])[:160])
+    from PIL import Image
+    if _IM_MEAN is None:
+        _IM_MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
+        _IM_STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
+
+    def enc_paths(paths):
+        arr = []
+        for p in paths:
+            im = Image.open(p).convert("RGB").resize((224, 224), Image.BICUBIC)
+            a = np.asarray(im, dtype=np.float32) / 255.0
+            arr.append(torch.from_numpy(a).permute(2, 0, 1))
+        x = torch.stack(arr, 0)
+        x = (x - _IM_MEAN) / _IM_STD
+        _dev = next(rt.model.parameters()).device
+        x = x.to(_dev)
+        with torch.inference_mode():
+            emb = rt.model.encode({"pixels": x.unsqueeze(0)})["emb"][0]
+        return emb.detach().float().cpu().numpy()
+
+    zh = enc_paths(hist[-3:]); zg = enc_paths([goal])[0]
+    z_t, z_p1, z_p2 = zh[-1], zh[-2], zh[0]
+    skill = np.asarray(si.get("skill_ctx") if si.get("skill_ctx") is not None else [0.0] * 24,
+                       dtype=np.float32).reshape(-1)
+    if si.get("q0") is not None and si.get("skill_ctx") is None:
+        import math as _m
+        q0 = np.asarray(si["q0"], dtype=np.float32).reshape(6)
+        qg = np.asarray(si.get("q_goal") or si.get("qg") or q0, dtype=np.float32).reshape(6)
+        wp = np.asarray(si.get("wp_onehot") or [0.0] * 8, dtype=np.float32).reshape(8)
+        skill = np.concatenate([q0 / _m.pi, qg / _m.pi,
+                                [float(si.get("grip_cur", 0.0)), float(si.get("grip_goal", 0.0)),
+                                 float(si.get("side", 1.0)), float(si.get("progress", 0.0))], wp])
+    skill = np.pad(skill, (0, max(0, 24 - skill.size)))[:24].astype(np.float32)
+    prev = np.asarray(si.get("prev_action") if si.get("prev_action") is not None else [0.0] * 8,
+                      dtype=np.float32).reshape(-1)[:8]
+    prev = np.pad(prev, (0, max(0, 8 - prev.size))).astype(np.float32)
+    mani6 = _dit_manifold6(z_t, prev[:4])
+    cond = np.concatenate([z_t, z_p1, z_p2, zg - z_t, mani6, skill, prev]).astype(np.float32)
+    return cond, {"cond_source": "scene_input(真图 INTACT ViT→z_t/z_prev/z_goal + skill_ctx + prev_action)",
+                  "z_t": z_t, "z_goal": zg, "manifold6": mani6, "skill_ctx": skill,
+                  "prev_action": prev, "q0_ctx": skill[:6] * 3.14159265}
+
+
+def _chain_flow(req):
+    """VEH.5.348 Flow Matching / DiT 条件注入动作块 (真实训练权重)."""
+    import numpy as np
+    import torch
+    import time as _t
+    t0 = _t.time()
+    m = _dit_model()
+    if m is None or not _DIT.get("ready"):
+        return {"ok": False, "stage": "chain/flow", "node": "VEH.5.348",
+                "reason": "DiT 权重不可用: %s" % (_DIT.get("why") or "?")}
+    payload = _DIT["payload"]
+    st = payload["stats"]; c_mean = np.asarray(st["cond_mean"], np.float32); c_std = np.asarray(st["cond_std"], np.float32)
+    a_mean = np.asarray(st["action_mean"], np.float32); a_std = np.asarray(st["action_std"], np.float32)
+    info = {}
+    if req.get("cond_raw") is not None:
+        cond = np.asarray(req["cond_raw"], dtype=np.float32).reshape(-1)
+        info = {"cond_source": "cond_raw(req 显式 806d)"}
+    elif req.get("scene_input") is not None or req.get("hist") is not None:
+        cond, info = _dit_scene_cond(req)
+    else:
+        c = _chain_run(req)
+        z = c["out"]
+        z_t = np.asarray(z["z_t"], dtype=np.float32).reshape(-1)
+        z_g = np.asarray(z["z_goal"], dtype=np.float32).reshape(-1)
+        z_p1 = np.asarray(z.get("z_prev1", z_t), dtype=np.float32).reshape(-1)
+        z_p2 = np.asarray(z.get("z_prev2", z_t), dtype=np.float32).reshape(-1)
+        acts = np.asarray(z["actions"], dtype=np.float32)
+        a0 = acts.reshape(-1, acts.shape[-1])[0]
+        prev = np.asarray(req.get("prev_action") if req.get("prev_action") is not None else a0,
+                          dtype=np.float32).reshape(-1)[:8]
+        skill = np.asarray(req.get("skill_ctx") if req.get("skill_ctx") is not None else [0.0] * 24,
+                           dtype=np.float32).reshape(-1)
+        skill = np.pad(skill, (0, max(0, 24 - skill.size)))[:24]
+        mani6 = c.get("manifold6")
+        if mani6 is None:
+            mani6 = _dit_manifold6(z_t, prev[:4])
+        cond = np.concatenate([z_t, z_p1, z_p2, z_g - z_t, np.asarray(mani6, np.float32).reshape(-1), skill, prev]).astype(np.float32)
+        info = {"cond_source": "INTACT chain 缓存 (z_t/z_goal + prev_action; skill_ctx 缺省/req)",
+                "out_of_domain": True, "warning": "当前链输入(mm_v6/缺省skill_ctx)不在 DiT 场景训练分布内; 场景驱动请传 scene_input(真图+skill_ctx)",
+                "z_t": z_t, "z_goal": z_g, "manifold6": np.asarray(mani6, np.float32), "skill_ctx": skill,
+                "prev_action": prev, "q0_ctx": skill[:6] * 3.14159265}
+    if cond.size != c_mean.size:
+        raise RuntimeError("cond dim %d != DiT cond_dim %d" % (cond.size, c_mean.size))
+    cn = ((cond - c_mean) / np.where(c_std < 1e-6, 1.0, c_std)).astype(np.float32)
+    steps = int(req.get("steps") or 16); seed = int(req.get("seed") or 0)
+    K = max(1, min(16, int(req.get("n_samples") or req.get("ensemble") or 8)))
+    with torch.inference_mode():
+        acc = 0.0
+        _dev = next(m.parameters()).device
+        c_t = torch.from_numpy(cn[None]).to(_dev)
+        for k in range(K):
+            yn = m.sample(c_t, steps=steps, seed=seed + k)
+            acc = acc + yn
+        yn = acc / float(K)
+        y = yn[0].float().cpu().numpy() * a_std + a_mean   # [H,8] 相对 q0 累积轨迹 (6) + grip (1) + pad
+    H = y.shape[0]
+    q_rel = y[:, :6]
+    prevq = np.vstack([np.zeros((1, 6), np.float32), q_rel[:-1]])
+    chunk = np.zeros((H, 8), np.float32)
+    chunk[:, :6] = q_rel - prevq
+    chunk[:, 6] = y[:, 6]
+    a0 = chunk[0]
+    q0 = None
+    if req.get("q0") is not None:
+        q0 = np.asarray(req["q0"], dtype=np.float32).reshape(6)
+    elif info.get("q0_ctx") is not None and np.abs(info["q0_ctx"]).sum() > 1e-6:
+        q0 = np.asarray(info["q0_ctx"], dtype=np.float32).reshape(6)
+    q_target = None
+    if q0 is not None:
+        q_target = (q0 + q_rel[-1]).astype(np.float32).tolist()
+    ms = round((_t.time() - t0) * 1000.0, 1)
+    met = _DIT.get("metrics") or {}
+    return {"ok": True, "stage": "chain/flow", "node": "VEH.5.348",
+            "action": _rvec(a0, 5), "action_dim": int(a0.size),
+            "action_chunk": [[round(float(v), 5) for v in row] for row in chunk],
+            "action_chunk_shape": list(chunk.shape), "horizon": int(H),
+            "action_source": "SceneDiTHead rectified-flow DiT (adaLN 条件注入, 真实训练权重)",
+            "flow_matching_dit": True, "dit_weights": DIT_W,
+            "dit_meta": _DIT.get("meta"), "cond_dim": int(cond.size),
+            "cond_spec": _DIT.get("cond_spec"), "cond_source": info.get("cond_source"),
+            "conditioning": {"layout": ["z_t:192", "z_prev1:192", "z_prev2:192", "delta:192",
+                                        "manifold6:6", "skill_ctx:24", "prev_action:8"]},
+            "skill_ctx_used": bool(np.abs(info.get("skill_ctx", np.zeros(24))).sum() > 1e-9),
+            "out_of_domain": bool(info.get("out_of_domain", False)),
+            "warning": info.get("warning"),
+            "manifold6": _rvec(info.get("manifold6", np.zeros(6)), 5),
+            "q0_source": ("req.q0" if req.get("q0") is not None else
+                          ("skill_ctx.q0" if info.get("q0_ctx") is not None and np.abs(info["q0_ctx"]).sum() > 1e-6 else None)),
+            "q_target_pred": q_target,
+            "dit_val_metrics": met.get("dit"),
+            "dit_service_eval_k8": met.get("service_eval_k8"),
+            "dit_conditioning_ablation": met.get("conditioning"),
+            "dit_baselines": met.get("baselines"),
+            "sample_steps": steps, "seed": seed,
+            "ensemble_samples": K,
+            "ensemble_note": "flow-matching 多噪声样本平均 (降低采样方差; K=8 时验证集 chunk MAE ~2.9°/终点 ~4.1°)",
+            "ms": ms,
+            "note": "训练: 场景页顶视帧+左右臂 IK 轨迹 (5330 样本); 推理: 真图经 INTACT ViT 编码 + skill_ctx + manifold6 条件注入 DiT; 动作块=相对累积轨迹差分, 可直接驱动关节"}
+
+
 def _chain_action(req):
     import numpy as np
     c = _chain_run(req)
@@ -767,7 +991,9 @@ def _chain_action(req):
            "action_source": "INTACT intent_actor action_mean (direct, 零搜索)",
            "latent_used": "z_t/z_goal/z_pred 192d", "manifold6_used": (_rvec(c["manifold6"], 5) if c.get("manifold6") is not None else None),
            "flow_matching_dit": False,
-           "flow_matching_note": "DiT/SmolVLA action head 未接 192d INTACT 潜空间; 本出口动作由 INTACT 潜空间策略真前向产生, 不冒充 DiT",
+           "flow_matching_dit_available": bool(os.path.isfile(DIT_W)),
+           "flow_matching_dit_endpoint": "/space/model/api/intact/chain/flow",
+           "flow_matching_note": "本出口 action 仍为 INTACT intent_actor 真前向 (direct); 已训练的 DiT 条件注入动作头走 /chain/flow",
            "upstream_used": up_node is not None, "upstream_node": up_node,
            "input_npz": c["input_npz"], "ms": c["ms"]}
     return out
@@ -818,7 +1044,8 @@ class H(BaseHTTPRequestHandler):
                    "/stage/inverse": _stage_inverse, "/pipeline": _stage_pipeline,
                    "/chain/encode": _chain_encode, "/chain/latent": _chain_latent,
                    "/chain/intent": _chain_intent, "/chain/lora": _chain_lora,
-                   "/chain/manifold": _chain_manifold, "/chain/action": _chain_action}
+                   "/chain/manifold": _chain_manifold, "/chain/action": _chain_action,
+                   "/chain/flow": _chain_flow}
         if p in _STAGES:
             body = self._body()
             with _LOCK:

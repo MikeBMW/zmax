@@ -49,8 +49,11 @@ class LoRALinear(nn.Module):
         self.r = int(r)
         self.alpha = int(alpha)
         self.scaling = self.alpha / self.r
-        self.lora_A = nn.Parameter(torch.zeros(self.r, base.in_features))
-        self.lora_B = nn.Parameter(torch.zeros(base.out_features, self.r))
+        # 新建参数必须跟基座同 device/dtype, 否则在 .to(cuda) 之后注入会 CPU/CUDA 混算
+        self.lora_A = nn.Parameter(torch.zeros(self.r, base.in_features,
+                                               device=base.weight.device, dtype=base.weight.dtype))
+        self.lora_B = nn.Parameter(torch.zeros(base.out_features, self.r,
+                                               device=base.weight.device, dtype=base.weight.dtype))
         self.dropout = nn.Dropout(dropout) if dropout > 0 else nn.Identity()
         nn.init.kaiming_uniform_(self.lora_A, a=math.sqrt(5))     # A 随机, B 恒零 ⇒ 增量为 0
         for p in self.base.parameters():
