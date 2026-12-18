@@ -7107,13 +7107,31 @@ setTimeout(resize,150); setTimeout(resize,600);
   }
   async function _smolvlaStep(side, durMs, stopFn, firstStep){
     const arm=ARMS[side]; if(!arm) throw new Error(side+' 缺少机械臂');
+    const _clampS=(v,a,b)=>Math.max(a,Math.min(b,v));
     const tcp0=(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice());
+    if(typeof stopFn==='function' && stopFn()){ const e0=new Error('smolvla stop'); e0.code='SMOLVLA_STOP'; throw e0; }
+    // 首次启动先平滑对齐到参考轨迹 approach 起点 (非模型驱动); 否则 head 在 OOD 起点会停在半路.
+    if(firstStep){
+      try{
+        const ra=await _post('/space/tray/scene/smolvla_action',{side:side, tcp:tcp0, align:true});
+        if(ra && ra.ok && ra.align && Array.isArray(ra.ref_q0) && ra.ref_q0.length===6){
+          const qS=arm.q.slice(); const qR=ra.ref_q0.map(Number);
+          const maxAbs=Math.max.apply(null, qR.map((v,i)=>Math.abs(v-qS[i])));
+          const nA=Math.max(1, Math.min(10, Math.ceil((maxAbs||0)/0.35)));
+          for(let si=0; si<nA; si++){
+            if(typeof stopFn==='function' && stopFn()){ const e0=new Error('smolvla stop'); e0.code='SMOLVLA_STOP'; throw e0; }
+            const qT=qS.map((v,i)=>_clampS(v+(qR[i]-v)*(si+1)/nA, -6.5, 6.5));
+            await _driveQ(side, qT, Math.max(120, Math.round(1500/nA)));
+          }
+        }
+      }catch(e){ if(e && e.code==='SMOLVLA_STOP') throw e; }
+    }
     if(typeof stopFn==='function' && stopFn()){ const e0=new Error('smolvla stop'); e0.code='SMOLVLA_STOP'; throw e0; }
     const img=(window.__S && typeof window.__S.viewFrame==='function')
       ? await window.__S.viewFrame('top',224,224)
       : await _smolvlaRenderFrame(side);
     if(typeof stopFn==='function' && stopFn()){ const e0=new Error('smolvla stop'); e0.code='SMOLVLA_STOP'; throw e0; }
-    const r=await _post('/space/tray/scene/smolvla_action',{side:side, image:img, tcp:tcp0,
+    const r=await _post('/space/tray/scene/smolvla_action',{side:side, image:img, tcp:(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice()),
       arm_q:arm.q.slice(), source:'/space/tray/scene/top', latch_goal:true, reset_goal:!!firstStep,
       instruction:'put the optical module into the tray slot'});
     if(!r || !r.ok) throw new Error((r&&(r.err||r.reason))||'smolvla_action failed');
@@ -7210,27 +7228,71 @@ setTimeout(resize,150); setTimeout(resize,600);
   const INTACT_Q_LIM=6.5;         // 场景训练 q 范围 ±6rad; 旧版锁死 [-π,π] 会让关节一路饱和顶到 ±π 卡死
   async function _intactStep(side, durMs, stopFn, firstStep){
     const arm=ARMS[side]; if(!arm) throw new Error(side+' 缺少机械臂');
+    const _clampQ=(v,a,b)=>Math.max(a,Math.min(b,v));
     const tcp0=(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice());
+    if(typeof stopFn==='function' && stopFn()){ const e0=new Error('intact stop'); e0.code='INTACT_STOP'; throw e0; }
+    // 首次启动先把机械臂平滑对齐到参考轨迹起点 (approach 姿态); 对齐不是模型驱动, 之后才让 DiT 接管.
+    if(firstStep){
+      try{
+        const imgA=(window.__S && typeof window.__S.viewFrame==='function')
+          ? await window.__S.viewFrame('top',224,224)
+          : await _smolvlaRenderFrame(side);
+        const ra=await _post('/space/tray/scene/intact_action',{side:side, image:imgA, q0:arm.q.slice(),
+          tcp:tcp0, source:'/space/tray/scene/top', latch_goal:true, reset_goal:true, align:true});
+        window.__INTACT_ALIGN_DEBUG={stage:'response', ok:ra&&ra.ok, align:ra&&ra.align, ref:ra&&ra.ref_q0, keys:ra?Object.keys(ra).slice(0,8):null};
+        if(ra && ra.ok && ra.align && Array.isArray(ra.ref_q0) && ra.ref_q0.length===6){
+          const qS=arm.q.slice();
+          const qR=ra.ref_q0.map(Number);
+          const maxAbs=Math.max.apply(null, qR.map((v,i)=>Math.abs(v-qS[i])));
+          const nA=Math.max(1, Math.min(10, Math.ceil((maxAbs||0)/0.35)));
+          for(let si=0; si<nA; si++){
+            if(typeof stopFn==='function' && stopFn()){ const e0=new Error('intact stop'); e0.code='INTACT_STOP'; throw e0; }
+            const qT=qS.map((v,i)=>_clampQ(v+(qR[i]-v)*(si+1)/nA, -INTACT_Q_LIM, INTACT_Q_LIM));
+            await _driveQ(side, qT, Math.max(120, Math.round(1500/nA)));
+          }
+        }
+      }catch(e){ window.__INTACT_ALIGN_DEBUG={stage:'err', msg:String(e&&e.message||e), name:String(e&&e.name||'')}; if(e && e.code==='INTACT_STOP') throw e; }
+    }
     if(typeof stopFn==='function' && stopFn()){ const e0=new Error('intact stop'); e0.code='INTACT_STOP'; throw e0; }
     const img=(window.__S && typeof window.__S.viewFrame==='function')
       ? await window.__S.viewFrame('top',224,224)
       : await _smolvlaRenderFrame(side);
     if(typeof stopFn==='function' && stopFn()){ const e0=new Error('intact stop'); e0.code='INTACT_STOP'; throw e0; }
     const r=await _post('/space/tray/scene/intact_action',{side:side, image:img, q0:arm.q.slice(),
-      tcp:tcp0, source:'/space/tray/scene/top', latch_goal:true, reset_goal:!!firstStep});
+      tcp:(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice()), source:'/space/tray/scene/top', latch_goal:true, reset_goal:!!firstStep});
     if(!r || !r.ok) throw new Error((r&&(r.err||r.reason))||'intact_action failed');
     if(typeof stopFn==='function' && stopFn()){ const e0=new Error('intact stop'); e0.code='INTACT_STOP'; throw e0; }
     const raw=(Array.isArray(r.dq6)?r.dq6:(Array.isArray(r.action_chunk0)?r.action_chunk0:(r.action||[])))
       .slice(0,6).map(Number);
     if(raw.length!==6 || raw.some(v=>!isFinite(v))) throw new Error('intact dq6 invalid');
+    // 一个完整 pick-place 周期 = approach/pick/lift/over/place/retreat 6 个关键帧 (每行 1 个 dq);
+    // 训练 chunk H=8 的后 2 行属于下一周期, 页面只执行前 6 行, bridge 游标每次 +6.
+    const chunk=(Array.isArray(r.dq_chunk)&&r.dq_chunk.length?r.dq_chunk:[raw])
+      .slice(0,6).map(row=>(Array.isArray(row)?row.slice(0,6).map(Number):[]))
+      .filter(row=>row.length===6 && row.every(v=>isFinite(v)));
+    const rows=chunk.length?chunk:[raw];
     const q0=arm.q.slice();
-    const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-    const qGoal=q0.map((v,i)=>clamp(v+clamp(raw[i],-INTACT_MAX_DQ,INTACT_MAX_DQ), -INTACT_Q_LIM, INTACT_Q_LIM));
-    await _driveQ(side, qGoal, durMs==null?350:+durMs);
+    let qCur=q0.slice();
+    // 执行 DiT 预测的整段 action_chunk (每行一个相对关节增量), 而不是只取首行动一下再重采样.
+    // 每行按 ≤INTACT_MAX_DQ 拆成若干子步, 保证关节速度不超限; 行间/子步间可随时停.
+    const baseDur=(durMs==null?350:+durMs);
+    for(let ri=0; ri<rows.length; ri++){
+      if(typeof stopFn==='function' && stopFn()){ const e0=new Error('intact stop'); e0.code='INTACT_STOP'; throw e0; }
+      const dr=rows[ri];
+      const maxAbs=Math.max.apply(null, dr.map(Math.abs));
+      const nsub=Math.max(1, Math.min(8, Math.ceil(maxAbs/INTACT_MAX_DQ)));
+      for(let si=0; si<nsub; si++){
+        if(typeof stopFn==='function' && stopFn()){ const e0=new Error('intact stop'); e0.code='INTACT_STOP'; throw e0; }
+        const qNext=qCur.map((v,i)=>_clampQ(v+_clampQ(dr[i]/nsub,-INTACT_MAX_DQ,INTACT_MAX_DQ), -INTACT_Q_LIM, INTACT_Q_LIM));
+        const subDur=Math.max(110, Math.round(baseDur/nsub));
+        await _driveQ(side, qNext, subDur);
+        qCur=arm.q.slice();
+      }
+    }
     const tcpAfter=tcpOf(arm.q, arm.base);
     return {ok:true, kind:'intact', side:side,
-      action:r.action, dq6:raw,
-      dq6_applied:qGoal.map((v,i)=>+(v-q0[i]).toFixed(4)),
+      action:r.action, dq6:raw, chunk_steps:rows.length, ref_k:r.ref_k, ref_wp:r.ref_wp,
+      dq6_applied:qCur.map((v,i)=>+(v-q0[i]).toFixed(4)),
       q_before:q0.map(v=>+v.toFixed(4)), q_after:arm.q.map(v=>+v.toFixed(4)),
       tcp_before:tcp0.map(v=>+v.toFixed(2)), tcp_after:tcpAfter.map(v=>+v.toFixed(2)),
       q_target_pred:r.q_target_pred, goal_q:r.goal_q, dist_to_goal_rad:r.dist_to_goal_rad,
@@ -7269,7 +7331,7 @@ setTimeout(resize,150); setTimeout(resize,600);
         if(!INTACT_LOOP.on || INTACT_LOOP.tok!==tok) break;
         const dq=one.dq6_applied.map(v=>+v.toFixed(4));
         const dtcp=[0,1,2].map(i=>+(one.tcp_after[i]-one.tcp_before[i]).toFixed(2));
-        statEl.textContent='INTACT 连续驱动中 · '+side+'臂 第 '+rows.length+' 步 · Δq '+JSON.stringify(dq)
+        statEl.textContent='INTACT 连续驱动中 · '+side+'臂 第 '+rows.length+' 段 (chunk '+(one.chunk_steps||0)+' 步, 参考 k='+(one.ref_k==null?'-':one.ref_k)+' '+String(one.ref_wp||'')+') · Δq '+JSON.stringify(dq)
           +' rad · TCP Δ'+JSON.stringify(dtcp)+'mm';
       }
     } finally {

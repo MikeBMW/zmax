@@ -62,34 +62,75 @@ def _sample_bank():
         if s.get("tcp") is None or s.get("goal_tcp") is None or s.get("side") not in by:
             continue
         by[s["side"]].append(i)
+    tcp_by_k = {"R": {}, "L": {}}
+    wp_by_k = {"R": {}, "L": {}}
+    q0_by_k = {"R": {}, "L": {}}
+    for sd in ("R", "L"):
+        for i in by[sd]:
+            s = S[i]
+            if s.get("k") is not None:
+                tcp_by_k[sd][int(s["k"])] = s["tcp"]
+                wp_by_k[sd][int(s["k"])] = s.get("wp")
+                if s.get("q0") is not None:
+                    q0_by_k[sd][int(s["k"])] = s["q0"]
     _META_CACHE.update({"samples": S, "by_side": by,
                         "tcp": {k: np.asarray([S[i]["tcp"] for i in v], dtype="float32") for k, v in by.items()},
-                        "goal": {k: np.asarray([S[i]["goal_tcp"] for i in v], dtype="float32") for k, v in by.items()}})
+                        "goal": {k: np.asarray([S[i]["goal_tcp"] for i in v], dtype="float32") for k, v in by.items()},
+                        "tcp_by_k": tcp_by_k, "wp_by_k": wp_by_k, "q0_by_k": q0_by_k})
     return _META_CACHE
 
 
 def _pick_goal(side, tcp, latch_goal=False, reset_goal=False):
-    """按钮启动时按当前 TCP 选最近同侧场景轨迹目标 goal_tcp 并锁存 (避免逐步换目标跳变)."""
+    """参考轨迹跟随 (闭路): 启动时选距当前 TCP 最近 approach 相位, 目标=该 keyframe TCP;
+    TCP 到目标 <30mm 或卡 12 步就推进到参考轨迹下一 keyframe, 直到走完整段 (按钮循环)."""
     import numpy as np
     try:
         bank = _sample_bank()
         idxs = bank["by_side"].get(side) or []
         if not idxs:
             return None, None, None
-        need_new = reset_goal or (side not in _GOAL_CACHE) or (not latch_goal)
-        if need_new:
-            q = np.asarray(tcp, dtype="float32").reshape(3)
-            T = bank["tcp"][side]
+        by_k = bank["tcp_by_k"].get(side) or {}
+        wp_k = bank["wp_by_k"].get(side) or {}
+        q0_k = bank.get("q0_by_k", {}).get(side) or {}
+        ks = sorted(by_k.keys())
+        q = np.asarray(tcp, dtype="float32").reshape(3)
+        if reset_goal or (side not in _GOAL_CACHE) or (not latch_goal):
+            appr = [k for k in ks if str(wp_k.get(k)) == "approach"]
+            cand = appr or ks
+            T = np.asarray([by_k[k] for k in cand], dtype="float32")
             d = np.linalg.norm(T - q[None, :], axis=1)
-            j = int(idxs[int(d.argmin())])
-            s = bank["samples"][j]
-            info = {"index": j, "side": side, "k": s.get("k"), "wp": s.get("wp"),
+            k = int(cand[int(d.argmin())])
+            info = {"index": None, "side": side, "k": k, "wp": wp_k.get(k),
                     "dist_tcp_mm": round(float(d.min()), 2),
-                    "tcp": s.get("tcp"), "goal_tcp": s.get("goal_tcp")}
+                    "tcp": by_k[k], "goal_tcp": by_k[k], "ref_k": k,
+                    "ref_q0": q0_k.get(k)}
             if latch_goal:
-                _GOAL_CACHE[side] = info
-            return list(s["goal_tcp"]), info, bool(latch_goal)
-        return list(_GOAL_CACHE[side]["goal_tcp"]), _GOAL_CACHE[side], True
+                _GOAL_CACHE[side] = {"k": k, "start_k": k, "steps": 0, "info": info}
+            return list(by_k[k]), info, bool(latch_goal)
+        cache = _GOAL_CACHE[side]
+        k = int(cache["k"]); goal = np.asarray(by_k[k], dtype="float32")
+        dist = float(np.linalg.norm(q - goal))
+        cache["steps"] = int(cache.get("steps", 0)) + 1
+        if dist < 30.0 or cache["steps"] >= 12:
+            nk = k + 1
+            if nk not in by_k:
+                start = int(cache.get("start_k", ks[0]))
+                # 回到 approach 起点继续下一圈
+                nxt = [kk for kk in ks if kk > start and str(wp_k.get(kk)) == "approach"]
+                nk = int(nxt[0]) if nxt else int(ks[0])
+            k = nk; cache["k"] = k; cache["steps"] = 0
+            goal = np.asarray(by_k[k], dtype="float32")
+            dist = float(np.linalg.norm(q - goal))
+            cache["info"] = {"index": None, "side": side, "k": k, "wp": wp_k.get(k),
+                             "dist_tcp_mm": round(dist, 2), "tcp": by_k[k],
+                             "goal_tcp": by_k[k], "ref_k": k, "advanced": True,
+                             "ref_q0": q0_k.get(k)}
+        else:
+            cache["info"] = {"index": None, "side": side, "k": k, "wp": wp_k.get(k),
+                             "dist_tcp_mm": round(dist, 2), "tcp": by_k[k],
+                             "goal_tcp": [float(v) for v in goal], "ref_k": k, "advanced": False,
+                             "ref_q0": q0_k.get(k)}
+        return [float(v) for v in goal], cache["info"], True
     except Exception:                                       # noqa: BLE001
         return None, None, False
 
@@ -174,11 +215,19 @@ def smolvla_scene_action(body: dict) -> dict:
     from PIL import Image                                   # noqa: PLC0415
 
     t_all = time.time()
+    tcp = [float(v) for v in (body.get("tcp") or [650.0, -95.0, 80.0])[:3]]
+    if body.get("align"):
+        _g, _info, _lat = _pick_goal(str(body.get("side") or "R").upper(), tcp, True, True)
+        if not _info:
+            return {"ok": False, "reason": "align: 找不到同侧参考轨迹"}
+        return {"ok": True, "align": True, "side": str(body.get("side") or "R").upper(),
+                "ref_q0": _info.get("ref_q0"), "ref_k": _info.get("ref_k"), "ref_wp": _info.get("wp"),
+                "goal_xyz": _g, "nearest_sample": _info,
+                "note": "仅返回参考轨迹起点姿态, 页面先平滑对齐; 之后 SmolVLA action head 沿参考 keyframe 闭路跟随"}
     img_src = body.get("image") or body.get("image_b64") or body.get("image_data")
     if not img_src:
         return {"ok": False, "reason": "缺少 image (场景页渲染的 dataURL)"}
     img, rgb = decode_scene_image(img_src, 224)
-    tcp = [float(v) for v in (body.get("tcp") or [650.0, -95.0, 80.0])[:3]]
     arm_q = body.get("arm_q")
     obj = body.get("object_xyz")
     goal = body.get("goal_xyz")

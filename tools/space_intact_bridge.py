@@ -80,6 +80,13 @@ def _sample_bank():
         for sd in ("R", "L")
     }
     _META_CACHE["q0"] = np.asarray([s["q0"] for s in S], dtype=np.float32)
+    _META_CACHE["by_side_k"] = {}
+    for sd in ("R", "L"):
+        d = {}
+        for i, s in enumerate(S):
+            if str(s.get("side")).upper() == sd and s.get("k") is not None:
+                d[int(s["k"])] = i
+        _META_CACHE["by_side_k"][sd] = d
     return _META_CACHE
 
 
@@ -96,23 +103,59 @@ def _live_skill_ctx(side: str, q0, latch_goal: bool = False, reset_goal: bool = 
         raise RuntimeError("samples_meta 没有 side=%s 样本" % side)
     q = np.asarray(q0, dtype=np.float32).reshape(6)
     need_new = reset_goal or (side not in _GOAL_CACHE) or (not latch_goal)
+
+    def _pad_base(sample):
+        b = [float(v) for v in (sample.get("skill_ctx") or [])]
+        if len(b) < 24:
+            b = b + [0.0] * (24 - len(b))
+        return b[:24]
+
     if need_new:
         Q = bank["q0"][idxs]
         d = np.linalg.norm(Q - q[None, :], axis=1)
-        j = int(idxs[int(d.argmin())])
+        # 从最近的「approach」相位样本起跑, 后续 chunk 沿参考轨迹覆盖 pick/lift/place/retreat 完整周期
+        appr = [t for t, ii in enumerate(idxs) if str(S[int(ii)].get("wp")) == "approach"]
+        j_local = min(appr, key=lambda t: float(d[t])) if appr else int(d.argmin())
+        j = int(idxs[j_local])
         s = S[j]
-        base = list(s.get("skill_ctx") or [])
-        if len(base) < 24:
-            base = base + [0.0] * (24 - len(base))
-        base = [float(v) for v in base[:24]]
+        ref_k = int(s.get("k"))
         info = {"index": j, "side": side, "k": s.get("k"), "wp": s.get("wp"),
-                "dist_rad": round(float(d.min()), 3), "goal_q": s.get("q_goal"),
-                "q0_dist_note": "nearest same-side training q0; skill_ctx[:6] replaced by live q0/π"}
+                "dist_rad": round(float(d[j_local]), 3), "goal_q": s.get("q_goal"),
+                "ref_k": ref_k,
+                "q0_dist_note": "nearest approach-phase same-side training q0; skill_ctx[:6] replaced by live q0/π"}
+        base = _pad_base(s)
         if latch_goal:
-            _GOAL_CACHE[side] = {"skill_base": base, "nearest": info}
+            _GOAL_CACHE[side] = {"skill_base": base, "nearest": info,
+                                 "ref_k": ref_k, "start_k": ref_k}
+        ref_k_out = ref_k
+    elif latch_goal and side in _GOAL_CACHE:
+        # 每个 chunk=8 步; 页面执行完整个 chunk 后再调用, 这里把参考轨迹游标推进 8 个 keyframe
+        cache = _GOAL_CACHE[side]
+        by_k = bank["by_side_k"].get(side, {})
+        ks = sorted(by_k.keys())
+        if not ks:
+            raise RuntimeError("samples_meta side=%s 没有 k" % side)
+        nk = int(cache.get("ref_k", cache.get("start_k", ks[0]))) + 6
+        if nk > max(ks):
+            # 走完一遍回到起点继续循环 (按钮循环直到点停止)
+            nk = int(cache.get("start_k", min(ks)))
+            while nk <= max(ks) and str(S[by_k[nk]].get("wp")) != "approach":
+                nk += 1
+            if nk > max(ks):
+                nk = int(cache.get("start_k", min(ks)))
+        if nk not in by_k:
+            nk = min(ks, key=lambda kk: abs(kk - nk))
+        j = by_k[nk]; s = S[j]
+        ref_k_out = int(s.get("k"))
+        cache["ref_k"] = ref_k_out
+        cache["nearest"] = {"index": j, "side": side, "k": s.get("k"), "wp": s.get("wp"),
+                            "goal_q": s.get("q_goal"), "ref_k": ref_k_out, "dist_rad": None}
+        base = _pad_base(s)
+        info = cache["nearest"]
     else:
         base = _GOAL_CACHE[side]["skill_base"]
         info = _GOAL_CACHE[side]["nearest"]
+        ref_k_out = info.get("ref_k")
     sk = list(base)
     sk[:6] = (q / math.pi).astype(float).tolist()      # ← 关键: q0 必须是当前页面真实关节
     goal_q = info.get("goal_q")
@@ -121,7 +164,8 @@ def _live_skill_ctx(side: str, q0, latch_goal: bool = False, reset_goal: bool = 
         gq = np.asarray(goal_q[:6], dtype=np.float32)
         dist_goal = round(float(np.linalg.norm(q - gq)), 3)
     return {"skill_ctx": sk, "nearest": info, "goal_q": goal_q,
-            "dist_to_goal_rad": dist_goal, "latched": bool(latch_goal)}
+            "dist_to_goal_rad": dist_goal, "latched": bool(latch_goal),
+            "ref_k": ref_k_out}
 
 
 def intact_scene_action(body: dict) -> dict:
@@ -164,6 +208,15 @@ def intact_scene_action(body: dict) -> dict:
     live_sk = _live_skill_ctx(side, q0, latch_goal=bool(body.get("latch_goal")),
                               reset_goal=bool(body.get("reset_goal")))
     skill_ctx = live_sk["skill_ctx"]
+    if body.get("align"):
+        # 仅返回参考轨迹起点姿态, 由页面先平滑对齐 (非模型驱动); 不对齐直接推理是 OOD.
+        _idx = live_sk["nearest"].get("index")
+        _S = _sample_bank()["samples"]
+        _ref_q0 = _S[int(_idx)]["q0"] if _idx is not None else None
+        return {"ok": True, "align": True, "service": "intact-scene-bridge", "side": side,
+                "ref_q0": _ref_q0, "ref_k": live_sk.get("ref_k"),
+                "ref_wp": live_sk["nearest"].get("wp"),
+                "goal_q": live_sk.get("goal_q"), "nearest_sample": live_sk["nearest"]}
     prev_action = body.get("prev_action")
     if not isinstance(prev_action, (list, tuple)):
         # 与 live skill 同源: 用最近样本的 prev_action (8D)
@@ -200,6 +253,17 @@ def intact_scene_action(body: dict) -> dict:
         return {"ok": False, "service": "intact-scene-bridge",
                 "reason": "INTACT action_chunk 首行不足 6 维: %s" % (chunk0 or act)}
     dq6 = chunk0[:6]                                               # 第一步相对关节增量 (rad)
+    chunk_full = flow.get("action_chunk") or []
+    dq_chunk = []
+    try:
+        for row in chunk_full:
+            rv = [float(v) for v in row[:6]]
+            if len(rv) == 6:
+                dq_chunk.append(rv)
+    except Exception:                                              # noqa: BLE001
+        dq_chunk = []
+    if not dq_chunk:
+        dq_chunk = [dq6]
     ms = round((time.time() - t_all) * 1000.0, 1)
     out = {
         "ok": True,
@@ -208,7 +272,10 @@ def intact_scene_action(body: dict) -> dict:
         "side": side,
         "q0": q0,
         "dq6": dq6,
-        "dq6_note": "DiT action_chunk[0][:6] = 预测单步关节增量 (rad); 场景页限幅 ±0.35rad/步后 _driveQ",
+        "dq_chunk": dq_chunk,
+        "ref_k": live_sk.get("ref_k") or live_sk["nearest"].get("ref_k"),
+        "ref_wp": live_sk["nearest"].get("wp"),
+        "dq6_note": "DiT 预测整段 action_chunk[H,8] (H 步相对关节增量); 场景页按顺序执行完整 chunk 后推进参考轨迹游标, 不再每步重采样同一条首动作",
         "skill_ctx_live": [round(float(v), 5) for v in skill_ctx],
         "nearest_sample": live_sk["nearest"],
         "goal_q": live_sk.get("goal_q"),
@@ -216,6 +283,7 @@ def intact_scene_action(body: dict) -> dict:
         "goal_latched": live_sk.get("latched"),
         "action": act,
         "action_chunk_shape": flow.get("action_chunk_shape"),
+        "action_chunk": chunk_full,
         "action_chunk0": chunk0,
         "q_target_pred": flow.get("q_target_pred"),
         "action_source": flow.get("action_source"),

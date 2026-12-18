@@ -542,7 +542,9 @@ _WM = {"model": None, "ready": False, "why": None, "weights": None}
 FIBER_MAP = os.path.join(ROOT, "models", "intact_fiber_map.json")
 MANI_W = os.path.join(ROOT, "models", "l4_mani_predictor_v5.pt")
 DIT_W = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints", "intact_scene_dit", "weights.pt")
-DIT_GOAL_W = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints", "intact_scene_dit_goal", "weights.pt")
+# live 可部署 GoalDiT (skill-only 24d 消融版: 图像条件在 live 场景 OOD 会误导, skill_ctx 已含 live q0+q_goal+wp/progress)
+DIT_GOAL_W = os.environ.get("INTACT_GOAL_DIT_W") or os.path.join(
+    ROOT, "zmax_data", "stable-wm-cache", "checkpoints", "intact_scene_dit_skill", "weights.pt")
 LORA2_DIR = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints", "intact_scene_lora2")
 LORA2_ADAPTER = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints",
                              "intact_scene_lora2_adapter", "lora2.pt")
@@ -1010,6 +1012,17 @@ def _dit_goal_cond(req):
         raise RuntimeError("INTACT 模型未加载; 先 POST /warmup")
     si = req.get("scene_input") if isinstance(req.get("scene_input"), dict) else req
     path = si.get("image_path") or si.get("path") or req.get("image_path")
+    skill = np.asarray(si.get("skill_ctx") if si.get("skill_ctx") is not None else [0.0] * 24,
+                       dtype=np.float32).reshape(-1)
+    if si.get("q0") is not None:
+        q0 = np.asarray(si["q0"], dtype=np.float32).reshape(6)
+        skill = skill.copy()
+        skill[:6] = q0 / _m.pi
+    skill = np.pad(skill, (0, max(0, 24 - skill.size)))[:24].astype(np.float32)
+    _st_mean = (((_DIT_GOAL.get("stats") or {}).get("cond_mean")) or [])
+    if len(_st_mean) == 24:
+        return skill, {"cond_source": "live skill_ctx 24 [live q0/π + 参考轨迹 q_goal/grip/progress/wp] (skill-only DiT; 图像消融去掉了 z_t)",
+                       "skill_ctx": skill, "image_path": path}
     if not path or not os.path.isfile(path):
         raise RuntimeError("scene_input.image_path 不存在: %s" % str(path)[:160])
     if _IM_MEAN is None:
@@ -1022,13 +1035,6 @@ def _dit_goal_cond(req):
     _dev = next(rt.model.parameters()).device
     with torch.inference_mode():
         z_t = rt.model.encode({"pixels": x.to(_dev)})["emb"][0].detach().float().cpu().numpy().reshape(-1)
-    skill = np.asarray(si.get("skill_ctx") if si.get("skill_ctx") is not None else [0.0] * 24,
-                       dtype=np.float32).reshape(-1)
-    if si.get("q0") is not None:
-        q0 = np.asarray(si["q0"], dtype=np.float32).reshape(6)
-        skill = skill.copy()
-        skill[:6] = q0 / _m.pi
-    skill = np.pad(skill, (0, max(0, 24 - skill.size)))[:24].astype(np.float32)
     cond = np.concatenate([z_t, skill]).astype(np.float32)
     return cond, {"cond_source": "live_scene(z_t 192 [当前场景帧 INTACT ViT] + skill_ctx 24 [live q0/π + 锁存 q_goal/grip/progress/wp])",
                   "z_t": z_t, "skill_ctx": skill, "image_path": path}
