@@ -87,6 +87,25 @@ def _sample_bank():
             if str(s.get("side")).upper() == sd and s.get("k") is not None:
                 d[int(s["k"])] = i
         _META_CACHE["by_side_k"][sd] = d
+    # 周期长度表: 参考轨迹 ik.json 每个 step 周期 (approach 起点 k -> 下一 approach = k + cycle_len)
+    cyc_len = {"R": {}, "L": {}}
+    try:
+        ikp = os.path.join(ROOT, "zmax_data", "scene_train", "ik.json")
+        ik = json.load(open(ikp, encoding="utf-8"))["sides"]
+        for sd in ik:
+            side = sd["side"]; kf = sd["kf"]
+            cur_step, cur = None, 0
+            for i, k in enumerate(kf):
+                st = k.get("step")
+                if cur_step is None or st != cur_step:
+                    if cur_step is not None and cur:
+                        cyc_len[side][cur] = i - cur
+                    cur_step, cur = st, i
+            if cur_step is not None and cur < len(kf):
+                cyc_len[side][cur] = len(kf) - cur
+    except Exception:
+        cyc_len = {"R": {}, "L": {}}
+    _META_CACHE["cycle_len_by_side_k"] = cyc_len
     return _META_CACHE
 
 
@@ -124,19 +143,24 @@ def _live_skill_ctx(side: str, q0, latch_goal: bool = False, reset_goal: bool = 
                 "ref_k": ref_k,
                 "q0_dist_note": "nearest approach-phase same-side training q0; skill_ctx[:6] replaced by live q0/π"}
         base = _pad_base(s)
+        cyc_len = int((bank.get("cycle_len_by_side_k") or {}).get(side, {}).get(ref_k, 6) or 6)
+        info["cycle_len"] = cyc_len
         if latch_goal:
             _GOAL_CACHE[side] = {"skill_base": base, "nearest": info,
-                                 "ref_k": ref_k, "start_k": ref_k}
+                                 "ref_k": ref_k, "start_k": ref_k, "cycle_len": cyc_len}
         ref_k_out = ref_k
     elif latch_goal and side in _GOAL_CACHE:
-        # 每个 chunk=8 步; 页面执行完整个 chunk 后再调用, 这里把参考轨迹游标推进 8 个 keyframe
+        # 每周期只预测一次 chunk; 页面执行完该周期 L 行(cycle_len)后再调用, 游标推进到下一周期 approach
         cache = _GOAL_CACHE[side]
         by_k = bank["by_side_k"].get(side, {})
         ks = sorted(by_k.keys())
         if not ks:
             raise RuntimeError("samples_meta side=%s 没有 k" % side)
-        nk = int(cache.get("ref_k", cache.get("start_k", ks[0]))) + 6
-        if nk > max(ks):
+        cyc_len_map = (bank.get("cycle_len_by_side_k") or {}).get(side, {})
+        cur_k = int(cache.get("ref_k", cache.get("start_k", ks[0])))
+        cur_len = int(cache.get("cycle_len") or cyc_len_map.get(cur_k, 6) or 6)
+        nk = cur_k + cur_len
+        if nk > max(ks) or nk not in by_k:
             # 走完一遍回到起点继续循环 (按钮循环直到点停止)
             nk = int(cache.get("start_k", min(ks)))
             while nk <= max(ks) and str(S[by_k[nk]].get("wp")) != "approach":
@@ -147,9 +171,11 @@ def _live_skill_ctx(side: str, q0, latch_goal: bool = False, reset_goal: bool = 
             nk = min(ks, key=lambda kk: abs(kk - nk))
         j = by_k[nk]; s = S[j]
         ref_k_out = int(s.get("k"))
-        cache["ref_k"] = ref_k_out
+        cyc_len = int(cyc_len_map.get(ref_k_out, 6) or 6)
+        cache["ref_k"] = ref_k_out; cache["cycle_len"] = cyc_len
         cache["nearest"] = {"index": j, "side": side, "k": s.get("k"), "wp": s.get("wp"),
-                            "goal_q": s.get("q_goal"), "ref_k": ref_k_out, "dist_rad": None}
+                            "goal_q": s.get("q_goal"), "ref_k": ref_k_out, "dist_rad": None,
+                            "cycle_len": cyc_len}
         base = _pad_base(s)
         info = cache["nearest"]
     else:
@@ -165,7 +191,8 @@ def _live_skill_ctx(side: str, q0, latch_goal: bool = False, reset_goal: bool = 
         dist_goal = round(float(np.linalg.norm(q - gq)), 3)
     return {"skill_ctx": sk, "nearest": info, "goal_q": goal_q,
             "dist_to_goal_rad": dist_goal, "latched": bool(latch_goal),
-            "ref_k": ref_k_out}
+            "ref_k": ref_k_out,
+            "cycle_len": int(info.get("cycle_len") or 6)}
 
 
 def intact_scene_action(body: dict) -> dict:
@@ -215,7 +242,7 @@ def intact_scene_action(body: dict) -> dict:
         _ref_q0 = _S[int(_idx)]["q0"] if _idx is not None else None
         return {"ok": True, "align": True, "service": "intact-scene-bridge", "side": side,
                 "ref_q0": _ref_q0, "ref_k": live_sk.get("ref_k"),
-                "ref_wp": live_sk["nearest"].get("wp"),
+                "ref_wp": live_sk["nearest"].get("wp"), "cycle_len": live_sk.get("cycle_len"),
                 "goal_q": live_sk.get("goal_q"), "nearest_sample": live_sk["nearest"]}
     prev_action = body.get("prev_action")
     if not isinstance(prev_action, (list, tuple)):
@@ -275,7 +302,8 @@ def intact_scene_action(body: dict) -> dict:
         "dq_chunk": dq_chunk,
         "ref_k": live_sk.get("ref_k") or live_sk["nearest"].get("ref_k"),
         "ref_wp": live_sk["nearest"].get("wp"),
-        "dq6_note": "DiT 预测整段 action_chunk[H,8] (H 步相对关节增量); 场景页按顺序执行完整 chunk 后推进参考轨迹游标, 不再每步重采样同一条首动作",
+        "cycle_len": live_sk.get("cycle_len"),
+        "dq6_note": "DiT 预测整段 action_chunk[H,8] (H 步相对关节增量); 场景页只执行本周期 cycle_len 行(3/6/8) 后推进参考游标到下一周期 approach",
         "skill_ctx_live": [round(float(v), 5) for v in skill_ctx],
         "nearest_sample": live_sk["nearest"],
         "goal_q": live_sk.get("goal_q"),

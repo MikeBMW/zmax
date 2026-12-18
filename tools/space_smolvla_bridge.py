@@ -25,7 +25,7 @@ LAST_JSON = os.path.join(REPORT_DIR, "smolvla_scene_last.json")
 MM_PER_UNIT = float(os.environ.get("SMOLVLA_MM_PER_ACTION", "180"))
 MAX_STEP_MM = float(os.environ.get("SMOLVLA_MAX_STEP_MM", "45"))
 SCENE_HEAD_STATS = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints",
-                                "smolvla_scene_head", "state_stats.json")
+                                "smolvla_scene_head_dagger", "state_stats.json")
 _META_CACHE = {}
 _GOAL_CACHE = {}
 _STATS_CACHE = {"stats": None, "loaded": False}
@@ -81,8 +81,10 @@ def _sample_bank():
 
 
 def _pick_goal(side, tcp, latch_goal=False, reset_goal=False):
-    """参考轨迹跟随 (闭路): 启动时选距当前 TCP 最近 approach 相位, 目标=该 keyframe TCP;
-    TCP 到目标 <30mm 或卡 12 步就推进到参考轨迹下一 keyframe, 直到走完整段 (按钮循环)."""
+    """参考轨迹跟随 (闭路, next-keyframe 口径):
+    启动时选距当前 TCP 最近的 approach 相位作为游标 k; 模型目标 = 下一关键帧 k+1 的 TCP
+    (新全量 DAgger head 训练目标即 next-keyframe)。TCP 距目标 <30mm 或卡 12 步推进游标 +1,
+    到下一关键帧; 走完整段后循环。"""
     import numpy as np
     try:
         bank = _sample_bank()
@@ -93,43 +95,56 @@ def _pick_goal(side, tcp, latch_goal=False, reset_goal=False):
         wp_k = bank["wp_by_k"].get(side) or {}
         q0_k = bank.get("q0_by_k", {}).get(side) or {}
         ks = sorted(by_k.keys())
+        if not ks:
+            return None, None, None
         q = np.asarray(tcp, dtype="float32").reshape(3)
+
+        def _target(k_cur):
+            nk = k_cur + 1
+            if nk not in by_k:
+                start = int((_GOAL_CACHE.get(side) or {}).get("start_k", ks[0]))
+                nxt = [kk for kk in ks if kk > start and str(wp_k.get(kk)) == "approach"]
+                nk = int(nxt[0]) if nxt else int(ks[0])
+            return nk
+
         if reset_goal or (side not in _GOAL_CACHE) or (not latch_goal):
             appr = [k for k in ks if str(wp_k.get(k)) == "approach"]
             cand = appr or ks
             T = np.asarray([by_k[k] for k in cand], dtype="float32")
             d = np.linalg.norm(T - q[None, :], axis=1)
             k = int(cand[int(d.argmin())])
-            info = {"index": None, "side": side, "k": k, "wp": wp_k.get(k),
-                    "dist_tcp_mm": round(float(d.min()), 2),
-                    "tcp": by_k[k], "goal_tcp": by_k[k], "ref_k": k,
-                    "ref_q0": q0_k.get(k)}
+            tk = _target(k)
+            info = {"index": None, "side": side, "k": tk, "wp": wp_k.get(tk),
+                    "dist_tcp_mm": round(float(np.linalg.norm(q - np.asarray(by_k[tk], "float32"))), 2),
+                    "tcp": by_k[tk], "goal_tcp": by_k[tk], "ref_k": k, "target_k": tk,
+                    "ref_q0": q0_k.get(k), "cursor_wp": wp_k.get(k)}
             if latch_goal:
-                _GOAL_CACHE[side] = {"k": k, "start_k": k, "steps": 0, "info": info}
-            return list(by_k[k]), info, bool(latch_goal)
+                _GOAL_CACHE[side] = {"k": tk, "cursor_k": k, "start_k": k, "steps": 0, "info": info}
+            return [float(v) for v in by_k[tk]], info, bool(latch_goal)
         cache = _GOAL_CACHE[side]
-        k = int(cache["k"]); goal = np.asarray(by_k[k], dtype="float32")
+        k_cur = int(cache.get("k", cache.get("start_k", ks[0])))
+        goal = np.asarray(by_k[k_cur], dtype="float32")
         dist = float(np.linalg.norm(q - goal))
         cache["steps"] = int(cache.get("steps", 0)) + 1
         if dist < 30.0 or cache["steps"] >= 12:
-            nk = k + 1
-            if nk not in by_k:
-                start = int(cache.get("start_k", ks[0]))
-                # 回到 approach 起点继续下一圈
-                nxt = [kk for kk in ks if kk > start and str(wp_k.get(kk)) == "approach"]
-                nk = int(nxt[0]) if nxt else int(ks[0])
-            k = nk; cache["k"] = k; cache["steps"] = 0
-            goal = np.asarray(by_k[k], dtype="float32")
+            # 当前目标已到/卡满 12 步 → 游标推进到当前目标, 新目标 = 下一关键帧
+            cursor = k_cur
+            tk = _target(cursor)
+            cache["cursor_k"] = cursor; cache["k"] = tk; cache["steps"] = 0
+            goal = np.asarray(by_k[tk], dtype="float32")
             dist = float(np.linalg.norm(q - goal))
-            cache["info"] = {"index": None, "side": side, "k": k, "wp": wp_k.get(k),
-                             "dist_tcp_mm": round(dist, 2), "tcp": by_k[k],
-                             "goal_tcp": by_k[k], "ref_k": k, "advanced": True,
-                             "ref_q0": q0_k.get(k)}
+            cache["info"] = {"index": None, "side": side, "k": tk, "wp": wp_k.get(tk),
+                             "dist_tcp_mm": round(dist, 2), "tcp": by_k[tk],
+                             "goal_tcp": [float(v) for v in goal], "ref_k": cursor,
+                             "target_k": tk, "advanced": True, "ref_q0": q0_k.get(cursor),
+                             "cursor_wp": wp_k.get(cursor)}
         else:
-            cache["info"] = {"index": None, "side": side, "k": k, "wp": wp_k.get(k),
-                             "dist_tcp_mm": round(dist, 2), "tcp": by_k[k],
-                             "goal_tcp": [float(v) for v in goal], "ref_k": k, "advanced": False,
-                             "ref_q0": q0_k.get(k)}
+            cursor = int(cache.get("cursor_k", cache.get("start_k", ks[0])))
+            cache["info"] = {"index": None, "side": side, "k": k_cur, "wp": wp_k.get(k_cur),
+                             "dist_tcp_mm": round(dist, 2), "tcp": by_k[k_cur],
+                             "goal_tcp": [float(v) for v in goal], "ref_k": cursor,
+                             "target_k": k_cur, "advanced": False, "ref_q0": q0_k.get(cursor),
+                             "cursor_wp": wp_k.get(cursor)}
         return [float(v) for v in goal], cache["info"], True
     except Exception:                                       # noqa: BLE001
         return None, None, False
@@ -330,13 +345,13 @@ def smolvla_scene_action(body: dict) -> dict:
         "used_queue": False,
         "instruction": out.get("instruction"),
         "out_npz": out.get("out_npz"),
-        "model": ("smolvla_lew_v10_1h/004000 + smolvla_scene_head(action_model fine-tuned on scene trajectories; "
-                  "VLM frozen; visual tokens pool16; state injected via l4_cond token because action_num_layers=1 has no self-attn)"
+        "model": ("smolvla_lew_v10_1h/004000 + smolvla_scene_head_dagger(全量5330样本+3轮闭环DAgger; "
+                  "VLM frozen; visual tokens pool16; next-keyframe 目标; state via l4_cond token)"
                   if _scene_stats() is not None else "smolvla_lew_v10_1h/004000"),
         "scene_head": (mod._ST.get("scene_head") if hasattr(mod, "_ST") else None),
-        "note": ("SmolVLA VLM 看场景页顶视 224 真帧; action head 在 800 条正确场景轨迹子集上 fine-tune "
-                 "(target=朝锁存 goal_tcp 的 TCP 增量/180 限 ±0.25, ±45mm/步); 同源 val K4 TCP 误差 15.9mm "
-                 "vs 原 head 69.3mm / zero 64.6mm; 夹爪头未学好(acc~0.40) 不作能力宣称; VLM 冻结"
+        "note": ("SmolVLA VLM 看场景页顶视 224 真帧; action head 全量 5330 样本+3轮闭环DAgger fine-tune "
+                 "(target=下一关键帧 TCP 增量/180 限 ±0.25, ±45mm/步); 闭环代理仿真(场景参考轨迹 TCP 空间, 非真机) "
+                 "cycle_success@30mm 80.6% / val 92.9% (144周期抽样), wp_err_mean 47.8mm; 图像复用400帧缓存; VLM冻结"
                  if _scene_stats() is not None else
                  "SmolVLA ViT 看的是场景页真实离屏渲染图; 状态为 Metaworld 量纲代理投影; "
                  "动作按 180mm/单位换算并限幅 ±45mm, 由场景页 IK 驱动 Three.js"),

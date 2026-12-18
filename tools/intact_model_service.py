@@ -544,7 +544,7 @@ MANI_W = os.path.join(ROOT, "models", "l4_mani_predictor_v5.pt")
 DIT_W = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints", "intact_scene_dit", "weights.pt")
 # live 可部署 GoalDiT (skill-only 24d 消融版: 图像条件在 live 场景 OOD 会误导, skill_ctx 已含 live q0+q_goal+wp/progress)
 DIT_GOAL_W = os.environ.get("INTACT_GOAL_DIT_W") or os.path.join(
-    ROOT, "zmax_data", "stable-wm-cache", "checkpoints", "intact_scene_dit_skill", "weights.pt")
+    ROOT, "zmax_data", "stable-wm-cache", "checkpoints", "intact_scene_dit_dagger", "weights.pt")
 LORA2_DIR = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints", "intact_scene_lora2")
 LORA2_ADAPTER = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints",
                              "intact_scene_lora2_adapter", "lora2.pt")
@@ -1021,7 +1021,7 @@ def _dit_goal_cond(req):
     skill = np.pad(skill, (0, max(0, 24 - skill.size)))[:24].astype(np.float32)
     _st_mean = (((_DIT_GOAL.get("stats") or {}).get("cond_mean")) or [])
     if len(_st_mean) == 24:
-        return skill, {"cond_source": "live skill_ctx 24 [live q0/π + 参考轨迹 q_goal/grip/progress/wp] (skill-only DiT; 图像消融去掉了 z_t)",
+        return skill, {"cond_source": "live skill_ctx 24 [live q0/π + 参考轨迹 q_goal/grip/progress/wp] (skill-only DiT full5330+DAgger)",
                        "skill_ctx": skill, "image_path": path}
     if not path or not os.path.isfile(path):
         raise RuntimeError("scene_input.image_path 不存在: %s" % str(path)[:160])
@@ -1083,7 +1083,7 @@ def _chain_flow_goal(req):
             "action": _rvec(a0, 5), "action_dim": int(a0.size),
             "action_chunk": [[round(float(v), 5) for v in row] for row in chunk],
             "action_chunk_shape": list(chunk.shape), "horizon": int(H),
-            "action_source": "SceneGoalDiTHead rectified-flow DiT (216d live cond: z_t + skill_ctx)",
+            "action_source": "SceneGoalDiTHead rectified-flow DiT (24d skill-only, full5330+3轮DAgger闭环, 执行周期 cycle_len 行)",
             "flow_matching_dit": True, "dit_weights": DIT_GOAL_W,
             "dit_meta": _DIT_GOAL.get("meta"), "cond_dim": int(cond.size),
             "cond_spec": _DIT_GOAL.get("cond_spec"), "cond_source": info.get("cond_source"),

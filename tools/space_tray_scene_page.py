@@ -7268,7 +7268,7 @@ setTimeout(resize,150); setTimeout(resize,600);
     // 一个完整 pick-place 周期 = approach/pick/lift/over/place/retreat 6 个关键帧 (每行 1 个 dq);
     // 训练 chunk H=8 的后 2 行属于下一周期, 页面只执行前 6 行, bridge 游标每次 +6.
     const chunk=(Array.isArray(r.dq_chunk)&&r.dq_chunk.length?r.dq_chunk:[raw])
-      .slice(0,6).map(row=>(Array.isArray(row)?row.slice(0,6).map(Number):[]))
+      .slice(0,Math.max(1,Math.min(8,Number(r.cycle_len)||6))).map(row=>(Array.isArray(row)?row.slice(0,6).map(Number):[]))
       .filter(row=>row.length===6 && row.every(v=>isFinite(v)));
     const rows=chunk.length?chunk:[raw];
     const q0=arm.q.slice();

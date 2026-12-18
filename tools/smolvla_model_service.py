@@ -47,7 +47,7 @@ CKPT_DEFAULT = os.path.join(ROOT, "outputs/train/smolvla_lew_v10_1h/checkpoints/
 # 场景轨迹 fine-tune 的 action_model+state_encoder 叠加权重 (VLM 仍用原 ckpt);
 # 路径由 SMOLVLA_SCENE_HEAD 指定, 置 "0" 关闭; 存在则 _warmup 时叠加并记录在 status.scene_head.
 SCENE_HEAD_DEFAULT = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints",
-                                  "smolvla_scene_head", "action_model.pt")
+                                  "smolvla_scene_head_dagger", "action_model.pt")
 DS_DEFAULT = os.path.join(ROOT, "external/lerobot-smolvla-lew/data/smolvla_peg_v8_d1")
 
 # 中间张量袋子落内存盘 (与 INTACT 服务同一套: tmpfs, 不碰物理硬盘)
