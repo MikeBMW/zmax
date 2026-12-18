@@ -92,7 +92,9 @@ MODEL_API_GET = ("/status", "/health", "/stage/graph", "/graph")
 MODEL_API_POST = ("/warmup", "/selftest", "/infer", "/reset",
                   "/stage/encode", "/stage/predict", "/stage/inverse", "/pipeline",
                   "/stage/lew", "/stage/policy", "/sample",
-                  "/stage/preprocess", "/stage/forward", "/stage/postprocess")
+                  "/stage/preprocess", "/stage/forward", "/stage/postprocess",
+                  "/chain/encode", "/chain/latent", "/chain/intent", "/chain/lora",
+                  "/chain/manifold", "/chain/action")
 
 CTYPES = {
     ".html": "text/html; charset=utf-8", ".json": "application/json; charset=utf-8",

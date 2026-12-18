@@ -399,7 +399,9 @@ def call_hook(entry, node_id, inputs=None, timeout=180):
             if meth == "POST" and inputs:
                 if not isinstance(body, dict):
                     body = {}
-                body.setdefault("_bus_upstream", _json_safe(inputs, max_chars=4000))
+                # 每个上游值单独限长: 避免 1 个 247KB 的 scene 源把整包打成 _truncated, 下游读不到 192 维潜向量
+                body.setdefault("_bus_upstream", {str(k): _json_safe(v, max_chars=8000)
+                                                  for k, v in inputs.items()})
             code, out, ms, transport = call_service(ep, meth, body if meth == "POST" else
                                                     (body if isinstance(body, dict) else None),
                                                     timeout=timeout)

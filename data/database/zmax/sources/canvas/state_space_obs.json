@@ -5366,6 +5366,22 @@
    "f_port": "out1",
    "t_port": "in5",
    "label": "总调度最终动作增量 → 安全执行边界 (饱和限幅)"
+  },
+  {
+   "id": "lk_l4_mani_exp_ss_l3_flow_dit",
+   "f": "VEH.5.438",
+   "t": "VEH.5.348",
+   "f_port": "out1",
+   "t_port": "in5",
+   "label": "预测流形6维 → Flow Matching 动作条件"
+  },
+  {
+   "id": "lk_l4_sslat_ssintact_dec_in2",
+   "f": "VEH.5.427",
+   "t": "VEH.5.436",
+   "f_port": "out1",
+   "t_port": "in2",
+   "label": "潜空间 192 维 → 意图解码"
   }
  ],
  "params_note": "",

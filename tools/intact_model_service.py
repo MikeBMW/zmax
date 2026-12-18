@@ -533,6 +533,246 @@ def _stage_pipeline(req: dict) -> dict:
     return out
 
 
+
+# ───────────────────────── 潜空间 → 流形 → 动作 真链路 (hook 服务) ─────────────────────────
+_CHAIN: dict = {"out": None, "ts": 0.0, "input_npz": None, "manifold6": None,
+                "z7": None, "z_pred7": None, "ms": None}
+_WM = {"model": None, "ready": False, "why": None, "weights": None}
+FIBER_MAP = os.path.join(ROOT, "models", "intact_fiber_map.json")
+MANI_W = os.path.join(ROOT, "models", "l4_mani_predictor_v5.pt")
+
+
+def _rvec(a, nd=4):
+    import numpy as np
+    return [round(float(x), nd) for x in np.asarray(a, dtype=np.float32).reshape(-1)]
+
+
+def _upstream_find(req, n):
+    """从 _bus_upstream 递归找长度 n 的数值向量, 返回 (上游节点名 or None, list)."""
+    up = req.get("_bus_upstream") if isinstance(req, dict) else None
+    if not isinstance(up, dict):
+        return None, None
+
+    def walk(obj, path):
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if str(k).startswith("_"):
+                    continue
+                hit = walk(v, path + [str(k)])
+                if hit is not None:
+                    return hit
+        elif isinstance(obj, (list, tuple)):
+            if len(obj) == n and all(isinstance(x, (int, float)) for x in obj):
+                return path, list(obj)
+            for i, v in enumerate(obj[:8]):
+                hit = walk(v, path + [str(i)])
+                if hit is not None:
+                    return hit
+        return None
+
+    for nid, val in up.items():
+        hit = walk(val, [])
+        if hit is not None:
+            return str(nid), hit[1]
+    return None, None
+
+
+def _chain_run(req=None, force=False):
+    """真前向一次 (Runtime.act) → 缓存 z_t/z_goal/delta/z_pred/actions; 不造数。"""
+    import numpy as np
+    import time as _t
+    req = req if isinstance(req, dict) else {}
+    if _CHAIN.get("out") is not None and not force and not req.get("bag") and not req.get("input_npz"):
+        return _CHAIN
+    rt = _RT["rt"]
+    if rt is None or not _ST["loaded"] or not getattr(rt, "trained", False):
+        raise RuntimeError("INTACT 模型未加载/未就绪: %s" % (_ST.get("reason") or "先 POST /warmup"))
+    inp = str(req.get("bag") or req.get("input_npz") or os.path.join(ROOT, "reports", "intact_last_input.npz"))
+    if not os.path.isabs(inp):
+        inp = os.path.join(ROOT, inp)
+    if not os.path.isfile(inp):
+        raise RuntimeError("缺真实输入: %s 不存在 (不造合成数据)" % inp)
+    out_npz = os.path.join(ROOT, "reports", "intact_chain_last_out.npz")
+    t0 = _t.time()
+    res = rt.act(inp, out_npz, int(req.get("horizon") or 8))
+    ms = round((_t.time() - t0) * 1000, 1)
+    z = np.load(out_npz, allow_pickle=True)
+    out = {k: np.asarray(z[k]) for k in z.files}
+    _CHAIN.update({"out": out, "ts": _t.time(), "input_npz": inp, "out_npz": out_npz,
+                   "ms": ms, "res": res, "manifold6": None, "z7": None, "z_pred7": None})
+    return _CHAIN
+
+
+def _chain_encode(req):
+    c = _chain_run(req)
+    z = c["out"]["z_t"].reshape(-1)
+    return {"ok": True, "stage": "chain/encode", "node": "VEH.5.347",
+            "encoder": "INTACT ViT-tiny (patch14, 224, 192d) + projector",
+            "z": _rvec(z), "z_dim": int(z.size), "z_norm": round(float((z ** 2).sum() ** 0.5), 4),
+            "latent_key": "z_t", "input_npz": c["input_npz"], "ms": c["ms"],
+            "input_fresh": bool((time.time() - c["ts"]) < 10.0),
+            "note": "真 INTACT 前向: 帧窗→ViT→projector→z_t(192); 与 INTACT 潜空间 192 维同源"}
+
+
+def _chain_latent(req):
+    import numpy as np
+    c = _chain_run(req)
+    z = c["out"]["z_t"].reshape(-1)
+    up_node, up_vec = _upstream_find(req, int(z.size))
+    used_up = False
+    if up_vec is not None:
+        z = np.asarray(up_vec, dtype=np.float32)
+        used_up = True
+    return {"ok": True, "stage": "chain/latent", "node": "VEH.5.427",
+            "latent": _rvec(z), "dim": int(z.size), "aligned_to": "INTACT latent 192d",
+            "aligned": bool(int(z.size) == 192),
+            "z_norm": round(float((z ** 2).sum() ** 0.5), 4),
+            "mean": round(float(z.mean()), 5), "std": round(float(z.std()), 5),
+            "upstream_used": used_up, "upstream_node": up_node,
+            "delta_norm": round(float((c["out"]["delta"].reshape(-1) ** 2).sum() ** 0.5), 4),
+            "source": "INTACT z_t(192) · 上游 347 向量直传" if used_up else "INTACT z_t(192) · 同进程缓存",
+            "ms": c["ms"]}
+
+
+def _chain_intent(req):
+    import numpy as np
+    c = _chain_run(req)
+    z_t = c["out"]["z_t"].reshape(-1)
+    z_goal = c["out"]["z_goal"].reshape(-1)
+    up_node, up_vec = _upstream_find(req, int(z_t.size))
+    if up_vec is not None:
+        z_t = np.asarray(up_vec, dtype=np.float32)
+    delta = z_goal - z_t
+    acts = c["out"]["actions"]
+    a0 = np.asarray(acts).reshape(-1, np.asarray(acts).shape[-1])[0]
+    u_ff = a0[:4]
+    gain = c.get("res", {}).get("diagnostics", {}).get("skill_used")
+    return {"ok": True, "stage": "chain/intent", "node": "VEH.5.436",
+            "m_int": _rvec(delta / 8.0), "m_int_dim": int(delta.size),
+            "intent_norm": round(float((delta ** 2).sum() ** 0.5), 4),
+            "z_t_norm": round(float((z_t ** 2).sum() ** 0.5), 4),
+            "z_goal_norm": round(float((z_goal ** 2).sum() ** 0.5), 4),
+            "u_ff_4d": _rvec(u_ff, 5), "u_ff_source": "INTACT action_mean first 4 dims",
+            "predictor_used": True, "goal_key": "z_goal",
+            "upstream_used": up_node is not None, "upstream_node": up_node,
+            "note": "goal_displacement 意图 m_int=(z_goal−z_t)/horizon; 由 INTACT predictor 的潜空间口径解码",
+            "ms": c["ms"]}
+
+
+def _chain_lora(req):
+    import numpy as np
+    c = _chain_run(req)
+    up_node, up_vec = _upstream_find(req, 192)
+    if up_vec is None:
+        up_vec = _rvec(c["out"]["delta"].reshape(-1) / 8.0)
+    cands = [os.path.join(ROOT, "zmax_data/stable-wm-cache/checkpoints") +
+             "/intact_goal_optical_insert_v6lora_40_20261112_200725/weights.pt"]
+    found = [p for p in cands if os.path.isfile(p)]
+    return {"ok": True, "stage": "chain/lora", "node": "VEH.5.437",
+            "u_lora": _rvec(np.asarray(up_vec, dtype=np.float32)),
+            "dim": int(len(up_vec)),
+            "lora2_adapter_found": bool(found), "lora2_weights": found,
+            "current_scene_ckpt": "intact_l4_current → evolve_cyc1/weights.pt (v6 当前场景)",
+            "applied": False,
+            "note": ("当前场景由在役 intact_l4_current 权重直接承载; LoRA2 独立 adapter 权重未找到，"
+                     "本节点透传意图条件，不伪造 ΔW"),
+            "upstream_used": up_node is not None, "upstream_node": up_node,
+            "ms": c["ms"]}
+
+
+def _wm_model():
+    if _WM["model"] is not None:
+        return _WM["model"]
+    import torch
+    import sys
+    _src = os.path.join(ROOT, "src")
+    if _src not in sys.path:
+        sys.path.insert(0, _src)
+    from lerobot.manifold.predictor_layer import WorldModelPredictor
+    if not os.path.isfile(MANI_W):
+        _WM.update({"ready": False, "why": "缺权重 %s" % MANI_W})
+        return None
+    sd = torch.load(MANI_W, map_location="cpu", weights_only=False)
+    z_dim = int(sd["readout.mlp.0.weight"].shape[1])
+    hidden = int(sd["predictor.mlp.0.weight"].shape[0])
+    zin = int(sd["predictor.mlp.0.weight"].shape[1])
+    n_linear = len([k for k in sd if k.startswith("predictor.mlp.") and k.endswith(".weight")])
+    m = WorldModelPredictor(z_dim=z_dim, act_dim=zin - z_dim, manifold_dim=6,
+                            hidden_dim=hidden, num_layers=max(1, n_linear - 1)).eval()
+    miss, unexp = m.load_state_dict(sd, strict=False)
+    _WM.update({"model": m, "ready": len(miss) == 0, "why": "missing=%d unexpected=%d" % (len(miss), len(unexp)),
+                "weights": os.path.relpath(MANI_W, ROOT), "meta": {"z_dim": z_dim, "act_dim": zin - z_dim,
+                                                                    "hidden": hidden, "num_layers": n_linear - 1}})
+    return m
+
+
+def _chain_manifold(req):
+    import json as _json
+    import numpy as np
+    import torch
+    c = _chain_run(req)
+    z_out = c["out"]
+    z_src = z_out.get("z_pred") if "z_pred" in z_out else z_out["z_t"]
+    z192 = np.asarray(z_src, dtype=np.float32).reshape(-1)
+    # 上游 437 的 192 维意图向量 (如果总线传来)
+    up_node, up_vec = _upstream_find(req, int(z192.size))
+    m = _wm_model()
+    if m is None or not _WM.get("ready"):
+        return {"ok": False, "stage": "chain/manifold", "node": "VEH.5.438",
+                "reason": "流形专家权重不可用: %s" % (_WM.get("why") or "?")}
+    try:
+        fm = _json.load(open(FIBER_MAP, encoding="utf-8"))
+        w = np.asarray(fm["z7_morph"]["w"], dtype=np.float32)
+        b = np.asarray(fm["z7_morph"]["b"], dtype=np.float32)
+        z7 = (w @ z192 + b).astype(np.float32)
+        a4 = np.asarray(z_out["actions"]).reshape(-1, np.asarray(z_out["actions"]).shape[-1])[0, :4].astype(np.float32)
+        with torch.inference_mode():
+            out = m(torch.from_numpy(z7[None]), torch.from_numpy(a4[None]))
+        z_pred7 = out["z_pred"].numpy().reshape(-1)
+        mani = out["manifold"].numpy().reshape(-1)
+    except Exception as e:
+        return {"ok": False, "stage": "chain/manifold", "node": "VEH.5.438",
+                "reason": "%s: %s" % (type(e).__name__, e)}
+    c["manifold6"] = mani
+    c["z7"] = z7
+    c["z_pred7"] = z_pred7
+    return {"ok": True, "stage": "chain/manifold", "node": "VEH.5.438",
+            "manifold6": _rvec(mani, 5), "z7": _rvec(z7, 5), "z_pred7": _rvec(z_pred7, 5),
+            "manifold_names": ["progress", "risk", "V", "eta", "rem", "dperp"],
+            "z_in_dim": int(z192.size), "z7_from": "models/intact_fiber_map.json:z7_morph (r2_loso=0.607)",
+            "weights": _WM.get("weights"), "trained": True, "model_meta": _WM.get("meta"),
+            "upstream_node": up_node, "ms": c["ms"],
+            "note": "INTACT z_pred(192)→fiber map z7(7)→l4_mani_predictor_v5(z7+a4→z7')→readout 6D 流形"}
+
+
+def _chain_action(req):
+    import numpy as np
+    c = _chain_run(req)
+    acts = np.asarray(c["out"]["actions"], dtype=np.float32)
+    flat = acts.reshape(-1, acts.shape[-1])
+    a0 = flat[0]
+    up_node, up_vec = _upstream_find(req, 192)
+    cos = None
+    if up_vec is not None:
+        _a = np.asarray(up_vec, dtype=np.float32).reshape(-1)
+        _z = c["out"]["z_t"].reshape(-1)
+        if _a.size == _z.size:
+            cos = round(float((_a @ _z) / max(1e-9, float(np.linalg.norm(_a) * np.linalg.norm(_z)))), 4)
+    out = {"ok": True, "stage": "chain/action", "node": "VEH.5.348",
+           "action": _rvec(a0, 5), "action_dim": int(a0.size),
+           "latent_condition_dim": (len(up_vec) if up_vec is not None else None),
+           "latent_condition_cos_to_z_t": cos,
+           "action_chunk_shape": list(acts.shape), "action_chunk": [[round(float(x), 5) for x in row] for row in acts.reshape(-1, acts.shape[-1])[:2]],
+           "horizon": int(acts.shape[1]) if acts.ndim >= 3 else 1,
+           "action_source": "INTACT intent_actor action_mean (direct, 零搜索)",
+           "latent_used": "z_t/z_goal/z_pred 192d", "manifold6_used": (_rvec(c["manifold6"], 5) if c.get("manifold6") is not None else None),
+           "flow_matching_dit": False,
+           "flow_matching_note": "DiT/SmolVLA action head 未接 192d INTACT 潜空间; 本出口动作由 INTACT 潜空间策略真前向产生, 不冒充 DiT",
+           "upstream_used": up_node is not None, "upstream_node": up_node,
+           "input_npz": c["input_npz"], "ms": c["ms"]}
+    return out
+
+
 class H(BaseHTTPRequestHandler):
     server_version = "zmax-intact-model/1.1"
     protocol_version = "HTTP/1.1"
@@ -575,7 +815,10 @@ class H(BaseHTTPRequestHandler):
         p = self.path.split("?")[0].rstrip("/").lower()
         # 模块级拆分: 每个端点只吃一个 npz "张量袋子", 无状态
         _STAGES = {"/stage/encode": _stage_encode, "/stage/predict": _stage_predict,
-                   "/stage/inverse": _stage_inverse, "/pipeline": _stage_pipeline}
+                   "/stage/inverse": _stage_inverse, "/pipeline": _stage_pipeline,
+                   "/chain/encode": _chain_encode, "/chain/latent": _chain_latent,
+                   "/chain/intent": _chain_intent, "/chain/lora": _chain_lora,
+                   "/chain/manifold": _chain_manifold, "/chain/action": _chain_action}
         if p in _STAGES:
             body = self._body()
             with _LOCK:
