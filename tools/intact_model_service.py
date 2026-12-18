@@ -542,10 +542,12 @@ _WM = {"model": None, "ready": False, "why": None, "weights": None}
 FIBER_MAP = os.path.join(ROOT, "models", "intact_fiber_map.json")
 MANI_W = os.path.join(ROOT, "models", "l4_mani_predictor_v5.pt")
 DIT_W = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints", "intact_scene_dit", "weights.pt")
+DIT_GOAL_W = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints", "intact_scene_dit_goal", "weights.pt")
 LORA2_DIR = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints", "intact_scene_lora2")
 LORA2_ADAPTER = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints",
                              "intact_scene_lora2_adapter", "lora2.pt")
 _DIT = {"model": None, "ready": False, "why": None, "payload": None, "weights": None}
+_DIT_GOAL = {"model": None, "ready": False, "why": None, "payload": None, "weights": None}
 
 
 def _rvec(a, nd=4):
@@ -969,6 +971,129 @@ def _chain_flow(req):
             "note": "训练: 场景页顶视帧+左右臂 IK 轨迹 (5330 样本); 推理: 真图经 INTACT ViT 编码 + skill_ctx + manifold6 条件注入 DiT; 动作块=相对累积轨迹差分, 可直接驱动关节"}
 
 
+def _dit_goal_model():
+    """懒加载 live 可部署的 goal-conditioned 场景动作头 (intact_scene_dit_goal, cond=z_t+skill_ctx 216d)."""
+    if _DIT_GOAL["model"] is not None:
+        return _DIT_GOAL["model"]
+    import sys
+    import torch
+    if TOOLS_DIR not in sys.path:
+        sys.path.insert(0, TOOLS_DIR)
+    if not os.path.isfile(DIT_GOAL_W):
+        _DIT_GOAL.update({"ready": False, "why": "缺权重 %s" % DIT_GOAL_W})
+        return None
+    payload = torch.load(DIT_GOAL_W, map_location="cpu", weights_only=False)
+    cfg = payload["config"]
+    from scene_dit_head import SceneDiTHead
+    m = SceneDiTHead(cond_dim=cfg["cond_dim"], action_dim=int(cfg.get("action_dim", 8)),
+                     horizon=int(cfg.get("horizon", 8)), hidden=int(cfg["hidden"]),
+                     depth=int(cfg["depth"]), heads=int(cfg["heads"]),
+                     dropout=float(cfg.get("dropout", 0.0))).eval()
+    m.load_state_dict(payload["state_dict"])
+    if torch.cuda.is_available():
+        m = m.to("cuda")
+    _DIT_GOAL.update({"model": m, "ready": True, "payload": payload, "weights": DIT_GOAL_W,
+                      "why": None, "meta": payload.get("meta"), "metrics": payload.get("metrics"),
+                      "cond_spec": payload.get("cond_spec"), "stats": payload.get("stats")})
+    return m
+
+
+def _dit_goal_cond(req):
+    """live 场景条件: 当前场景帧 INTACT ViT z_t(192) + skill_ctx(24: live q0/π + 锁存目标/夹爪/wp) = 216d."""
+    import math as _m
+    import numpy as np
+    import torch
+    from PIL import Image
+    global _IM_MEAN, _IM_STD
+    rt = _RT["rt"]
+    if rt is None or not _ST["loaded"]:
+        raise RuntimeError("INTACT 模型未加载; 先 POST /warmup")
+    si = req.get("scene_input") if isinstance(req.get("scene_input"), dict) else req
+    path = si.get("image_path") or si.get("path") or req.get("image_path")
+    if not path or not os.path.isfile(path):
+        raise RuntimeError("scene_input.image_path 不存在: %s" % str(path)[:160])
+    if _IM_MEAN is None:
+        _IM_MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
+        _IM_STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
+    im = Image.open(path).convert("RGB").resize((224, 224), Image.BICUBIC)
+    a = np.asarray(im, dtype=np.float32) / 255.0
+    x = torch.from_numpy(a).permute(2, 0, 1)
+    x = ((x - _IM_MEAN[0]) / _IM_STD[0])[None, None]
+    _dev = next(rt.model.parameters()).device
+    with torch.inference_mode():
+        z_t = rt.model.encode({"pixels": x.to(_dev)})["emb"][0].detach().float().cpu().numpy().reshape(-1)
+    skill = np.asarray(si.get("skill_ctx") if si.get("skill_ctx") is not None else [0.0] * 24,
+                       dtype=np.float32).reshape(-1)
+    if si.get("q0") is not None:
+        q0 = np.asarray(si["q0"], dtype=np.float32).reshape(6)
+        skill = skill.copy()
+        skill[:6] = q0 / _m.pi
+    skill = np.pad(skill, (0, max(0, 24 - skill.size)))[:24].astype(np.float32)
+    cond = np.concatenate([z_t, skill]).astype(np.float32)
+    return cond, {"cond_source": "live_scene(z_t 192 [当前场景帧 INTACT ViT] + skill_ctx 24 [live q0/π + 锁存 q_goal/grip/progress/wp])",
+                  "z_t": z_t, "skill_ctx": skill, "image_path": path}
+
+
+def _chain_flow_goal(req):
+    """live 可部署的 goal-conditioned 场景动作头 (216d cond, 无未来 goal 图/3帧历史/prev_action)."""
+    import time as _t
+    import numpy as np
+    import torch
+    t0 = _t.time()
+    m = _dit_goal_model()
+    if m is None or not _DIT_GOAL.get("ready"):
+        return {"ok": False, "stage": "chain/flow_goal", "node": "VEH.5.348",
+                "reason": "GoalDiT 权重不可用: %s" % (_DIT_GOAL.get("why") or "?")}
+    payload = _DIT_GOAL["payload"]
+    st = payload["stats"]
+    c_mean = np.asarray(st["cond_mean"], np.float32); c_std = np.asarray(st["cond_std"], np.float32)
+    a_mean = np.asarray(st["action_mean"], np.float32); a_std = np.asarray(st["action_std"], np.float32)
+    cond, info = _dit_goal_cond(req)
+    if cond.size != c_mean.size:
+        raise RuntimeError("cond dim %d != GoalDiT cond_dim %d" % (cond.size, c_mean.size))
+    cn = ((cond - c_mean) / np.where(c_std < 1e-6, 1.0, c_std)).astype(np.float32)
+    steps = int(req.get("steps") or 16); seed = int(req.get("seed") or 0)
+    K = max(1, min(16, int(req.get("n_samples") or req.get("ensemble") or 8)))
+    with torch.inference_mode():
+        acc = 0.0
+        _dev = next(m.parameters()).device
+        c_t = torch.from_numpy(cn[None]).to(_dev)
+        for k in range(K):
+            yn = m.sample(c_t, steps=steps, seed=seed + k)
+            acc = acc + yn
+        yn = acc / float(K)
+        y = yn[0].float().cpu().numpy() * a_std + a_mean
+    H = y.shape[0]
+    q_rel = y[:, :6]
+    prevq = np.vstack([np.zeros((1, 6), np.float32), q_rel[:-1]])
+    chunk = np.zeros((H, 8), np.float32)
+    chunk[:, :6] = q_rel - prevq
+    chunk[:, 6] = y[:, 6]
+    a0 = chunk[0]
+    q0 = np.asarray(req["q0"], dtype=np.float32).reshape(6) if req.get("q0") is not None else None
+    q_target = (q0 + q_rel[-1]).astype(np.float32).tolist() if q0 is not None else None
+    ms = round((_t.time() - t0) * 1000.0, 1)
+    return {"ok": True, "stage": "chain/flow_goal", "node": "VEH.5.348",
+            "action": _rvec(a0, 5), "action_dim": int(a0.size),
+            "action_chunk": [[round(float(v), 5) for v in row] for row in chunk],
+            "action_chunk_shape": list(chunk.shape), "horizon": int(H),
+            "action_source": "SceneGoalDiTHead rectified-flow DiT (216d live cond: z_t + skill_ctx)",
+            "flow_matching_dit": True, "dit_weights": DIT_GOAL_W,
+            "dit_meta": _DIT_GOAL.get("meta"), "cond_dim": int(cond.size),
+            "cond_spec": _DIT_GOAL.get("cond_spec"), "cond_source": info.get("cond_source"),
+            "conditioning": {"layout": ["z_t:192", "skill_ctx:24(live q0/pi6,latched q_goal/pi6,grip,progress,wp8)"]},
+            "out_of_domain": False,
+            "q0_source": ("req.q0" if q0 is not None else "skill_ctx.q0"),
+            "q_target_pred": q_target,
+            "dit_val_metrics": (_DIT_GOAL.get("metrics") or {}).get("dit"),
+            "dit_conditioning_ablation": (_DIT_GOAL.get("metrics") or {}).get("conditioning"),
+            "dit_baselines": (_DIT_GOAL.get("metrics") or {}).get("baselines"),
+            "sample_steps": steps, "seed": seed, "ensemble_samples": K,
+            "ms": ms,
+            "note": "场景轨迹训练 (max|dq|<=1.5rad 清洗 4251 样本; 3352 train / 899 val; val chunk MAE 9.2°, endpoint q err 6.64° vs zero 10.5°/22.13°); "
+                    "live 输入 = 当前场景图 INTACT ViT z_t + 当前关节/锁存目标 skill_ctx; 不含旧版拿不到的未来 goal 图/3帧历史"}
+
+
 def _chain_action(req):
     import numpy as np
     c = _chain_run(req)
@@ -1045,7 +1170,7 @@ class H(BaseHTTPRequestHandler):
                    "/chain/encode": _chain_encode, "/chain/latent": _chain_latent,
                    "/chain/intent": _chain_intent, "/chain/lora": _chain_lora,
                    "/chain/manifold": _chain_manifold, "/chain/action": _chain_action,
-                   "/chain/flow": _chain_flow}
+                   "/chain/flow": _chain_flow, "/chain/flow_goal": _chain_flow_goal}
         if p in _STAGES:
             body = self._body()
             with _LOCK:

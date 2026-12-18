@@ -61,6 +61,69 @@ def _latest_sample():
     return i, S[i]
 
 
+_META_CACHE = {}
+_GOAL_CACHE = {}
+
+
+def _sample_bank():
+    """加载场景训练样本 (只读一次), 按 side 分组用于找最近状态及其目标 q_goal。"""
+    if _META_CACHE.get("samples") is not None:
+        return _META_CACHE
+    import numpy as np
+    meta = json.load(open(SAMPLE_META, encoding="utf-8"))
+    S = meta.get("samples") or []
+    if not S:
+        raise RuntimeError("samples_meta.json 没有 samples")
+    _META_CACHE["samples"] = S
+    _META_CACHE["by_side"] = {
+        sd: np.array([i for i, s in enumerate(S) if str(s.get("side")).upper() == sd], dtype=np.int64)
+        for sd in ("R", "L")
+    }
+    _META_CACHE["q0"] = np.asarray([s["q0"] for s in S], dtype=np.float32)
+    return _META_CACHE
+
+
+def _live_skill_ctx(side: str, q0, latch_goal: bool = False, reset_goal: bool = False):
+    """用**当前 q0** 重建 skill_ctx 的 q0 段; 目标 q_goal/wp/progress/grip 从同侧最近
+    训练样本借。latch_goal=True 时同一次连续驱动锁死同一目标 (不逐步换最近样本导致
+    q_goal 在重复摆盘轨迹间跳变 → DiT 输出 3+rad 越界动作)。"""
+    import math
+    import numpy as np
+    bank = _sample_bank()
+    S = bank["samples"]
+    idxs = bank["by_side"].get(side)
+    if idxs is None or not len(idxs):
+        raise RuntimeError("samples_meta 没有 side=%s 样本" % side)
+    q = np.asarray(q0, dtype=np.float32).reshape(6)
+    need_new = reset_goal or (side not in _GOAL_CACHE) or (not latch_goal)
+    if need_new:
+        Q = bank["q0"][idxs]
+        d = np.linalg.norm(Q - q[None, :], axis=1)
+        j = int(idxs[int(d.argmin())])
+        s = S[j]
+        base = list(s.get("skill_ctx") or [])
+        if len(base) < 24:
+            base = base + [0.0] * (24 - len(base))
+        base = [float(v) for v in base[:24]]
+        info = {"index": j, "side": side, "k": s.get("k"), "wp": s.get("wp"),
+                "dist_rad": round(float(d.min()), 3), "goal_q": s.get("q_goal"),
+                "q0_dist_note": "nearest same-side training q0; skill_ctx[:6] replaced by live q0/π"}
+        if latch_goal:
+            _GOAL_CACHE[side] = {"skill_base": base, "nearest": info}
+    else:
+        base = _GOAL_CACHE[side]["skill_base"]
+        info = _GOAL_CACHE[side]["nearest"]
+    sk = list(base)
+    sk[:6] = (q / math.pi).astype(float).tolist()      # ← 关键: q0 必须是当前页面真实关节
+    goal_q = info.get("goal_q")
+    dist_goal = None
+    if isinstance(goal_q, (list, tuple)) and len(goal_q) >= 6:
+        gq = np.asarray(goal_q[:6], dtype=np.float32)
+        dist_goal = round(float(np.linalg.norm(q - gq)), 3)
+    return {"skill_ctx": sk, "nearest": info, "goal_q": goal_q,
+            "dist_to_goal_rad": dist_goal, "latched": bool(latch_goal)}
+
+
 def intact_scene_action(body: dict) -> dict:
     """场景图 + 当前关节 → DiT /chain/flow 真前向 → action_chunk / q_target_pred。"""
     t_all = time.time()
@@ -98,24 +161,26 @@ def intact_scene_action(body: dict) -> dict:
     except Exception:                                              # noqa: BLE001
         pass
 
-    pick_i, s = _latest_sample()
-    skill_ctx = body.get("skill_ctx")
-    if not isinstance(skill_ctx, (list, tuple)):
-        skill_ctx = s.get("skill_ctx")
+    live_sk = _live_skill_ctx(side, q0, latch_goal=bool(body.get("latch_goal")),
+                              reset_goal=bool(body.get("reset_goal")))
+    skill_ctx = live_sk["skill_ctx"]
     prev_action = body.get("prev_action")
     if not isinstance(prev_action, (list, tuple)):
-        prev_action = s.get("prev_action")
-    scene_input = {"hist": [img_path, img_path, img_path], "goal": img_path,
-                   "skill_ctx": skill_ctx, "prev_action": prev_action, "q0": q0}
+        # 与 live skill 同源: 用最近样本的 prev_action (8D)
+        try:
+            prev_action = _sample_bank()["samples"][live_sk["nearest"]["index"]].get("prev_action")
+        except Exception:                                          # noqa: BLE001
+            prev_action = [0.0] * 8
+    scene_input = {"image_path": img_path, "skill_ctx": skill_ctx, "q0": q0, "side": side}
 
     # INTACT 服务可能刚重启尚未加载 -> 先 warmup (已加载时瞬时返回)
     _post_json("/space/model/api/intact/warmup", {}, timeout=180)
-    code, flow, wall = _post_json("/space/model/api/intact/chain/flow", {
+    code, flow, wall = _post_json("/space/model/api/intact/chain/flow_goal", {
         "scene_input": scene_input, "steps": 16, "seed": 0, "n_samples": 8, "q0": q0,
     }, timeout=180)
     if code != 200 or not flow.get("ok"):
         return {"ok": False, "service": "intact-scene-bridge",
-                "reason": "INTACT /chain/flow 失败: HTTP %s %s" % (code, str(flow)[:300]),
+                "reason": "INTACT /chain/flow_goal 失败: HTTP %s %s" % (code, str(flow)[:300]),
                 "http": code}
     chunk = flow.get("action_chunk") or []
     act = flow.get("action") or (chunk[0] if chunk else [])
@@ -139,11 +204,16 @@ def intact_scene_action(body: dict) -> dict:
     out = {
         "ok": True,
         "service": "intact-scene-bridge",
-        "model": "INTACT + SceneDiTHead (Flow-Matching, 806d cond)",
+        "model": "INTACT ViT z_t + SceneGoalDiTHead (216d live cond: z_t+skill_ctx, Flow-Matching)",
         "side": side,
         "q0": q0,
         "dq6": dq6,
-        "dq6_note": "DiT action_chunk[0][:6] = 预测单步关节增量 (rad); 场景页会再限幅 ±0.15rad 后 _driveQ",
+        "dq6_note": "DiT action_chunk[0][:6] = 预测单步关节增量 (rad); 场景页限幅 ±0.35rad/步后 _driveQ",
+        "skill_ctx_live": [round(float(v), 5) for v in skill_ctx],
+        "nearest_sample": live_sk["nearest"],
+        "goal_q": live_sk.get("goal_q"),
+        "dist_to_goal_rad": live_sk.get("dist_to_goal_rad"),
+        "goal_latched": live_sk.get("latched"),
         "action": act,
         "action_chunk_shape": flow.get("action_chunk_shape"),
         "action_chunk0": chunk0,
@@ -156,15 +226,21 @@ def intact_scene_action(body: dict) -> dict:
         "flow_ms": flow.get("ms"),
         "wall_ms": wall,
         "ms": ms,
-        "image_source": "scene_page_render (480x480 Three.js dataURL)",
+        "evidence_source": {"image": "scene_page_render (480x480 Three.js dataURL)",
+                            "condition": "z_t(当前帧 INTACT ViT 192d) + skill_ctx(24d: live q0/π + 最近同侧样本锁存 q_goal/grip/progress/wp)",
+                            "endpoint": "/space/model/api/intact/chain/flow_goal"},
         "image_path": img_path,
         "evidence_image": "reports/intact_scene_last.jpg",
         "evidence_json": "reports/intact_scene_last.json",
-        "scene_sample": {"index": pick_i, "k": s.get("k"),
-                         "skill_ctx_source": "body.skill_ctx" if body.get("skill_ctx") is not None
-                         else "samples_meta[val_idx[0]].skill_ctx",
-                         "prev_action_source": "body.prev_action" if body.get("prev_action") is not None
-                         else "samples_meta[val_idx[0]].prev_action"},
+        "scene_sample": {
+            "index": live_sk["nearest"]["index"], "k": live_sk["nearest"].get("k"),
+            "wp": live_sk["nearest"].get("wp"),
+            "nearest_dist_rad": live_sk["nearest"]["dist_rad"],
+            "skill_ctx_source": "live q0/π (当前页面关节) + nearest same-side sample q_goal/grip/progress/wp; "
+                                "不再整份照搬 sample.skill_ctx",
+            "prev_action_source": "body.prev_action" if body.get("prev_action") is not None
+            else "samples_meta[nearest].prev_action",
+        },
     }
     try:
         with open(os.path.join(REPORT_DIR, "intact_scene_last.json"), "w", encoding="utf-8") as f:

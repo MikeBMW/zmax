@@ -95,7 +95,7 @@ MODEL_API_POST = ("/warmup", "/selftest", "/infer", "/reset",
                   "/stage/lew", "/stage/policy", "/sample",
                   "/stage/preprocess", "/stage/forward", "/stage/postprocess",
                   "/chain/encode", "/chain/latent", "/chain/intent", "/chain/lora",
-                  "/chain/manifold", "/chain/action", "/chain/flow")
+                  "/chain/manifold", "/chain/action", "/chain/flow", "/chain/flow_goal")
 
 CTYPES = {
     ".html": "text/html; charset=utf-8", ".json": "application/json; charset=utf-8",

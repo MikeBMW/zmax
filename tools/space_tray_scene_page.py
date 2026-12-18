@@ -1245,7 +1245,7 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" id="bXls" title="导出节拍/UPH Excel (含甘特图)" style="border-color:#2e7d32;color:#2e7d32">⬇ 导出 Excel</button>
     <button class="b" id="bState" title="自动调度: 调用状态空间 VEH.5.522 /space/skill/orchestrate (task=auto): ①视觉引导(YOLO) → 全模型(INTACT 链 + DiT Flow-Matching + SmolVLA 看本帧场景图) → ②上料(右手单吸盘 + 左手 ee4 4吸盘) → ⑦上料翻面; 由 VEH.5.271 驱动本场景执行; 不打开新页面" style="border-color:#0369a1;color:#0369a1">自动调度</button>
     <button class="b" id="bSmolvla" title="SmolVLA 看场景图连续驱动: 页面渲染 480×480 真帧 → 同进程 SmolVLA → action [dx,dy,dz,grip] → 目标 TCP → IK → Three.js 右臂; 点击开始连续循环, 运行中再点一次停止 (代理状态: metaworld 量纲投影, 未在 Z-MAX 场景微调)" style="border-color:#7c3aed;color:#7c3aed">🤖 SmolVLA 看场景驱动</button>
-    <button class="b" id="bIntact" title="INTACT + DiT 看场景图连续驱动: 页面渲染 480×480 真帧 + 当前关节 → /space/tray/scene/intact_action (INTACT-DiT /chain/flow) → action_chunk 单步关节增量 → 限幅 ±0.15rad → Three.js 右臂; 点击开始连续循环, 再点停止" style="border-color:#0f766e;color:#0f766e">🧠 INTACT 看场景驱动</button>
+    <button class="b" id="bIntact" title="INTACT + DiT 看场景图连续驱动: 页面顶视渲染 224×224 真帧(与场景训练同口径 viewFrame('top',224,224)) + 当前关节 q0 → /space/tray/scene/intact_action → GoalDiT(216d: z_t+live skill_ctx, 锁存最近轨迹目标) → action_chunk 单步关节增量 → 限幅 ±0.35rad/步 → Three.js 右臂; 点击开始连续循环, 再点停止" style="border-color:#0f766e;color:#0f766e">🧠 INTACT 看场景驱动</button>
     <button class="b" id="bCorr" title="安全通道: 用 manifold 流形服务算一条搬运步的可行通道并渲染 (紫色=臂通道, 橙色=模块轨迹, 红框=膨胀障碍); 再点一次收起; 点左侧动作行可切到那一步" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
     <button class="b" id="bPit" title="引力坑: 用 /space/manifold 流形引擎的当前目标/吸引子 (势场引力坑), 在场景中显示红色引力坑标记; 再点一次收起" style="border-color:#dc2626;color:#dc2626">◎ 引力坑</button>
     <button class="b" id="bJog" title="关节 J1–J6 点动: 选左/右臂, 每个关节独立 − / + 转动 (支持按住连点); 场景内 URDF 运动学驱动, 不是真机" style="border-color:#b4530a;color:#b4530a">🎮 关节 J1–J6</button>
@@ -7200,15 +7200,19 @@ setTimeout(resize,150); setTimeout(resize,600);
   window.__SMOLVLA_IS_RUNNING=function(){ return !!SMOLVLA_LOOP.on; };
   window.__SMOLVLA_LOOP_STATE=SMOLVLA_LOOP;
   /* ── INTACT / DiT 看场景图连续驱动: 真图+当前关节 → /intact_action → action_chunk[0][:6] → 限幅 → _driveQ ── */
-  const INTACT_MAX_DQ=0.15;      // rad/步 (≈8.6°), 与 350ms 步长合速度 ≈0.43rad/s < 1.5rad/s
-  async function _intactStep(side, durMs, stopFn){
+  const INTACT_MAX_DQ=0.35;      // rad/步 (≈20°), 与 350ms 步长合速度 ≈1rad/s < 1.5rad/s;
+                                  // 训练轨迹 control 步 p95 ≈ 0.72rad, 不能再用 ±0.15 (会把动作全钉成饱和步)
+  const INTACT_Q_LIM=6.5;         // 场景训练 q 范围 ±6rad; 旧版锁死 [-π,π] 会让关节一路饱和顶到 ±π 卡死
+  async function _intactStep(side, durMs, stopFn, firstStep){
     const arm=ARMS[side]; if(!arm) throw new Error(side+' 缺少机械臂');
     const tcp0=(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice());
     if(typeof stopFn==='function' && stopFn()){ const e0=new Error('intact stop'); e0.code='INTACT_STOP'; throw e0; }
-    const img=await _smolvlaRenderFrame(side);
+    const img=(window.__S && typeof window.__S.viewFrame==='function')
+      ? await window.__S.viewFrame('top',224,224)
+      : await _smolvlaRenderFrame(side);
     if(typeof stopFn==='function' && stopFn()){ const e0=new Error('intact stop'); e0.code='INTACT_STOP'; throw e0; }
     const r=await _post('/space/tray/scene/intact_action',{side:side, image:img, q0:arm.q.slice(),
-      tcp:tcp0, source:'/space/tray/scene'});
+      tcp:tcp0, source:'/space/tray/scene/top', latch_goal:true, reset_goal:!!firstStep});
     if(!r || !r.ok) throw new Error((r&&(r.err||r.reason))||'intact_action failed');
     if(typeof stopFn==='function' && stopFn()){ const e0=new Error('intact stop'); e0.code='INTACT_STOP'; throw e0; }
     const raw=(Array.isArray(r.dq6)?r.dq6:(Array.isArray(r.action_chunk0)?r.action_chunk0:(r.action||[])))
@@ -7216,7 +7220,7 @@ setTimeout(resize,150); setTimeout(resize,600);
     if(raw.length!==6 || raw.some(v=>!isFinite(v))) throw new Error('intact dq6 invalid');
     const q0=arm.q.slice();
     const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-    const qGoal=q0.map((v,i)=>clamp(v+clamp(raw[i],-INTACT_MAX_DQ,INTACT_MAX_DQ), -Math.PI, Math.PI));
+    const qGoal=q0.map((v,i)=>clamp(v+clamp(raw[i],-INTACT_MAX_DQ,INTACT_MAX_DQ), -INTACT_Q_LIM, INTACT_Q_LIM));
     await _driveQ(side, qGoal, durMs==null?350:+durMs);
     const tcpAfter=tcpOf(arm.q, arm.base);
     return {ok:true, kind:'intact', side:side,
@@ -7224,7 +7228,9 @@ setTimeout(resize,150); setTimeout(resize,600);
       dq6_applied:qGoal.map((v,i)=>+(v-q0[i]).toFixed(4)),
       q_before:q0.map(v=>+v.toFixed(4)), q_after:arm.q.map(v=>+v.toFixed(4)),
       tcp_before:tcp0.map(v=>+v.toFixed(2)), tcp_after:tcpAfter.map(v=>+v.toFixed(2)),
-      q_target_pred:r.q_target_pred, cond_dim:r.cond_dim, cond_source:r.cond_source,
+      q_target_pred:r.q_target_pred, goal_q:r.goal_q, dist_to_goal_rad:r.dist_to_goal_rad,
+      nearest_sample:r.nearest_sample,
+      cond_dim:r.cond_dim, cond_source:r.cond_source,
       out_of_domain:r.out_of_domain, ms:r.ms, flow_ms:r.flow_ms,
       image_source:r.image_source, evidence_json:r.evidence_json};
   }
@@ -7248,7 +7254,7 @@ setTimeout(resize,150); setTimeout(resize,600);
       while(INTACT_LOOP.on && INTACT_LOOP.tok===tok){
         let one;
         try{
-          one=await _intactStep(side, opts.dur_ms, ()=>!INTACT_LOOP.on || INTACT_LOOP.tok!==tok);
+          one=await _intactStep(side, opts.dur_ms, ()=>!INTACT_LOOP.on || INTACT_LOOP.tok!==tok, rows.length===0);
         }catch(e){
           if(e && e.code==='INTACT_STOP') break;
           throw e;
