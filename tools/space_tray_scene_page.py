@@ -1245,6 +1245,7 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" id="bXls" title="导出节拍/UPH Excel (含甘特图)" style="border-color:#2e7d32;color:#2e7d32">⬇ 导出 Excel</button>
     <button class="b" id="bState" title="自动调度: 调用状态空间 VEH.5.522 /space/skill/orchestrate (task=auto): ①视觉引导(YOLO) → 全模型(INTACT 链 + DiT Flow-Matching + SmolVLA 看本帧场景图) → ②上料(右手单吸盘 + 左手 ee4 4吸盘) → ⑦上料翻面; 由 VEH.5.271 驱动本场景执行; 不打开新页面" style="border-color:#0369a1;color:#0369a1">自动调度</button>
     <button class="b" id="bSmolvla" title="SmolVLA 看场景图连续驱动: 页面渲染 480×480 真帧 → 同进程 SmolVLA → action [dx,dy,dz,grip] → 目标 TCP → IK → Three.js 右臂; 点击开始连续循环, 运行中再点一次停止 (代理状态: metaworld 量纲投影, 未在 Z-MAX 场景微调)" style="border-color:#7c3aed;color:#7c3aed">🤖 SmolVLA 看场景驱动</button>
+    <button class="b" id="bIntact" title="INTACT + DiT 看场景图连续驱动: 页面渲染 480×480 真帧 + 当前关节 → /space/tray/scene/intact_action (INTACT-DiT /chain/flow) → action_chunk 单步关节增量 → 限幅 ±0.15rad → Three.js 右臂; 点击开始连续循环, 再点停止" style="border-color:#0f766e;color:#0f766e">🧠 INTACT 看场景驱动</button>
     <button class="b" id="bCorr" title="安全通道: 用 manifold 流形服务算一条搬运步的可行通道并渲染 (紫色=臂通道, 橙色=模块轨迹, 红框=膨胀障碍); 再点一次收起; 点左侧动作行可切到那一步" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
     <button class="b" id="bPit" title="引力坑: 用 /space/manifold 流形引擎的当前目标/吸引子 (势场引力坑), 在场景中显示红色引力坑标记; 再点一次收起" style="border-color:#dc2626;color:#dc2626">◎ 引力坑</button>
     <button class="b" id="bJog" title="关节 J1–J6 点动: 选左/右臂, 每个关节独立 − / + 转动 (支持按住连点); 场景内 URDF 运动学驱动, 不是真机" style="border-color:#b4530a;color:#b4530a">🎮 关节 J1–J6</button>
@@ -4057,6 +4058,31 @@ document.getElementById('bVis').onclick=()=>runVision();
       }
     }catch(e){ say('SmolVLA 失败: '+String((e&&e.message)||e)); }
     finally{ _bSm.dataset.busy='0'; _bSm.disabled=false; _bSm.textContent=oldTxt; }
+  };
+}
+{ const _bIn=document.getElementById('bIntact');
+  if(_bIn) _bIn.onclick=async()=>{
+    const st=document.getElementById('stat');
+    const say=(t)=>{ if(st) st.textContent=t; };
+    if(window.__INTACT_IS_RUNNING && window.__INTACT_IS_RUNNING()){
+      if(window.__INTACT_STOP) window.__INTACT_STOP();
+      _bIn.textContent='停止中…'; say('INTACT 停止中…');
+      return;
+    }
+    if(_bIn.dataset.busy==='1') return;
+    const oldTxt=_bIn.textContent;
+    _bIn.dataset.busy='1'; _bIn.disabled=false;
+    _bIn.textContent='⏹ 停止 INTACT';
+    try{
+      const r=await window.__INTACT_LOOP_DRIVE('R',{});
+      window.__INTACT_LAST=r;
+      if(r && r.ok){
+        say('INTACT 已停止 · 右臂累计 '+(r.steps||0)+' 步 · TCP '+JSON.stringify(r.tcp_before)+' → '+JSON.stringify(r.tcp_after));
+      } else {
+        say('INTACT 未启动: '+((r&&r.reason)||''));
+      }
+    }catch(e){ say('INTACT 失败: '+String((e&&e.message)||e)); }
+    finally{ _bIn.dataset.busy='0'; _bIn.disabled=false; _bIn.textContent=oldTxt; }
   };
 }
 /* ── ⑦ 上料翻面: 后灰桌绿色拉环方盘 → 翻转电机(0°→180°, 绿环翻到上表面) → 前黄桌 tray 空槽 ──
@@ -7022,13 +7048,14 @@ setTimeout(resize,150); setTimeout(resize,600);
   const DRIVE_TOK={R:0, L:0}, DRIVE_BUSY={R:false, L:false};
   let NAV_BUSY=false;
   let SMOLVLA_BUSY=false;
+  let INTACT_BUSY=false;
   window.__SCENE_CMD_LAST=LAST.id;
   const _slp=(ms)=>new Promise(r=>setTimeout(r,ms));
   async function _post(url, body){
     const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
     return await r.json().catch(()=>({}));
   }
-  function _sceneBusy(){ return !!(REDLOAD.on || FLIPLOAD.on || (PLAY&&PLAY.on) || DRIVE_BUSY.R || DRIVE_BUSY.L || NAV_BUSY || SMOLVLA_BUSY); }
+  function _sceneBusy(){ return !!(REDLOAD.on || FLIPLOAD.on || (PLAY&&PLAY.on) || DRIVE_BUSY.R || DRIVE_BUSY.L || NAV_BUSY || SMOLVLA_BUSY || INTACT_BUSY); }
   function _driveQ(side, qGoal, ms){
     return new Promise(function(res, rej){
       const arm=ARMS[side]; if(!arm) return rej(new Error(side+' 缺少机械臂'));
@@ -7172,6 +7199,84 @@ setTimeout(resize,150); setTimeout(resize,600);
   window.__SMOLVLA_STOP=_smolvlaStopNow;
   window.__SMOLVLA_IS_RUNNING=function(){ return !!SMOLVLA_LOOP.on; };
   window.__SMOLVLA_LOOP_STATE=SMOLVLA_LOOP;
+  /* ── INTACT / DiT 看场景图连续驱动: 真图+当前关节 → /intact_action → action_chunk[0][:6] → 限幅 → _driveQ ── */
+  const INTACT_MAX_DQ=0.15;      // rad/步 (≈8.6°), 与 350ms 步长合速度 ≈0.43rad/s < 1.5rad/s
+  async function _intactStep(side, durMs, stopFn){
+    const arm=ARMS[side]; if(!arm) throw new Error(side+' 缺少机械臂');
+    const tcp0=(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice());
+    if(typeof stopFn==='function' && stopFn()){ const e0=new Error('intact stop'); e0.code='INTACT_STOP'; throw e0; }
+    const img=await _smolvlaRenderFrame(side);
+    if(typeof stopFn==='function' && stopFn()){ const e0=new Error('intact stop'); e0.code='INTACT_STOP'; throw e0; }
+    const r=await _post('/space/tray/scene/intact_action',{side:side, image:img, q0:arm.q.slice(),
+      tcp:tcp0, source:'/space/tray/scene'});
+    if(!r || !r.ok) throw new Error((r&&(r.err||r.reason))||'intact_action failed');
+    if(typeof stopFn==='function' && stopFn()){ const e0=new Error('intact stop'); e0.code='INTACT_STOP'; throw e0; }
+    const raw=(Array.isArray(r.dq6)?r.dq6:(Array.isArray(r.action_chunk0)?r.action_chunk0:(r.action||[])))
+      .slice(0,6).map(Number);
+    if(raw.length!==6 || raw.some(v=>!isFinite(v))) throw new Error('intact dq6 invalid');
+    const q0=arm.q.slice();
+    const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+    const qGoal=q0.map((v,i)=>clamp(v+clamp(raw[i],-INTACT_MAX_DQ,INTACT_MAX_DQ), -Math.PI, Math.PI));
+    await _driveQ(side, qGoal, durMs==null?350:+durMs);
+    const tcpAfter=tcpOf(arm.q, arm.base);
+    return {ok:true, kind:'intact', side:side,
+      action:r.action, dq6:raw,
+      dq6_applied:qGoal.map((v,i)=>+(v-q0[i]).toFixed(4)),
+      q_before:q0.map(v=>+v.toFixed(4)), q_after:arm.q.map(v=>+v.toFixed(4)),
+      tcp_before:tcp0.map(v=>+v.toFixed(2)), tcp_after:tcpAfter.map(v=>+v.toFixed(2)),
+      q_target_pred:r.q_target_pred, cond_dim:r.cond_dim, cond_source:r.cond_source,
+      out_of_domain:r.out_of_domain, ms:r.ms, flow_ms:r.flow_ms,
+      image_source:r.image_source, evidence_json:r.evidence_json};
+  }
+  const INTACT_LOOP={on:false, tok:0, steps:0, last:null};
+  function _intactStopNow(){
+    if(!INTACT_LOOP.on) return false;
+    INTACT_LOOP.on=false; INTACT_LOOP.tok++;
+    try{ DRIVE_TOK.R=(DRIVE_TOK.R||0)+1; DRIVE_BUSY.R=false; }catch(e){}
+    try{ DRIVE_TOK.L=(DRIVE_TOK.L||0)+1; DRIVE_BUSY.L=false; }catch(e){}
+    return true;
+  }
+  async function intactDriveLoop(side, opts){
+    opts=opts||{};
+    if(INTACT_LOOP.on) return {ok:false, reason:'already running'};
+    if(_sceneBusy()) throw new Error('scene busy: 动作进行中');
+    INTACT_LOOP.on=true; INTACT_LOOP.tok++; const tok=INTACT_LOOP.tok;
+    INTACT_LOOP.steps=0; INTACT_LOOP.last=null;
+    INTACT_BUSY=true;
+    const rows=[];
+    try{
+      while(INTACT_LOOP.on && INTACT_LOOP.tok===tok){
+        let one;
+        try{
+          one=await _intactStep(side, opts.dur_ms, ()=>!INTACT_LOOP.on || INTACT_LOOP.tok!==tok);
+        }catch(e){
+          if(e && e.code==='INTACT_STOP') break;
+          throw e;
+        }
+        rows.push(one);
+        INTACT_LOOP.steps=rows.length; INTACT_LOOP.last=one;
+        if(!INTACT_LOOP.on || INTACT_LOOP.tok!==tok) break;
+        const dq=one.dq6_applied.map(v=>+v.toFixed(4));
+        const dtcp=[0,1,2].map(i=>+(one.tcp_after[i]-one.tcp_before[i]).toFixed(2));
+        statEl.textContent='INTACT 连续驱动中 · '+side+'臂 第 '+rows.length+' 步 · Δq '+JSON.stringify(dq)
+          +' rad · TCP Δ'+JSON.stringify(dtcp)+'mm';
+      }
+    } finally {
+      if(INTACT_LOOP.tok===tok) INTACT_LOOP.on=false;
+      INTACT_BUSY=false;
+    }
+    const last=rows[rows.length-1]||{};
+    return {ok:true, kind:'intact', action:'intact', side:side, steps:rows.length, stopped:true,
+      dq6_applied:rows.map(x=>x.dq6_applied),
+      tcp_before:rows.length?rows[0].tcp_before:null, tcp_after:last.tcp_after||null,
+      q:last.q_after||null, results:rows, image_source:last.image_source,
+      cond_dim:last.cond_dim, cond_source:last.cond_source, out_of_domain:last.out_of_domain,
+      stat:String(statEl.textContent||'')};
+  }
+  window.__INTACT_LOOP_DRIVE=intactDriveLoop;
+  window.__INTACT_STOP=_intactStopNow;
+  window.__INTACT_IS_RUNNING=function(){ return !!INTACT_LOOP.on; };
+  window.__INTACT_LOOP_STATE=INTACT_LOOP;
   async function _execSceneCmd(c){
     const kind=String(c.kind||'').toLowerCase();
     const side=(String(c.side||'R').toUpperCase()==='L')?'L':'R';

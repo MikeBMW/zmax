@@ -783,6 +783,22 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": "yolo_vision: %s: %s" % (type(e).__name__, e)},
                                                   ensure_ascii=False), "application/json; charset=utf-8")
+        # 🧠 INTACT / DiT 看场景图: 页面渲染 480×480 真帧 + 当前关节 → /chain/flow → action_chunk/q_target_pred
+        if u == "/space/tray/scene/intact_action":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n <= 0 or n > 8 * 1024 * 1024:
+                    return self._send(413, json.dumps({"ok": False, "err": "body size %d" % n}), "application/json")
+                body = json.loads(self.rfile.read(n).decode("utf-8"))
+                import space_intact_bridge as _IB
+                out = _IB.intact_scene_action(body)
+                code = 200 if (isinstance(out, dict) and out.get("ok")) else 500
+                return self._send(code, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "intact_action: %s: %s"
+                                                  % (type(e).__name__, e)}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
         # 🤖 SmolVLA 看场景图: 页面渲染 480×480 真帧 → 同进程 SmolVLA → action [dx,dy,dz,grip] + 目标TCP
         if u == "/space/tray/scene/smolvla_action":
             try:
