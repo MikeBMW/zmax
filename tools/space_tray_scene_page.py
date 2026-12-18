@@ -1225,7 +1225,7 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="sb vs" id="bVis" title="视觉引导: 顶视相机扫描桌面, 定位方盘/料盘/光模块位姿并编号 (只读, 不动臂)"><b>1</b>视觉引导</button>
     <button class="sb" id="bTask" title="上料: 右手单吸盘逐件 + 左手 ee4 4吸盘一次4件 (后灰桌红色拉环方盘 → 前 tray 4连空槽, 自动调吸盘间距); 轨迹经物理检查"><b>2</b>上料</button>
     <button class="sb" id="bFlipLoad" title="上料翻面: 双臂各自从后面灰桌的绿色拉环方盘取件 → 送入各自翻转电机(θ=0) → 翻转 180°(绿环由底面翻到上表面) → 再取件 → 放入前面黄桌 tray 空槽; 右手用近侧(-Y)方盘/翻转电机/料盘, 左手用远侧(+Y)方盘/翻转电机/料盘, 两半区不交叉、互不干扰"><b>7</b>上料翻面</button>
-    <button class="sb ho" id="bHo" title="换盘: 空方盘叠到三层架子车中层垛顶(+40mm/层), 架顶垛顶那只满盘搬回桌面 (可反复换)"><b>3</b>换盘</button>
+    <button class="sb ho" id="bHo" title="换盘: 后灰桌空方盘(红/绿)飞出叠到对应三层架子车中层; 架子车顶层同色满盘飞入灰桌原盘位; 只飞入飞出, 不用机械臂/不考虑碰撞"><b>3</b>换盘</button>
     <button class="sb ct" id="bCart" title="上车: 把摆满的 tray 盘搬到蓝色箱式小车上, 落在车上那只 tray 上面 (叠放)"><b>4</b>上车</button>
     <button class="sb cl" id="bSwap" title="换车: 站台上装满的车整台开走(盘和件随车), 停着的另一台车(两侧空 tray)顶上站台; 之后点 ⑥ 下车 把新车上的空盘搬回桌面"><b>5</b>换车</button>
     <button class="sb dn" id="bDown" title="下车: 空 tray 盘从蓝车搬回桌面原位"><b>6</b>下车</button>
@@ -4774,15 +4774,16 @@ function _flipSrcSlots(side){
   const cfg = side==='R'
     ? {panId:'G_tab0', trayId:'R_tray1', unitId:'flipS', y0:-297.5}
     : {panId:'G_tab1', trayId:'L_tray1', unitId:'flipN', y0:797.5};
-  const mods=(D.pan&&D.pan.mods?D.pan.mods:[]).filter(m=>m.ring==='green'
-    && m.pan_xyz && Math.abs(m.pan_xyz[0]+660)<1.5 && Math.abs(m.pan_xyz[1]-cfg.y0)<1.5);
+  const mods=(D.pan&&D.pan.mods?D.pan.mods:[]).filter(m=>m.ring==='green');
   const src=[];
-  mods.sort((a,b)=>a.k-b.k).forEach(m=>{
+  mods.forEach(m=>{
     const g=MODBY_ID[m.id]; if(!g || !g.visible) return;
     const p=wpos(g);
-    if(Math.abs(p[0]+660)>25 || Math.abs(p[1]-cfg.y0)>175 || p[2]>75) return;  // 已经被搬走的不算
+    // 换盘后可取的是「当前世界位置落在灰桌该盘位上的绿环件」, 不能用静态 pan_xyz (盘子换了 id 会变)
+    if(Math.abs(p[0]+660)>25 || Math.abs(p[1]-cfg.y0)>175 || p[2]<12 || p[2]>75) return;
     src.push({m:m, mesh:g, xyz:p.slice()});
   });
+  src.sort((a,b)=>a.xyz[1]-b.xyz[1]);
   const sp=D.tray.spec, occ=trayOccupancy(), o=occ[side];
   const slots=[];
   if(o && TRAYBY_ID[cfg.trayId]){
@@ -4887,15 +4888,15 @@ function _redSrcSlots(side){
   const cfg = side==='R'
     ? {panId:'GR_tab0', trayId:'R_tray1', y0:50,  dirSource:'cw',  dirTray:'ccw'}
     : {panId:'GR_tab1', trayId:'L_tray1', y0:450, dirSource:'ccw', dirTray:'cw'};
-  const mods=(D.pan&&D.pan.mods?D.pan.mods:[]).filter(m=>m.ring==='red'
-    && m.pan_xyz && Math.abs(m.pan_xyz[0]+660)<1.5 && Math.abs(m.pan_xyz[1]-cfg.y0)<1.5);
+  const mods=(D.pan&&D.pan.mods?D.pan.mods:[]).filter(m=>m.ring==='red');
   const src=[];
-  mods.sort((a,b)=>a.k-b.k).forEach(m=>{
+  mods.forEach(m=>{
     const g=MODBY_ID[m.id]; if(!g || !g.visible) return;
     const p=wpos(g);
-    if(Math.abs(p[0]+660)>25 || Math.abs(p[1]-cfg.y0)>175 || p[2]>75) return;
+    if(Math.abs(p[0]+660)>25 || Math.abs(p[1]-cfg.y0)>175 || p[2]<12 || p[2]>75) return;
     src.push({m:m, mesh:g, xyz:p.slice()});
   });
+  src.sort((a,b)=>a.xyz[1]-b.xyz[1]);   // 按实际世界 y 从近端到远端 (换盘后新满盘的 k 顺序一致)
   const sp=D.tray.spec, occ=trayOccupancy(), o=occ[side];
   const slots=[];
   if(o && TRAYBY_ID[cfg.trayId]){
@@ -5336,26 +5337,89 @@ function reindexMods(){
     });
   });
 }
+/* 换盘 (后灰桌 ←→ 三层架子车, 只飞入飞出, 不用机械臂/不考虑碰撞):
+   - 后灰桌 4 个盘位 (红 GR_tab0/1, 绿 G_tab0/1) 中任何一只盘空了 (0 件) →
+     空盘飞入对应三层架子车的「中层」垛顶 (逐层 +40mm, 最多 7 层);
+     该架子车「顶层」取一只同色满盘 (12 件) 飞入后灰桌原盘位.
+   - 红盘用两侧红环架子车 (YR/YL), 绿盘用两侧绿环架子车 (R/L), 按左右侧匹配. */
+function graySwapPlan(){
+  const PAN_H=40, CAP=7, TOLM=30, FULL_N=12;
+  const slots=(D.pan&&D.pan.stack_pos?D.pan.stack_pos:[]).filter(s=>s.on==='table_gray');
+  const out={empty:[], full:[], note:[]};
+  const pans=Object.entries(PANBY_ID||{}).map(([id,g])=>({id:id, g:g, p:g.getWorldPosition(new THREE.Vector3())}));
+  const modPts=()=>modMeshes().map(m=>wpos(m));
+  const countAt=(p)=>{ const pts=modPts(); let n=0;
+    for(const q of pts){
+      if(Math.abs(q[0]-p.x)<=165 && Math.abs(q[1]-p.y)<=165 && Math.abs(q[2]-(p.z+11))<=6) n++;
+    }
+    return n; };
+  const usedFull=new Set();
+  for(const s of slots){
+    const ring=(s.ring==='red'||String(s.id).indexOf('GR')===0)?'red':'green';
+    const lab=(ring==='red'?'红':'绿');
+    const side=(s.xyz[1]<250)?'R':'L';
+    const rkKey=(ring==='red')?(side==='R'?'YR':'YL'):side;
+    const rk=(D.racks&&D.racks[rkKey])||(D.racks_front&&D.racks_front[rkKey]);
+    if(!rk || !rk.pos_mm){ out.note.push('缺少 '+rkKey+' 架子车'); continue; }
+    const rx=rk.pos_mm[0], ry=rk.pos_mm[1];
+    const lvZ=rk.levels_z||[-630,-315,0];
+    const MIDZ=(lvZ[1]!=null?lvZ[1]:-315)+PAN_H/2;
+    const slot=[s.xyz[0], s.xyz[1], s.xyz[2]];
+    let cur=null, bd=1e9;
+    for(const q of pans){
+      const d=(q.p.x-slot[0])**2+(q.p.y-slot[1])**2+(q.p.z-slot[2])**2;
+      if(d<bd){ bd=d; cur=q; }
+    }
+    if(!cur || bd>2500){ out.note.push(lab+'盘位没盘'); continue; }
+    const ncur=countAt(cur.p);
+    if(ncur>0){ out.note.push(lab+'盘还剩 '+ncur+' 件, 未空'); continue; }
+    // 架子车顶层候选: 同 x 范围/同 y 行且 z 在顶层 (>= -5), 盘上仍有 12 件同色件
+    const fulls=[];
+    for(const q of pans){
+      if(usedFull.has(q.id)) continue;
+      if(Math.abs(q.p.y-ry)>140 || Math.abs(q.p.x-rx)>320 || q.p.z< -5) continue;
+      if(countAt(q.p)>=FULL_N) fulls.push(q);
+    }
+    fulls.sort((a,b)=>b.p.z-a.p.z || a.p.x-b.p.x || String(a.id).localeCompare(String(b.id)));
+    let pick=null, mid=null;
+    for(const f of fulls){
+      const mx=f.p.x;
+      const nMid=pans.filter(q=>Math.abs(q.p.x-mx)<=TOLM && Math.abs(q.p.y-ry)<=140 && q.p.z<0).length;
+      if(nMid>=CAP) continue;
+      pick=f; mid={x:mx, y:ry, z:MIDZ+nMid*PAN_H}; break;
+    }
+    if(!pick){ out.note.push(lab+rkKey+' 顶层无满盘或中层垛已满'); continue; }
+    usedFull.add(pick.id);
+    out.empty.push({id:cur.id, pan:cur.g, from:[cur.p.x,cur.p.y,cur.p.z], to:[mid.x,mid.y,mid.z]});
+    out.full.push({id:pick.id, pan:pick.g, from:[pick.p.x,pick.p.y,pick.p.z], to:slot});
+    out.note.push(lab+(side==='R'?'右':'左')+'盘: '+cur.id+' 空盘→'+rkKey+'中层; '+pick.id+' 满盘→灰桌');
+  }
+  return out;
+}
 async function runHandover(){
-  if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动'; return; }
+  if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动换盘'; return; }
+  if(REDLOAD.on || FLIPLOAD.on){ statEl.textContent='先等上料/上料翻面结束再换盘'; return; }
   try{
     resetPanClaims();
-    const HM=handoverMoves();
-    if(!HM.n){ statEl.textContent='换盘: 没有可换的盘 '+(HM.note?('('+HM.note+')'):''); return; }
-    const mv=HM.str.split(';').filter(Boolean).map(s=>{
-      const id=s.split('@')[0], to=s.split('>')[1].split(',').map(Number);
-      return {g:PANBY_ID[id], to:to, hw:[128,140], dz:11, tol:6, id:id};
-    });
+    const GP=graySwapPlan();
+    if(!GP.empty.length){
+      statEl.textContent='换盘: 后灰桌没有空方盘，无需换盘'+(GP.note.length?(' ('+GP.note.join(' · ')+')'):'');
+      return;
+    }
+    const mk=arr=>arr.map(o=>({g:o.pan, to:o.to, hw:[128,140], dz:11, tol:6, id:o.id}));
     seqEl.style.display='none'; SEQON=false;
-    statEl.textContent='换盘: '+mv.length+' 只方盘直接飞到位 (不用机械臂) …';
-    await flyMoves(mv, 1500);
-    reindexMods();                       // 换盘后按真实位置重建 件↔盘 索引, 第二轮上料才对
+    statEl.textContent='换盘: '+GP.empty.length+' 只空盘飞出到三层架子车中层 …';
+    await flyMoves(mk(GP.empty), 1100);
+    statEl.textContent='换盘: '+GP.full.length+' 只满盘从三层架子车顶层飞入后灰桌 …';
+    await flyMoves(mk(GP.full), 1300);
+    reindexMods();
     PANS_MOVED=true; PLAN_RUN=null;      // 换过盘 ⇒ 旧计划作废, 需重新 ① 视觉引导
     refreshCnt();
-    statEl.textContent='完成: 换盘 · 空方盘已飞上架子车中层 · 架顶满盘已飞回桌面方盘位 (不用机械臂)'
-      +(HM.note?(' · '+HM.note):'');
+    statEl.textContent='✓ 换盘完成 · 空盘已放到三层架子车中层 · 满盘已放到后灰桌原盘位 (只飞入飞出, 不用机械臂)'
+      +(GP.note.length?(' · '+GP.note.join(' · ')):'');
   }catch(e){ statEl.textContent='换盘失败: '+e.message; }
 }
+window.__GRAYHM=()=>graySwapPlan();
 document.getElementById('bHo').onclick=()=>runHandover();
 let CPLAN=null, CIKS=null;
 async function runCart(){
