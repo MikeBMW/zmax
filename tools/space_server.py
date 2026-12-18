@@ -50,7 +50,8 @@ def _model_api(sub, method="GET", body=None, timeout=None, svc="intact"):
     import http.client
     import socket
     _f, _start, _unit = SVC.get(svc, SVC["intact"])
-    sock = os.environ.get("ZMAX_MODEL_SVC_SOCK") or os.path.join(REPO, "zmax_data", "run", _f)
+    _sockdir = os.environ.get("ZMAX_MODEL_SOCK_DIR") or os.path.join(REPO, "zmax_data", "run")
+    sock = os.environ.get("ZMAX_MODEL_SVC_SOCK") or os.path.join(_sockdir, _f)
 
     class _UnixConn(http.client.HTTPConnection):
         def __init__(self, path, to):
@@ -2289,6 +2290,19 @@ def main():
     ap.add_argument("--port", type=int, default=int(os.environ.get("SPACE_TRAY_PORT", 8888)))
     ap.add_argument("--host", default="0.0.0.0")
     a = ap.parse_args()
+    # 🧠 单进程模式: 同一个 PID 里托管 YOLO/SmolVLA/INTACT(+DiT) 与状态空间 (ZMAX_INPROC_MODELS=1)
+    #    默认 0 = 保持旧的独立模型进程 (unix socket 反代), 可随时开关回退。
+    if os.environ.get("ZMAX_INPROC_MODELS", "0").strip().lower() in ("1", "true", "yes", "on"):
+        try:
+            import inproc_model_host as _IMH
+            _info = _IMH.start_all(socket_dir=os.environ.get("ZMAX_MODEL_SOCK_DIR") or None,
+                                   warm=True, wait_warm=False)
+            print("[space-8888] inproc models started pid=%s sockets=%s threads=%s"
+                  % (_info.get("pid"), _info.get("sockets"), _info.get("threads")), flush=True)
+        except Exception as _e:                                 # noqa: BLE001
+            import traceback as _tb
+            print("[space-8888] inproc models FAIL: %s: %s\n%s"
+                  % (type(_e).__name__, _e, _tb.format_exc()[-1200:]), flush=True)
     srv = ThreadingHTTPServer((a.host, a.port), H)
     print("space/tray → http://127.0.0.1:%d/space/tray  (%s)" % (a.port, a.host), flush=True)
     srv.serve_forever()

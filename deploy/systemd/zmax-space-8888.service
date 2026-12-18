@@ -1,0 +1,29 @@
+[Unit]
+Description=Z-MAX space 8888 (单进程: 状态空间 + YOLO/SmolVLA/INTACT 模型)
+Documentation=file:/home/ubuntu/zmax/docs/zmax
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/zmax
+Environment=PYTHONUNBUFFERED=1
+Environment=ZMAX_INPROC_MODELS=1
+Environment=HF_HOME=/home/ubuntu/zmax/zmax_data/hf
+Environment=STABLEWM_HOME=/home/ubuntu/zmax/zmax_data/stable-wm-cache
+Environment=INTACT_POLICY=intact_l4_current
+Environment=INTACT_TASK=optical_insert
+Environment=INTACT_RUNTIME=root
+Environment=INTACT_DEVICE=cuda
+Environment=SMOLVLA_DEVICE=cuda
+Environment=YOLO_DEVICE=cpu
+Environment=PYTHONPATH=/home/ubuntu/zmax/src:/home/ubuntu/zmax/tools
+ExecStart=/home/ubuntu/zmax/gui-venv311/bin/python -u /home/ubuntu/zmax/tools/space_server.py --port 8888 --host 0.0.0.0
+Restart=always
+RestartSec=5
+StandardOutput=append:/var/log/zmax-space-8888.log
+StandardError=append:/var/log/zmax-space-8888.log
+
+[Install]
+WantedBy=multi-user.target
