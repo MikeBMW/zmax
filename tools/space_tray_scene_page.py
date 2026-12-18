@@ -1223,7 +1223,7 @@ SCENE_HTML = r"""<!DOCTYPE html>
 <div id="stage">
   <div id="seqbtns">
     <button class="sb vs" id="bVis" title="视觉引导: 顶视相机扫描桌面, 定位方盘/料盘/光模块位姿并编号 (只读, 不动臂)"><b>1</b>视觉引导</button>
-    <button class="sb" id="bTask" title="上料: 双臂从后面灰桌红色拉环方盘取件, 不翻转, 直接放入前面 tray 空槽; 轨迹经物理检查(抬升→绕基座→垂直下降), 不穿桌/不瞬移"><b>2</b>上料</button>
+    <button class="sb" id="bTask" title="上料: 右手单吸盘逐件 + 左手 ee4 4吸盘一次4件 (后灰桌红色拉环方盘 → 前 tray 4连空槽, 自动调吸盘间距); 轨迹经物理检查"><b>2</b>上料</button>
     <button class="sb" id="bFlipLoad" title="上料翻面: 双臂各自从后面灰桌的绿色拉环方盘取件 → 送入各自翻转电机(θ=0) → 翻转 180°(绿环由底面翻到上表面) → 再取件 → 放入前面黄桌 tray 空槽; 右手用近侧(-Y)方盘/翻转电机/料盘, 左手用远侧(+Y)方盘/翻转电机/料盘, 两半区不交叉、互不干扰"><b>7</b>上料翻面</button>
     <button class="sb ho" id="bHo" title="换盘: 空方盘叠到三层架子车中层垛顶(+40mm/层), 架顶垛顶那只满盘搬回桌面 (可反复换)"><b>3</b>换盘</button>
     <button class="sb ct" id="bCart" title="上车: 把摆满的 tray 盘搬到蓝色箱式小车上, 落在车上那只 tray 上面 (叠放)"><b>4</b>上车</button>
@@ -1907,17 +1907,57 @@ function buildArm(name, q, base){
   }
   arm.tcpMesh=new THREE.Mesh(new THREE.SphereGeometry(15,12,8), M.tcp); scene.add(arm.tcpMesh);
   arm.tcpMesh.visible=false;      // 原来那个红球会盖住法兰, 现在法兰就是 TCP 标志
-  // ---- 末端执行器: Festo OVEH + VAS-15 (真值同 /space/ee, 即 Festo 297464 样本) ----
-  //   口径: 只表示执行器本身 —— 2026-12-12 老倪「删掉吸盘下面的黄色光模块占位, 显示比例不对」
-  //   位姿: 世界对齐(吸嘴永远竖直), 不跟腕部姿态; 尺寸(mm): 法兰 ⌀63×12 · OVEH 107.3×50×49.6 · VAS-15 螺纹8 + 杯12
+  // ---- 末端执行器 ----
+  //   右手 (R): Festo OVEH-10 + 1×VAS-15 单吸盘 (真值同 /space/ee)
+  //   左手 (L): /space/ee4 4 吸盘并列模组: 法兰⌀63 + OVEH-10-H 107.3×50×49.6 +
+  //            歧管条 150(Y)×30(X)×14 + 4×(20Y×24X×18) 滑块 + 4×VAS-15;
+  //            4 杯沿 Y 等距 (±p/2, ±3p/2), 场景内间距可调 (标称 26–40, 实物方盘 24.58 时下限放到 24.0)
   const FL=12, FLD=63;                         // 法兰 ⌀63×12
+  const matSteel=new THREE.MeshStandardMaterial({color:0x9aa6b2,metalness:.5,roughness:.4});
+  const matBody =new THREE.MeshStandardMaterial({color:0x2a333f,roughness:.6,metalness:.15});
+  const matRub  =new THREE.MeshStandardMaterial({color:0x1b2229,roughness:.85});
+  if(name==='L'){
+    const OVL=107.3, OVW=50, OVH=49.6;
+    const BARL=150, BARW=30, BARH=14, BLKW=20, BLKD=24, BLKH=18, BBL=8;
+    const CUPD=15, CUPL=20;
+    const Z_FL=-FL, Z_BOT=Z_FL-OVH, Z_BAR=Z_BOT-BARH, Z_BLK=Z_BAR-BBL, Z_CUP=Z_BAR-CUPL;
+    const MOUTH=-Z_CUP;                        // 法兰→吸盘唇口 = 95.6
+    const mf=new THREE.Group(); scene.add(mf);
+    const fl=new THREE.Mesh(new THREE.CylinderGeometry(FLD/2,FLD/2,FL,32),matSteel);
+    fl.rotation.x=Math.PI/2; fl.position.set(0,0,-FL/2); mf.add(fl);
+    const ov=new THREE.Mesh(new THREE.BoxGeometry(OVL,OVW,OVH),matBody);
+    ov.position.set(0,0,Z_FL-OVH/2); mf.add(ov);
+    const disp=new THREE.Mesh(new THREE.BoxGeometry(1.4,26,18),
+      new THREE.MeshStandardMaterial({color:0x0f151b,roughness:.9}));
+    disp.position.set(OVL/2+0.7,0,Z_FL-OVH/2+3); mf.add(disp);
+    const bar=new THREE.Mesh(new THREE.BoxGeometry(BARW,BARL,BARH),matSteel);
+    bar.position.set(0,0,(Z_BOT+Z_BAR)/2); mf.add(bar);
+    const cups=[], ks=[-1.5,-0.5,0.5,1.5];
+    for(let i=0;i<4;i++){
+      const g=new THREE.Group(); mf.add(g); cups.push(g);
+      const sl=new THREE.Mesh(new THREE.BoxGeometry(BLKD,BLKW,BLKH),matSteel);
+      sl.position.set(0,0,(Z_BLK+Z_BAR+10)/2); g.add(sl);
+      const th=new THREE.Mesh(new THREE.CylinderGeometry(4.8,4.8,5,14),matSteel);
+      th.rotation.x=Math.PI/2; th.position.set(0,0,Z_BLK+2.5); g.add(th);
+      const CUPH=Z_BLK-Z_CUP;                // 12mm 露出杯高
+      const cup=new THREE.Mesh(new THREE.CylinderGeometry(CUPD/2*0.55,CUPD/2,CUPH,24),matRub);
+      cup.rotation.x=Math.PI/2; cup.position.set(0,0,(Z_BLK+Z_CUP)/2); g.add(cup);
+    }
+    arm.mod=mf; arm.mouth=-MOUTH; arm.ee4=true; arm.pitch=35;
+    arm._ee4={cups:cups, ks:ks};
+    arm.setPitch=function(p){
+      p=Number(p); if(!isFinite(p)) p=35;
+      p=Math.max(24.0,Math.min(40.0,p));
+      arm.pitch=p;
+      cups.forEach((g,i)=>{ g.position.y=ks[i]*p; });
+      return p;
+    };
+    arm.setPitch(35);
+  } else {
   const OVL=107.3, OVW=50, OVH=49.6;           // OVEH
   const CUPT=8, CUPL=20, CUPD=15;              // VAS-15: 螺纹 8 / 总长 20 / 杯 ⌀15
   const MOUTH=FL+OVH+CUPL;                     // 盘口(吸嘴端面)离 TCP = 81.6
   const mf=new THREE.Group(); scene.add(mf);   // 世界对齐(吸嘴永远竖直)
-  const matSteel=new THREE.MeshStandardMaterial({color:0x9aa6b2,metalness:.5,roughness:.4});
-  const matBody =new THREE.MeshStandardMaterial({color:0x2a333f,roughness:.6,metalness:.15});
-  const matRub  =new THREE.MeshStandardMaterial({color:0x1b2229,roughness:.85});
   // ① 机器人端法兰 ⌀63×12 (ISO 9409-1-50-4-M6)
   const fl=new THREE.Mesh(new THREE.CylinderGeometry(FLD/2,FLD/2,FL,32),matSteel);
   fl.rotation.x=Math.PI/2; fl.position.set(0,0,-FL/2); mf.add(fl);
@@ -1938,6 +1978,7 @@ function buildArm(name, q, base){
   const cup=new THREE.Mesh(new THREE.CylinderGeometry(CUPD/2*0.55,CUPD/2,CUPL-CUPT,24,1,false),matRub);
   cup.rotation.x=Math.PI/2; cup.position.set(0,0,-FL-OVH-CUPT-(CUPL-CUPT)/2); mf.add(cup);
   arm.mod = mf; arm.mouth = -MOUTH;            // 吸嘴端面 z (供需要时引用)
+  }
   ARM_PTS.push(arm); updateArm(arm);
   return arm;
 }
@@ -1955,6 +1996,22 @@ if(D.arms && D.arms.ok && D.arms.arms){
     ARMS[k]=buildArm(k, a.q_rad, a.base_mm);
   }
 }
+window.__EE4L={
+  get ee4(){ return !!(ARMS.L && ARMS.L.ee4); },
+  get pitch(){ return ARMS.L ? ARMS.L.pitch : null; },
+  get mouth(){ return ARMS.L ? Math.abs(ARMS.L.mouth||0) : null; },
+  get cupsY(){ return (ARMS.L && ARMS.L._ee4) ? ARMS.L._ee4.cups.map(g=>+g.position.y.toFixed(2)) : null; },
+  setPitch(p){ return (ARMS.L && ARMS.L.setPitch) ? ARMS.L.setPitch(p) : null; }
+};
+window.__CAM_LOOK=(tx,ty,tz,yawDeg,pitchDeg,dist,fov)=>{
+  try{
+    if(typeof TARGET==='undefined' || typeof V==='undefined') return false;
+    TARGET.set(tx,ty,tz); V.yaw=yawDeg*Math.PI/180; V.pitch=pitchDeg*Math.PI/180; V.dist=dist;
+    if(fov && window.__S && window.__S.cam){ const c=window.__S.cam; c.fov=fov; c.updateProjectionMatrix(); }
+    place(); draw(true);
+    return true;
+  }catch(e){ return false; }
+};
 
 
 /* 手腕相机 (eye-in-hand 仿真视角): 随腕部姿态 (tool0→tool1) 计算相机位姿 */
@@ -4500,6 +4557,22 @@ function _flipPlanViaKeys(arm,tp,opts){
   }
   return lastF;
 }
+function _carryApply(ctx, tcp, dzCarry, qt, e){
+  const ee=ctx.arm||null;
+  const p=(ee && ee.pitch!=null)?ee.pitch:35;
+  const t=(e==null)?1:e;
+  if(ctx.carryMany && ctx.carryMany.length){
+    ctx.carryMany.forEach(cm=>{
+      const m=cm.mesh; if(!m) return;
+      m.position.set(tcp.x, tcp.y+cm.k*p, tcp.z-dzCarry);
+      if(qt) m.quaternion.slerpQuaternions(qt.from, qt.to, t);
+    });
+  } else if(ctx.carry){
+    const m=ctx.carry;
+    m.position.set(tcp.x, tcp.y, tcp.z-dzCarry);
+    if(qt) m.quaternion.slerpQuaternions(qt.from, qt.to, t);
+  }
+}
 async function _flipArmTo(arm, target, ctx, gen, opts){
   const _tPlan0=performance.now();
   opts=opts||{};
@@ -4654,7 +4727,9 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
   if(window.__FAST_MOTION){
     arm.q=qs[N-1].slice(); const tcp=updateArm(arm);
     _live.tcp=[tcp.x,tcp.y,tcp.z]; _live.q=arm.q.slice(); _live.t=performance.now();
-    if(ctx.carry){ ctx.carry.position.set(tcp.x,tcp.y,tcp.z-dzCarry); if(qt) ctx.carry.quaternion.copy(qt.to); ctx.carry.updateMatrixWorld(true); }
+    _carryApply(ctx, tcp, dzCarry, qt, 1);
+    if(ctx.carry) ctx.carry.updateMatrixWorld(true);
+    if(ctx.carryMany) ctx.carryMany.forEach(cm=>cm.mesh&&cm.mesh.updateMatrixWorld(true));
     frameMinClr=plan.minClr; frameMaxStep=plan.maxDq; dur=1;
   } else {
   await _armAnim(gen, dur, (e,k)=>{
@@ -4671,19 +4746,14 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
     const cc=_flipClear(arm,q).min; if(cc<frameMinClr) frameMinClr=cc;
     arm.q=q; const tcp=updateArm(arm);
     _live.tcp=[tcp.x,tcp.y,tcp.z]; _live.q=arm.q.slice(); _live.t=performance.now();
-    if(ctx.carry){
-      ctx.carry.position.set(tcp.x,tcp.y,tcp.z-dzCarry);
-      if(qt) ctx.carry.quaternion.slerpQuaternions(qt.from, qt.to, e);
-    }
+    _carryApply(ctx, tcp, dzCarry, qt, e);
     draw();
   });
   arm.q=qs[N-1].slice(); const tcp=updateArm(arm);
   _live.tcp=[tcp.x,tcp.y,tcp.z]; _live.q=arm.q.slice(); _live.t=performance.now();
-  if(ctx.carry){
-    ctx.carry.position.set(tcp.x,tcp.y,tcp.z-dzCarry);
-    if(qt) ctx.carry.quaternion.copy(qt.to);
-    ctx.carry.updateMatrixWorld(true);
-  }
+  _carryApply(ctx, tcp, dzCarry, qt, 1);
+  if(ctx.carry) ctx.carry.updateMatrixWorld(true);
+  if(ctx.carryMany) ctx.carryMany.forEach(cm=>cm.mesh&&cm.mesh.updateMatrixWorld(true));
   }
   PHYS.log.push({tag:opts.tag||'', side:ctx.side, samples:plan.n, len:Math.round(plan.len),
     planMs:planMs,
@@ -4837,6 +4907,143 @@ function _redSrcSlots(side){
     : (b.xyz[1]-a.xyz[1] || b.xyz[0]-a.xyz[0]));
   return {cfg:cfg, src:src, slots:slots, trayId:cfg.trayId};
 }
+async function _ee4PitchTo(arm, p, ctx, gen, dur){
+  if(!arm || !arm.setPitch) return;
+  const a=(arm.pitch!=null)?arm.pitch:35;
+  p=Math.max(24.0,Math.min(40.0,+p));
+  if(Math.abs(p-a)<0.02){ arm.setPitch(p); return; }
+  const dz=(ctx&&ctx.cupOff)||0;
+  await _armAnim(gen, dur||280, (e,t)=>{
+    arm.setPitch(a+(p-a)*t);
+    const tc=arm.tcp;
+    if(tc && ctx && ctx.carryMany && ctx.carryMany.length)
+      _carryApply(ctx, {x:tc[0],y:tc[1],z:tc[2]}, dz, null, 1);
+    draw();
+  });
+  arm.setPitch(p);
+  const tc=arm.tcp;
+  if(tc && ctx && ctx.carryMany && ctx.carryMany.length){
+    _carryApply(ctx, {x:tc[0],y:tc[1],z:tc[2]}, dz, null, 1);
+    ctx.carryMany.forEach(cm=>cm.mesh&&cm.mesh.updateMatrixWorld(true));
+  }
+  draw();
+}
+/* 左手 ee4 4 吸盘批量: 源方盘里连续 4 件 (等距) + 前 tray 同一排连续 4 个空槽 (等距) */
+function _red4Batches(src, slots){
+  const PMIN=24.0, PMAX=40.0;
+  const rem=src.slice().sort((a,b)=>a.xyz[1]-b.xyz[1]);
+  const used=new Set(), out=[];
+  while(rem.length>=4){
+    let wi=-1, wp=0;
+    for(let i=0;i+3<rem.length;i++){
+      const ys=[rem[i].xyz[1],rem[i+1].xyz[1],rem[i+2].xyz[1],rem[i+3].xyz[1]];
+      const gp=[ys[1]-ys[0],ys[2]-ys[1],ys[3]-ys[2]];
+      const p=(gp[0]+gp[1]+gp[2])/3;
+      if(p<PMIN-0.2||p>PMAX+0.2) continue;
+      if(gp.every(v=>Math.abs(v-p)<=1.0)){ wi=i; wp=p; break; }
+    }
+    if(wi<0) break;
+    let best=null;
+    const rows={};
+    slots.forEach(s=>{ if(used.has(s)||!s.rc) return; const r=s.rc[0]; (rows[r]=rows[r]||[]).push(s); });
+    Object.keys(rows).map(Number).sort((a,b)=>a-b).forEach(r=>{
+      const arr=rows[r].filter(s=>!used.has(s)).sort((a,b)=>a.rc[1]-b.rc[1]);
+      for(let j=0;j+3<arr.length;j++){
+        const cols=[arr[j],arr[j+1],arr[j+2],arr[j+3]];
+        if(!(cols[1].rc[1]===cols[0].rc[1]+1 && cols[2].rc[1]===cols[0].rc[1]+2 && cols[3].rc[1]===cols[0].rc[1]+3)) continue;
+        const sy=cols.map(s=>s.xyz[1]);
+        const gp=[sy[1]-sy[0],sy[2]-sy[1],sy[3]-sy[2]];
+        const pp=(gp[0]+gp[1]+gp[2])/3;
+        if(pp<PMIN-0.2||pp>PMAX+0.2) continue;
+        if(!gp.every(v=>Math.abs(v-pp)<=1.0)) continue;
+        if(!best || (sy[0]+sy[3])>(best.sy[0]+best.sy[3])) best={cols:cols.slice(),p:pp,sy:sy};
+      }
+    });
+    if(!best) break;
+    const items=rem.slice(wi,wi+4).slice();
+    out.push({items:items, slots:best.cols, pitchSrc:wp, pitchDst:best.p});
+    items.forEach(it=>{ const k=rem.indexOf(it); if(k>=0) rem.splice(k,1); });
+    best.cols.forEach(s=>used.add(s));
+  }
+  return out;
+}
+const _EE4_KS=[-1.5,-0.5,0.5,1.5];
+async function _redSideRun4L(side, gen, limit, info){
+  info=info||_redSrcSlots(side);
+  let batches=_red4Batches(info.src, info.slots);
+  if(limit!=null && limit>0){
+    const mb=Math.max(1,Math.floor(+limit/4));
+    if(batches.length>mb) batches=batches.slice(0,mb);
+  }
+  const total=batches.length*4;
+  REDLOAD.total[side]=total; REDLOAD.done[side]=0;
+  if(!total) return;
+  const arm=ARMS[side]; if(!arm) throw new Error(side+' 缺少机械臂');
+  if(!arm.ee4) throw new Error(side+' 缺少 ee4 4吸盘模型');
+  const H=(D.module&&D.module.H)||10;
+  const MOUTH=Math.abs(arm.mouth||95.6), CUP=MOUTH+H/2;
+  const ctx={side:side, arm:arm, carry:null, carryMany:[], cupOff:CUP};
+  const Z=PHYS.Z_RED;
+  const dSrc=info.cfg.dirSource, dTray=info.cfg.dirTray;
+  let done=0, lastCenter=null;
+  for(let bi=0; bi<batches.length; bi++){
+    if(gen!==REDLOAD.tok || !REDLOAD.on) throw {cancel:true};
+    const b=batches[bi];
+    const items=b.items.slice().sort((a,c)=>a.xyz[1]-c.xyz[1]);
+    const slots=b.slots.slice().sort((a,c)=>a.xyz[1]-c.xyz[1]);
+    const cx=items.reduce((s,it)=>s+it.xyz[0],0)/4;
+    const cy=items.reduce((s,it)=>s+it.xyz[1],0)/4;
+    const cz=items.reduce((s,it)=>s+it.xyz[2],0)/4;
+    const dx=slots.reduce((s,it)=>s+it.xyz[0],0)/4;
+    const dy=slots.reduce((s,it)=>s+it.xyz[1],0)/4;
+    const dz=slots.reduce((s,it)=>s+it.xyz[2],0)/4;
+    const pSrc=b.pitchSrc, pDst=b.pitchDst;
+    if(pSrc<24.0||pSrc>40.0||pDst<24.0||pDst>40.0)
+      throw new Error('ee4 间距超出范围 '+pSrc.toFixed(2)+'→'+pDst.toFixed(2));
+    ctx.movingId=null;
+    ctx.piece={side:side, ring:'red', src:[cx,cy,cz], dst:[dx,dy,dz], movingId:null};
+    _corrPieceStart(ctx.piece);
+    const qs=items.map(it=>it.mesh.getWorldQuaternion(new THREE.Quaternion()));
+    /* ① 高位先把 4 杯间距调到方盘 4 件间距 → 垂直下降到 4 件上表面 */
+    await _ee4PitchTo(arm, pSrc, ctx, gen, 220);
+    await _flipArmTo(arm, [cx,cy,cz+CUP], ctx, gen, {tag:side+' pick4', Z:Z, dir:dSrc});
+    ctx.carry=null; ctx.carryMany=[];
+    items.forEach((it,i)=>{
+      const g=it.mesh;
+      if(g.parent!==scene) scene.attach(g);
+      if(g.userData) delete g.userData._rel;
+      CARRY.add(g);
+      ctx.carryMany.push({mesh:g, k:_EE4_KS[i]});
+    });
+    { const tc=arm.tcp; _carryApply(ctx,{x:tc[0],y:tc[1],z:tc[2]},CUP,null,1);
+      ctx.carryMany.forEach(cm=>cm.mesh.updateMatrixWorld(true)); }
+    /* ② 抬到安全高度 → 在高位把 4 杯间距从方盘间距调到 tray 槽距 (4 件一起变间距) */
+    await _flipArmTo(arm, [cx,cy,Z], ctx, gen, {tag:side+' lift4', Z:Z, dir:dSrc});
+    await _ee4PitchTo(arm, pDst, ctx, gen, 320);
+    /* ③ 带 4 件绕过基座到 tray 4 连空槽正上方 → 垂直下降一起放下 */
+    await _flipArmTo(arm, [dx,dy,Z], ctx, gen, {tag:side+' over4', Z:Z, dir:dTray});
+    await _flipArmTo(arm, [dx,dy,dz+CUP], ctx, gen, {tag:side+' place4', Z:Z, dir:dTray});
+    slots.forEach((sl,i)=>{
+      const g=items[i].mesh;
+      CARRY.delete(g);
+      g.position.set(sl.xyz[0], sl.xyz[1], sl.xyz[2]);
+      g.quaternion.copy(qs[i]);
+      g.updateMatrixWorld(true);
+      if(g.userData) delete g.userData._rel;
+    });
+    ctx.carryMany=[]; lastCenter=[dx,dy,dz];
+    done+=4; REDLOAD.done[side]=done;
+    if(gen!==REDLOAD.tok || !REDLOAD.on) throw {cancel:true};
+    statEl.textContent='上料(左 ee4 4吸盘) · R '+REDLOAD.done.R+'/'+REDLOAD.total.R
+      +' · L '+REDLOAD.done.L+'/'+REDLOAD.total.L
+      +' · 第 '+(bi+1)+'/'+batches.length+' 批 · 4 杯间距 '+pSrc.toFixed(2)+'→'+pDst.toFixed(2)+' mm';
+    try{ refreshCnt(); }catch(e){}
+    draw();
+    /* 空杯抬回安全高度, 准备下一批 (下一批高位调回方盘间距) */
+    await _flipArmTo(arm, [dx,dy,Z], ctx, gen, {tag:side+' retreat4', Z:Z, dir:dTray});
+  }
+  if(lastCenter) await _flipArmTo(arm, [lastCenter[0],lastCenter[1],Z], ctx, gen, {tag:side+' park4', Z:Z, dir:dTray});
+}
 async function _redSideRun(side, gen, limit){
   const info=_redSrcSlots(side);
   const src=info.src, slots=info.slots;
@@ -4888,16 +5095,18 @@ async function runRedLoad(opts){
   try{ healOverlaps(); }catch(e){}
   const infoR=_redSrcSlots('R'), infoL=_redSrcSlots('L');
   const nR=Math.min(infoR.src.length, infoR.slots.length);
-  const nL=Math.min(infoL.src.length, infoL.slots.length);
   const lim=(opts.limit!=null)?Math.max(0,+opts.limit|0):0;
-  if(!nR && !nL){ statEl.textContent='上料: 后灰桌红色拉环方盘里没有可取件 (或前 tray 无空槽)'; return; }
+  let batchesL=_red4Batches(infoL.src, infoL.slots);
+  if(lim>0 && batchesL.length) batchesL=batchesL.slice(0,Math.max(1,Math.floor(lim/4)));
+  const nB=batchesL.length;
+  if(!nR && !nB){ statEl.textContent='上料: 后灰桌红色拉环方盘里没有可取件 (或前 tray 无空槽/左手方盘凑不出连续4件)'; return; }
   REDLOAD.on=true; REDLOAD.tok++; REDLOAD.done={R:0,L:0}; REDLOAD.total={R:0,L:0}; REDLOAD.err=null;
   PHYS.log=[];
   const gen=REDLOAD.tok;
-  statEl.textContent='上料: 后灰桌红色拉环方盘 → 前 tray 空槽 (不翻转, 避障轨迹) …';
+  statEl.textContent='上料: 后灰桌红环 → 前 tray (右手单吸盘 + 左手 ee4 4吸盘批量; 不翻转, 避障轨迹) …';
   const ps=[];
   if(nR) ps.push(_redSideRun('R', gen, lim));
-  if(nL) ps.push(_redSideRun('L', gen, lim));
+  if(nB) ps.push(_redSideRun4L('L', gen, lim, infoL));
   try{
     let firstErr=null;
     const rs=await Promise.allSettled(ps.map(p=>p.catch(e=>{
@@ -4907,8 +5116,8 @@ async function runRedLoad(opts){
     if(firstErr) throw firstErr;
     if(gen===REDLOAD.tok && REDLOAD.on){
       statEl.textContent='✓ 上料完成 · R '+REDLOAD.done.R+'/'+REDLOAD.total.R
-        +' · L '+REDLOAD.done.L+'/'+REDLOAD.total.L
-        +' (后灰桌红色拉环直入前 tray, 不翻转; 无碰撞/无瞬移)';
+        +' (单吸盘) · L '+REDLOAD.done.L+'/'+REDLOAD.total.L
+        +' (ee4 4吸盘, 一次4件) (后灰桌红环直入前 tray; 无碰撞/无瞬移)';
     }
   }catch(e){
     REDLOAD.err=(e&&e.message)||String(e);
