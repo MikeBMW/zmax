@@ -220,17 +220,18 @@ function camGeo(rig){
   const l=rig.look;
   let r=V3.cross(l,[0,0,1]); if(Math.hypot(r[0],r[1],r[2])<1e-4) r=V3.cross(l,[0,1,0]); r=V3.norm(r);
   const u=V3.norm(V3.cross(r,l));
-  const hw=0.022,hh=0.012,hd=0.014, body=[];
+  // 与 /space/topcam 同型相机: 90(Y宽)×25(Z高)×25(X深)，FOV 87°×58°
+  const hw=0.045,hh=0.0125,hd=0.0125, body=[];
   for(const a of [-1,1]) for(const b of [-1,1]) for(const c of [-1,1]){
     body.push([rig.pos[0]+r[0]*hw*a+u[0]*hh*b+l[0]*hd*c,
                rig.pos[1]+r[1]*hw*a+u[1]*hh*b+l[1]*hd*c,
                rig.pos[2]+r[2]*hw*a+u[2]*hh*b+l[2]*hd*c]);
   }
-  const D=0.20, rad=D*Math.tan(29*Math.PI/180);
+  const D=0.20, radR=D*Math.tan(43.5*Math.PI/180), radU=D*Math.tan(29*Math.PI/180);
   const cone=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>[
-    rig.pos[0]+l[0]*D+r[0]*rad*a+u[0]*rad*b,
-    rig.pos[1]+l[1]*D+r[1]*rad*a+u[1]*rad*b,
-    rig.pos[2]+l[2]*D+r[2]*rad*a+u[2]*rad*b]);
+    rig.pos[0]+l[0]*D+r[0]*radR*a+u[0]*radU*b,
+    rig.pos[1]+l[1]*D+r[1]*radR*a+u[1]*radU*b,
+    rig.pos[2]+l[2]*D+r[2]*radR*a+u[2]*radU*b]);
   return {body,cone,r,u,l};
 }
 function drawRig(g,P2,rig,CG,big){
@@ -432,7 +433,7 @@ function drawIso(){
     g.fillText(nm, e[0]+4, e[1]);
   });
   g.fillStyle=C('--dim'); g.font='11px ui-monospace,monospace'; g.textAlign='left'; g.textBaseline='top';
-  g.fillText('单臂 · URDF 点云 · '+(RIG?('腕部相机 '+CAM_SIDE+'腕 '+(-28)+'mm轴/±52mm侧向 · FOV58° 仿真'):'相机已关')+
+  g.fillText('单臂 · URDF 点云 · '+(RIG?('腕部相机 '+CAM_SIDE+'腕 · topcam同型90×25×25 · −28mm轴/±52mm侧向 · FOV87°×58° 仿真'):'相机已关')+
              ' · TCP ('+(TP[0]*1000).toFixed(0)+', '+(TP[1]*1000).toFixed(0)+', '+(TP[2]*1000).toFixed(0)+') mm', 12, h-20);
 }
 function publish(id){
@@ -462,7 +463,7 @@ async function load(){
   document.getElementById('vT').textContent='('+(TP[0]*1000).toFixed(0)+', '+
       (TP[1]*1000).toFixed(0)+', '+(TP[2]*1000).toFixed(0)+')';
   document.getElementById('vCam').textContent = CAM_SIDE==='off'?'腕部相机: 关':
-      ('腕部相机: '+(CAM_SIDE==='R'?'右腕 +52mm':'左腕 −52mm')+' · p6−28mm·工具轴 → 看 TCP+170mm · FOV58° (仿真)');
+      ('腕部相机: '+(CAM_SIDE==='R'?'右腕 +52mm':'左腕 −52mm')+' · 与 topcam 同型 90×25×25 · p6−28mm·轴 ±52mm侧向 · FOV87°×58° (仿真)');
   document.title='space/arm · 带腕部相机 '+CAM_SIDE+' · TCP('+(TP[0]*1000).toFixed(0)+','+(TP[1]*1000).toFixed(0)+','+(TP[2]*1000).toFixed(0)+')';
   drawAll();
 }
@@ -500,7 +501,7 @@ function setCamSide(v){
   CAM_SIDE=v;
   [['R','bCamR'],['L','bCamL'],['off','bCamOff']].forEach(([k,id])=>document.getElementById(id).classList.toggle('on',k===v));
   document.getElementById('vCam').textContent = v==='off'?'腕部相机: 关':
-      ('腕部相机: '+(v==='R'?'右腕 +52mm':'左腕 −52mm')+' · p6−28mm·工具轴 → 看 TCP+170mm · FOV58° (仿真)');
+      ('腕部相机: '+(v==='R'?'右腕 +52mm':'左腕 −52mm')+' · 与 topcam 同型 90×25×25 · p6−28mm·轴 ±52mm侧向 · FOV87°×58° (仿真)');
   if(CHAIN) drawAll();
 }
 addEventListener('resize',()=>{ if(CHAIN) drawAll(); });

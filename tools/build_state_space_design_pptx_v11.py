@@ -40,14 +40,13 @@ def tx(s,x,y,w,h,text,size=14,bold=False,color=C_DARK,align=PP_ALIGN.LEFT,anchor
     return tb
 
 def header(s,title,sub=None,num=None):
-    bar=s.shapes.add_shape(MSO_SHAPE.RECTANGLE,0,0,13.333,0.92)
+    bar=s.shapes.add_shape(MSO_SHAPE.RECTANGLE,Inches(0),Inches(0),Inches(13.333),Inches(0.92))
     bar.fill.solid(); bar.fill.fore_color.rgb=C_BLUE; bar.line.fill.background()
-    acc=s.shapes.add_shape(MSO_SHAPE.RECTANGLE,0,0.92,13.333,0.06)
+    acc=s.shapes.add_shape(MSO_SHAPE.RECTANGLE,Inches(0),Inches(0.92),Inches(13.333),Inches(0.06))
     acc.fill.solid(); acc.fill.fore_color.rgb=C_ORANGE; acc.line.fill.background()
     tx(s,0.45,0.16,12.4,0.6,title,24,True,C_WHITE,anchor=MSO_ANCHOR.MIDDLE)
     if sub: tx(s,0.47,1.08,12.4,0.36,sub,12,False,C_SLATE)
-    if num:
-        tx(s,12.45,7.08,0.75,0.3,f"{num:02d}",10,True,C_GRAY,align=PP_ALIGN.RIGHT)
+    tx(s,12.45,7.08,0.75,0.3,f"{len(prs.slides):02d}",10,True,C_GRAY,align=PP_ALIGN.RIGHT)
     tx(s,0.45,7.1,7.5,0.3,"Z-MAX · 状态空间工位系统工程设计方案 V1.1 · 2026-12-18",8.5,False,C_GRAY)
 
 def bullets(s,x,y,w,h,items,size=13,color=C_DARK,bullet_color=C_ORANGE,spacing=1.12,gap=5):
@@ -111,7 +110,7 @@ bg.fill.solid(); bg.fill.fore_color.rgb=C_DARK; bg.line.fill.background()
 box(s,0,0,0.22,7.5,C_ORANGE)
 tx(s,0.85,1.15,11.5,0.8,"Z-MAX 状态空间工位",24,True,RGBColor(0x94,0xA3,0xB8))
 tx(s,0.85,1.95,11.5,1.3,"系统设计方案 · V1.1",44,True,C_WHITE)
-tx(s,0.85,3.35,11.6,0.9,"视觉系统与传感器布置  ·  单/4 吸盘末端  ·  VEH.5.422 导航调度  ·  单色 30 槽 Tray 全流程  ·  UPH 对比",17,False,RGBColor(0xCB,0xD5,0xE1))
+tx(s,0.85,3.35,11.6,0.9,"CAM-SUBSYS 视觉相机子系统（topcam + camring） · 带腕部相机手臂三视图  ·  单/4 吸盘末端  ·  VEH.5.422 导航 · 单色 30 槽 Tray · UPH 对比",15.5,False,RGBColor(0xCB,0xD5,0xE1))
 tx(s,0.85,4.6,11.5,0.4,"版本 V1.1   |   2026-12-18   |   内部技术方案",13,False,RGBColor(0x94,0xA3,0xB8))
 for i,(k,v) in enumerate([("4 吸盘 / 4 件拍","左手批量"),("10/97 Hook","VEH.5.422 已启用"),("30 槽单色","禁止混放"),("UPH 对比","保守 279.6 / 240.0")]):
     kv(s,0.85+i*3.02,5.35,2.82,1.05,k,v,C_ORANGE if i==3 else RGBColor(0x38,0xBD,0xF8),16,9)
@@ -119,7 +118,8 @@ for i,(k,v) in enumerate([("4 吸盘 / 4 件拍","左手批量"),("10/97 Hook","
 # 2 摘要
 s=slide(); header(s,"本轮更新摘要与关键结论","V1.0 → V1.1：视觉方案、末端对比、导航调度、单色 30 槽场景与 UPH 对比",2)
 bullets(s,0.55,1.58,6.2,5.2,[
- ("视觉：顶视单/双视（±57.5，透镜 z337，俯35°）；φ200 环前/后（±86，z456，俯35°可调 0–60°）；左右腕部 eye-in-hand；HMI 1大+6小 7 窗。",13),
+ ("视觉子系统：topcam + φ200 camring 装在同一立柱总成 = CAM-SUBSYS（1 个子系统）；带腕部相机的手臂三视图新增入 /space/arm（相机与 topcam 同型 90×25×25、FOV87°×58°；右/左腕 ±52mm 可切换）；camring 已入 /space/ 清单。",12.5),
+ ("顶视单/双视（±57.5，透镜 z337，俯35°）；φ200 环前/后（±86，z456，俯35°可调 0–60°）；HMI 1大+6小 7 窗；腕部相机用于取/放/翻转对位。",12.5),
  ("末端：/space/ee 单吸盘（OVEH-10-H+⌀15，嘴距81.6，含模块91.6）；/space/ee4 4×VAS-15 一吸盘一模块（34N，pitch 26–40，总高105.6），场景 clamp 24–40。",13),
  ("导航：VEH.5.422 统一入口 move/swap/load_blue/unload_red；station/fwd/aft 三车位、420mm/s；方盘换盘规则已实测（空盘中层、顶层同色满盘回灰桌）。",13),
  ("场景：单只 Tray 30 槽必须 30 红或 30 绿、不能混放；左4右1并发→方盘空换盘→满30→上车/换车/下车→切绿翻转。",13),
@@ -143,8 +143,13 @@ pic(s,os.path.join(FIGV,"fig_system_arch_v11.png"),0.35,1.5,12.65,5.15)
 s=slide(); header(s,"视觉系统总体布置：硬件尺寸 / 位置 / 高度 / 前后关系","台面 z=0；+X 前（黄桌Tray）/−X 后（灰桌方盘）；+Y 左；单位 mm",4)
 pic(s,os.path.join(FIGV,"fig_vision_layout_v11.png"),0.25,1.48,12.85,5.2)
 
+# 4.5 camera subsystem
+s=slide(); header(s,"视觉相机子系统 CAM-SUBSYS：topcam + camring 组装为 1 个子系统","同一立柱总成（立柱 φ140×328 + 法兰 φ189×12）：顶视相机 z≈337 + φ200 环/抱箍/钢条 + 环前/环后 z≈456；腕部相机与 topcam 同型但随臂运动",0)
+pic(s,os.path.join(FIGV,"fig_camera_subsystem_v11.png"),0.25,1.42,12.85,5.25)
+tx(s,0.45,6.78,12.4,0.35,"一个机械/感知子系统：① TOP-CAM 顶视单元 ② CAM-RING 环视单元 ③ 立柱/法兰/抱箍钢条/标定；输出图像+时间戳/帧龄 → 550C → VEH.5.252 YOLO → 引导/定位/复检",10.2,True,C_BLUE)
+
 # 5 topcam
-s=slide(); header(s,"顶视相机 /space/topcam：单前视 / 前后双视三视图","90×25×25 相机；立柱 φ140×328 + 法兰 φ189×12；俯 35°；FOV 87°×58°",5)
+s=slide(); header(s,"CAM-SUBSYS ① 顶视相机 /space/topcam 三视图（单前/双视）","90×25×25 相机（腕部相机同型）；立柱 φ140×328 + 法兰 φ189×12；俯 35°；FOV 87°×58°",0)
 pic(s,os.path.join(FIGV,"shot_topcam_dual.png"),0.3,1.45,8.35,5.05)
 box(s,8.85,1.55,4.1,4.95,C_LIGHT,radius=True)
 tx(s,9.0,1.68,3.8,0.4,"关键尺寸与关系",15,True,C_BLUE)
@@ -158,7 +163,7 @@ bullets(s,9.0,2.12,3.82,4.2,[
 ],size=12,gap=4)
 
 # 6 camring
-s=slide(); header(s,"φ200 环前后相机 /space/camring 三视图","OD200/ID168/带宽16/厚14，z=433..447；前+X 后−X；中心 (±86,0,453)，透镜 z≈456",6)
+s=slide(); header(s,"CAM-SUBSYS ② 环前后相机 /space/camring 三视图（已入清单）","OD200/ID168/带宽16/厚14，z=433..447；前+X 后−X；中心 (±86,0,453)，透镜 z≈456；同一立柱总成",0)
 pic(s,os.path.join(FIGV,"shot_camring.png"),0.25,1.45,8.55,5.1)
 box(s,9.0,1.58,3.95,4.95,C_LIGHT,radius=True)
 tx(s,9.15,1.7,3.65,0.4,"环/支架/相机",15,True,C_BLUE)
@@ -207,7 +212,7 @@ pic(s,os.path.join(FIGV,"shot_hmi_fig.png"),0.3,1.45,8.65,4.95)
 box(s,9.12,1.55,3.85,4.95,C_LIGHT,radius=True)
 tx(s,9.27,1.67,3.55,0.38,"腕部相机口径（仿真）",14,True,C_BLUE)
 bullets(s,9.27,2.08,3.55,3.0,[
- ("左右各1只，随腕部运动，无固定高度",11.5),
+ ("左右各1只，随腕部运动，无固定高度；与 topcam 同型 90×25×25",11.5),
  ("位置 = p6 − 28mm·工具轴 ± 52mm·侧向（右+52 / 左−52）",11.5),
  ("光轴指向 TCP 前方 +170mm；FOV 58°",11.5),
  ("④左腕/⑤右腕 实时显示；真机型号/支架/手眼标定待确认",11.5),
@@ -216,23 +221,26 @@ bullets(s,9.27,2.08,3.55,3.0,[
 box(s,9.27,5.25,3.5,1.05,RGBColor(0xFF,0xF7,0xED),line=RGBColor(0xFD,0xBA,0x74),radius=True)
 tx(s,9.38,5.32,3.3,0.9,"注意：HMI ②为演示取景48°/943；③为虚拟88°俯视，非实体相机；⑥/⑦为实体环相机 35° 位姿。",9.8,False,RGBColor(0x9A,0x34,0x12))
 
-# 9 arm page
-s=slide(); header(s,"/space/arm 单臂带腕部相机三视图与左右腕部相机视图","URDF 外形 + 当前姿态/TCP；三视图/轴测已画腕部相机（右腕/左腕/关切换，FOV58° 视锥），用于取放/翻转对位与复检",9)
-pic(s,os.path.join(FIGV,"shot_arm.png"),0.35,1.48,6.15,4.95)
-box(s,6.95,1.58,5.95,2.15,C_LIGHT,radius=True)
-tx(s,7.12,1.7,5.65,0.4,"/space/arm 页面",14,True,C_BLUE)
-bullets(s,7.12,2.12,5.65,1.5,[
- ("三视图 + 轴测显示 URDF 外形与腕部相机；当前姿态来自 8797 遥测，缺关节时按 URDF 零位并标 stale",11.5),
- ("用于核对机械臂本体、末端安装与工作空间关系；不冒充伺服/动力学",11.5),
-],gap=3)
-box(s,6.95,3.95,5.95,2.55,C_LIGHT,radius=True)
-tx(s,7.12,4.08,5.65,0.4,"左右手臂相机（腕部 eye-in-hand）",14,True,C_BLUE)
-bullets(s,7.12,4.48,5.65,1.9,[
- ("安装：法兰后 28mm、侧向 52mm（左/右镜像）；避开吸盘/模块遮挡",11.5),
- ("视线：沿工具轴指向 TCP 前方 +170mm；FOV 58°",11.5),
- ("拍照：取/放/翻转前静止位，带时间戳/帧龄；建议 >300ms 不闭环",11.5),
- ("现状：HMI ④⑤ 已有仿真视图；实体相机型号/分辨率/手眼标定待接入",11.5),
-],gap=3)
+# 9 arm with camera
+s=slide(); header(s,"带腕部相机的手臂：/space/arm 三视图 / 轴测","四视图均画橙色腕部相机 + 光轴 + FOV 视锥；相机与 /space/topcam 同型 90×25×25、FOV87°×58°；右腕(+52)/左腕(−52)/关切换",0)
+pic(s,os.path.join(FIGV,"shot_arm.png"),0.18,1.38,7.65,5.15,"/space/arm 实时页面：主视/俯视/左视/轴测 + 腕部相机（橙色）")
+pic(s,os.path.join(FIGV,"shot_arm_zoom_front.png"),8.0,1.42,2.55,2.55,"局部放大：腕部相机（橙色）+ FOV87°×58° 视锥")
+box(s,10.72,1.45,2.38,2.5,C_LIGHT,radius=True)
+tx(s,10.85,1.55,2.12,0.35,"相机装在哪",12.5,True,C_BLUE)
+bullets(s,10.85,1.92,2.15,1.95,[
+ ("p6 −28mm·工具轴 ±52mm·侧向",10.2),
+ ("光轴看 TCP+170mm",10.2),
+ ("机身与 topcam 同型 90×25×25",10.2),
+ ("俯角/视场 FOV87°×58°（仿真）",10.2),
+],size=10.2,gap=2)
+box(s,8.0,4.16,5.1,2.35,C_LIGHT,radius=True)
+tx(s,8.15,4.27,4.8,0.35,"页面与 PPT 要点",12.5,True,C_BLUE)
+bullets(s,8.15,4.66,4.85,1.8,[
+ ("四个视图都能看到相机本体、镜头、光轴与视锥，标签“腕部相机”",10.0),
+ ("顶部：右腕 (+52mm) / 左腕 (−52mm) / 关相机；按钮切换即重绘",10.0),
+ ("当前 8797 关节遥测缺失 → 页面按 URDF 零位显示并标 stale；真机相机与手眼标定待接入",10.0),
+ ("/space/tray/hmi ④⑤ 同时显示左右腕相机实时视角",10.0),
+],gap=2)
 
 # 10 ee vs ee4
 s=slide(); header(s,"末端执行器三视图：/space/ee 单吸盘 vs /space/ee4 4 吸盘","同一 OVEH-10-H 真空发生器；右手单吸盘 / 左手 4 吸盘一吸盘一模块",10)
@@ -399,6 +407,7 @@ tx(s,0.66,1.67,5.65,0.38,"结论",14,True,C_BLUE)
 bullets(s,0.66,2.07,5.62,1.7,[
  ("视觉方案/三视图/高度/前后/俯角调节/腕部相机/HMI 已齐全并入 Word+PPT",11.2),
  ("ee vs ee4 已量化：单拍4×、30槽30拍→8批；代价=+14mm/+0.2–0.28kg/共用真空",11.2),
+ ("相机子系统 CAM-SUBSYS（topcam+camring 同立柱）与带腕部相机手臂三视图已重写进 PPT；camring 已入 /space/ 清单",11.2),
  ("VEH.5.422 车体导航与换盘飞运已实测；单色30槽流程/接口约束已定义",11.2),
 ],gap=2)
 box(s,6.75,1.55,6.15,2.3,C_LIGHT,radius=True)
