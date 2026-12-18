@@ -473,7 +473,7 @@ SPACE_BASE = os.environ.get("ZMAX_SPACE_BASE", "http://127.0.0.1:8888")
 RUN_NODES = {
     "scene":  {"id": "VEH.5.501", "name": "数据源 AR场景⇄仿真⇄真机", "service": "/space/tray/scene"},
     "yolo":   {"id": "VEH.5.252", "name": "YOLO 目标检测", "service": "/space/model/yolo",
-               "adapter_note": "hook 服务页 /space/model/yolo 是 2D peg 检测器(对场景顶视帧 0 检出); 场景①真实 3D YOLO 模型在 /space/tray/scene/yolo_vision (models/yolo_tray_mod3d_pose.pt)"},
+               "adapter_note": "唯一 YOLO = 场景 YOLO3D (models/yolo_tray_mod3d_pose.pt, YOLO11n-Pose 4角点+PnP); /space/model/yolo 与 /space/tray/scene/yolo_vision 共用 8888 进程内同一单例权重, 2D peg 已退役"},
     "plan":   {"id": "VEH.5.261", "name": "测地线规划引导", "service": "/space/plan"},
     "ik":     {"id": "VEH.5.267", "name": "运动规划", "service": "/space/plan/ik"},
     "manifold": {"id": "VEH.5.435", "name": "流形引擎", "service": "/space/manifold"},

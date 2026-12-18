@@ -737,11 +737,11 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": "scene exec: %s" % e},
                                                   ensure_ascii=False), "application/json; charset=utf-8")
-        # 🧠 场景页 ① 视觉引导: 真 YOLO 推理 (models/yolo_tray_mod3d_pose.pt)
-        #    页面渲染 2 帧顶视图像 → 这里落到 gui-venv311 子进程跑 YOLO11n-Pose → 4 角点+标定平面反投影 → 3D box
+        # 🧠 场景页 ① 视觉引导: 统一场景 YOLO3D (进程内单例; 唯一 YOLO, 无子进程/没有 2D peg)
+        #    页面渲染 2 帧顶视图像 → 同进程 yolo_model_service.scene_vision()
+        #    (models/yolo_tray_mod3d_pose.pt: YOLO11n-Pose 4 角点 + PnP/平面约束 → 3D box)
         if u == "/space/tray/scene/yolo_vision":
             try:
-                import subprocess as _sp, tempfile as _tf
                 n = int(self.headers.get("Content-Length") or 0)
                 if n <= 0 or n > 8 * 1024 * 1024:
                     return self._send(413, json.dumps({"ok": False, "err": "body size %d" % n}), "application/json")
@@ -749,53 +749,60 @@ class H(BaseHTTPRequestHandler):
                 frames = body.get("frames") or []
                 if not frames or len(frames) > 4:
                     return self._send(400, json.dumps({"ok": False, "err": "frames 1~4"}), "application/json")
-                # 优先走常驻 YOLO 3D worker (模型只加载一次; 冷启动 ~4s → ~0.1s)
-                _t0w = time.time()
-                try:
-                    import urllib.request as _ur
-                    _wb = json.dumps({"frames": frames}, ensure_ascii=False).encode("utf-8")
-                    _wreq = _ur.Request("http://127.0.0.1:8899/infer", data=_wb,
-                                        headers={"Content-Type": "application/json"}, method="POST")
-                    with _ur.urlopen(_wreq, timeout=30) as _wr:
-                        _wout = json.loads(_wr.read().decode("utf-8"))
-                    if _wout.get("ok"):
-                        _wout["server_ms"] = round((time.time() - _t0w) * 1000, 1)
-                        _wout["engine"] = "resident-worker"
-                        return self._send(200, json.dumps(_wout, ensure_ascii=False),
-                                          "application/json; charset=utf-8")
-                except Exception:
-                    pass                                                    # noqa: BLE001
-                _tag = "%d_%d" % (os.getpid(), int(time.time() * 1000) % 100000000)
-                _rp = os.path.join("/dev/shm", "zmax_yolo3d_req_%s.json" % _tag)
-                _op = os.path.join("/dev/shm", "zmax_yolo3d_out_%s.json" % _tag)
-                with open(_rp, "w") as _f:
-                    json.dump({"frames": frames}, _f)
-                _py = os.path.join(REPO, "gui-venv311", "bin", "python")
-                _scr = os.path.join(REPO, "tools", "tray_yolo_3d_batch.py")
                 _t0 = time.time()
-                _pr = _sp.run([_py, _scr, "--req", _rp, "--out", _op], cwd=REPO,
-                              capture_output=True, text=True, timeout=35)
-                _ms = round((time.time() - _t0) * 1000, 1)
-                if _pr.returncode != 0 or not os.path.isfile(_op):
-                    _err = ((_pr.stderr or "") + "\n" + (_pr.stdout or ""))[-1200:]
-                    return self._send(500, json.dumps({"ok": False, "err": "yolo batch rc=%s" % _pr.returncode,
-                                                       "detail": _err, "ms": _ms}, ensure_ascii=False),
-                                      "application/json; charset=utf-8")
-                _out = json.load(open(_op))
-                _out["server_ms"] = _ms
+                _engine = "inproc-yolo3d"
                 try:
-                    os.unlink(_rp)
-                except OSError:
-                    pass
-                try:
-                    os.unlink(_op)
-                except OSError:
-                    pass
-                return self._send(200, json.dumps(_out, ensure_ascii=False),
+                    import inproc_model_host as _IMH
+                    _mod = _IMH.get_module("yolo")
+                except Exception:                                  # noqa: BLE001
+                    _mod = None
+                if _mod is None:
+                    import yolo_model_service as _mod                # 兜底: 同进程直接 import, 仍不起子进程
+                    _engine = "direct-yolo3d"
+                out = _mod.scene_vision(frames, imgsz=body.get("imgsz"), conf=body.get("conf"))
+                if isinstance(out, dict):
+                    out["server_ms"] = round((time.time() - _t0) * 1000.0, 1)
+                    out["engine"] = _engine
+                code = 200 if (isinstance(out, dict) and out.get("ok")) else 500
+                return self._send(code, json.dumps(out, ensure_ascii=False),
                                   "application/json; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": "yolo_vision: %s: %s" % (type(e).__name__, e)},
                                                   ensure_ascii=False), "application/json; charset=utf-8")
+        # 🤖 SmolVLA 看场景图: 页面渲染 480×480 真帧 → 同进程 SmolVLA → action [dx,dy,dz,grip] + 目标TCP
+        if u == "/space/tray/scene/smolvla_action":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n <= 0 or n > 8 * 1024 * 1024:
+                    return self._send(413, json.dumps({"ok": False, "err": "body size %d" % n}), "application/json")
+                body = json.loads(self.rfile.read(n).decode("utf-8"))
+                import space_smolvla_bridge as _SB
+                out = _SB.smolvla_scene_action(body)
+                code = 200 if (isinstance(out, dict) and out.get("ok")) else 500
+                return self._send(code, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "smolvla_action: %s: %s"
+                                                  % (type(e).__name__, e)}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+        # 🤖 SmolVLA 驱动场景 Three.js: 通过场景指令通道 (kind=smolvla) 让页面执行"渲染→推理→IK→动臂"
+        if u == "/space/tray/scene/smolvla_drive":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(min(max(0, n), 65536))
+                body = json.loads(raw.decode("utf-8")) if raw else {}
+                import space_scene_cmd as _CMD
+                steps = max(1, min(8, int(body.get("steps") or 1)))
+                cmd = _CMD.submit("smolvla", side=str(body.get("side") or "R").upper(),
+                                  steps=steps, dur_ms=body.get("dur_ms"))
+                res = _CMD.wait_cmd(cmd["id"], timeout=float(body.get("timeout") or 40))
+                return self._send(200, json.dumps({"ok": bool(res.get("ok")), "cmd": res},
+                                                  ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "smolvla_drive: %s: %s"
+                                                  % (type(e).__name__, e)}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
         if u == "/space/tray/scene/step_state":
             try:
                 import time as _t

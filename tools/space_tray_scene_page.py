@@ -1244,6 +1244,7 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" id="bShot" title="把当前画面(含件数看板)上传到服务端 zmax_data/screenshots/, 便于远端逐像素排查" style="border-color:#8a2be2;color:#8a2be2">📤 上报画面</button>
     <button class="b" id="bXls" title="导出节拍/UPH Excel (含甘特图)" style="border-color:#2e7d32;color:#2e7d32">⬇ 导出 Excel</button>
     <button class="b" id="bState" title="自动调度: 直接调用状态空间 VEH.5.522 总调度服务 /space/skill/orchestrate (task=auto): ①视觉引导 → ②上料 → ⑦上料翻面, 由 VEH.5.271 驱动本场景执行; 不打开新页面" style="border-color:#0369a1;color:#0369a1">自动调度</button>
+    <button class="b" id="bSmolvla" title="SmolVLA 看场景图: 页面渲染 480×480 真帧 → 同进程 SmolVLA (进程内单例) → action [dx,dy,dz,grip] → 目标 TCP → IK → Three.js 右臂动 3 步 (代理状态: metaworld 量纲投影, 未在 Z-MAX 场景微调)" style="border-color:#7c3aed;color:#7c3aed">🤖 SmolVLA 看场景驱动</button>
     <button class="b" id="bCorr" title="安全通道: 用 manifold 流形服务算一条搬运步的可行通道并渲染 (紫色=臂通道, 橙色=模块轨迹, 红框=膨胀障碍); 再点一次收起; 点左侧动作行可切到那一步" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
     <button class="b" id="bPit" title="引力坑: 用 /space/manifold 流形引擎的当前目标/吸引子 (势场引力坑), 在场景中显示红色引力坑标记; 再点一次收起" style="border-color:#dc2626;color:#dc2626">◎ 引力坑</button>
     <button class="b" id="bJog" title="关节 J1–J6 点动: 选左/右臂, 每个关节独立 − / + 转动 (支持按住连点); 场景内 URDF 运动学驱动, 不是真机" style="border-color:#b4530a;color:#b4530a">🎮 关节 J1–J6</button>
@@ -4033,6 +4034,19 @@ function runVision(){
   requestAnimationFrame(frame);
 }
 document.getElementById('bVis').onclick=()=>runVision();
+{ const _bSm=document.getElementById('bSmolvla');
+  if(_bSm) _bSm.onclick=async()=>{
+    if(_bSm.dataset.busy==='1') return;
+    _bSm.dataset.busy='1'; _bSm.disabled=true;
+    const oldTxt=_bSm.textContent; _bSm.textContent='SmolVLA 看场景图…';
+    try{
+      const r=await window.__SMOLVLA_DRIVE('R',{steps:3});
+      window.__SMOLVLA_LAST=r;
+      statEl.textContent='SmolVLA 看场景图 → 右臂 '+r.steps+' 步完成 · TCP '+JSON.stringify(r.tcp_before)+' → '+JSON.stringify(r.tcp_after);
+    }catch(e){ statEl.textContent='SmolVLA 失败: '+String((e&&e.message)||e); }
+    finally{ _bSm.dataset.busy='0'; _bSm.disabled=false; _bSm.textContent=oldTxt; }
+  };
+}
 /* ── ⑦ 上料翻面: 后灰桌绿色拉环方盘 → 翻转电机(0°→180°, 绿环翻到上表面) → 前黄桌 tray 空槽 ──
    分区 (左右手互不干扰): 右臂只进 -Y 半区 (源 G_tab0 / 翻转电机 flipS / 目标 R_tray1),
                             左臂只进 +Y 半区 (源 G_tab1 / 翻转电机 flipN / 目标 L_tray1).
@@ -6995,13 +7009,14 @@ setTimeout(resize,150); setTimeout(resize,600);
   const LAST={id:+(window.__SCENE_CMD_LAST||0), busy:false, lastRes:null, lastAt:null};
   const DRIVE_TOK={R:0, L:0}, DRIVE_BUSY={R:false, L:false};
   let NAV_BUSY=false;
+  let SMOLVLA_BUSY=false;
   window.__SCENE_CMD_LAST=LAST.id;
   const _slp=(ms)=>new Promise(r=>setTimeout(r,ms));
   async function _post(url, body){
     const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
     return await r.json().catch(()=>({}));
   }
-  function _sceneBusy(){ return !!(REDLOAD.on || FLIPLOAD.on || (PLAY&&PLAY.on) || DRIVE_BUSY.R || DRIVE_BUSY.L || NAV_BUSY); }
+  function _sceneBusy(){ return !!(REDLOAD.on || FLIPLOAD.on || (PLAY&&PLAY.on) || DRIVE_BUSY.R || DRIVE_BUSY.L || NAV_BUSY || SMOLVLA_BUSY); }
   function _driveQ(side, qGoal, ms){
     return new Promise(function(res, rej){
       const arm=ARMS[side]; if(!arm) return rej(new Error(side+' 缺少机械臂'));
@@ -7025,9 +7040,84 @@ setTimeout(resize,150); setTimeout(resize,600);
       requestAnimationFrame(step);
     });
   }
+  async function _smolvlaRenderFrame(side){
+    const FW=480, FH=480;
+    const cvs=renderer.domElement;
+    const wasV=VIS_MARKS.visible, wasC=CORR.visible;
+    VIS_MARKS.visible=false; CORR.visible=false;
+    const _oldPR=renderer.getPixelRatio();
+    renderer.setPixelRatio(1);
+    renderer.setSize(FW,FH,false);
+    const c2=cam.clone();
+    const v=(side==='L')?{t:[650,675,10],az:2.4}:{t:[650,-95,10],az:0.5};
+    const el=1.15, dist=1020;
+    c2.fov=50; c2.aspect=FW/FH; c2.near=10; c2.far=8000;
+    c2.up.set(-Math.sin(v.az), Math.cos(v.az), 0);
+    c2.position.set(v.t[0]+dist*Math.cos(el)*Math.cos(v.az),
+                    v.t[1]+dist*Math.cos(el)*Math.sin(v.az),
+                    v.t[2]+dist*Math.sin(el));
+    c2.lookAt(v.t[0],v.t[1],v.t[2]);
+    c2.updateProjectionMatrix(); c2.updateMatrixWorld(true);
+    renderer.render(scene,c2);
+    const dataUrl=cvs.toDataURL('image/jpeg',0.90);
+    renderer.setPixelRatio(_oldPR);
+    VIS_MARKS.visible=wasV; CORR.visible=wasC;
+    try{ resize(); }catch(e){}
+    draw(true);
+    return dataUrl;
+  }
+  async function _smolvlaStep(side, durMs){
+    const arm=ARMS[side]; if(!arm) throw new Error(side+' 缺少机械臂');
+    const tcp0=(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice());
+    const img=await _smolvlaRenderFrame(side);
+    const r=await _post('/space/tray/scene/smolvla_action',{side:side, image:img, tcp:tcp0,
+      arm_q:arm.q.slice(), source:'/space/tray/scene', instruction:'put the optical module into the tray slot'});
+    if(!r || !r.ok) throw new Error((r&&(r.err||r.reason))||'smolvla_action failed');
+    const tgt=(r.target_xyz||[]).map(Number);
+    if(tgt.length!==3 || tgt.some(v=>!isFinite(v))) throw new Error('smolvla target_xyz invalid');
+    const rel=[tgt[0]-arm.base[0], tgt[1]-arm.base[1], tgt[2]-arm.base[2]];
+    let q=ikSolve(arm.q.slice(), rel, 80, 2.0);
+    let t=tcpOf(q,arm.base), err=Math.hypot(t[0]-tgt[0],t[1]-tgt[1],t[2]-tgt[2]);
+    for(let k=0;k<3 && err>2.0;k++){ q=ikSolve(q, rel, 120, 1.5); t=tcpOf(q,arm.base);
+      err=Math.hypot(t[0]-tgt[0],t[1]-tgt[1],t[2]-tgt[2]); }
+    if(err>8.0) throw new Error('smolvla target 不可达: IK 残差 '+err.toFixed(1)+'mm');
+    await _driveQ(side, q, durMs==null?280:+durMs);
+    const tcpAfter=tcpOf(arm.q, arm.base);
+    return {ok:true, kind:'smolvla', side:side, action:r.action, delta_mm:r.delta_mm,
+      target_xyz:tgt, tcp_before:tcp0.map(v=>+v.toFixed(2)), tcp_after:tcpAfter.map(v=>+v.toFixed(2)),
+      q:arm.q.slice(), ik_err_mm:+err.toFixed(2), state_mode:r.state_mode,
+      image_hw:r.image_hw, image_source:r.image_source, infer_ms:r.infer_ms,
+      out_npz:r.out_npz, evidence_image:r.evidence_image, evidence_json:r.evidence_json};
+  }
+  async function smolvlaDrive(side, opts){
+    opts=opts||{};
+    if(SMOLVLA_BUSY) throw new Error('SmolVLA busy');
+    if(_sceneBusy()) throw new Error('scene busy: 动作进行中');
+    SMOLVLA_BUSY=true;
+    const steps=Math.max(1,Math.min(8,+(opts.steps||1)));
+    const rows=[];
+    try{
+      for(let i=0;i<steps;i++){
+        const one=await _smolvlaStep(side, opts.dur_ms);
+        rows.push(one);
+        statEl.textContent='SmolVLA 看场景图 → '+side+'臂 第 '+(i+1)+'/'+steps+' 步 · action '+JSON.stringify(one.action)+' · TCP Δ'+JSON.stringify(one.delta_mm)+'mm';
+      }
+    } finally { SMOLVLA_BUSY=false; }
+    const last=rows[rows.length-1]||{};
+    return {ok:true, kind:'smolvla', action:'smolvla', side:side, steps:steps,
+      actions:rows.map(x=>x.action), deltas_mm:rows.map(x=>x.delta_mm),
+      tcp_before:rows.length?rows[0].tcp_before:null, tcp_after:last.tcp_after||null,
+      q:last.q||null, results:rows, image_hw:last.image_hw, image_source:last.image_source,
+      state_mode:last.state_mode, stat:String(statEl.textContent||'')};
+  }
+  window.__SMOLVLA_DRIVE=smolvlaDrive;
   async function _execSceneCmd(c){
     const kind=String(c.kind||'').toLowerCase();
     const side=(String(c.side||'R').toUpperCase()==='L')?'L':'R';
+    if(kind==='smolvla'){
+      if(_sceneBusy()) throw new Error('scene busy: 动作进行中');
+      return await smolvlaDrive(side,{steps:c.steps, dur_ms:c.dur_ms});
+    }
     if(kind==='joint' || kind==='q'){
       if(REDLOAD.on || FLIPLOAD.on || (PLAY&&PLAY.on)) throw new Error('scene busy: 工艺动作进行中');
       let q=(Array.isArray(c.q)?c.q:[]).map(v=>+v);

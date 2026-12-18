@@ -232,26 +232,55 @@ def stage_models():
         f"action={act.get('action')} ms={act.get('ms')}")
     out["chain_action"] = _safe_json(_brief(act, ["ok", "stage", "node", "action", "action_dim", "ms", "reason"]))
 
-    # ---- 2.3 SmolVLA (真实训练集数据: parquet 状态 + mp4 帧 -> bag -> select_action) ----
+    # ---- 2.3 SmolVLA 看场景图 (真实 /space/tray/scene 顶部渲染帧 → ViT 编码 → 动作头; 不吃数据集 mp4) ----
     try:
+        import numpy as np
         import smolvla_model_service as SM
+        import space_smolvla_bridge as SB
         sw = SM._warmup()
         log(f"SmolVLA warmup: ok={sw.get('ok')} load={sw.get('load_s')}s device={sw.get('device')} "
             f"params={sw.get('params_m')}M")
         if not sw.get("ok"):
             raise RuntimeError("SmolVLA 未就绪: %s" % (sw.get("reason") or sw))
-        samp = SM._sample({"episode": 0, "frame": 40})
-        log(f"  SmolVLA /sample: ok={samp.get('ok')} bag={os.path.basename(samp.get('bag') or '')} "
-            f"source={samp.get('source', {}).get('parquet', '')}")
-        if not samp.get("ok"):
-            raise RuntimeError("SmolVLA 采样失败: %s" % samp.get("reason"))
-        sinf = SM._infer({"bag": samp["bag"]})
-        log(f"  SmolVLA /infer: ok={sinf.get('ok')} action={sinf.get('action')} "
-            f"chunk_recomputed={sinf.get('chunk_recomputed')} ms={sinf.get('ms')}")
+        fpath = os.path.join(ROOT, "zmax_data", "state_space", "scene_vision_frames.json")
+        if not os.path.isfile(fpath):
+            raise RuntimeError("缺少场景帧: %s (先在 /space/tray/scene 点 ① 视觉引导)" % fpath)
+        fj = json.load(open(fpath, encoding="utf-8"))
+        frames = fj.get("frames") or []
+        if not frames:
+            raise RuntimeError("scene_vision_frames.json 里没有 frames")
+        frame = next((f for f in frames if str(f.get("side")).upper() == "R"), frames[0])
+        img, rgb = SB.decode_scene_image(frame.get("img"), 480)
+        st = SB.scene_state_39([650.0, -95.0, 430.0])
+        t_sm = time.time()
+        enc = SM._stage_encode({"tensors": {"image": img},
+                                "instruction": "put the optical module into the tray slot"})
+        if not enc.get("ok"):
+            raise RuntimeError("encode 失败: %s" % (enc.get("reason") or enc))
+        emb = np.load(enc["out_npz"])["embeds"]
+        pol = SM._stage_policy({"tensors": {"embeds": emb, "state": st}})
+        if not pol.get("ok"):
+            raise RuntimeError("policy 失败: %s" % (pol.get("reason") or pol))
+        acts = np.load(pol["out_npz"])["actions"]
+        arr = np.asarray(acts, dtype="float32").reshape(-1, 4)
+        action = [round(float(v), 5) for v in arr[0].tolist()]
+        delta = [max(-45.0, min(45.0, v * 180.0)) for v in action[:3]]
+        sinf = {"ok": True, "action": action, "delta_mm": [round(v, 2) for v in delta],
+                "encode_ms": enc.get("ms"), "head_ms": pol.get("ms"),
+                "ms": round((time.time() - t_sm) * 1000, 1),
+                "embeds_shape": list(np.asarray(emb).shape), "chunk_shape": list(np.asarray(acts).shape),
+                "used_queue": False, "out_npz": pol.get("out_npz")}
+        log(f"  SmolVLA 看场景图: frames_from={fj.get('updated_at')} side={frame.get('side')} "
+            f"image_hw=[480,480] ViT embeds={list(np.asarray(emb).shape)} "
+            f"encode_ms={enc.get('ms')} head_ms={pol.get('ms')}")
+        log(f"    action={action} delta_mm={sinf['delta_mm']} (state_mode=scene_proxy_39d, 未在Z-MAX场景微调)")
         out["smolvla"] = _safe_json({
             "warmup": _brief(sw, ["ok", "load_s", "device", "params_m"]),
-            "sample": _brief(samp, ["ok", "episode", "frame", "image", "state", "action_gt", "bag", "source"]),
-            "infer": _brief(sinf, ["ok", "in", "ms", "chunk_recomputed", "action", "shape", "reason"]),
+            "scene_sample": {"frames_from": fj.get("updated_at"), "side": frame.get("side"),
+                             "image_source": "scene_vision_frames.json (场景页渲染)",
+                             "image_hw": [480, 480], "state_mode": "scene_proxy_39d"},
+            "infer": _brief(sinf, ["ok", "action", "delta_mm", "encode_ms", "head_ms",
+                                   "ms", "embeds_shape", "chunk_shape", "used_queue", "out_npz"]),
         })
     except Exception as e:  # noqa: BLE001
         out["errors"].append("smolvla: %s: %s" % (type(e).__name__, e))

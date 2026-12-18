@@ -38,8 +38,8 @@ pre{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;backgr
 </style></head><body><div class="w">
 
 <div style="font-size:12.5px;margin-bottom:8px"><a href="/space/model" style="color:#7fa8d0;text-decoration:none">‹ 模型总览</a></div>
-<h1><span id="dot" class="dot"></span>YOLO 检测服务 (L2)</h1>
-<div class="sub">独立进程 · 本机在役权重 · 内部 unix socket（不占端口） · 本页 <span class="mono">/space/model/yolo</span> · <span id="clock">—</span></div>
+<h1><span id="dot" class="dot"></span>YOLO 统一场景 3D 检测服务 (L2)</h1>
+<div class="sub">8888 同进程单例 (inproc_model_host 线程) · 唯一 YOLO = 场景 YOLO3D (YOLO11n-Pose 4 角点 + PnP/平面约束) · /space/model/yolo 与 /space/tray/scene/yolo_vision 共用同一权重 · <span id="clock">—</span></div>
 
 <div class="grid">
   <div class="card"><div class="k">权重</div><div class="v" id="mState">—</div><div class="k" id="mStateWhy"></div></div>
@@ -66,7 +66,7 @@ pre{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;backgr
   <button id="bReset">重置</button>
 </div>
 
-<div class="h">架构图 · 真实结构（backbone 23 层 → FPN+PAN neck → Detect 3 尺度 → NMS）</div>
+<div class="h">架构图 · 旧 2D peg 权重已退役；当前唯一 YOLO = 场景 YOLO3D: 顶视帧 → YOLO11n-Pose (box + 4 顶面角点) → PnP/水平面约束 → 3D center/yaw/top_z → 槽位映射</div>
 <svg viewBox="0 0 1120 944" style="width:100%;height:auto;border:1px solid var(--line);border-radius:12px;background:#0b0d0f">
   <defs>
     <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">

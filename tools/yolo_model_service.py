@@ -1,33 +1,24 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""🎯 YOLO 模型服务 — 与 INTACT / SmolVLA 同构的独立进程服务 (本机运行, 不依赖 AOI 远端)。
+"""🎯 统一 YOLO 服务 — 场景 YOLO3D (唯一 YOLO, 2D peg 权重已退役)。
 
-为什么独立进程 (同一套口径):
-  · 依赖隔离: ultralytics/torch 只在本进程, space_server 保持无 torch
-  · 崩溃隔离 + 权重重载只 /reset + /warmup, 不重启任何界面
-  · 多消费方共用一份常驻权重 (画布节点 / 检测页面 / 调试脚本)
+一个模型: models/yolo_tray_mod3d_pose.pt (YOLO11n-Pose)
+  · 2 类: 0=module_pan, 1=module_tray
+  · 2D box + 4 顶面角点 → PnP/水平面约束 (z=36 方盘 / z=10 料盘) → 3D center/yaw/top_z
+  · 与 /space/tray/scene/yolo_vision、调试脚本共用 tray_yolo_3d_batch.run_frames 同一份推理代码。
 
-接口 (unix socket zmax_data/run/yolo_model.sock; 8888 的 /space/model/api/yolo/* 反代到这里):
-  GET  /health                       {"ok":true}
-  GET  /status                       加载态 / 权重 / 类别 / 设备 / 调用计数 / 延迟 / 检测数
-  GET  /stage/graph                  模块图 (每级 in/out 形状 + 源码位置)
-  POST /warmup                       加载权重 (幂等)
-  POST /selftest                     只验权重与维度 (不跑 forward)
-  POST /sample {"source":"dataset","episode":0,"frame":120}
-                                     取**真帧**进 bag (数据集 mp4 帧, 或 {"image_path": 本机图片})
-  POST /stage/preprocess             图像 → letterbox 张量 + meta (ratio/pad)
-  POST /stage/forward                letterbox 张量 → 原始预测 [1, 4+nc, N] (未 NMS)
-  POST /stage/postprocess            原始预测 + meta → NMS → 原图像素框
-  POST /pipeline                     图像 → 框 (整链, 与 ultralytics predict 同口径)
-  POST /infer {"bag"|"image_path"}   一步检测 (整链 + 计数 + 耗时)
-  POST /reset                        释放模型
+进程口径:
+  · 在 zmax-space-8888 中由 inproc_model_host 以线程加载 (同一进程、同一单例权重)
+  · /space/model/api/yolo/* 反代到 unix socket; /space/tray/scene/yolo_vision 直接调用
+    本模块的 scene_vision()，不再起子进程、不再有第二个 2D peg 模型。
 
-诚实口径: 未加载/没有输入 → ok=false + reason; 检测数就是模型输出, 不补框、不调阈值骗数。
+接口 (unix socket zmax_data/run/yolo_model.sock):
+  GET  /health /status /stage/graph /graph
+  POST /warmup /selftest /sample /infer /reset
 """
 from __future__ import annotations
 
 import argparse
-import glob
 import json
 import os
 import socket
@@ -44,34 +35,34 @@ for _p in (ROOT, os.path.join(ROOT, "src"), HERE):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-# 在役权重 = 软链 (老倪口径: yolo_peg_live.pt 是唯一在役指针)
-CKPT_DEFAULT = os.path.join(ROOT, "models", "yolo_peg_live.pt")
-DS_DEFAULT = os.path.join(ROOT, "external/lerobot-smolvla-lew/data/smolvla_peg_v8_d1")
+CKPT_DEFAULT = os.environ.get("ZMAX_YOLO_WEIGHTS") or os.path.join(
+    ROOT, "models", "yolo_tray_mod3d_pose.pt")
+SCENE_FRAMES_DEFAULT = os.path.join(ROOT, "zmax_data", "state_space", "scene_vision_frames.json")
 
 BAG_DIR = os.environ.get("ZMAX_BAG_DIR") or "/dev/shm"
-BAG_PREFIX = "yolo_bag_"
-BAG_KEEP = int(os.environ.get("ZMAX_BAG_KEEP", "80"))
+BAG_PREFIX = "yolo_scene_bag_"
+BAG_KEEP = int(os.environ.get("ZMAX_BAG_KEEP", "40"))
 BAG_TTL_S = int(os.environ.get("ZMAX_BAG_TTL", "1800"))
 
-IMGSZ = int(os.environ.get("YOLO_IMGSZ", "640"))
+IMGSZ = int(os.environ.get("YOLO_IMGSZ", "768"))
 CONF = float(os.environ.get("YOLO_CONF", "0.25"))
 IOU = float(os.environ.get("YOLO_IOU", "0.45"))
-MAX_DET = int(os.environ.get("YOLO_MAX_DET", "300"))
 
-_LOCK = threading.Lock()
-_M: dict = {"m": None}
+_LOCK = threading.RLock()
+_M: dict = {"model": None}
 _ST: dict = {
     "t0": time.time(),
     "loaded": False,
     "loading": False,
     "load_s": None,
     "reason": None,
-    "device": os.environ.get("YOLO_DEVICE", "cpu"),   # 默认 CPU: 3M 参数, 不跟两个大模型抢显存
-    "ckpt": os.environ.get("YOLO_CKPT") or CKPT_DEFAULT,
+    "device": os.environ.get("YOLO_DEVICE", "cpu"),
+    "ckpt": CKPT_DEFAULT,
     "ckpt_realpath": None,
     "ckpt_bytes": None,
     "ckpt_mtime": None,
     "params_m": None,
+    "names": {},
     "dims": {},
     "calls": 0,
     "ok_calls": 0,
@@ -79,7 +70,31 @@ _ST: dict = {
     "last_ms": None,
     "last_ts": None,
     "last_dets": None,
+    "last_frames": None,
+    "last_counts": None,
     "last_err": None,
+}
+
+STAGE_GRAPH = {
+    "graph": [
+        {"stage": "decode",
+         "module": "场景页离屏渲染 R/L 顶视帧 (JPEG dataURL + 相机 K/mat)",
+         "in": {"frames": "[{side,img,cam:{K[9],mat[16],fov,w,h}}]"},
+         "out": {"im": "BGR HxWx3 (OpenCV)"},
+         "src": "tools/tray_yolo_3d_batch.py:18 decode_img()"},
+        {"stage": "forward",
+         "module": "YOLO11n-Pose 一次前向: 2D box + 4 顶面角点 keypoints",
+         "in": {"im": "BGR HxWx3", "imgsz": 768, "conf": 0.25},
+         "out": {"boxes": "[N,4] xyxy + conf + cls", "keypoints": "[N,4,2]"},
+         "src": "tools/tray_yolo_3d_batch.py:28 run_frames() → model.predict()"},
+        {"stage": "lift3d",
+         "module": "4 顶面角点 + PnP/水平面约束 → 3D center/yaw/top_z",
+         "in": {"keypoints": "[4,2]", "K": "[3,3]", "Rwc/twc": "相机外参"},
+         "out": {"center_mm": "[3]", "yaw_deg": "scalar", "top_z_mm": "36(方盘)/10(料盘)"},
+         "src": "tools/tray_yolo_3d_eval.py:38 lift_3d_box()"},
+    ],
+    "transport": "JSON over HTTP (请求含 dataURL 帧); 服务内单例权重只在 /warmup 加载",
+    "honesty": "统一为场景 YOLO3D 一个模型; models/yolo_peg_live.pt 2D peg 不再加载。",
 }
 
 
@@ -87,16 +102,57 @@ def _now() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _bags() -> dict:
+    try:
+        files = [f for f in os.listdir(BAG_DIR)
+                 if f.startswith(BAG_PREFIX) and f.endswith(".json")]
+        nbytes = sum(os.path.getsize(os.path.join(BAG_DIR, f)) for f in files)
+        st = os.statvfs(BAG_DIR)
+        free_mb = round(st.f_bavail * st.f_frsize / 1048576.0, 1)
+        total_mb = round(st.f_blocks * st.f_frsize / 1048576.0, 1)
+        return {"dir": BAG_DIR, "prefix": BAG_PREFIX, "files": len(files),
+                "mb": round(nbytes / 1048576.0, 2), "free_mb": free_mb, "total_mb": total_mb}
+    except OSError:
+        return {"dir": BAG_DIR, "prefix": BAG_PREFIX, "files": 0, "mb": 0}
+
+
+def _bag_prune() -> None:
+    try:
+        items = []
+        for fn in os.listdir(BAG_DIR):
+            if fn.startswith(BAG_PREFIX) and fn.endswith(".json"):
+                fp = os.path.join(BAG_DIR, fn)
+                items.append((os.path.getmtime(fp), fp))
+        now = time.time()
+        for mt, fp in items:
+            if now - mt > BAG_TTL_S:
+                try:
+                    os.unlink(fp)
+                except OSError:
+                    pass
+        items = [(mt, fp) for mt, fp in items if os.path.isfile(fp)]
+        items.sort()
+        for _mt, fp in items[:-BAG_KEEP] if len(items) > BAG_KEEP else []:
+            try:
+                os.unlink(fp)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
 def _ckpt_info() -> dict:
     ck = _ST["ckpt"]
     out = {"ckpt": ck}
     try:
-        real = os.path.realpath(ck)          # 软链解引用 = 真实在役文件
+        real = os.path.realpath(ck)
         if os.path.isfile(real):
-            out.update({"ckpt_realpath": real,
-                        "ckpt_bytes": os.path.getsize(real),
-                        "ckpt_mtime": time.strftime("%Y-%m-%d %H:%M:%S",
-                                                    time.localtime(os.path.getmtime(real)))})
+            out.update({
+                "ckpt_realpath": real,
+                "ckpt_bytes": os.path.getsize(real),
+                "ckpt_mtime": time.strftime("%Y-%m-%d %H:%M:%S",
+                                            time.localtime(os.path.getmtime(real))),
+            })
         else:
             out["ckpt_realpath"] = None
     except OSError:
@@ -107,469 +163,213 @@ def _ckpt_info() -> dict:
 def _basis() -> str:
     try:
         real = os.path.realpath(_ST["ckpt"])
-        return "软链 %s → %s" % (_ST["ckpt"], real) if real != _ST["ckpt"] else "本机权重文件（非软链）"
+        return "真实场景 YOLO3D 权重 %s" % (real if real != _ST["ckpt"] else _ST["ckpt"])
     except OSError:
         return "—"
 
 
-def _device():
-    import torch                                             # noqa: PLC0415
-    want = (_ST["device"] or "cpu").lower()
-    if want.startswith("cuda") and not torch.cuda.is_available():
-        return "cpu"
-    return want
-
-
-def _vram_mb():
-    try:
-        import torch                                         # noqa: PLC0415
-        if torch.cuda.is_available():
-            return {"alloc_mb": round(torch.cuda.memory_allocated() / 2**20, 1),
-                    "peak_mb": round(torch.cuda.max_memory_allocated() / 2**20, 1),
-                    "total_mb": round(torch.cuda.get_device_properties(0).total_memory / 2**20, 1)}
-    except Exception:                                        # noqa: BLE001
-        pass
-    return None
-
-
-def _bags() -> dict:
-    out = {"dir": BAG_DIR, "prefix": BAG_PREFIX, "files": 0, "mb": 0.0}
-    try:
-        st = os.statvfs(BAG_DIR)
-        out["free_mb"] = round(st.f_bavail * st.f_frsize / 2**20, 1)
-        out["total_mb"] = round(st.f_blocks * st.f_frsize / 2**20, 1)
-        n, sz = 0, 0
-        for fn in os.listdir(BAG_DIR):
-            if fn.startswith(BAG_PREFIX) and fn.endswith(".npz"):
-                try:
-                    sz += os.path.getsize(os.path.join(BAG_DIR, fn))
-                    n += 1
-                except OSError:
-                    pass
-        out["files"], out["mb"] = n, round(sz / 2**20, 2)
-    except OSError:
-        pass
-    return out
-
-
 def _warmup() -> dict:
-    """加载在役 YOLO (幂等)。真源 = models/yolo_peg_live.pt 软链。"""
-    if _M["m"] is not None and _ST["loaded"]:
-        return {"ok": True, "cached": True, "load_s": _ST["load_s"], "params_m": _ST["params_m"],
-                "dims": _ST["dims"], "reason": None}
-    _ST["loading"] = True
-    t0 = time.time()
-    try:
-        from ultralytics import YOLO                           # noqa: PLC0415
-        import torch                                           # noqa: PLC0415
-
-        ck = _ST["ckpt"]
-        if not os.path.isfile(ck):
-            raise FileNotFoundError("权重不在: %s" % ck)
-        m = YOLO(ck)
-        dev = _device()
-        m.model.to(dev).float().eval()
-        dims = {
-            "task": m.task,
-            "classes": {int(k): str(v) for k, v in m.names.items()},
-            "nc": int(getattr(m.model, "nc", 0)),
-            "imgsz": IMGSZ,
-            "stride": [int(s) for s in (m.model.stride.tolist() if hasattr(m.model.stride, "tolist")
-                                        else m.model.stride)],
-            "conf": CONF, "iou": IOU, "max_det": MAX_DET,
-            "pad_value": 114,
-            "letterbox": "方形 %dx%d（等价 ultralytics rect=False）" % (IMGSZ, IMGSZ),
-        }
-        _M["m"] = m
-        _ST.update({"loaded": True, "loading": False, "load_s": round(time.time() - t0, 2),
-                    "reason": None, "dims": dims, "device": dev,
-                    "params_m": round(sum(p.numel() for p in m.model.parameters()) / 1e6, 2)})
-        sys.stderr.write("[yolo-model] loaded %.2fs params=%.2fM device=%s classes=%s\n"
-                         % (_ST["load_s"], _ST["params_m"], dev, list(dims["classes"].values())))
-        return {"ok": True, "cached": False, "load_s": _ST["load_s"], "params_m": _ST["params_m"],
-                "dims": dims, "device": dev, "reason": None, "basis": _basis()}
-    except Exception as e:                                     # noqa: BLE001
-        _M["m"] = None
-        _ST.update({"loaded": False, "loading": False, "load_s": None,
-                    "reason": "%s: %s" % (type(e).__name__, e)})
-        sys.stderr.write("[yolo-model] warmup failed: %s\n" % (_ST["reason"],))
-        return {"ok": False, "reason": _ST["reason"], "trace": traceback.format_exc()[-900:]}
+    """加载场景 YOLO3D 权重 (幂等, RLock 可重入)。"""
+    with _LOCK:
+        if _ST["loaded"] and _M["model"] is not None:
+            return {"ok": True, "already": True, "loaded": True, "load_s": _ST["load_s"],
+                    "weights": os.path.relpath(_ST["ckpt"], ROOT), "names": _ST["names"],
+                    "params_m": _ST["params_m"], "device": _ST["device"]}
+        if not os.path.isfile(_ST["ckpt"]):
+            _ST.update({"loaded": False, "reason": "权重不存在: %s" % _ST["ckpt"]})
+            return {"ok": False, "reason": _ST["reason"]}
+        _ST.update({"loading": True, "reason": None})
+        t0 = time.time()
+        try:
+            from ultralytics import YOLO                         # noqa: PLC0415
+            model = YOLO(_ST["ckpt"])
+            try:
+                names = {int(k): str(v) for k, v in (model.names or {}).items()}
+            except Exception:                                   # noqa: BLE001
+                names = {0: "module_pan", 1: "module_tray"}
+            try:
+                params_m = round(sum(p.numel() for p in model.model.parameters()) / 1e6, 3)
+            except Exception:                                   # noqa: BLE001
+                params_m = None
+            dev = str(getattr(model, "device", "cpu") or "cpu")
+            _M["model"] = model
+            _ST.update({
+                "loaded": True, "loading": False,
+                "load_s": round(time.time() - t0, 2),
+                "names": names, "params_m": params_m, "device": dev,
+                "dims": {
+                    "classes": names, "nc": len(names),
+                    "imgsz": IMGSZ, "conf": CONF, "iou": IOU,
+                    "stride": [8, 16, 32], "pad_value": 114,
+                    "letterbox": "YOLO11n-Pose ultralytics predict (imgsz=%d)" % IMGSZ,
+                    "task": getattr(model, "task", "pose"),
+                    "geometry_planes_z_mm": {"module_pan": 36.0, "module_tray": 10.0},
+                },
+                **(_ckpt_info()),
+            })
+            sys.stderr.write("[yolo-model] loaded %s params_m=%s names=%s device=%s %.2fs\n"
+                             % (_ST["ckpt"], _ST["params_m"], _ST["names"], _ST["device"],
+                                _ST["load_s"]))
+            return {"ok": True, "loaded": True, "load_s": _ST["load_s"],
+                    "weights": os.path.relpath(_ST["ckpt"], ROOT),
+                    "names": _ST["names"], "params_m": _ST["params_m"],
+                    "device": _ST["device"]}
+        except Exception as e:                                  # noqa: BLE001
+            _ST.update({"loaded": False, "loading": False,
+                        "reason": "%s: %s" % (type(e).__name__, e)})
+            sys.stderr.write("[yolo-model] warmup failed: %s\n%s\n"
+                             % (_ST["reason"], traceback.format_exc()[-800:]))
+            return {"ok": False, "reason": _ST["reason"]}
 
 
 def _status() -> dict:
-    return {"ok": True, "service": "yolo", "ts": _now(),
+    with _LOCK:
+        _ST.update(_ckpt_info())
+        return {
+            "ok": True,
+            "service": "yolo-scene3d",
+            "ts": _now(),
             "uptime_s": round(time.time() - _ST["t0"], 1),
-            "loaded": _ST["loaded"], "loading": _ST["loading"], "load_s": _ST["load_s"],
-            "reason": _ST["reason"], "device": _ST["device"], "params_m": _ST["params_m"],
-            "dims": _ST["dims"], "ckpt": _ST["ckpt"], "ckpt_realpath": _ST["ckpt_realpath"],
-            "ckpt_bytes": _ST["ckpt_bytes"], "ckpt_mtime": _ST["ckpt_mtime"],
+            "loaded": _ST["loaded"],
+            "loading": _ST["loading"],
+            "load_s": _ST["load_s"],
+            "reason": _ST["reason"],
+            "device": _ST["device"],
+            "params_m": _ST["params_m"],
+            "ckpt": _ST["ckpt"],
+            "ckpt_realpath": _ST["ckpt_realpath"],
+            "ckpt_bytes": _ST["ckpt_bytes"],
+            "ckpt_mtime": _ST["ckpt_mtime"],
             "basis": _basis(),
-            "calls": _ST["calls"], "ok_calls": _ST["ok_calls"], "err_calls": _ST["err_calls"],
-            "last_ms": _ST["last_ms"], "last_dets": _ST["last_dets"],
-            "last_ts": _ST["last_ts"], "last_err": _ST["last_err"],
-            "vram": _vram_mb(), "bags": _bags()}
+            "dims": _ST["dims"],
+            "calls": _ST["calls"],
+            "ok_calls": _ST["ok_calls"],
+            "err_calls": _ST["err_calls"],
+            "last_ms": _ST["last_ms"],
+            "last_ts": _ST["last_ts"],
+            "last_dets": _ST["last_dets"],
+            "last_frames": _ST["last_frames"],
+            "last_counts": _ST["last_counts"],
+            "last_err": _ST["last_err"],
+            "bags": _bags(),
+            "scene_3d": {
+                "unified": True,
+                "weights": os.path.relpath(_ST["ckpt"], ROOT),
+                "classes": _ST["names"],
+                "retired_2d_peg": True,
+                "shared_by": ["/space/model/yolo", "/space/tray/scene/yolo_vision"],
+            },
+            "honesty": "唯一 YOLO = 场景 YOLO3D; 2D peg 权重已退役",
+        }
 
 
-# ═══════════════ 模块级拆分: letterbox / forward / NMS ═══════════════
-#
-# 真源 (ultralytics 8.4.126, 一字不改):
-#   utils/augment.py LetterBox        → 等比缩放 + 灰边 (114) 到 stride 的整数倍
-#   nn/tasks.py BaseModel.predict     → model.model(x) 出口是原始预测 (未 NMS)
-#   utils/ops.py non_max_suppression  → 置信度筛 + 类内 NMS + max_det 截断
-#   utils/ops.py scale_boxes          → 从 letterbox 坐标系还原到原图像素
-#
-# 拆分原则: 无状态 —— 每级只吃 bag 里的键; meta (ratio/pad/orig) 必须跟着传, 否则框还原不对。
-
-STAGE_GRAPH = {
-    "graph": [
-        {"stage": "preprocess", "module": "letterbox（等比缩放 + 114 灰边 → stride 整数倍）",
-         "in": {"image": "[H,W,3] uint8 或 [3,H,W] float 0..255/0..1"},
-         "out": {"tensor": "[1,3,%d,%d] float32" % (IMGSZ, IMGSZ),
-                 "meta": "ratio / pad_w / pad_h / orig_hw（还原框必须用）"},
-         "src": "ultralytics/utils/augment.py LetterBox"},
-        {"stage": "forward", "module": "YOLOv8 detect 头（backbone+neck+head，原始输出）",
-         "in": {"tensor": "[1,3,%d,%d] float32" % (IMGSZ, IMGSZ)},
-         "out": {"preds": "[1, 4+nc, N]（cx,cy,w,h + 类分数，未 NMS）"},
-         "src": "ultralytics/nn/tasks.py BaseModel.predict → model.model(x)"},
-        {"stage": "postprocess", "module": "NMS + 框还原",
-         "in": {"preds": "[1, 4+nc, N]", "meta": "ratio/pad/orig_hw"},
-         "out": {"boxes": "[k,4] xyxy 原图像素", "scores": "[k]", "classes": "[k]",
-                 "counts": "逐类计数"},
-         "src": "utils/nms.py non_max_suppression（8.4+；旧版在 utils/ops.py）+ ops.scale_boxes"},
-        {"stage": "pipeline", "module": "整链（与 ultralytics predict rect=False 同口径）",
-         "in": {"image": "同 preprocess"},
-         "out": {"boxes/scores/classes/counts": "同上", "preprocess_ms/forward_ms/nms_ms": "耗时分解"},
-         "src": "ultralytics/engine/model.py predict (本服务手写同序实现)",
-         "caveat": "ultralytics 默认 rect=True: 非方图只 pad 到 stride 倍数, 输入尺寸与方形 letterbox 不同 → 结果会不同"
-                   " (实测 640x480 图 rect=False 5 框 / rect=True 3 框, conf=0.02)"},
-    ],
-    "transport": "数组走 npz 袋子（默认 /dev/shm/yolo_bag_*.npz），JSON 只回形状/统计/框数组小的时候直接回",
-    "honesty": "检测数就是输出，不按需补框；阈值 conf/iou 在 /status 的 dims 里可见，改阈值要重启服务（环境变量）",
-}
-
-
-def _model():
-    m = _M["m"]
-    if m is None or not _ST["loaded"]:
-        raise RuntimeError("模型未加载 —— 先 POST /warmup (原因: %s)" % (_ST["reason"] or "未加载"))
-    return m
-
-
-def _bag(req: dict) -> tuple[dict, str]:
-    import numpy as np                                        # noqa: PLC0415
-    src = req.get("bag") or req.get("input_npz")
-    if src and not os.path.isabs(str(src)):
-        cand = os.path.join(ROOT, str(src))
-        if not os.path.isfile(cand) and os.path.isfile(os.path.join(BAG_DIR, str(src))):
-            cand = os.path.join(BAG_DIR, str(src))
-        src = cand
-    bag: dict = {}
-    if src and os.path.isfile(str(src)):
-        z = np.load(str(src), allow_pickle=True)
-        for k in z.files:
-            if z[k].dtype != object:
-                bag[k] = z[k]
-        return bag, "npz:%s" % src
-    if isinstance(req.get("tensors"), dict):
-        for k, v in req["tensors"].items():
-            bag[k] = np.asarray(v)
-        return bag, "inline"
-    raise RuntimeError("缺少输入: 传 bag=<npz 路径> 或 tensors={...} (键名见 /stage/graph)")
-
-
-def _stats(a) -> dict:
-    import numpy as np                                        # noqa: PLC0415
-    x = np.asarray(a)
-    if x.size == 0:
-        return {"shape": list(x.shape), "dtype": str(x.dtype), "empty": True}
-    return {"shape": list(x.shape), "dtype": str(x.dtype),
-            "min": round(float(x.min()), 4), "max": round(float(x.max()), 4)}
-
-
-def _bag_prune() -> None:
-    try:
-        items = []
-        for fn in os.listdir(BAG_DIR):
-            if fn.startswith(BAG_PREFIX) and fn.endswith(".npz"):
-                fp = os.path.join(BAG_DIR, fn)
-                try:
-                    items.append((os.path.getmtime(fp), fp))
-                except OSError:
-                    continue
-        now = time.time()
-        for mt, fp in items:
-            if now - mt > BAG_TTL_S:
-                try:
-                    os.unlink(fp)
-                except OSError:
-                    pass
-        items = [(mt, fp) for mt, fp in items if os.path.isfile(fp)]
-        items.sort()
-        for _mt, fp in (items[:-BAG_KEEP] if len(items) > BAG_KEEP else []):
-            try:
-                os.unlink(fp)
-            except OSError:
-                pass
-    except OSError:
-        pass
-
-
-def _save_out(name: str, arrays: dict) -> str:
-    import numpy as np                                        # noqa: PLC0415
-    os.makedirs(BAG_DIR, exist_ok=True)
-    p = os.path.join(BAG_DIR, "%s%s_%s.npz"
-                     % (BAG_PREFIX, name, time.strftime("%Y%m%d_%H%M%S_")
-                        + "%03d" % (int(time.time() * 1000) % 1000)))
-    np.savez(p, **arrays)
-    _bag_prune()
-    return p
-
-
-def _load_image(req: dict):
-    """从 bag / image_path / tensors 取一张图 → (HWC uint8 RGB, 来源说明)。"""
-    import numpy as np                                        # noqa: PLC0415
-    path = req.get("image_path")
-    if path:
-        p = path if os.path.isabs(str(path)) else os.path.join(ROOT, str(path))
-        if not os.path.isfile(p):
-            raise RuntimeError("图片不存在: %s" % p)
-        import cv2                                            # noqa: PLC0415
-        bgr = cv2.imread(p)
-        if bgr is None:
-            raise RuntimeError("读图失败: %s" % p)
-        return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), "file:%s" % p
-    bag, src = _bag(req)
-    if "image" not in bag:
-        raise RuntimeError("bag 缺少键 'image' (现有: %s)" % (",".join(sorted(bag)) or "空"))
-    img = np.asarray(bag["image"])
-    if img.ndim == 3 and img.shape[0] in (1, 3) and img.shape[2] not in (1, 3):
-        img = np.transpose(img, (1, 2, 0))                    # CHW → HWC
-    if img.dtype != np.uint8:
-        v = img.astype("float32")
-        if v.max() <= 1.5:
-            v = v * 255.0
-        img = np.clip(v, 0, 255).astype("uint8")
-    return img, src
-
-
-def _letterbox(img, new=IMGSZ, color=114, stride=32):
-    """与 ultralytics LetterBox(auto=False, scaleFill=False, scaleup=True) 同算法。"""
-    import cv2                                                # noqa: PLC0415
-    import numpy as np                                        # noqa: PLC0415
-    h, w = img.shape[:2]
-    r = min(new / h, new / w)                                 # scaleup=True
-    nw, nh = int(round(w * r)), int(round(h * r))
-    if (w, h) != (nw, nh):
-        img = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_LINEAR)
-    dw, dh = new - nw, new - nh
-    dw, dh = dw / 2, dh / 2                                   # center=True
-    top, bottom = int(round(dh - 0.1)), int(round(dh + 0.1))
-    left, right = int(round(dw - 0.1)), int(round(dw + 0.1))
-    out = cv2.copyMakeBorder(img, top, bottom, left, right, cv2.BORDER_CONSTANT,
-                             value=(color, color, color))
-    return out, {"ratio": float(r), "pad_w": float(left), "pad_h": float(top),
-                 "orig_hw": [int(h), int(w)], "new_hw": [int(out.shape[0]), int(out.shape[1])]}
-
-
-def _stage_preprocess(req: dict) -> dict:
-    import numpy as np                                        # noqa: PLC0415
-    img, src = _load_image(req)
-    t0 = time.time()
-    lb, meta = _letterbox(img)
-    arr = np.ascontiguousarray(lb.transpose(2, 0, 1)[None].astype("float32") / 255.0)
-    ms = (time.time() - t0) * 1000
-    out = _save_out("prep", {"tensor": arr,
-                             "meta": np.asarray(json.dumps(meta))})
-    return {"ok": True, "stage": "preprocess", "in": src, "ms": round(ms, 2),
-            "image_hw": [int(img.shape[0]), int(img.shape[1])],
-            "tensor": _stats(arr), "meta": meta, "out_npz": out,
-            "note": "张量已 /255 到 0..1; meta 必须跟到 postprocess, 否则框还原错位"}
-
-
-def _stage_forward(req: dict) -> dict:
-    import numpy as np                                        # noqa: PLC0415
-    import torch                                              # noqa: PLC0415
-    m = _model()
-    bag, src = _bag(req)
-    if "tensor" not in bag:
-        raise RuntimeError("bag 缺少键 'tensor' (先跑 /stage/preprocess)")
-    x = torch.from_numpy(np.asarray(bag["tensor"], dtype="float32")).to(_ST["device"])
-    t0 = time.time()
-    with torch.no_grad():
-        out = m.model(x)
-    if _ST["device"].startswith("cuda"):
-        torch.cuda.synchronize()
-    ms = (time.time() - t0) * 1000
-    preds = out[0] if isinstance(out, (tuple, list)) else out
-    arr = preds.detach().float().cpu().numpy()
-    keep = {"preds": arr}
-    if "meta" in bag:                       # meta 跟着预测走, 下一步 postprocess 直接可用
-        keep["meta"] = bag["meta"]
-    p = _save_out("fwd", keep)
-    return {"ok": True, "stage": "forward", "in": src, "ms": round(ms, 2),
-            "preds": _stats(arr), "out_npz": p,
-            "note": "原始预测未 NMS: 通道 0..3 是 cx,cy,w,h(letterbox 像素), 其后是各类分数"}
-
-
-def _nms(preds, meta, conf=CONF, iou=IOU, max_det=MAX_DET):
-    """ultralytics 同序: non_max_suppression → scale_boxes。"""
-    import numpy as np                                        # noqa: PLC0415
-    import torch                                              # noqa: PLC0415
-    try:                                                       # 8.4+: utils/nms.py; 旧版在 utils/ops.py
-        from ultralytics.utils import nms as _nms_mod          # noqa: PLC0415
-        _nms_fn = _nms_mod.non_max_suppression
-    except Exception:                                          # noqa: BLE001
-        from ultralytics.utils import ops as _ops              # noqa: PLC0415
-        _nms_fn = _ops.non_max_suppression
-    t = torch.from_numpy(np.asarray(preds, dtype="float32"))
-    t0 = time.time()
-    det = _nms_fn(t, conf_thres=conf, iou_thres=iou, max_det=max_det)[0]
-    nms_ms = (time.time() - t0) * 1000
-    if det is None or len(det) == 0:
-        return (np.zeros((0, 4), "float32"), np.zeros((0,), "float32"),
-                np.zeros((0,), "int32"), {}, nms_ms)
-    boxes = det[:, :4].clone()
-    r = float(meta["ratio"]) if isinstance(meta, dict) else float(meta["ratio"])
-    pw = float(meta["pad_w"]) if isinstance(meta, dict) else float(meta["pad_w"])
-    ph = float(meta["pad_h"]) if isinstance(meta, dict) else float(meta["pad_h"])
-    boxes[:, [0, 2]] -= pw
-    boxes[:, [1, 3]] -= ph
-    boxes /= r
-    b = boxes.cpu().numpy()
-    s = det[:, 4].cpu().numpy()
-    c = det[:, 5].cpu().numpy().astype("int32")
-    return b.astype("float32"), s.astype("float32"), c, None, nms_ms
-
-
-def _counts(classes, names) -> dict:
-    out: dict = {}
-    for c in classes:
-        k = names.get(int(c), str(int(c))) if isinstance(names, dict) else str(int(c))
-        out[k] = out.get(k, 0) + 1
-    return out
-
-
-def _stage_postprocess(req: dict) -> dict:
-    import numpy as np                                        # noqa: PLC0415
-    m = _model()
-    bag, src = _bag(req)
-    if "preds" not in bag:
-        raise RuntimeError("bag 缺少键 'preds' (先跑 /stage/forward)")
-    if "meta" in bag:
-        raw = bag["meta"]
-        meta = json.loads(str(raw.item() if getattr(raw, "shape", ()) == () else raw))
-    elif isinstance(req.get("meta"), dict):
-        meta = req["meta"]
-    else:
-        raise RuntimeError("缺少 meta (ratio/pad_w/pad_h) —— 从 /stage/preprocess 的 out_npz 里带过来")
-    b, s, c, _, nms_ms = _nms(bag["preds"], meta)
-    cnt = _counts(c, m.names)
-    p = _save_out("post", {"boxes": b, "scores": s, "classes": c})
-    return {"ok": True, "stage": "postprocess", "in": src, "nms_ms": round(nms_ms, 2),
-            "n": int(len(b)), "counts": cnt,
-            "boxes": [[round(float(x), 1) for x in row] for row in b[:40]],
-            "scores": [round(float(x), 3) for x in s[:40]],
-            "classes": [int(x) for x in c[:40]],
-            "n_shown": int(min(len(b), 40)), "out_npz": p,
-            "note": "框是原图像素 xyxy; 超过 40 个只回前 40 (全量在 out_npz)"}
-
-
-def _stage_pipeline(req: dict) -> dict:
-    import numpy as np                                        # noqa: PLC0415
-    import torch                                              # noqa: PLC0415
-    m = _model()
-    img, src = _load_image(req)
-    t_all = time.time()
-    lb, meta = _letterbox(img)
-    x = np.ascontiguousarray(lb.transpose(2, 0, 1)[None].astype("float32") / 255.0)
-    t0 = time.time()
-    with torch.no_grad():
-        out = m.model(torch.from_numpy(x).to(_ST["device"]))
-    if _ST["device"].startswith("cuda"):
-        torch.cuda.synchronize()
-    fwd_ms = (time.time() - t0) * 1000
-    preds = (out[0] if isinstance(out, (tuple, list)) else out).float().cpu().numpy()
-    b, s, c, _, nms_ms = _nms(preds, meta)
-    total = (time.time() - t_all) * 1000
-    cnt = _counts(c, m.names)
-    p = _save_out("pipe", {"boxes": b, "scores": s, "classes": c, "preds": preds})
-    return {"ok": True, "stage": "pipeline", "in": src, "total_ms": round(total, 1),
-            "forward_ms": round(fwd_ms, 1), "nms_ms": round(nms_ms, 2),
-            "pre_ms": round(total - fwd_ms - nms_ms, 2),
-            "image_hw": [int(img.shape[0]), int(img.shape[1])], "meta": meta,
-            "n": int(len(b)), "counts": cnt,
-            "boxes": [[round(float(v), 1) for v in row] for row in b[:40]],
-            "scores": [round(float(v), 3) for v in s[:40]],
-            "classes": [int(v) for v in c[:40]], "n_shown": int(min(len(b), 40)),
-            "out_npz": p,
-            "note": "整链 = letterbox → forward → NMS → 还原; 与 ultralytics predict 同口径"}
+def _scene_vision(frames, imgsz=None, conf=None) -> dict:
+    """在进程内对场景顶视帧做场景 YOLO3D 推理 (线程安全, 单例权重)。"""
+    with _LOCK:
+        if not _ST["loaded"] or _M["model"] is None:
+            r = _warmup()
+            if not r.get("ok"):
+                return {"ok": False, "reason": r.get("reason") or "模型未加载"}
+        if not frames:
+            return {"ok": False, "reason": "缺少 frames"}
+        t0 = time.time()
+        try:
+            import tray_yolo_3d_batch as _TYB                    # noqa: PLC0415
+            out = _TYB.run_frames(frames, weights=_ST["ckpt"],
+                                  imgsz=int(imgsz or IMGSZ),
+                                  conf=float(conf if conf is not None else CONF),
+                                  model=_M["model"])
+        except Exception as e:                                  # noqa: BLE001
+            _ST.update({"calls": _ST["calls"] + 1,
+                        "err_calls": _ST["err_calls"] + 1,
+                        "last_err": ("%s: %s" % (type(e).__name__, e))[:300],
+                        "last_ts": _now()})
+            return {"ok": False, "reason": "YOLO3D 推理失败: %s: %s" % (type(e).__name__, e),
+                    "trace": traceback.format_exc()[-900:]}
+        ms = round((time.time() - t0) * 1000.0, 1)
+        counts = []
+        total = 0
+        for fr in out.get("frames") or []:
+            n = int(fr.get("n") or len(fr.get("boxes_3d") or []))
+            counts.append({"side": fr.get("side"), "n": n})
+            total += n
+        out.update({"server_ms": ms, "engine": "inproc-yolo3d",
+                    "weights": os.path.relpath(_ST["ckpt"], ROOT)})
+        _ST.update({"calls": _ST["calls"] + 1, "ok_calls": _ST["ok_calls"] + 1,
+                    "last_ms": ms, "last_dets": total,
+                    "last_frames": len(frames), "last_counts": counts,
+                    "last_ts": _now()})
+        return out
 
 
 def _sample(req: dict) -> dict:
-    """真数据: 数据集 mp4 帧 (默认) 或本机图片 → bag。不生成、不造假图。"""
-    import numpy as np                                        # noqa: PLC0415
-    if req.get("image_path"):
-        img, src = _load_image(req)
-        p = _save_out("sample", {"image": img})
-        return {"ok": True, "bag": p, "image": list(img.shape), "source": src,
-                "note": "本机图片原样进 bag"}
-    ds = req.get("dataset") or DS_DEFAULT
-    ep = int(req.get("episode", 0))
-    fr = int(req.get("frame", 120))
-    vids = sorted(glob.glob(os.path.join(ds, "videos/**/*file-%03d.mp4" % ep), recursive=True))
-    if not vids:
-        return {"ok": False, "reason": "数据集里没有 episode %d 的视频 (videos/**/file-%03d.mp4)"
-                                      % (ep, ep)}
-    import cv2                                                # noqa: PLC0415
-    cap = cv2.VideoCapture(vids[0])
-    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    if fr >= n:
-        cap.release()
-        return {"ok": False, "reason": "frame %d 越界 (该视频 %d 帧)" % (fr, n)}
-    cap.set(cv2.CAP_PROP_POS_FRAMES, float(fr))
-    ok, bgr = cap.read()
-    cap.release()
-    if not ok:
-        return {"ok": False, "reason": "读帧失败: %s frame=%d" % (vids[0], fr)}
-    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-    p = _save_out("sample", {"image": rgb})
-    return {"ok": True, "bag": p, "image": list(rgb.shape),
-            "source": os.path.relpath(vids[0], ROOT),
-            "episode": ep, "frame": fr, "frames_in_video": n,
-            "note": "训练同域数据集真帧 (mp4 → RGB), 不是合成图"}
+    """取一帧真实场景渲染数据: 读场景页保存的 R/L 顶视帧 → JSON 袋子。"""
+    path = req.get("frames_json") or SCENE_FRAMES_DEFAULT
+    if not os.path.isabs(str(path)):
+        path = os.path.join(ROOT, str(path))
+    if not os.path.isfile(path):
+        return {"ok": False, "reason": "场景帧文件不存在: %s" % path}
+    j = json.load(open(path, encoding="utf-8"))
+    frames = j.get("frames") if isinstance(j, dict) else j
+    if not isinstance(frames, list) or not frames:
+        return {"ok": False, "reason": "场景帧文件没有 frames: %s" % path}
+    os.makedirs(BAG_DIR, exist_ok=True)
+    bp = os.path.join(BAG_DIR, "%s%s.json" % (
+        BAG_PREFIX, time.strftime("%Y%m%d_%H%M%S_") + "%03d" % (int(time.time() * 1000) % 1000)))
+    json.dump({"frames": frames, "source": path}, open(bp, "w", encoding="utf-8"),
+              ensure_ascii=False)
+    _bag_prune()
+    return {"ok": True, "bag": bp, "source": os.path.relpath(path, ROOT),
+            "n_frames": len(frames),
+            "sides": [f.get("side") for f in frames],
+            "note": "真实场景页顶视帧 (dataURL+相机外参); 与 /space/tray/scene/yolo_vision 同口径"}
 
 
 def _infer(req: dict) -> dict:
-    m = _model()
-    t0 = time.time()
-    img, src = _load_image(req)
-    import numpy as np                                        # noqa: PLC0415
-    import torch                                              # noqa: PLC0415
-    lb, meta = _letterbox(img)
-    x = np.ascontiguousarray(lb.transpose(2, 0, 1)[None].astype("float32") / 255.0)
-    with torch.no_grad():
-        out = m.model(torch.from_numpy(x).to(_ST["device"]))
-    if _ST["device"].startswith("cuda"):
-        torch.cuda.synchronize()
-    preds = (out[0] if isinstance(out, (tuple, list)) else out).float().cpu().numpy()
-    b, s, c, _, _nms_ms = _nms(preds, meta)
-    ms = (time.time() - t0) * 1000
-    cnt = _counts(c, m.names)
-    rows = [{"cls": int(ci), "name": m.names.get(int(ci), str(int(ci))),
-             "conf": round(float(si), 3),
-             "box": [round(float(v), 1) for v in bi]}
-            for bi, si, ci in zip(b, s, c)]
-    _ST.update({"calls": _ST["calls"] + 1, "ok_calls": _ST["ok_calls"] + 1,
-                "last_ms": round(ms, 1), "last_ts": _now(), "last_dets": int(len(b))})
-    p = _save_out("infer", {"boxes": b, "scores": s, "classes": c})
-    return {"ok": True, "in": src, "ms": round(ms, 1), "n": int(len(b)), "counts": cnt,
-            "detections": rows[:40], "n_shown": int(min(len(rows), 40)),
-            "image_hw": [int(img.shape[0]), int(img.shape[1])], "conf": CONF, "iou": IOU,
-            "out_npz": p,
-            "note": "阈值 conf=%s iou=%s 来自服务环境变量; 框为原图像素 xyxy" % (CONF, IOU)}
+    """检测一次: 接受 frames 列表或 /sample 生成的 JSON 袋子。"""
+    frames = req.get("frames")
+    src = "inline-frames"
+    if not frames:
+        bag = req.get("bag") or req.get("input_npz")
+        if bag:
+            if not os.path.isabs(str(bag)):
+                cand = os.path.join(ROOT, str(bag))
+                if not os.path.isfile(cand) and os.path.isfile(os.path.join(BAG_DIR, str(bag))):
+                    cand = os.path.join(BAG_DIR, str(bag))
+                bag = cand
+            if not os.path.isfile(str(bag)):
+                return _head({"ok": False, "reason": "bag 不存在: %s" % bag})
+            try:
+                j = json.load(open(str(bag), encoding="utf-8"))
+                frames = j.get("frames") if isinstance(j, dict) else j
+            except Exception as e:                              # noqa: BLE001
+                return _head({"ok": False, "reason": "bag 读取失败: %s: %s" % (type(e).__name__, e)})
+            src = "json:%s" % bag
+    if not frames:
+        return _head({"ok": False, "reason": "缺少输入: 传 frames=[{side,img,cam}] 或 bag=<JSON 路径>"})
+    out = _scene_vision(frames, imgsz=req.get("imgsz"), conf=req.get("conf"))
+    if not out.get("ok"):
+        return _head(out)
+    boxes = []
+    counts = {}
+    for fr in out.get("frames") or []:
+        for b in fr.get("boxes_3d") or []:
+            nm = b.get("class_name") or str(b.get("class_id"))
+            counts[nm] = counts.get(nm, 0) + 1
+            boxes.append({**b, "side": fr.get("side")})
+    rows = [{
+        "cls": b.get("class_name"), "class_id": b.get("class_id"),
+        "conf": b.get("conf"), "side": b.get("side"),
+        "center_mm": b.get("center_mm"), "yaw_deg": b.get("yaw_deg"),
+        "top_z_mm": b.get("top_z_mm"),
+    } for b in boxes]
+    _ST.update({"last_dets": len(boxes)})
+    return {**out, "in": src, "n": len(boxes), "counts": counts,
+            "detections": rows[:60], "n_shown": min(len(rows), 60),
+            "note": "统一场景 YOLO3D: 2D box+4角点+PnP → 3D box; 阈值 imgsz=%d conf=%s" % (IMGSZ, CONF)}
 
 
-def _head(m):
+def _head(m: dict) -> dict:
     _ST.update({"calls": _ST["calls"] + 1})
     if not m.get("ok"):
         _ST.update({"err_calls": _ST["err_calls"] + 1,
@@ -597,7 +397,7 @@ class _UnixHTTPServer(ThreadingHTTPServer):
 
 
 class H(BaseHTTPRequestHandler):
-    server_version = "zmax-yolo-model/1.0"
+    server_version = "zmax-yolo-scene3d/2.0"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *a):                           # noqa: A003
@@ -620,14 +420,14 @@ class H(BaseHTTPRequestHandler):
         if n <= 0:
             return {}
         try:
-            return json.loads(self.rfile.read(min(n, 4 * 1024 * 1024)).decode("utf-8"))
+            return json.loads(self.rfile.read(min(n, 8 * 1024 * 1024)).decode("utf-8"))
         except Exception:                                     # noqa: BLE001
             return {}
 
     def do_GET(self):                                         # noqa: N802
         p = self.path.split("?")[0].rstrip("/").lower()
         if p in ("/health", "/"):
-            return self._json(200, {"ok": True, "ts": _now(), "service": "yolo"})
+            return self._json(200, {"ok": True, "ts": _now(), "service": "yolo-scene3d"})
         if p == "/status":
             return self._json(200, _status())
         if p in ("/stage/graph", "/graph"):
@@ -636,51 +436,47 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):                                        # noqa: N802
         p = self.path.split("?")[0].rstrip("/").lower()
-        stages = {"/stage/preprocess": _stage_preprocess, "/stage/forward": _stage_forward,
-                  "/stage/postprocess": _stage_postprocess, "/pipeline": _stage_pipeline}
-        if p in stages:
-            body = self._body()
-            with _LOCK:
-                try:
-                    return self._json(200, stages[p](body))
-                except Exception as e:                        # noqa: BLE001
-                    return self._json(200, _head({"ok": False, "stage": p.strip("/"),
-                                                  "reason": "%s: %s" % (type(e).__name__, e),
-                                                  "trace": traceback.format_exc()[-900:]}))
         if p == "/warmup":
-            with _LOCK:
-                return self._json(200, _warmup())
+            return self._json(200, _warmup())
         if p == "/selftest":
             with _LOCK:
                 r = _warmup() if not _ST["loaded"] else {"ok": True}
-                return self._json(200, {"ok": bool(r.get("ok")) and _ST["loaded"],
-                                        "loaded": _ST["loaded"], "params_m": _ST["params_m"],
-                                        "dims": _ST["dims"], "reason": _ST["reason"],
-                                        "ckpt_realpath": _ST["ckpt_realpath"],
-                                        "ckpt_mtime": _ST["ckpt_mtime"],
-                                        "ckpt_bytes": _ST["ckpt_bytes"],
-                                        "basis": _basis(), "ts": _now()})
-        for path, fn in (("/sample", _sample), ("/infer", _infer)):
-            if p == path:
-                with _LOCK:
-                    try:
-                        return self._json(200, fn(self._body()))
-                    except Exception as e:                    # noqa: BLE001
-                        return self._json(200, _head({"ok": False, "reason": "%s: %s"
-                                                      % (type(e).__name__, e),
-                                                      "trace": traceback.format_exc()[-900:]}))
+                return self._json(200, {
+                    "ok": bool(r.get("ok")) and _ST["loaded"],
+                    "loaded": _ST["loaded"], "params_m": _ST["params_m"],
+                    "dims": _ST["dims"], "reason": _ST["reason"],
+                    "ckpt_realpath": _ST["ckpt_realpath"], "ckpt_mtime": _ST["ckpt_mtime"],
+                    "ckpt_bytes": _ST["ckpt_bytes"], "basis": _basis(), "ts": _now(),
+                    "unified_yolo": True,
+                })
+        if p == "/sample":
+            with _LOCK:
+                try:
+                    return self._json(200, _sample(self._body()))
+                except Exception as e:                        # noqa: BLE001
+                    return self._json(200, _head({"ok": False, "reason": "%s: %s"
+                                                  % (type(e).__name__, e),
+                                                  "trace": traceback.format_exc()[-900:]}))
+        if p == "/infer":
+            with _LOCK:
+                try:
+                    return self._json(200, _infer(self._body()))
+                except Exception as e:                        # noqa: BLE001
+                    return self._json(200, _head({"ok": False, "reason": "%s: %s"
+                                                  % (type(e).__name__, e),
+                                                  "trace": traceback.format_exc()[-900:]}))
         if p == "/reset":
             with _LOCK:
-                _M["m"] = None
-                try:
-                    import torch                              # noqa: PLC0415
-                    if torch.cuda.is_available():
-                        torch.cuda.empty_cache()
-                except Exception:                             # noqa: BLE001
-                    pass
-                _ST.update({"loaded": False, "load_s": None, "params_m": None, "dims": {}})
+                _M["model"] = None
+                _ST.update({"loaded": False, "load_s": None, "params_m": None,
+                            "names": {}, "dims": {}, "reason": None})
                 return self._json(200, {"ok": True, "reset": True, "ts": _now()})
         return self._json(404, {"ok": False, "reason": "unknown path %s" % self.path})
+
+
+def scene_vision(frames, imgsz=None, conf=None) -> dict:
+    """进程内直接调用入口 (space_server /space/tray/scene/yolo_vision 用)。"""
+    return _scene_vision(frames, imgsz=imgsz, conf=conf)
 
 
 def main():
@@ -693,8 +489,8 @@ def main():
     a = ap.parse_args()
     _ST.update(_ckpt_info())
     os.makedirs(os.path.dirname(a.unix), exist_ok=True)
-    sys.stderr.write("[yolo-model] %s unix=%s ckpt=%s (%s) device=%s\n"
-                     % (_now(), a.unix, _ST["ckpt"], _basis(), _ST["device"]))
+    sys.stderr.write("[yolo-model] %s unix=%s ckpt=%s (%s)\n"
+                     % (_now(), a.unix, _ST["ckpt"], _basis()))
     srv = _UnixHTTPServer(a.unix, H)
     if a.port:
         tcp = ThreadingHTTPServer((a.host, a.port), H)

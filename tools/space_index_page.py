@@ -66,10 +66,9 @@ ITEMS = [
  "输入 occ/n/src, 先算 task_plan2 再调 space_tray_scene_ik.build() 解 6 轴关节角 q (含 err/tilt/clear); "
  "场景页 ① 视觉引导 → task_plan → task_ik → ② 上料播放 · 源 tools/space_plan_service.py + space_tray_scene_task.task_ik",
  "2026-12-16 21:20"),
- ("model/yolo", "YOLO 模型服务 (peg/OPT_Gold 2D 在线 · 光模块 3D bbox 权重)",
+ ("model/yolo", "YOLO 场景 3D 检测服务 (统一 YOLO3D · 2D peg 已退役)",
  "YOLO11n-Pose 2.65M 参数 · 4 顶面角点+已知水平面约束 · 768 输入 · val 3D 中心均值 2.29mm · 真页 48/48 检出",
- "在线推理服务 tools/yolo_model_service.py (zmax-yolo-model.service), 页面 API 前缀 /space/model/api/yolo/{status,infer} · 权重 yolo_peg_live.pt; "
- "另有 3D 权重 models/yolo_tray_mod3d_pose.pt 被场景页 ① 视觉引导经 /space/tray/scene/yolo_vision 调用 · 源 tools/space_yolo_page.py",
+ "唯一 YOLO = 场景 YOLO3D · 8888 进程内单例 (inproc_model_host 线程) · /space/model/yolo 与 /space/tray/scene/yolo_vision 共用同一权重 · 2D peg 已退役 · 源 tools/space_yolo_page.py",
  "2026-12-16 21:00"),
  ("tray/hmi", "★ Z100FD 摆盘工位 HMI · 按 Visio 规格的可点界面",
      "登录 → 总览(七画面: ①场景3D / ②前视 / ③俯视 / ④左腕 / ⑤右腕 / ⑥环前 / ⑦环后, 点谁放大谁; ②为圆柱顶唯一前视相机 (原顶视改名, 删原⑥后视窗口); ⑥⑦为顶视柱 φ200 安装环前后相机视角) · 控制面板(吸盘1-4·夹爪1-4·变距1-2·双臂各6轴) · 作业流程(上料/下料各5步 + UPH 节拍实时) · 配置选择(三配置 880·660·450 + 11 机种表)",

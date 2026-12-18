@@ -120,3 +120,14 @@ def stop_all():
         except Exception:                                       # noqa: BLE001
             pass
         _HOST["servers"].pop(name, None)
+
+
+def get_module(name: str):
+    """返回进程内已加载的模型服务模块 (供同进程直接调用, 不再绕 socket/子进程)。"""
+    return _HOST["mods"].get(name)
+
+
+def status():
+    return {"pid": os.getpid(), "warmed": dict(_HOST["warmed"]),
+            "warming": bool(_HOST["warming"]), "mods": list(_HOST["mods"].keys()),
+            "threads": list(_HOST["threads"].keys())}
