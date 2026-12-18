@@ -1,0 +1,1082 @@
+{
+ "generated_at": "2026-12-18 08:33:03 +0800",
+ "version": "V1.1",
+ "source_note": "本版为 2026-12-18 更新；场景/页面/接口均为本机 8888 实测或页面真源；真机 Thor/真实相机/标定/安全联锁未验证。",
+ "state_space": {
+  "n_nodes": 97,
+  "n_links": 251,
+  "enabled": 10,
+  "enabled_nodes": [
+   {
+    "id": "VEH.5.252",
+    "name": "🎯 YOLO 目标检测",
+    "service": "/space/model/yolo",
+    "method": "GET",
+    "state": "enabled"
+   },
+   {
+    "id": "VEH.5.501",
+    "name": "📦 数据源 (AR场景 ⇄ 仿真 ⇄ 真机)",
+    "service": "/space/tray/scene",
+    "method": "GET",
+    "state": "enabled"
+   },
+   {
+    "id": "VEH.5.435",
+    "name": "🧮 流形引擎 (Manifold Engine · 编码→投影→度量→导航→反馈)",
+    "service": "/space/manifold",
+    "method": "GET",
+    "state": "enabled"
+   },
+   {
+    "id": "VEH.5.270",
+    "name": "放置",
+    "service": "/space/skill/precision",
+    "method": "GET",
+    "state": "enabled"
+   },
+   {
+    "id": "VEH.5.422",
+    "name": "🏆 L4 · 工作安全 + 物理世界导航 (记忆: 前额叶)",
+    "service": "/space/tray/scene/nav",
+    "method": "POST",
+    "state": "enabled"
+   },
+   {
+    "id": "VEH.5.267",
+    "name": "运动规划",
+    "service": "/space/plan/ik",
+    "method": "GET",
+    "state": "enabled"
+   },
+   {
+    "id": "VEH.5.271",
+    "name": "⚙️ 动作执行器 (L2 收口 · 授权/闸/到位)",
+    "service": "/space/skill/exec",
+    "method": "GET",
+    "state": "enabled"
+   },
+   {
+    "id": "VEH.5.261",
+    "name": "🧭 测地线规划引导",
+    "service": "/space/plan",
+    "method": "GET",
+    "state": "enabled"
+   },
+   {
+    "id": "VEH.5.268",
+    "name": "⑬ 自动翻转 · SK13",
+    "service": "/space/skill/flip",
+    "method": "POST",
+    "state": "enabled"
+   },
+   {
+    "id": "VEH.5.522",
+    "name": "🧭 总调度 Orchestrator (L2看清·L3理解·L4预测·11D保命 · 分层仲裁/降级)",
+    "service": "/space/skill/orchestrate",
+    "method": "GET",
+    "state": "enabled"
+   }
+  ],
+  "updated_at": "2026-12-18T08:33:02+0800",
+  "veh5422_hook": {
+   "id": "VEH.5.422",
+   "name": "🏆 L4 · 工作安全 + 物理世界导航 (记忆: 前额叶)",
+   "service": "/space/tray/scene/nav",
+   "method": "POST",
+   "state": "enabled"
+  }
+ },
+ "scenario": {
+  "tray": {
+   "nX": 3,
+   "nY": 10,
+   "slots_per_tray": 30,
+   "trays_on_table": 2,
+   "two_tray_slots": 60,
+   "rule": "each tray mono-color: 30 red or 30 green, no mixing"
+  },
+  "pan": {
+   "slots_per_pan": 12,
+   "gray_slots": 4,
+   "rack_middle_z": -295.0,
+   "rack_top_z": 20.0,
+   "middle_pitch_mm": 40.0,
+   "middle_cap": 7
+  },
+  "hands": {
+   "R": "single suction VAS-15, 1 module/pick",
+   "L": "ee4 4x VAS-15, 4 modules/pick, pitch 26-40 nominal, scene clamp 24-40"
+  },
+  "phases": [
+   "red fill to 30 (two trays, same color)",
+   "pan empty->VEH.5.422 swap_pan",
+   "tray full->VEH.5.422 load_blue(上车)->swap(换车)->unload_red(下车)",
+   "switch recipe to green (no mixing)",
+   "green fill to 30 (flip 180°)",
+   "pan empty->swap_pan",
+   "tray full->cart flow"
+  ]
+ },
+ "ee": {
+  "single": {
+   "name": "吸盘末端执行器 (Festo OVEH)",
+   "model": "OVEH-10-H-Q6-G18-UA-C-PNLK-R12-HRC",
+   "pn": "8205189",
+   "flD": 63.0,
+   "flT": 12.0,
+   "pcd": 50.0,
+   "b1": 107.3,
+   "b2": 50.0,
+   "h1": 49.6,
+   "cupD": 15.0,
+   "cupL": 20.0,
+   "modL": 149.7,
+   "modW": 22.58,
+   "modT": 10.0,
+   "weight": 415,
+   "cupWeight": 11,
+   "force": 8.5,
+   "src": "Festo 297464 OVEH 尺寸表 / VAS-VASB 样本",
+   "note": "OVEH 107.3×50×49.6 415g · VAS-15 ⌀15 L20 8.5N · ISO 9409-1-50-4-M6 (PCD50 4×M6)"
+  },
+  "four": {
+   "name": "4 吸盘并列可调间距吸盘模组 (一吸盘一光模块: OVEH + 4×VAS-15 + 150 歧管条)",
+   "model": "OVEH-10-H + 4×VAS-15-1/8-PUR-B + slotted manifold 150(Y)×30(X)×14 + 4×光模块",
+   "pn": "8205189 + 4×1396087",
+   "nCup": 4,
+   "nModule": 4,
+   "pitch": 35.0,
+   "pitchMin": 26.0,
+   "pitchMax": 40.0,
+   "flD": 63.0,
+   "flT": 12.0,
+   "pcd": 50.0,
+   "b1": 107.3,
+   "b2": 50.0,
+   "h1": 49.6,
+   "barL": 150.0,
+   "barW": 30.0,
+   "barH": 14.0,
+   "blkW": 20.0,
+   "blkD": 24.0,
+   "blkH": 18.0,
+   "blkBelow": 8.0,
+   "cupD": 15.0,
+   "cupL": 20.0,
+   "modL": 149.7,
+   "modW": 22.58,
+   "modT": 10.0,
+   "weight": 415,
+   "cupWeight": 11,
+   "force": 8.5,
+   "forceTotal": 34.0,
+   "totalH": 105.6,
+   "totalW": 630,
+   "src": "Festo 297464 OVEH 尺寸表 / VAS-VASB 样本 / 150 长槽歧管条+滑块为设计补充",
+   "note": "一吸盘一光模块: 4×VAS-15 沿Y并列吸4×光模块, 间距26–40mm可调(默认35), 名义吸力4×8.5=34N, 总高105.6, 歧管条质量估算"
+  },
+  "four_geometry": {
+   "nCup": 4,
+   "modules_per_pick": 4,
+   "pitch_default": 35,
+   "pitch_nominal": [
+    26,
+    40
+   ],
+   "scene_clamp": [
+    24,
+    40
+   ],
+   "min_pitch_module_clearance_mm": 3.42,
+   "max_pitch_module_outer_span_mm": 142.58,
+   "manifold": "150(Y)×30(X)×14, 4 sliders 20×24×18, M4 lock",
+   "total_height_mm": 105.6,
+   "weight_body_kg": 0.63,
+   "weight_with_modules_kg": 0.71,
+   "force_nominal_N": 34.0,
+   "festo_oveh": {
+    "b1": 107.3,
+    "b2": 50.0,
+    "h1": 49.6,
+    "weight_g": 415,
+    "vacuum_l_min": 18
+   },
+   "cup": "VAS-15 ⌀15 L20 8.5N each; 4 cups share 1 OVEH-10 vacuum (same pick/place, no independent valve)",
+   "measured_scene": {
+    "pan_pitch_mm": 24.58,
+    "tray_pitch_mm": 37.58,
+    "left_batch": 4,
+    "full_red_click": {
+     "elapsed_s": 285,
+     "R": 12,
+     "L": 12,
+     "left_batches": 3,
+     "min_clearance_mm": 116.9
+    }
+   }
+  }
+ },
+ "cameras": {
+  "work_area": null,
+  "column": {
+   "at_station_world_xy": [
+    0,
+    250
+   ],
+   "colD": 140,
+   "colH": 328,
+   "flangeD": 189,
+   "flangeH": 12
+  },
+  "topcam": {
+   "single_front_center_x": 57.5,
+   "dual_centers_x": [
+    -57.5,
+    57.5
+   ],
+   "dual_back_clearance_mm": 90,
+   "body": [
+    90,
+    25,
+    25
+   ],
+   "gap": 6,
+   "tilt_deg": 35,
+   "fov": [
+    87,
+    58
+   ],
+   "lens_z_mm": 337.1,
+   "lens_x_single": 74.9,
+   "coverage_x_single": [
+    239,
+    3282
+   ],
+   "coverage_x_dual": [
+    -3282,
+    -239
+   ],
+   "coverage_x_dual_front": [
+    239,
+    3282
+   ]
+  },
+  "camring": {
+   "ring": {
+    "OD": 200,
+    "ID": 168,
+    "band_w": 16,
+    "thk": 14,
+    "z": [
+     433,
+     447
+    ]
+   },
+   "strips": "22×4×117.8, from clamp φ146 z306..326 at y±74 to ring bottom y±88 z433",
+   "clamp": {
+    "r": 73,
+    "z": [
+     306,
+     326
+    ],
+    "bolts": "2×M5 per side at clamp + 2×M5 per side at ring"
+   },
+   "camera_centers_local": [
+    [
+     86,
+     0,
+     453
+    ],
+    [
+     -86,
+     0,
+     453
+    ]
+   ],
+   "camera_centers_world_station": [
+    [
+     86,
+     250,
+     453
+    ],
+    [
+     -86,
+     250,
+     453
+    ]
+   ],
+   "body": [
+    90,
+    25,
+    25
+   ],
+   "base": [
+    34,
+    44,
+    10
+   ],
+   "tilt_deg": 35,
+   "fov": [
+    87,
+    58
+   ],
+   "lens_world_station": [
+    [
+     103.4,
+     250,
+     456.1
+    ],
+    [
+     -103.4,
+     250,
+     456.1
+    ]
+   ],
+   "coverage_front_35": [
+    326,
+    4443
+   ],
+   "coverage_back_35": [
+    -4443,
+    -326
+   ],
+   "tilt_adjust": {
+    "ui_slider_deg": [
+     0,
+     60
+    ],
+    "default": 35,
+    "pivot": "ring-top base / camera group origin z=453; front Ry(tilt), back Rz(180°)Ry(tilt)",
+    "page": "/space/camring?tilt=35&ringOD=200",
+    "ringOD_slider": [
+     160,
+     260
+    ]
+   }
+  },
+  "topcam_pitch_note": "顶视相机 /space/topcam 默认俯角 35°，页面支持 URL ?tilt=xx 覆盖及 ?mode=dual 前后双视；无实时 slider。HMI ②前视演示取景 48°/dist943，非实体光学 FOV；⑥⑦环前/环后按实体 35° 位姿渲染。",
+  "arm_cam": {
+   "name": "左右手臂相机 (wrist eye-in-hand, 仿真口径)",
+   "mount": "腕部/法兰附近，随臂运动",
+   "sim_formula": "from flange→TCP axis: pos = p6 + axis*(-28mm) + lateral*(+52mm R / -52mm L); look at TCP + axis*170mm; FOV 58°",
+   "height": "随机械臂姿态变化，非固定高度；典型装于腕部，低于顶视/环视相机",
+   "views": {
+    "L": "/space/tray/scene?cam=wristL 及 /space/tray/hmi ④ 左腕",
+    "R": "/space/tray/scene?cam=wristR 及 /space/tray/hmi ⑤ 右腕"
+   },
+   "status": "仿真 eye-in-hand 已用于 HMI；真实相机型号/分辨率/安装/标定待确认"
+  },
+  "coverage_tilt_sweep_camring_front": [
+   {
+    "tilt": 20,
+    "near_x": 502.0,
+    "far_x": 502.0
+   },
+   {
+    "tilt": 30,
+    "near_x": 378.0,
+    "far_x": 26318.0
+   },
+   {
+    "tilt": 35,
+    "near_x": 326.0,
+    "far_x": 4443.0
+   },
+   {
+    "tilt": 40,
+    "near_x": 278.0,
+    "far_x": 2442.0
+   },
+   {
+    "tilt": 45,
+    "near_x": 234.0,
+    "far_x": 1683.0
+   },
+   {
+    "tilt": 50,
+    "near_x": 191.0,
+    "far_x": 1280.0
+   },
+   {
+    "tilt": 60,
+    "near_x": 111.0,
+    "far_x": 849.0
+   }
+  ]
+ },
+ "nav": {
+  "service": "/space/tray/scene/nav",
+  "node_id": "VEH.5.422",
+  "aliases": [
+   "/space/nav",
+   "/space/nav.json"
+  ],
+  "actions": [
+   "status",
+   "move",
+   "swap",
+   "load_blue",
+   "unload_red"
+  ],
+  "move_targets": [
+   "station",
+   "fwd",
+   "aft",
+   "park"
+  ],
+  "slots_mm": {
+   "station": [
+    1300,
+    250
+   ],
+   "fwd": [
+    1300,
+    -900
+   ],
+   "aft": [
+    1300,
+    1650
+   ]
+  },
+  "speed_mm_s": 420,
+  "selftest": {
+   "move blue->fwd (expect occupied err)": {
+    "ok": false,
+    "err": "目标车位 fwd 被红车占用; 先移动它, 或用 swap 换车",
+    "stat": null,
+    "ms": 81.0,
+    "wall": 0.1
+   },
+   "move red fwd->aft (detour)": {
+    "ok": true,
+    "action": "move",
+    "cmd": 2,
+    "ms": 10093.9,
+    "station": "blue",
+    "blue": {
+     "color": "blue",
+     "pos": [
+      1300,
+      250
+     ],
+     "slot": "st",
+     "tray_children": 2
+    },
+    "red": {
+     "color": "red",
+     "pos": [
+      1300,
+      1650
+     ],
+     "slot": "aft",
+     "tray_children": 12,
+     "stacks": {
+      "R": 6,
+      "L": 6
+     }
+    },
+    "desk": {
+     "R": "scene",
+     "L": "scene"
+    },
+    "route": {
+     "color": "red",
+     "from": "fwd",
+     "to": "aft",
+     "moved": true,
+     "route": [
+      [
+       1300,
+       -900
+      ],
+      [
+       2060,
+       -900
+      ],
+      [
+       2060,
+       1650
+      ],
+      [
+       1300,
+       1650
+      ]
+     ],
+     "length_mm": 4070,
+     "speed_mm_s": 420,
+     "detour": true,
+     "ms": 9989
+    },
+    "stat": "VEH.5.422 导航完成: 红车 fwd → aft (绕行) · 4070mm · 9972ms",
+    "wall": 10.1
+   },
+   "swap": {
+    "ok": true,
+    "action": "swap",
+    "cmd": 3,
+    "ms": 8652.9,
+    "station": "red",
+    "blue": {
+     "color": "blue",
+     "pos": [
+      1300,
+      -900
+     ],
+     "slot": "fwd",
+     "tray_children": 2
+    },
+    "red": {
+     "color": "red",
+     "pos": [
+      1300,
+      250
+     ],
+     "slot": "st",
+     "tray_children": 12,
+     "stacks": {
+      "R": 6,
+      "L": 6
+     }
+    },
+    "desk": {
+     "R": "red_cart",
+     "L": "red_cart"
+    },
+    "route": null,
+    "stat": "换车完成: 站台 = 红车 (两侧 2 只空 tray · 中央顶视相机) · 蓝车 已整台开走 (盘和件都在车上) → 点 ⑥ 下车 把新车空盘搬回桌面 · 桌面方盘 R7/L11",
+    "wall": 8.7
+   },
+   "unload_red": {
+    "ok": true,
+    "action": "unload_red",
+    "cmd": 4,
+    "ms": 2323.8,
+    "station": "red",
+    "blue": {
+     "color": "blue",
+     "pos": [
+      1300,
+      -900
+     ],
+     "slot": "fwd",
+     "tray_children": 2
+    },
+    "red": {
+     "color": "red",
+     "pos": [
+      1300,
+      250
+     ],
+     "slot": "st",
+     "tray_children": 10,
+     "stacks": {
+      "R": 5,
+      "L": 5
+     }
+    },
+    "desk": {
+     "R": "scene",
+     "L": "scene"
+    },
+    "route": null,
+    "stat": "完成: 下车 · 每边 6→5 (R 剩 5 / L 剩 5) · 各 1 只空 tray 回桌面 · 件留在车上",
+    "wall": 2.3
+   },
+   "swap2": {
+    "ok": true,
+    "action": "swap",
+    "cmd": 5,
+    "ms": 8570.4,
+    "station": "blue",
+    "blue": {
+     "color": "blue",
+     "pos": [
+      1300,
+      250
+     ],
+     "slot": "st",
+     "tray_children": 2
+    },
+    "red": {
+     "color": "red",
+     "pos": [
+      1300,
+      1650
+     ],
+     "slot": "aft",
+     "tray_children": 10,
+     "stacks": {
+      "R": 5,
+      "L": 5
+     }
+    },
+    "desk": {
+     "R": "blue_cart",
+     "L": "blue_cart"
+    },
+    "route": null,
+    "stat": "换车完成: 站台 = 蓝车 (两侧 2 只空 tray · 中央顶视相机) · 红车 已整台开走 (盘和件都在车上) → 点 ⑥ 下车 把新车空盘搬回桌面 · 桌面方盘 R7/L11",
+    "wall": 8.6
+   },
+   "load_blue": {
+    "ok": true,
+    "action": "load_blue",
+    "cmd": 6,
+    "ms": 3044.3,
+    "station": "blue",
+    "blue": {
+     "color": "blue",
+     "pos": [
+      1300,
+      250
+     ],
+     "slot": "st",
+     "tray_children": 2
+    },
+    "red": {
+     "color": "red",
+     "pos": [
+      1300,
+      1650
+     ],
+     "slot": "aft",
+     "tray_children": 10,
+     "stacks": {
+      "R": 5,
+      "L": 5
+     }
+    },
+    "desk": {
+     "R": "blue_cart",
+     "L": "blue_cart"
+    },
+    "route": null,
+    "stat": "完成: 上车 · 满 tray 已飞上蓝色箱式小车顶 (叠放) · 每侧 24 件 · 件已挂到盘上(随车走) 0 件 (不用机械臂)",
+    "wall": 3.0
+   },
+   "move red aft->station (expect occupied err)": {
+    "ok": false,
+    "err": "目标车位 st 被蓝车占用; 先移动它, 或用 swap 换车",
+    "stat": null,
+    "ms": 240.8,
+    "wall": 0.2
+   },
+   "move blue station->fwd (direct)": {
+    "ok": true,
+    "action": "move",
+    "cmd": 8,
+    "ms": 2965.2,
+    "station": null,
+    "blue": {
+     "color": "blue",
+     "pos": [
+      1300,
+      -900
+     ],
+     "slot": "fwd",
+     "tray_children": 2
+    },
+    "red": {
+     "color": "red",
+     "pos": [
+      1300,
+      1650
+     ],
+     "slot": "aft",
+     "tray_children": 10,
+     "stacks": {
+      "R": 5,
+      "L": 5
+     }
+    },
+    "desk": {
+     "R": "blue_cart",
+     "L": "blue_cart"
+    },
+    "route": {
+     "color": "blue",
+     "from": "st",
+     "to": "fwd",
+     "moved": true,
+     "route": [
+      [
+       1300,
+       250
+      ],
+      [
+       1300,
+       -900
+      ]
+     ],
+     "length_mm": 1150,
+     "speed_mm_s": 420,
+     "detour": false,
+     "ms": 2853
+    },
+    "stat": "VEH.5.422 导航完成: 蓝车 st → fwd · 1150mm · 2837ms",
+    "wall": 3.0
+   },
+   "move red aft->station (direct)": {
+    "ok": true,
+    "action": "move",
+    "cmd": 9,
+    "ms": 3684.7,
+    "station": "red",
+    "blue": {
+     "color": "blue",
+     "pos": [
+      1300,
+      -900
+     ],
+     "slot": "fwd",
+     "tray_children": 2
+    },
+    "red": {
+     "color": "red",
+     "pos": [
+      1300,
+      250
+     ],
+     "slot": "st",
+     "tray_children": 10,
+     "stacks": {
+      "R": 5,
+      "L": 5
+     }
+    },
+    "desk": {
+     "R": "blue_cart",
+     "L": "blue_cart"
+    },
+    "route": {
+     "color": "red",
+     "from": "aft",
+     "to": "st",
+     "moved": true,
+     "route": [
+      [
+       1300,
+       1650
+      ],
+      [
+       1300,
+       250
+      ]
+     ],
+     "length_mm": 1400,
+     "speed_mm_s": 420,
+     "detour": false,
+     "ms": 3497
+    },
+    "stat": "VEH.5.422 导航完成: 红车 aft → st · 1400mm · 3479ms",
+    "wall": 3.7
+   }
+  },
+  "measured": {
+   "move_red_fwd_to_aft_detour_ms": 10093.9,
+   "move_red_fwd_to_aft_route_mm": 4070,
+   "swap_ms": 8652.9,
+   "unload_red_ms": 2323.8,
+   "load_blue_ms": 2163.0,
+   "move_blue_station_to_fwd_ms": 2965.2,
+   "move_red_aft_to_station_ms": 3684.7
+  },
+  "pan_swap": {
+   "route": "后灰桌空方盘→对应三层架子车中层垛顶(+40mm/层,最多7层); 架子车顶层同色满盘→后灰桌原盘位",
+   "red_racks": [
+    "YR",
+    "YL"
+   ],
+   "green_racks": [
+    "R",
+    "L"
+   ],
+   "threshold_empty": 0,
+   "threshold_full": 12,
+   "measured_plan": {
+    "empty": [
+     [
+      "G_tab0",
+      [
+       -850,
+       -825,
+       -295
+      ]
+     ],
+     [
+      "GR_tab1",
+      [
+       -850,
+       1825,
+       -295
+      ]
+     ]
+    ],
+    "full": [
+     [
+      "R_rack0l7",
+      [
+       -660,
+       -297.5,
+       20
+      ]
+     ],
+     [
+      "YL_rack0l7",
+      [
+       -660,
+       450,
+       20
+      ]
+     ]
+    ]
+   },
+   "selftest": {
+    "ts": "2026-12-18 08:14:39",
+    "feature": "scene button ③ 换盘: back gray table empty pan -> rack middle shelf; matching full pan from rack top -> gray table slot; fly in/out only",
+    "rules": {
+     "gray_slots": {
+      "GR_tab0": {
+       "y": 50,
+       "ring": "red",
+       "rack": "YR"
+      },
+      "GR_tab1": {
+       "y": 450,
+       "ring": "red",
+       "rack": "YL"
+      },
+      "G_tab0": {
+       "y": -297.5,
+       "ring": "green",
+       "rack": "R"
+      },
+      "G_tab1": {
+       "y": 797.5,
+       "ring": "green",
+       "rack": "L"
+      }
+     },
+     "empty_threshold": 0,
+     "full_threshold": 12,
+     "middle_shelf_top_mm": -295,
+     "middle_stack_pitch_mm": 40,
+     "middle_cap": 7
+    },
+    "test_1_no_empty": {
+     "plan_empty": 0,
+     "stat": "换盘: 后灰桌没有空方盘，无需换盘 (4 盘均还剩 12 件)"
+    },
+    "test_2_red_green_empty_swap": {
+     "simulated_empty": {
+      "GR_tab1": 12,
+      "G_tab0": 12
+     },
+     "plan": {
+      "empty": [
+       [
+        "G_tab0",
+        [
+         -850,
+         -825,
+         -295
+        ]
+       ],
+       [
+        "GR_tab1",
+        [
+         -850,
+         1825,
+         -295
+        ]
+       ]
+      ],
+      "full": [
+       [
+        "R_rack0l7",
+        [
+         -660,
+         -297.5,
+         20
+        ]
+       ],
+       [
+        "YL_rack0l7",
+        [
+         -660,
+         450,
+         20
+        ]
+       ]
+      ]
+     },
+     "result": {
+      "gray_after": [
+       [
+        "R_rack0l7",
+        -660,
+        -297,
+        20
+       ],
+       [
+        "YL_rack0l7",
+        -660,
+        450,
+        20
+       ],
+       [
+        "G_tab1",
+        -660,
+        798,
+        20
+       ],
+       [
+        "GR_tab0",
+        -660,
+        50,
+        20
+       ]
+      ],
+      "rack_middle_after": [
+       [
+        "G_tab0",
+        -850,
+        -825,
+        -295
+       ],
+       [
+        "GR_tab1",
+        -850,
+        1825,
+        -295
+       ]
+      ],
+      "stat": "✓ 换盘完成 · 空盘已放到三层架子车中层 · 满盘已放到后灰桌原盘位 (只飞入飞出, 不用机械臂) …"
+     }
+    },
+    "test_3_load_after_swap": {
+     "red_load_limit1": {
+      "done": {
+       "R": 1,
+       "L": 4
+      },
+      "stat": "✓ 上料完成 · R 1/1 (单吸盘) · L 4/4 (ee4 4吸盘, 一次4件)"
+     },
+     "green_flip_limit1": {
+      "done": {
+       "R": 1,
+       "L": 1
+      },
+      "stat": "✓ 上料翻面完成 · R 1/1 · L 1/1"
+     }
+    }
+   }
+  }
+ },
+ "measured_v11": {
+  "baseline_v10": {
+   "vision_s": 6.7078,
+   "red_s": 22.3465,
+   "green_s": 25.9528,
+   "total_s": 55.0071,
+   "pieces": 4,
+   "uph": 261.8,
+   "note": "V1.0 单吸盘+单吸盘 auto limit=1（反推基线）"
+  },
+  "quick_visible_run2": {
+   "vision_s": 4.169,
+   "red_s": 6.729,
+   "green_s": 8.571200000000001,
+   "total_s": 19.4693,
+   "pieces": 7,
+   "red_done": {
+    "R": 1,
+    "L": 4
+   },
+   "green_done": {
+    "R": 1,
+    "L": 1
+   },
+   "uph_raw": 1294.3,
+   "note": "2026-12-18 08:11 auto/limit=1; 页面可见 run#2; 仅短批冒烟，不是稳态"
+  },
+  "throttled_auto_ee4": {
+   "vision_s": 4.82,
+   "red_s": 25.15,
+   "green_s": 29.4,
+   "total_s": 59.37,
+   "pieces": 7,
+   "uph_raw": 424.4,
+   "note": "2026-12-18 早前无头/节流口径，保守用于开发基线"
+  },
+  "red_full_click_ee4": {
+   "elapsed_s": 285,
+   "pieces": 24,
+   "R": 12,
+   "L": 12,
+   "left_batches": 3,
+   "uph": 303.2,
+   "min_clearance_mm": 116.9,
+   "note": "2026-12-18 08:04 ②上料全量；R 12单吸盘 + L 3批×4 ee4；保守节流口径"
+  }
+ },
+ "logic": {
+  "formula_note": "所有 UPH 为开发估算，不替代真机连续30min验收；rAF/浏览器可见性会改变墙钟，故同时给快速冒烟与保守口径。",
+  "uph_status": "V1.0 基线 300 目标未宣称达成；V1.1 新增对比用于定位右手单吸盘瓶颈与绿色单件翻转瓶颈。"
+ },
+ "uph_model_v11": {
+  "assumptions": {
+   "trays": 2,
+   "slots_per_tray": 30,
+   "pieces_per_batch": 60,
+   "color": "one ring color per tray (no mixing)",
+   "right": "single, 1/pick",
+   "left": "ee4, 4/pick, 8 batches for 30 pieces",
+   "red_cycle_s_per_pick_or_batch": 25.15,
+   "green_cycle_s_per_piece": 29.4,
+   "pan_swap_s_est": 2.4,
+   "cart_cycle_s_measured": 13.137,
+   "pan_slots": 12,
+   "left_green_current": "single-piece inner-cup flip (no 4x batch yet)"
+  },
+  "single_tray_30_red": {
+   "left_only_s": 206.0,
+   "left_only_uph": 524.3,
+   "right_only_s": 759.3,
+   "right_only_uph": 142.2,
+   "ratio_left_vs_right": 3.75
+  },
+  "two_trays_60_red": {
+   "left_s": 206.0,
+   "right_s": 759.3,
+   "wall_s": 772.4,
+   "uph": 279.6,
+   "left_utilization_pct": 26.7
+  },
+  "two_trays_60_green": {
+   "wall_s": 899.9,
+   "uph": 240.0,
+   "note": "当前绿色左 ee4 单件内侧杯，右手单件；翻转 500ms/件"
+  },
+  "option_both_ee4_red": {
+   "wall_s": 219.1,
+   "uph": 985.7,
+   "note": "设计外推：右手也换4吸盘，非当前实现"
+  },
+  "per_stage_measured_extreme": {
+   "red_25_15": {
+    "R_pcs_h": 143.1,
+    "L_pcs_h": 572.6
+   },
+   "green_29_40": {
+    "R_pcs_h": 122.4,
+    "L_pcs_h": 122.4
+   },
+   "quick_red_6_729": {
+    "R_pcs_h": 535.0,
+    "L_pcs_h": 2140.0
+   }
+  }
+ }
+}
