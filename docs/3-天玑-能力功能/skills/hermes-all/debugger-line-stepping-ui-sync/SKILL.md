@@ -328,10 +328,18 @@ F5 连跑全由他控制。两种"停"别混: `stopOnEntry` 只在入口停一�
 在 `execute_node_logic()` 停一次 —— 后者会和模型断点抢, 用户抱怨"总回同一行"时先查它。
 运动节点仍被 `is_motion_node()` 默认跳过; 调试时**不要**设 `ZMAX_ALLOW_MOTION=1`。
 
-**`justMyCode` 取 `true`, 不要 `false`。** 逐行单步时 `false` 会把调用栈带进 `site-packages`:
+**`justMyCode` 默认取 `true`；要单步进模型库代码才临时改 `false`。** 逐行单步时 `false` 会把调用栈带进 `site-packages`:
 首次 `import setuptools` 就落进 `_distutils_hack/__init__.py` 的 `DistutilsMetaFinder.find_spec`,
-用户看到的是一堆陌生代码, 会问「我在哪里？」。改 `true` 后工作区内的 `src/lerobot/**`、`external/**` 断点照样命中;
-确实要进三方库时临时改回, 或加 `"skipFiles": ["**/site-packages/**"]`。
+用户看到的是一堆陌生代码, 会问「我在哪里？」。
+但 `true` 的副作用是 **F11 会静默跳过 `site-packages` 里的模型代码**: 停在 `res = model.predict(...)` 按 F11 直接跳到下一行,
+用户会说「没有进入 YOLO 推理啊」—— 推理其实已经执行完并返回 `res`, 只是 `ultralytics` 被当库跳过。
+判别与处理: 先看 `.vscode/launch.json` 的 `justMyCode`; 要进 `ultralytics`/`stable_worldmodel` 等库就把**当前配置**临时改 `false`,
+并让用户先 `Shift+F5` Stop 旧会话再 `F5` (旧会话不会热加载新配置); 也可以直接在库文件的 `predict`/`forward` 入口下断点。
+不要在 torch/C 扩展内部一路 F11 (pydevd+torch 易 abort); 在模型 `predict/forward` 边界用 F10, 看返回对象的 `boxes/keypoints` 或张量形状。
+
+- **断点只命中挂调试器的那个进程**: 同一份代码可能由常驻服务线程、子进程 worker 或 F5 脚本执行; 下断点前先确认目标模型在哪个 PID 跑
+  (例: 8888 单进程内 yolo/smolvla/intact 是线程, scene YOLO3D 仍是子进程; F5 `debug_full_flow.py` 是独立进程 in-process 直调),
+  否则断点永不命中, 很容易误判“模型没跑”。
 
 ### 代码级 `breakpoint()` 残留 ⇒ 全轮跑到那个节点就停 (用户: 「32 节点怎么停止了」)
 临时插在模型前向里的 `breakpoint()` 守卫在**挂调试器时照样命中**, 而 32 号恰是模型节点 ⇒ 用户看着“跑到 32 就不动了”。

@@ -53,3 +53,39 @@
 ### 3.4 刷新与状态
 
 - 场景页 JS 是服务端 Python 字符串生成的，改前后要 `py_compile` → `systemctl restart zmax-space-8888` → `?swap=N` 强刷；直接 F5 可以加载新 JS，但**会复位浏览器内场景**（满盘恢复），刚演示出来的空盘状态会丢。交付时要说明：先 ② 上料取空再点 ③ 换盘，或用户当前页不刷新就还是旧按钮逻辑。
+
+## 4. 单进程统一模型：一个 YOLO + SmolVLA 看场景图
+
+### 4.1 合并重复 YOLO（同一个模型的唯一实例）
+
+用户说“YOLO2D/YOLO3D 都进同一个进程，就是一个 YOLO”时，不只是把模型进程并进来，而是把**同一服务里并存的两套权重合成一个单例**：
+
+- 原状：`/space/model/yolo` 加载 `yolo_peg_live.pt`（旧 2D peg，对场景顶视帧 0 检出）；`/space/tray/scene/yolo_vision` 通过 `8899` worker 或 `subprocess` 调 `tray_yolo_3d_batch.py` 加载 `yolo_tray_mod3d_pose.pt`（YOLO11n-Pose，2 类 + 4 顶面角点 → PnP/平面约束 → 3D）。
+- 统一形态：`yolo_model_service.py` 只保留 `models/yolo_tray_mod3d_pose.pt`，由 `inproc_model_host` 在 8888 进程启动线程加载一次，暴露模块级惰性单例 `scene_vision()`；`/space/model/yolo` 与 `/space/tray/scene/yolo_vision` 两个路由都直调同进程单例，删掉 `8899/infer` 探测和 `tray_yolo_3d_batch.py --req` 子进程分支。
+- 旧 `models/yolo_peg_live.pt` 在 8888 场景链退役；仓库里仍未迁的独立 AR/真机脚本如还引用它，不要为了一次统一去改坏它们，汇报里说明“8888 链路只剩一个 YOLO，老脚本不在该链”。
+- 验收：`ss -xlpn` 的 yolo/smolvla/intact socket 都是同一 MainPID；`/space/tray/scene/yolo_vision` 回 `engine=inproc-yolo3d` 且 3D box 计数/conf 与旧基线同组；整次请求应从“每请求起进程重载”的数秒量级降到几百毫秒；`/space/model/api/yolo/status` 报 loaded。
+
+### 4.2 SmolVLA 看场景图驱动 Three.js
+
+- 页面侧：`#bSmolvla` 按钮（自动调度旁）点击后进入**连续循环直到再点一次停止**：每步 `_smolvlaRenderFrame(side)` 离屏渲染 480×480 场景帧（隐藏 `VIS_MARKS`/`CORR`，避免标注线进入 ViT）→ POST `/space/tray/scene/smolvla_action` → IK → `_driveQ`；循环入口暴露 `window.__SMOLVLA_LOOP_DRIVE(side, opts)` / `__SMOLVLA_STOP()` / `__SMOLVLA_IS_RUNNING()` / `__SMOLVLA_LOOP_STATE`，按钮运行中不设 `disabled`，文案切 `⏹ 停止 SmolVLA`。脚本仍可用 `window.__SMOLVLA_DRIVE('R',{steps:3})` 或 `/space/tray/scene/smolvla_drive` 走 `cmd` 通道跑固定步数（页面 `_execSceneCmd` 认 `kind==='smolvla'`）。
+- 服务端：`space_smolvla_bridge.py` 解码图像 → 构造 `scene_proxy_39d` 代理状态 → 进程内调 `smolvla_model_service._stage_encode`（VLM/ViT）→ `_stage_policy`（动作头），每次新图都重编码，响应带 `used_queue:false`、`encode_ms`、`head_ms`、`embeds_shape`、`action`、`delta_mm`、`target_xyz`（兼容 `target_tcp`）、`ik_err_mm`、落盘图路径。
+- 页面拿到 `[dx,dy,dz,grip]` 后按 180mm/单位换算，单步封顶 ±45mm，叠加到当前 TCP → IK 求关节 → `_driveQ` 写 Three.js 机械臂。
+- 🔴 **不要走 `/space/model/api/smolvla/infer` 的动作队列**：该端点可能返回上一帧缓存或空队列，且不会用当前场景图重跑 VLM 编码；用户问“SmolVLA 的 ViT 看到场景图像了么”时，只有同一次请求里 frame → `_stage_encode` → `_stage_policy` 的 `embeds_shape/encode_ms` 才算证据。
+- 口径诚实：SmolVLA 权重来自 metaworld_sawyer，39 维状态是场景代理投影；链路真实执行、真驱动 Three.js、TCP 前后变化可由 `arm_state.json` 取证，但不能宣称上料任务精度或真机能力，下一步要用场景数据微调。
+- 测试和清理：无头验证用 `chromium --headless=new --no-sandbox --remote-debugging-port=<port> --enable-unsafe-swiftshader --use-angle=swiftshader --ignore-gpu-blocklist --window-size=1400,900` 建精确 `/space/tray/scene` 标签，`window.__SMOLVLA_DRIVE('R',{steps:3})` 后读 `arm_state.json` 的 TCP；**验完关掉测试标签并等 3s 粘性窗口过期**，回读 active client 回到用户可见页（否则测试页会抢走场景命令与心跳）。不要替用户刷新可见页（F5 复位盘面状态）；页面旧 JS 没新按钮时说明按 F5 即可，不要重启服务假装生效。
+
+### 4.3 自动调度并入全部模型（scene 版）
+
+用户要求「SmolVLA、INTACT、DiT 并入自动调度按钮，启用所有模型，同时仍完成单吸盘/4吸盘摆盘+翻转」时，在 orchestrator 的 `auto` 序列里、`vision` 之后插入 `models` 阶段，原有 `red`/`green` 顺序与限件数不动：
+
+- `vision` 先跑统一 YOLO3D 并把本帧缓存到 `scene_vision_frames.json`；`models` 阶段读取这份刚更新的帧，经本机 8888 loopback `_post_json` 调：INTACT `/space/model/api/intact/warmup` → `/chain/encode|latent|intent|lora|manifold` → DiT `/chain/flow` → SmolVLA `space_smolvla_bridge`（fresh encode）。各模型请求耗时/输出/形状写入 `reports/models_stage_last.json`（含帧 `updated_at`、`cond_dim=806`、`out_of_domain`、SmolVLA `action/target_xyz/encode_ms`）。
+- 任一模型调用失败即把 `models` 阶段 `ok=false`、带 `err` 停下 auto；不要把失败藏在成功阶段里。实测预热后 7 个模型节点约 1.6s（整轮约 21.6s，不含模型旧版约 19.9s），不改变 red R1/L4 与 green R1/L1（翻转 0→180°）结果。
+- 口径要点：diT/SmolVLA 用本帧场景图（`cond_source=scene_input` / `used_queue=false`）；INTACT 链仍可能读取既有 `reports/intact_last_input.npz`，`skill_ctx/prev_action` 来自样本元数据、`q0` 取页面当前关节——汇报时逐条说清，不要把全部模型都说成实时驱动摆盘。SmolVLA 动作只记录/返回目标 TCP，自动摆盘仍由 YOLO→规划→IK 执行；需要它直接动臂仍用独立按钮。
+
+### 4.4 模型动作直接驱动 Three.js：连续循环、停止与 INTACT/DiT
+
+- **按钮统一形态（SmolVLA / INTACT 共用同一套框架）**：点一次开始连续循环，运行中再点同一按钮停止；按钮不 `disabled`，文案切 `⏹ 停止 …`，`finally` 恢复原文本；每步状态栏报 `第 n 步 · action/Δq · TCP Δ`。loop 用 `{on, tok, steps, last}`，停止函数 `on=false; tok++`，同时递增 `DRIVE_TOK.R/L` 并把 `DRIVE_BUSY.R/L=false`（取消在途 `_driveQ` 动画）；`_step` 在 render 后、HTTP 返回后、`_driveQ` 前都检查停止令牌，停止异常用 `e.code='SMOLVLA_STOP'|'INTACT_STOP'` 识别，`finally` 清 busy。`SMOLVLA_BUSY` / `INTACT_BUSY` 都要加进 `_sceneBusy()`，防止两个模型按钮同时驱臂。
+- **INTACT-DiT 接口**：`tools/space_intact_bridge.py::intact_scene_action()` 解码页面 480×480 dataURL 到 `reports/live_scene_frames/intact_<side>.jpg`，用 `q0` + 样本 `skill_ctx/prev_action` 组 `scene_input:{hist:[img]*3, goal:img,...}`，先 `/space/model/api/intact/warmup` 再调 `/space/model/api/intact/chain/flow`（806d 条件，`out_of_domain=false`）；响应带 `dq6`（=`action_chunk[0][:6]`）、`action`、`action_chunk_shape`、`q_target_pred`、`cond_dim/cond_source`，并落盘 `reports/intact_scene_last.json/.jpg`。路由 `POST /space/tray/scene/intact_action`，前端 `_intactStep` 用 `dq6`。
+- 🔴 **DiT 动作下发的安全口径**：`q_target_pred` 是 8 步累积终点，实测会出 `J6=4.38 rad` 这种越界值；**只下发 `action_chunk[0][:6]` 单步增量**，页面对每关节夹 `±0.15 rad/步` 再把结果夹到 `[-π,π]` 才给 `_driveQ`（350ms），原始 `q_target_pred/action` 仅留证据。350ms 步长下速度约 0.43 rad/s，低于场景 `_FLIP_JSPEED_MAX=1.5 rad/s`。不要把 `/chain/action` 的 8 维向量当 6 关节直接灌进 `_driveQ`。
+- **「一顿一顿」的量化口径**：动作按钮是同步停走循环——每步先 await 480 渲染 + HTTP 推理（SmolVLA `infer_ms` 实测 540~990ms；INTACT `flow_ms` 约 450ms、端到端约 0.7s），推理窗口内臂完全静止，之后才 `_driveQ` 280~350ms；实测 5s 只走 4 步（约 1.25s/步），运动仅占约 1/4 周期，且 `_driveQ` ease-in-out 每步首尾速度归零。再叠加 SmolVLA 权重是 metaworld、动作相邻步会反向抖动 ⇒ 视觉上必然一顿一顿。回答前先按 `步数/墙钟时间 + infer_ms` 给数；要顺起来需把算和动重叠（动作块排队插值、后台预取下一步）或延长驱动覆盖推理，只调 `dur_ms` 不能消除等推理的停顿。
+- **验证（无头 CDP，不动用户可见页）**：另开 `--remote-debugging-port=9446` + 独立 user-data-dir 的空头 Chromium，打开精确 `/space/tray/scene`，等 `typeof window.__INTACT_LOOP_DRIVE==='function' && window.__SCENE_CLIENT` 后 `document.getElementById('bIntact').click()`；4s 后读 `__INTACT_LOOP_STATE.steps / __INTACT_IS_RUNNING() / button.textContent / #stat`，再点一次读 `__INTACT_LAST`（`ok/steps/tcp_before/tcp_after/q/cond_dim/out_of_domain/image_source`）。实测：3 步/4.2s、每步 Δq 被夹到 0.15、TCP `[276.19,79.87,109.85]→[432.24,-84.46,205.51]`，再点停止正常恢复按钮。验完 `pkill -f 'remote-debugging-port=944[56]'` 并回读 `arm_state.json` active client 仍是用户可见页；服务端 Python 字符串页面改动需 `py_compile`+restart，用户页按 F5 后才加载新 JS。

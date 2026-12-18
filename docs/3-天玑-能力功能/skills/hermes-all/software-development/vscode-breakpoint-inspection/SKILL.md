@@ -338,9 +338,11 @@ Fatal Python error: Aborted        ← 不是 Python 异常, except 抓不到
     → node.step → service.run_once → intact.py node_intact
 ```
 
-根因: pydevd 的 tracing 钻进 torch/`_pydevd_bundle` 的 C 扩展时 abort。**实测结论: 进程内没有任何开关能救** ——
-`sys.settrace(None)` 临时摘 tracing、`PYDEVD_USE_FRAME_EVAL=NO`、`PYDEVD_USE_CYTHON=NO`、`OMP/MKL_NUM_THREADS=1`
-全部试过，仍在同一个节点 abort。可行的只有两条：
+根因: pydevd 的 tracing 钻进 torch/`_pydevd_bundle` 的 C 扩展时 abort。**是否 abort 取决于会话是否正在 step/trace 进 torch**：
+实测 `justMyCode:true`、只按 F5 继续不逐步进入 torch 时，同一调试进程内 INTACT+LoRA2+DiT+SmolVLA+YOLO
+全真前向可以跑完并 exit 0；但逐步进入 torch 仍可能 abort ⇒ **先做第 3 条对照组实测**，再决定是否 skip。
+若实测 abort，进程内没有可靠开关能救 —— `sys.settrace(None)` 临时摘 tracing、`PYDEVD_USE_FRAME_EVAL=NO`、
+`PYDEVD_USE_CYTHON=NO`、`OMP/MKL_NUM_THREADS=1` 全部试过，仍在同一个节点 abort。可行的只有两条：
 
 0. **调试会话下跳过重模型节点，真推理走不带调试器的命令行**（推荐，链路仍能走完、栈仍完整）：
    守卫用 **env 判据**，不要用 `sys.gettrace()`（VSCode 下可能为 None，守卫静默不生效）：
@@ -589,7 +591,41 @@ self.named, self.named_units = named, {s.name: s.unit for s in SEGMENTS}
   (技能实现里的 `__ZMAX_BREAK_FIRST` 这类一次性锚)。表现是「我一按 F5 就停在某个技能文件里, 而面板里那条断点根本不在这」——
   连清完红点也照停。先扫再跑, 不要用 F5 试: `grep -rn "gettrace\|in sys.modules.*pydevd\|breakpoint()" <算法/技能目录>`,
   找到后用它的关闭 env 关掉(本项目 `ZMAX_CORRIDOR_BREAK_FIRST=0` 写进调试 launch 的 env), 并回读 `/proc/<pid>/environ`
-  确认真的传进调试进程。
+  确认真的传进调试进程。例: `tools/intact_worker.py::act` 的 `ZMAX-BRK` 是
+  `(sys.gettrace() or "pydevd" in sys.modules) and breakpoint()`，已加开关 `ZMAX_BRK_ACT=0` 可关；
+  全流程调试入口的 launch env 要写 0 才能 F5 一路跑完，别删源码里的锚点。
+
+### 一个调试入口跑完「所有节点 → 所有模型 → 驱动页面」
+
+交互式页面/服务已常驻时，用户要“自己按 F5 跑一遍完整流程”不要停服务、不要抢 8888 端口，也不要另造 mock：
+
+1. 入口脚本放 `tools/debug_full_flow_<名>.py`，`program` 指绝对路径、`python` 显式给工程 venv；
+   launch 用 `justMyCode:true` + `subProcess:false` + `stopOnEntry:false`，env 带全部模型路径/开关 + `ZMAX_BRK_ACT=0`。
+2. **进程内直接 import 服务模块**跑全节点/全模型（先用上面第 3 条对照组确认模型在本机调试器下不 abort）；
+   不要绑定页面端口。驱动页面走已常驻服务 HTTP (`/space/skill/exec`、`/space/skill/orchestrate`，`wait:true`)；
+   演示动作前先 `POST /space/skill/exec {"op":"action","action":"reset","wait":true}` 清场，否则满盘时流程合法地不动、用户以为坏了。
+3. 状态空间要如实分开“画布全节点遍历”和“已启用 hook 真执行”：逐节点按 links 拓扑打印；只把 enabled 且真被调用的节点计入覆盖率，
+   suspended/无 hook 的节点打印 skipped，不伪造执行结果。
+4. 交付前真验一次配置：不能只 `py_compile`；可起 `python -m debugpy.adapter --port 56xx`，用最小 DAP 客户端发
+   `initialize → launch → configurationDone`（`justMyCode:true`）跑到 exited，确认模型真前向 + 驱动动作都成功，再看
+   页面 arm_state 的关节 q/动作结果确实变化。
+5. 驱动结果落 `reports/*.json` (节点 trace/enabled 覆盖/模型 action/前后臂关节/耗时)，回复里报实测秒数与节点覆盖率。
+6. 🔴 **调试入口末尾不要 `raise SystemExit(main())`**：main 返回非 0 时 VSCode 把未捕获的 `SystemExit` 当异常停住，用户只看到 `Exception has occurred: SystemExit / 1` 和入口最后一行，看不到真正的失败阶段；改成先 `print` 清楚失败的子阶段及服务返回的 `err`，然后 `sys.stdout.flush(); sys.stderr.flush(); os._exit(int(rc))`（与 exit 134 同类写法，绕开异常停住并保留退出码）。跑完/失败后还挂着暂停的旧调试进程会占着 GPU/RSS（实测 2.2GB GPU+3.1GB RSS），会让后续 YOLO 3D 批处理 `rc=1`；重跑前用 `nvidia-smi --query-compute-apps` 找它并停掉旧会话。
+7. 🔴 **驱动页面阶段失败先看 `arm_state.json` 心跳，不要先怀疑模型/代码**：F5 前必须确认浏览器打开并保持精确地址 `http://127.0.0.1:8888/space/tray/scene`；`curl -s http://127.0.0.1:8888/space/tray/scene/arm_state.json` 里 `page_connected: true` 且 `page_age_s` 很小（<10s）才跑。可见 Chromium 停在 `/space/` 索引页、或场景页被导航走/关闭时，页面不再发心跳，`page_age_s` 持续增大，`drive` 会等满 `timeout`（实测约 220s）后报 `场景页未连接: 请先在浏览器打开并保持 http://127.0.0.1:8888/space/tray/scene 页面在线, 再重跑`，总耗时被拖到 227s 左右而 `models.ok=true`、状态空间 97/97/16/16 都正常。修法只是把 Chromium 开回该精确 URL 并保持前台，不需要重启 `zmax-space-8888`；`--headless about:blank` 或遗留无头页不算在线页。
+
+### 同进程多线程调试口径（yolo/smolvla/intact 服务线程）
+
+用户会问「同一进程里 VSCode debug 能都走一遍么？我看你说的是不同线程」——先讲机制再指 PID，别混两个进程：
+
+- **能走**：pydevd 给目标进程内所有线程挂 trace；断点按 `文件名:行号` 由先执行到的线程命中，命中线程进 debugpy 等待，DAP `stopped` 带 `threadId`，默认所有线程暂停，栈面板可切线程；Continue 后恢复。GIL 保证同一时刻只有一个 Python 线程执行字节码。trace 只停 Python 字节码行，进 torch/C 扩展后不能逐行——别 Step Into `forward` 内部，在函数入口/出口设断点。
+- **先证 PID 归属，不按 `ps` 名字猜**：
+  `ss -lxnp | grep -E 'yolo_model.sock|smolvla_model.sock|intact_model.sock'`，三行都是 `pid=<MainPID>`（`systemctl show -p MainPID --value zmax-space-8888` 动态取，重启会变）⇒ 三个模型服务线程在 `zmax-space-8888` 同一进程；socket 是进程内 unix HTTP loopback，不是直接 Python 函数调用，同进程也共享故障域。
+- **F5 的 `debug_full_flow.py` 是另一个进程**：`pgrep -af 'debug_full_flow.py'` 会看到 launcher 和真正的 debuggee 进程，调试器绑的是 debuggee；它在主线程直接调 INTACT/DiT、SmolVLA、场景 YOLO3D 和状态空间方法，不是 8888 的服务线程。场景 YOLO3D 走 `models/yolo_tray_mod3d_pose.pt`（YOLO11n-Pose：2 类 + 4 顶面角点 + PnP/平面约束），在调试进程内调 `tray_yolo_3d_batch.run_frames(frames, weights=..., model=YOLO(...))`（输入 `zmax_data/state_space/scene_vision_frames.json` 的 R/L 帧），断点设在 `tools/tray_yolo_3d_batch.py::run_frames` 可停；不要再跑 `/space/model/yolo` 的 2D peg 检测器（`models/yolo_peg_live.pt`，对场景顶视帧 0 检出，是旁路）。线上 `/space/tray/scene/yolo_vision` 仍用 `tray_yolo_3d_batch.py` CLI，CLI 与调试入口共用 `run_frames`。状态空间节点 `VEH.5.252` 的 `hook_service` 仍写着历史名 `/space/model/yolo`，实际 endpoint 是 `POST /space/tray/scene/yolo_vision`，别按 hook_service 名去认权重。
+- **要断点进 8888 的服务线程**：停 systemd，用 VSCode 启动 `tools/space_server.py --port 8888` 且 env 带 `ZMAX_INPROC_MODELS=1`；模型请求时主线程停在 HTTP 等待，断点在 `intact_model_service.py` / `smolvla_model_service.py` / `yolo_model_service.py` 对应线程命中。现有全流程 F5 配置不会自动命中 8888 线程。
+- **回答"当前跑的是哪个进程"时两个都报**：常驻 `zmax-space-8888` 的 MainPID（服务线程）和正在运行的 `debug_full_flow.py` debuggee PID（调试主线程）；不要只看命令行里的 `python` 就当成同一个进程。
+- **场景 YOLO 的真实推理代码链（被问"推理代码在哪"照这个报）**：页面 `tools/space_tray_scene_page.py` 离屏渲 R/L 两帧 → `POST /space/tray/scene/yolo_vision` → `tools/space_server.py` 的 yolo_vision 分支（约 742 行；先试 8899 worker，否则起 `tools/tray_yolo_3d_batch.py` 子进程）→ **`tools/tray_yolo_3d_batch.py:46` 的 `model.predict(...)` 才是 YOLO11n-Pose 网络前向**（第 48–52 行取 boxes/keypoints）→ 第 54 行 `lift_3d_box()`，几何在 `tools/tray_yolo_3d_eval.py` 的 `cam_from_meta()` / `unproject_to_plane()` / `lift_3d_box()`（4 顶面角点 → PnP/平面约束 → 3D center/yaw/8 角点）。断点建议放 `tray_yolo_3d_batch.py` 的 `run_frames()` 入口或第 46 行，不要在 46 行按 F11 钻进 `model.predict` 内部（ultralytics/torch）。
+- **`justMyCode: true` 下在 `model.predict` 按 F11 不进 `ultralytics` 不代表没有推理**：`ultralytics` 在 `gui-venv311/lib/python3.11/site-packages`，是第三方库，`justMyCode:true` 会把 Step Into 当 Step Over 跳过（落回 47 行）；按 F10 越过 46 行后 `res` 已被填好，看 `len(res.boxes)` / `res.boxes.conf` / `res.keypoints.xy.shape` 即可确认推理结果。只有真要进库内部才临时把该配置改 `justMyCode:false`，或把断点放到 site-packages 的具体文件入口，并仍避免逐行走 torch C 扩展。
+- **断点停在 `_LanceStubFinder.find_spec`（`tools/intact_inproc.py:34-45`）不是模型推理**：这是 `intact_inproc` 插进 `sys.meta_path` 的 lancedb 依赖桩；INTACT 或依赖链执行 `import lancedb` 时 import 机制回调它，返回空模块避免真导入重依赖。它不是 YOLO、不是业务代码；要么删掉这里的断点按 F5 继续，要么不要从 `import` 语句 F11 进 importlib。切勿删除该桩，否则 gui-venv311 加载 INTACT 可能因真 lancedb 依赖缺失/ABI 冲突失败。
 - **「编辑器怎么又跳回 X.py 了」不一定是跑位**, 两种都正常: ①他在**调用栈面板点了上一层帧**(点回最上面那条即回到算法);
   ②入口函数 `return` 完成后调试器**必然**回到调用点。唯一判据是 `py-spy dump` 的**栈顶帧**: 栈顶仍是算法帧
   (`_do_wait_suspend → do_wait_suspend → <算法函数>`) 就说明没跑位, 直接把栈贴给他, 别顺着"是不是跳回去了"去改代码。

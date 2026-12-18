@@ -632,6 +632,26 @@ metadata:
   （“那几秒看到黑屏/横幅，刷新即可”）—— 让他随后报的“没图像”能对得上，而不是又开一轮排查。
   节奏固定：**先验健康并拿足证据 → 再做 stop-start 演练 → 演练后立刻补一帧新鲜画面当收尾证据**；用户正在盯着时不要先演练。
 
+## 11b. 把多个常驻模型服务并进一个进程（单 PID 托管）
+
+用户要「模型和状态空间同一个进程」时，**复用原有 handler、在当进程起线程托管 unix HTTP server**，不要重写路由：
+
+- 主服务（如 `space_server.py`）改用带模型依赖的解释器（`gui-venv311/bin/python`），用开关（如 `ZMAX_INPROC_MODELS=1`）在启动时 import 各 `*_model_service.py`，实例化模块自己的 `_UnixHTTPServer(sock, H)` 并 `serve_forever` 于 daemon 线程；页面/状态空间仍经原 unix socket 调模型，但物理上同 PID。
+- **先 import 所有模块再 warmup**：某个模型加载会 `os.chdir`（INTACT 到 `external/INTACT-JEPA`），warmup 结束必须恢复主进程 cwd；恢复后再真调一次业务端点（如 `/chain/flow`）验证，不靠“加载成功”推断。
+- 后台顺序 warmup，web 端口先 bind；warmup 期间 status 可短暂 `loaded=false`，验收要轮询到三个 status 都 `loaded=true`。
+- **切换前离线验证**：用备用端口 + 备用 socket 目录（若服务支持 `ZMAX_MODEL_SOCK_DIR`）跑一份，不碰生产线；清理测试进程按 `ss -ltnp | grep <port>` 找真正 listener PID，不能只 kill 外层 shell。
+- 切换序列：备份旧 unit → 旧模型 unit **stop + disable 成对** → 启动统一进程（新进程 bind 前 unlink 残留 socket）→ 回读验收。只 stop 不 disable 会在重启后旧进程重新抢 socket；先起新进程再停旧进程会撞 unix socket。
+- 验收：`ss -ltnp` 的 TCP 端口与 `ss -xlpn` 的三个 `*_model.sock` **必须是同一个 MainPID**；三模型 status loaded、页面 200、状态空间 `run_hooked` 全节点 ok。
+- 汇报代价：同进程任一模型 OOM/segfault 会带走主服务；hook 仍是本机 unix socket loopback（同 PID，不等于直接函数调用）；回滚必须**先停统一进程释放 socket**，再恢复旧 unit / `enable --now` 旧模型服务 / 起旧主服务，不能只改 unit 直接 restart。
+- 🔴 **用户说“就是一个 YOLO”时，合并的是权重实例而不是只把进程并进来**：查同一 8888 进程里 `/space/model/yolo` 与场景专用路由（如 `/space/tray/scene/yolo_vision`）是否加载了不同权重/不同 worker；把新服务改成唯一权重、由 `inproc_model_host` 线程加载一次并暴露模块级 `scene_vision()` 单例，两个路由都直调同一单例，删掉 `8899/infer` 探测和 `subprocess` 回退。验收：`ss -xlpn` 三个 socket 同一 MainPID + 路由响应带 `engine=inproc-yolo3d` + 检测计数/置信度与旧基线同组 + 单位请求耗时从数秒降到数百 ms。退役权重不要再被 8888 import；仓库里未迁的独立老脚本可保留并如实说明不在该链。
+- 🔴 **要证明“模型的 ViT 看到这一帧”，不要复用带动作队列的 `/infer` 端点**：队列型端点可能返回上一帧动作或空队列，且不会用新图重跑 VLM/encode。直接调用该服务的 `_stage_encode`（VLM/ViT）+ `_stage_policy`（动作头）原语（或桥里的等价 fresh 路径），响应显式返回 `used_queue:false`、`embeds_shape`、`encode_ms/head_ms`、`action` 与输入帧来源；动作后把目标 TCP/关节变化从页面状态回读作证据。
+- 新增模型桥后要检查承载它的源码是不是**启动时 import 的模块**：`space_server` + `inproc_model_host` 线程加载的 `*_model_service.py` 与页面 Python 字符串改了都要重启一次承载进程并回读 `curl` 新标记；只有 HTML 外部文件才是每请求热读。别把“旧页面/旧模块还在”误判成浏览器缓存。
+- 🔴 **把全部模型并入自动调度时，模型阶段排在帧生产阶段之后**：`vision(YOLO)→models(INTACT+DiT+SmolVLA)→red→green`；先 warmup INTACT，再 fresh 调各模型，失败让阶段失败并中止，证据落 `reports/models_stage_last.json` + 原单/多吸盘/翻转计数。预热后整轮约增加 1.6s 可接受；不要把模型阶段放到 vision 前吃旧帧。
+- 🔴 **后台 warmup 与请求线程会并发竞态**：调用方见 `loaded=false` 时若直接再调 `_warmup()` 会双载模型。要等 `_ST['loading']` 为真时每 0.5s 轮询到 loaded，只有 loading=false 且未 loaded 才发起一次 `_warmup()`。
+- 🔴 **SmolVLA 动作头在加载后强制 float32**：`pol.model.action_model.float()`。ckpt 动作头张量本是 F32，而加载路径的 dtype/autocast 可能把它留成 bf16，`predict_action` 喂 float32 actions 就会 `mat1/mat2 dtype mismatch`；转换不改权重数值，并避免服务重启后首个请求随机失败。详见 `references/single-process-model-hosting.md`。
+
+完整步骤、env 清单与回滚顺序见 `references/single-process-model-hosting.md`。
+
 ## 11. 把整站/整套服务搬到另一台机器（切流）
 
 不是搬文件，是**新栈先证明与现网一致，再一次性切**。完整配方（隧道 unit · vhost 变换清单 · 三分法 · 对拍命令 · 薄反代 + 回滚脚本）

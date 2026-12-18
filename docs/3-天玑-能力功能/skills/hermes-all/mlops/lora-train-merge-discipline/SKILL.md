@@ -66,3 +66,10 @@ LoRA 包装后原 Linear 存成 `<prefix>.base.weight`, 适配器 `<prefix>.lora
 - 部署侧**真加载**了适配器或折叠产物吗(自证 `trained=True`/加载回读)?
 - 对照组与实验组**除了该变量都相同**吗(同数据/同 seed/同帧/同口径)?
 三问任一为否 ⇒ A/B 结论**无效**, 不得写成"无提升"。
+
+## 场景 LoRA2 + DiT 实坑 (2026-12-18, /space/tray/scene)
+- **adapter 不能放在 merged checkpoint 目录**: `load_pretrained(_resolve_folder)` 见到同目录多个 `.pt` 直接抛 `Ambiguous checkpoint`; adapter 放独立目录 (`..._adapter/lora2.pt`), merged 目录只留 `weights.pt+config.json`。
+- **带 dropout 的 LoRA 评测/折叠校验前必须 `model.eval()`**: 训练循环里在 val 前切 eval, 算 adapter-vs-merged max|Δ| 前切 eval; 否则训练态 dropout 让同一输入两次 forward 差 0.3 (看似折叠错, 实为 dropout 随机)。
+- **单步动作 vs 动作块**: 场景轨迹的下一步增量从 q0/qg 歧义大 (zero 基线~11.6°, 线性岭回归下界~11.3°), LoRA 单步只能打平; 用 DiT 输出 H=8 **相对 q0 累积轨迹 y_rel=cumsum(dq)** 再差分得到动作块, 比直接回归 per-step delta 明显更准; flow-matching 部署做 K=8 噪声样本平均, 终点误差可从 ~8.4° 降到 ~4–5°。
+- **DiT 条件必须带运动历史**: 仅当前帧 z_t 不够; [z_t, z_prev1, z_prev2, delta(z_goal−z_t), manifold6, skill_ctx(q0/π,qg/π,grip,side,progress,wp onehot), prev_action] 做条件消融 (true vs zero vs shuffled) 才能证明条件真生效。
+- **服务常驻进程有模型缓存**: 改 weights/meta 后必须重启 `zmax-intact-model` 再 warmup; 推理端 `_dit_model` 记得 `.to(cuda)` 且输出 `.cpu().numpy()`。

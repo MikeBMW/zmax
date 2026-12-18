@@ -259,9 +259,31 @@ before action normalization` ⇒ **predictor 没有有效动作可前推** (且 
 `ZMAX_INTACT_INPROC=1` 分支(`start` 里 `get_runtime(...)`, `get_action` 里同进程 `rt.act(fin,fout,horizon)`),
 `info()` 回 `inproc: true / worker_alive: false` 作为证据。
 
+⚠️ 本机 2026-12-18 实证补坑:
+- `tools/intact_inproc_libs` 可能被清成只剩 `__pycache__`(顶层 .py 被删) ⇒ `ImportError: cannot import name 'OmegaConf' from 'omegaconf' (unknown location)`; 从 `external/INTACT-JEPA/.venv/lib/python3.10/site-packages/<pkg>` 用 `cp -rn` 补回同名包(纯 python 依赖, 不改 venv)。
+- lancedb 桩必须用 `ModuleSpec(..., is_package=True)` 的 finder 返回桩; **不要** `sys.modules.setdefault('lancedb', ModuleType('lancedb'))`(裸模块不是包 → `ModuleNotFoundError: No module named 'lancedb.permutation'; 'lancedb' is not a package`)。
+- `checkpoints/intact_l4_current/weights.pt` 可能是指向已删 v6r11 目录的断软链 ⇒ load 报权重不可达; 先 `readlink -f` 核真目标, 改指有效同构权重(本机 `evolve_cyc1/weights.pt`, config 与 intact_l4_current 相同) 再 warmup。
+- Hook 节点到 `/space/model/api/intact/chain/*` 时 `hook_node(..., method='POST', endpoint='/space/model/api/intact/chain/xxx')` 两个路径都要给: 只给 service 时 `_default_endpoint()` 返回 `"GET ..."` 会把 method 覆写成 GET; `space_memory_bus.call_hook` 对 `_bus_upstream` 必须**逐个上游值**限长(如 8000), 否则 247KB 的 scene 源会把整包打成 `_truncated`, 下游读不到 192 维潜向量。
+
 **现役状态 (以代码为准): worker 路已移除, `start()` 只剩 inproc 一条** —— 但 `available()` 仍以
 `external/INTACT-JEPA/.venv/bin/python` **存在**为闸门, 删了 `.venv` 会报“先跑 install.sh”, 而实际推理不走它。
 解释器归属排障: `readlink -f /proc/<引擎pid>/exe` 看真用哪个 python; 进程表里**没有** `intact_worker.py` 才是 inproc。
+
+### 8888 单进程托管口径与 INTACT 断点 (space 服务)
+
+- `tools/inproc_model_host.py` 在 `zmax-space-8888` 一个 PID 内起三个 unix HTTP 服务线程:
+  `zmax_data/run/{yolo_model,smolvla_model,intact_model}.sock` (fd4/5/6)。状态空间 hook 仍通过本机 unix HTTP 调用,
+  **同 PID 但不是直接 Python 函数调用**。判据: `ss -lxnp | grep -E 'yolo_model.sock|smolvla_model.sock|intact_model.sock'`,
+  三条应为同一个 python PID、不同 fd。DiT 是 INTACT 服务线程内懒加载模块, 不是第四个线程/进程。
+- 场景 YOLO3D (`models/yolo_tray_mod3d_pose.pt`) **不在**这三个 inproc 线程里:
+  线上 `/space/tray/scene/yolo_vision` 仍由 `space_server.py` 起 `tools/tray_yolo_3d_batch.py` 子进程 (或 8899 常驻 worker);
+  只有 F5 的 `tools/debug_full_flow.py` 阶段 2.4 用 `tray_yolo_3d_batch.run_frames()` 在同进程主线程直调。
+- `tools/intact_worker.py` 是历史名字: 最早是独立 worker 进程; 现在被 `intact_inproc.get_runtime()` 按路径加载成进程内模块。
+  `tools/intact_worker.py:273` (`actions = self.model.get_action(info, horizon=...)`) 是官方 INTACT `get_action` 的真前向入口;
+  但 `_chain_run()` 把结果缓存到 `_CHAIN`, 后续 `_chain_latent/_intent/_lora/_manifold` 走缓存,
+  只有首次 `_chain_encode` 会命中 273 (要重新命中需换 `bag`/`input_npz` 或清缓存)。
+- `_LanceStubFinder` (`tools/intact_inproc.py:34–54`) 是故意插在 `sys.meta_path` 最前的 `lancedb` 桩,
+  只在 INTACT 导入依赖链触发; 不要删, 调试时从 import 语句按 F10 跳过, 别 F11 跟进。
 
 **为什么依赖放 `tools/intact_inproc_libs` 而不是装进 venv** (被问到时的四条口径):
 ① 不在役 GUI venv(`gui-venv311`) 不可动 —— 往它里装 hydra/lancedb 链极易连锁换 torch/pydantic,

@@ -963,6 +963,27 @@ xvfb-run -a ./gui-venv311/bin/python tools/ss_level_tests.py [--level L2|L3|L4]
 - 场景页的“自动调度”按钮（原“状态空间”按钮）直接 `POST /space/skill/orchestrate {task:'auto',limit:1}` 调 VEH.5.522，不再 `window.open('/space/state-space')`；场景页留在原位轮询 `cmd.json` 执行 ①视觉引导→②上料→⑦上料翻面，按钮显示 `调度中 n/3`、状态栏汇总各阶段 ms/件数，完成后恢复。状态空间页“▶ 自动调度”是同一服务的另一入口。不要声称能由状态空间重新生成 Word/PPT/Excel——那些是离线脚本交付物。
 - 🔴 **被驱动的场景页必须是当前可见标签页**：页面 `arm_state` 心跳带 `visible: document.visibilityState!=='hidden'`，`space_scene_cmd.set_page_state()` 丢弃 `visible!=true`（含无该字段的旧版页）的心跳；否则旧版/后台僵尸标签页即使有 client 也会抢走 `cmd`，表现是点自动调度立刻 `scene busy: 动作进行中` 或 `unknown cmd kind`。改完要重启服务并让用户 F5。
 - 完整 hook 契约、实测数字与 `do_GET` 局部 import 坑见 `references/memory-bus.md`。
+- 🔴 **HMI 失败先看场景页是不是精确 URL `/space/tray/scene` 且在线**：浏览器停在 `/space/` 时 `arm_state.json` 的 `page_connected=false`，`debug_full_flow` 会等到 220s 超时并报“场景页未连接”；查 `GET /space/tray/scene/arm_state.json` 的 `page_connected/page_age_s/client/visible`，让用户打开精确 URL（不是只开 `/space/`），无需重启 8888。
+
+### 场景页模型数据链现状（别把“模型都注册了”说成“端到端串通”）
+
+回答“YOLO 看到场景了么 / SmolVLA 看了场景图么 / INTACT 意图进了 DiT 么 / DiT 输出驱动 Three.js 了么”按两半实测口径：
+
+1. **HMI 真驱动链已通**：`/space/tray/scene` 渲染 R/L 顶视帧 → `POST /space/tray/scene/yolo_vision` → YOLO3D (`yolo_tray_mod3d_pose.pt`) 检出/归槽 → 规划 `VEH.5.261` → IK `VEH.5.267` → 动作执行器 `VEH.5.271` 写场景 `cmd.json` → 页面 Three.js 机械臂按关键帧动。实测场景保存帧 `counts R=24/L=25`、`nBox=49 (module_pan=48, module_tray=1)`、归槽 `nPan=48 (R24/L24), nTray=0, nUnmapped=1`；`module_tray=1` 没归槽要如实报。
+2. **模型验证链是分段/未闭环**：
+   - **INTACT 看场景图并把意图送进 DiT**：`intact_model_service._dit_scene_cond()` 把场景 hist 3 帧 + goal 1 帧经 INTACT ViT 编码为 `z_t/z_prev1/z_prev2/z_goal`；`_chain_flow` 条件 806 维 = `z_t 192 + z_prev1 192 + z_prev2 192 + delta 192 + manifold6 6 + skill_ctx 24 + prev_action 8`，其中 `delta = z_goal - z_t`，报告 `cond_source=scene_input(真图 INTACT ViT...)`、`out_of_domain=false`。
+   - **SmolVLA 没看场景图**：调试阶段 2.3 跑的是它自己的真实数据集 bag（`external/lerobot-smolvla-lew/data/smolvla_peg_v8_d1/` episode0 frame40，image `[3,480,480]`），不是 `/space/tray/scene` 渲染帧；输出也没有传给 DiT 或场景页。
+   - **节点名坑**：状态空间 `VEH.5.347` 名字是“VLM 通用视觉编码器 (SmolVLA)”，但实际 hook 是 `/space/model/api/intact/chain/encode`（INTACT ViT）；真 SmolVLA 节点 `VEH.5.346` 是 `suspended` 没接。别把 INTACT ViT 说成 SmolVLA。
+   - **DiT 输出未回灌 Three.js**：调试里的 DiT 输入用的是场景样本自带的 `prev_action`（不是 INTACT `/chain/action` 的输出）；`action_chunk [8,8]` / `q_target_pred` 只落报告、`/chain/flow` 响应、状态空间记忆总线，`space_orchestrator_service.py` / `space_state_space_service.py` / `space_tray_scene_page.py` 均不消费它（grep 无 `chain/flow|action_chunk|q_target_pred|dit`）。当前 Three.js 机器人由 YOLO→规划→IK→VEH.5.271 驱动，不是 DiT。
+   - **97/97 节点 ≠ 97 个都执行**：`debug_full_flow` 只遍历全部 97 节点，真正执行的是 16/16 个 `enabled` hook，81 个是 `suspended`。
+
+### 两个 YOLO：节点名一个、权重两套（别把 2D 验证与场景 3D 混为一谈）
+
+- 画布只有一个 YOLO 节点 `VEH.5.252`（“YOLO 目标检测”），但工程里有两套权重：
+  1. `/space/model/yolo` 服务 = `models/yolo_peg_live.pt`：2D 目标检测 YOLO（约 3M 参数、CPU、类别 `peg`/`OPT_Gold`），输出普通 2D bbox。这是历史/旁路 2D 权重，对场景顶视帧实测 0 检出；`VEH.5.252` 的 hook 注册信息写 `/space/model/yolo`，但实际执行 endpoint 是 `POST /space/tray/scene/yolo_vision`（`space_state_space_service.py` 的 `adapter_note` 已写明这一差异）。
+  2. 场景摆盘真正用的是 `models/yolo_tray_mod3d_pose.pt`：YOLO11n-Pose，2 类（`module_pan=0` / `module_tray=1`）+ 每件 4 个顶面角点；再经已知相机内参/外参与水平面约束（方盘顶 z=36、料盘顶 z=10）做 PnP，得到 3D center / yaw / conf / 8 个 3D 角点。不是原生 3D 点云网络。输入是场景页 R/L 两帧 960×720。
+- **执行位置不同**：线上 `/space/tray/scene/yolo_vision` 在无 8899 常驻 worker 时由 `space_server.py` 起 `tools/tray_yolo_3d_batch.py` 子进程执行（有 8899 worker 则走它），不在 `inproc_model_host` 的 yolo/smolvla/intact 三个服务线程里；F5 的 `debug_full_flow.py` 阶段 2.4 已在同进程主线程调 `tray_yolo_3d_batch.run_frames()`（场景真实 3D 权重），断点要下在 `tray_yolo_3d_batch.py`，且 8888 常驻线程的请求不会命中 F5 进程的断点。
+- 回答“状态空间不就一个 YOLO 么”必须拆成：节点名一个、2D 服务权重与场景 3D pose 权重两套；调试脚本阶段 2 的 2D 验证不代表主链视觉引导，主链 `VEH.5.252` 实际走 `yolo_vision` 的 3D pose 权重。实测 R 24 / L 25 检出、归槽后 48 件、conf≈0.92。
 
 ### 物理世界导航 hook（VEH.5.422 / `/space/tray/scene/nav`）
 
@@ -971,6 +992,7 @@ xvfb-run -a ./gui-venv311/bin/python tools/ss_level_tests.py [--level L2|L3|L4]
 - `move` 直线路径会被另一台车挡住时走右侧绕行车道 `x+760`（四段路点，实测 4070mm / ~10s），目标车位被占直接拒绝并报错，不允许瞬移或穿车。
 - 🔴 **`state_space_hooks.json` 是顶层元数据 + `nodes` 嵌套字典**：读/写 hook 必须用 `data["nodes"]["VEH.5.422"]`，不是顶层 `data["VEH.5.422"]`；否则 hook 明明 `enabled`，导航服务却报“尚未注册/hook”。hook 用 `POST` + `body:{"action":"status"}`（`GET`/查询无副作用），动作走 `POST /space/state-space/run {"stage":"nav","action":...}` 或 `bus/call`。
 - 🔴 **多标签页会抢指令**：旧版/僵尸 scene 标签页仍轮询 `cmd.json?since=N`，会把 `kind=nav` 抢走并 ack `unknown cmd kind`。`space_scene_cmd` 必须把指令只发给“最近心跳、带 `client` 的页面”：新版页面生成随机 `client` 随 `cmd.json?...&client=` 和 `arm_state` 上报；`set_page_state()` 忽略无 `client` 或 `visible!=true`（旧版/后台标签页）的心跳，`poll()` 校验 `client == active`，`page_connected` 也必须建立在带 client 的可见页心跳上；页面心跳必须带 `visible: document.visibilityState!=='hidden'`，否则后台/旧标签会抢走 `cmd`（现象是自动调度立刻 `scene busy` 或 `unknown cmd kind`）。
+- 🔴 **`visible=true` 不够：多页同时心跳仍会把一次流程拆到不同页**。残留的无头 Chromium 场景页（CDP 启的 headless 页也报 `visible=true`）和可见页都会轮询，若每个心跳都重设 active client，`reset` / `load_red` / `load_green` 会分落不同页面，表现为 `load_green` 报“后灰桌绿色方盘里没有可取的绿色拉环件”。修法两层：**活跃页粘性窗口**（`space_scene_cmd.py` 的 `ZMAX_SCENE_STICKY_S`，默认 3s：当前活跃页持续心跳时忽略其他页心跳、不抢占，只在活跃页掉线后才切换）+ 清掉僵尸无头页（按 `/proc/<pid>/cmdline` 确认 `/space/tray/scene` 的 headless Chrome）。验收看 `arm_state.json` 的 `client` 在一次完整流程中保持不变、`page_connected=true`。
 - 🔴 **服务重启会让指令序号归零**：页面缓存的 `LAST.id` 大于服务端 `seq` 时新指令永远收不到。`cmd.json` 响应必须带 `seq`，页面发现 `j.seq < LAST.id` 就把 `LAST.id=0` 重收；验收要重启服务但不刷新页面再发一条 status，确认能在秒级完成。
 - 验收口径（全部实测过再报完成）：`curl GET /space/nav` 状态 `enabled:true`；`POST /space/nav {"action":"load_blue"}` 蓝车盘数 2→4；`move red fwd→aft` 返回 `detour:true`/四路点；`swap` 后站台换车；`unload_red` 每边 6→5；`POST /space/state-space/run {"stage":"nav"}` 与 `POST /space/state-space/bus/call {"node_id":"VEH.5.422"}` 都 `ok:true`。状态空间页按钮 `bRunNav` 查状态。旧场景标签页要按 F5/新开页才能拿到新 client。
 - 边界：这里驱动的是 `/space/tray/scene` 浏览器内 Three.js 车体，不是现场真车 AGV 控制器下发；面客必须说明。
