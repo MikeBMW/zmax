@@ -1243,7 +1243,7 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" id="bRecDl" title="导出刚刚录制的视频文件" disabled>⬇ 导出视频</button>
     <button class="b" id="bShot" title="把当前画面(含件数看板)上传到服务端 zmax_data/screenshots/, 便于远端逐像素排查" style="border-color:#8a2be2;color:#8a2be2">📤 上报画面</button>
     <button class="b" id="bXls" title="导出节拍/UPH Excel (含甘特图)" style="border-color:#2e7d32;color:#2e7d32">⬇ 导出 Excel</button>
-    <button class="b" id="bState" title="在新标签页打开状态空间画布 /space/state-space；本场景页保持打开，进入后点“▶ 自动调度”即可自动完成 ①视觉引导→②红环上料→⑦绿环上料翻面 (VEH.5.522→271)" style="border-color:#0369a1;color:#0369a1">状态空间</button>
+    <button class="b" id="bState" title="自动调度: 直接调用状态空间 VEH.5.522 总调度服务 /space/skill/orchestrate (task=auto): ①视觉引导 → ②上料 → ⑦上料翻面, 由 VEH.5.271 驱动本场景执行; 不打开新页面" style="border-color:#0369a1;color:#0369a1">自动调度</button>
     <button class="b" id="bCorr" title="安全通道: 用 manifold 流形服务算一条搬运步的可行通道并渲染 (紫色=臂通道, 橙色=模块轨迹, 红框=膨胀障碍); 再点一次收起; 点左侧动作行可切到那一步" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
     <button class="b" id="bPit" title="引力坑: 用 /space/manifold 流形引擎的当前目标/吸引子 (势场引力坑), 在场景中显示红色引力坑标记; 再点一次收起" style="border-color:#dc2626;color:#dc2626">◎ 引力坑</button>
     <button class="b" id="bJog" title="关节 J1–J6 点动: 选左/右臂, 每个关节独立 − / + 转动 (支持按住连点); 场景内 URDF 运动学驱动, 不是真机" style="border-color:#b4530a;color:#b4530a">🎮 关节 J1–J6</button>
@@ -4569,7 +4569,8 @@ function _carryApply(ctx, tcp, dzCarry, qt, e){
     });
   } else if(ctx.carry){
     const m=ctx.carry;
-    m.position.set(tcp.x, tcp.y, tcp.z-dzCarry);
+    const k=(ctx.cupK||0);
+    m.position.set(tcp.x, tcp.y+k*p, tcp.z-dzCarry);
     if(qt) m.quaternion.slerpQuaternions(qt.from, qt.to, t);
   }
 }
@@ -4813,8 +4814,11 @@ async function _flipSideRun(side, gen, limit){
      模块中心比 TCP 低 MOUTH + H/2. 因此所有取放目标点都用 tcpAt(模块中心) 换算. */
   const H=(D.module&&D.module.H)||10, MOUTH=Math.abs(arm.mouth||81.6);
   const CUP=MOUTH+H/2;
-  const tcpAt=(p)=>[p[0],p[1],p[2]+CUP];
-  ctx.cupOff=CUP;
+  /* 左手 ee4 四吸盘没有中心杯 (杯位 ±0.5p/±1.5p): 单件翻转上料时用 +0.5 内侧杯对位,
+     TCP 按 -0.5p 偏置, 件随该杯一起搬运; 右手单吸盘 k=0 不变. */
+  const CUPK=arm.ee4?0.5:0;
+  const tcpAt=(p)=>[p[0], p[1]-(arm.ee4?CUPK*(arm.pitch!=null?arm.pitch:35):0), p[2]+CUP];
+  ctx.cupOff=CUP; ctx.cupK=CUPK;
   let lastSlot=null;
   for(let i=0;i<n;i++){
     if(gen!==FLIPLOAD.tok || !FLIPLOAD.on) throw {cancel:true};
@@ -6441,12 +6445,36 @@ document.querySelectorAll('#btns .b[data-v]').forEach(b=>b.onclick=()=>setViewRa
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(()=>{ b.textContent=txt; b.disabled=false; }, 2500);
   });
-  /* 状态空间按钮: 新标签页打开 /space/state-space, 保留当前场景页在线 (否则 522/271 没有可驱动的场景) */
+  /* 自动调度按钮: 调状态空间 VEH.5.522 总调度服务整任务 (视觉引导→上料→上料翻面), 不开新页 */
   { const _bState=document.getElementById('bState');
-    if(_bState) _bState.onclick=()=>{
-      const w=window.open('/space/state-space','_blank');
-      if(!w){ const st=document.getElementById('stat');
-        if(st) st.textContent='浏览器拦截了新标签页: 请允许弹窗, 或手动新标签打开 /space/state-space'; }
+    if(_bState) _bState.onclick=async()=>{
+      if(_bState.dataset.busy==='1') return;
+      const st=document.getElementById('stat');
+      const say=(t)=>{ if(st) st.textContent=t; };
+      _bState.dataset.busy='1'; _bState.disabled=true; _bState.textContent='自动调度中…';
+      say('自动调度: 调用状态空间 VEH.5.522 总调度服务 /space/skill/orchestrate (①视觉引导→②上料→⑦上料翻面) …');
+      try{
+        const r=await fetch('/space/skill/orchestrate',{method:'POST',headers:{'content-type':'application/json'},
+          body:JSON.stringify({task:'auto',limit:1})});
+        const j=await r.json();
+        if(!r.ok || !j.ok){ say('自动调度失败: '+(j.err||('HTTP '+r.status))); return; }
+        let run=null;
+        for(let i=0;i<600;i++){
+          await new Promise(x=>setTimeout(x,1000));
+          const sr=await fetch('/space/skill/orchestrate',{cache:'no-store'});
+          const s=await sr.json();
+          if(!s.running){ run=s.run||{}; break; }
+          const cur=s.run||{}, stages=cur.stages||[], n=stages.length;
+          _bState.textContent='调度中 '+n+'/3';
+          const last=stages[n-1];
+          say('自动调度运行中 run#'+(cur.run_id||'')+' · 已完成 '+n+'/3 阶段'+(last?(' · '+last.name+(last.ok===true?' ✓':last.ok===false?' ✗':' …')):''));
+        }
+        if(!run){ say('自动调度超时: 服务仍在运行 (稍后 GET /space/skill/orchestrate 查看)'); return; }
+        const lines=[(run.ok?'✓':'✗')+' 自动调度'+(run.ok?'完成':'失败')+' (VEH.5.522 run#'+run.run_id+' · '+run.ms+' ms)'+(run.err?(' · '+run.err):'')];
+        for(const s of (run.stages||[])) lines.push((s.ok?'✓':'✗')+' '+s.name+' '+s.ms+' ms'+(s.done?(' · '+JSON.stringify(s.done)):'')+(s.err?(' · '+s.err):''));
+        say(lines.join(' · '));
+      }catch(e){ say('自动调度失败: '+((e&&e.message)||String(e))); }
+      finally{ _bState.dataset.busy='0'; _bState.disabled=false; _bState.textContent='自动调度'; }
     };
   }
 /* 复位场景 (原地, 不刷新页面/不动视角): 件全部回各自方盘(重新挂回盘内), 料盘回桌面, 车回原位 */
@@ -7060,7 +7088,8 @@ setTimeout(resize,150); setTimeout(resize,600);
     if(_postBusy) return; _postBusy=true;
     try{
       const q=function(k){ const a=ARMS[k]; return a?{q:a.q.map(v=>+v.toFixed(5)), q_deg:a.q.map(v=>+(v*180/Math.PI).toFixed(2)), tcp:a.tcp?a.tcp.map(v=>+v.toFixed(2)):null}:null; };
-      const body={ts:Date.now(), client:CLIENT, action:String(statEl.textContent||''), busy:_sceneBusy(),
+      const body={ts:Date.now(), client:CLIENT, visible:document.visibilityState!=='hidden',
+        action:String(statEl.textContent||''), busy:_sceneBusy(),
         driving:{R:!!DRIVE_BUSY.R,L:!!DRIVE_BUSY.L}, R:q('R'), L:q('L'),
         active:{red:!!REDLOAD.on, flip:!!FLIPLOAD.on, play:!!(PLAY&&PLAY.on)},
         lastCmd:LAST.lastRes?{id:LAST.lastRes.id, ok:!!(LAST.lastRes.out&&LAST.lastRes.out.ok), action:LAST.lastRes.out&&LAST.lastRes.out.action}:null};

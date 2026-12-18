@@ -155,10 +155,13 @@ def set_page_state(payload):
         payload = {}
     client = str(payload.get("client") or "").strip()
     with _LOCK:
-        # 旧版/僵尸标签页 (无 client) 的心跳直接忽略: 既不更新 active client,
-        # 也不覆盖新版页面状态, 防止它把指令抢走或把 page_connected 顶成假绿。
+        # 旧版/僵尸标签页 (无 client) 或后台标签页 (visible!=true) 的心跳直接忽略:
+        # 既不更新 active client, 也不覆盖当前可见页面状态, 防止旧标签把指令抢走。
         if not client:
             return {"ok": True, "ignored": "legacy page heartbeat (no client)",
+                    "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        if payload.get("visible") is not True:
+            return {"ok": True, "ignored": "hidden/legacy tab heartbeat (visible!=true)",
                     "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
         _STATE["page"] = payload
         _STATE["client"] = client
