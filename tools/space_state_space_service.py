@@ -1220,7 +1220,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
   <button id="bResetLayout">重置布局</button>
   <button id="bSuspendAll">全部挂起</button>
   <button id="bRefresh">刷新</button>
-  <button class="primary" id="bAuto" title="总调度 VEH.5.522: 自动 ①视觉引导 → ②上料 → ⑦上料翻面, 经 VEH.5.271 驱动 Three.js 场景">▶ 自动调度</button>
+  <button class="primary" id="bAuto" title="总调度 VEH.5.522: 自动 ①视觉引导(YOLO) → 全模型(INTACT+DiT+SmolVLA) → ②上料 → ⑦上料翻面, 经 VEH.5.271 驱动 Three.js 场景">▶ 自动调度</button>
   <button id="bRunFlow" title="按已启用 hook 节点真调服务: ① 视觉引导 → ② 上料 → ⑦ 上料翻面">▶ 跑 ①→⑦ 数据流</button>
   <button id="bRunFlip" title="按已启用 hook 节点只跑 ⑦ 上料翻面: YOLO(252)→规划引导(261)→运动规划/IK(267)→自动翻转 SK13(268)→放置(270)">⑦ 上料翻面</button>
   <button id="bRunNav" title="VEH.5.422 物理世界导航: 经 hook 服务 /space/tray/scene/nav 查场景导航状态 (红/蓝车位置、tray 归属); 场景页 ④⑤⑥ 与 /space/nav 的 move/swap/load_blue/unload_red 也全部走这个服务">▶ 422 物理导航</button>
@@ -1594,7 +1594,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
   $('bAuto').onclick = async () => {
     const btn = $('bAuto'), out = $('runOut');
     if (btn.disabled) return;
-    btn.disabled = true; out.textContent = '总调度 VEH.5.522: 视觉引导 → 上料 → 上料翻面 …';
+    btn.disabled = true; out.textContent = '总调度 VEH.5.522: 视觉引导(YOLO) → 全模型(INTACT+DiT+SmolVLA) → 上料 → 上料翻面 …';
     try {
       const r = await postJSON('/space/skill/orchestrate', {task:'auto', limit:1});
       if (!r.ok) { out.textContent = '总调度失败: ' + (r.err || ''); return; }
@@ -1604,7 +1604,17 @@ svg{width:100%;height:100%;display:block;user-select:none}
         const s = await getJSON('/space/skill/orchestrate');
         if (!s.running) {
           const run = s.run || {}, lines = [(run.ok?'✓':'✗') + ' 总调度 run#' + run.run_id + ' · ' + run.ms + ' ms' + (run.err?(' · '+run.err):'')];
-          for (const st of (run.stages || [])) lines.push((st.ok?'✓':'✗') + ' ' + st.name + ' · ' + st.ms + ' ms · cmd#' + st.cmd_id + (st.done?' · done '+JSON.stringify(st.done):'') + (st.err?(' · '+st.err):''));
+          for (const st of (run.stages || [])) {
+            let tail = '';
+            if (st.cmd_id != null) tail += ' · cmd#' + st.cmd_id;
+            if (st.done) tail += ' · done ' + JSON.stringify(st.done);
+            if (st.name === 'models' && st.result && st.result.models) {
+              const mm = st.result.models, nOk = Object.values(mm).filter(v => v && v.ok).length;
+              tail += ' · 模型 ' + nOk + '/' + Object.keys(mm).length + ' ok';
+            }
+            if (st.err) tail += ' · ' + st.err;
+            lines.push((st.ok?'✓':'✗') + ' ' + st.name + ' · ' + st.ms + ' ms' + tail);
+          }
           out.textContent = lines.join('\n');
           msg(run.ok?'总调度完成':'总调度失败: ' + (run.err||''), 5000);
           break;

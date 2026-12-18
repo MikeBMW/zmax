@@ -763,6 +763,20 @@ class H(BaseHTTPRequestHandler):
                 if isinstance(out, dict):
                     out["server_ms"] = round((time.time() - _t0) * 1000.0, 1)
                     out["engine"] = _engine
+                    # 缓存本帧真实场景图: 自动调度的 models 阶段 (SmolVLA/INTACT-DiT) 与状态空间 hook 共用
+                    try:
+                        import os as _os2
+                        _root2 = _os2.path.dirname(_os2.path.dirname(_os2.path.abspath(__file__)))
+                        _fp2 = _os2.path.join(_root2, "zmax_data", "state_space", "scene_vision_frames.json")
+                        _os2.makedirs(_os2.path.dirname(_fp2), exist_ok=True)
+                        _tmp2 = _fp2 + ".tmp"
+                        with open(_tmp2, "w", encoding="utf-8") as _f2:
+                            json.dump({"ok": True, "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                                       "n_frames": len(frames), "frames": frames,
+                                       "source": "live /space/tray/scene/yolo_vision"}, _f2, ensure_ascii=False)
+                        _os2.replace(_tmp2, _fp2)
+                    except Exception:
+                        pass
                 code = 200 if (isinstance(out, dict) and out.get("ok")) else 500
                 return self._send(code, json.dumps(out, ensure_ascii=False),
                                   "application/json; charset=utf-8")

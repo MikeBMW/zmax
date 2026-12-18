@@ -161,6 +161,12 @@ def _warmup() -> dict:
         pol = SmolVLALewPolicy.from_pretrained(ck)
         pol.eval()
         pol.to(dev)
+        # 动作头权重 ckpt 是 F32 (safetensors 38 个 action_model 张量全 F32); 防止加载路径被转成
+        # bf16/fp16 后 predict_action 里 layer1(actions float32) 出现 mat1/mat2 dtype mismatch
+        try:
+            pol.model.action_model.float()
+        except Exception:                                    # noqa: BLE001
+            pass
         cfg = pol.config
         lew = getattr(pol.model, "le_world_model", None)
         resize = getattr(cfg, "resize_images_to", None)

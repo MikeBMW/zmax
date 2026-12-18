@@ -88,7 +88,15 @@ def _get_smolvla():
     if mod is None:
         import smolvla_model_service as mod                  # noqa: PLC0415
     if not mod._ST.get("loaded"):
-        mod._warmup()
+        # 服务刚重启时 inproc 后台线程可能正在 warmup (loading=True); 等它完成, 不并发重复加载
+        t0 = time.time()
+        while time.time() - t0 < 180.0:
+            if mod._ST.get("loaded"):
+                break
+            if not mod._ST.get("loading"):
+                mod._warmup()
+                break
+            time.sleep(0.5)
     return mod
 
 

@@ -54,14 +54,19 @@ def _atomic_write(path, obj):
 def _sequence(task):
     t = str(task or "auto").lower()
     if t in ("auto", "cycle", "all", "full", "全流程"):
-        return [("vision", "vision"), ("red", "load_red"), ("green", "load_green")]
+        # 自动调度: 先跑完整模型链 (INTACT+DiT / SmolVLA; YOLO 在 vision 阶段),
+        # 再做 ①视觉引导 → ②上料(右手单吸盘 + 左手 ee4 4吸盘) → ⑦上料翻面
+        return [("vision", "vision"), ("models", "models"),
+                ("red", "load_red"), ("green", "load_green")]
+    if t in ("models", "model", "模型", "all_models"):
+        return [("models", "models")]
     if t in ("vision", "vis", "视觉引导"):
         return [("vision", "vision")]
     if t in ("red", "load_red", "load", "上料"):
         return [("red", "load_red")]
     if t in ("green", "load_green", "flip", "flip_load", "上料翻面"):
         return [("green", "load_green")]
-    raise ValueError("unknown task: %r (use auto|cycle|vision|red|green)" % task)
+    raise ValueError("unknown task: %r (use auto|cycle|models|vision|red|green)" % task)
 
 
 def status_payload():
@@ -72,7 +77,7 @@ def status_payload():
         "ok": True,
         "service": SERVICE_PATH,
         "node_id": NODE_ID,
-        "name": "总调度 (自动 视觉引导→上料→上料翻面)",
+        "name": "总调度 (自动 视觉引导(YOLO)→全模型(INTACT+DiT+SmolVLA)→上料(单吸盘+4吸盘)→上料翻面)",
         "running": run.get("running"),
         "run": run,
         "scene_connected": snap.get("page_connected"),
@@ -90,6 +95,177 @@ def status_payload():
     }
 
 
+def _post_json(path, payload=None, timeout=180.0):
+    """本机 8888 loopback POST JSON (自动调度 models 阶段调用模型/场景服务)."""
+    import urllib.error
+    import urllib.request
+    port = os.environ.get("ZMAX_SPACE_PORT") or "8888"
+    url = "http://127.0.0.1:%s%s" % (port, path)
+    data = json.dumps(payload if payload is not None else {}, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"},
+                                 method="POST")
+    t0 = time.time()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read().decode("utf-8", "replace")
+            code = int(getattr(r, "status", 200) or 200)
+        try:
+            obj = json.loads(raw)
+        except Exception:                                          # noqa: BLE001
+            obj = {"ok": False, "err": "non-json: %s" % raw[:200]}
+        return code, obj, round((time.time() - t0) * 1000.0, 1)
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", "replace")
+        try:
+            obj = json.loads(raw)
+        except Exception:                                          # noqa: BLE001
+            obj = {"ok": False, "err": raw[:200]}
+        return int(e.code), obj, round((time.time() - t0) * 1000.0, 1)
+    except Exception as e:                                         # noqa: BLE001
+        return 0, {"ok": False, "err": "%s: %s" % (type(e).__name__, e)}, round((time.time() - t0) * 1000.0, 1)
+
+
+def _run_models_stage():
+    """自动调度 models 阶段: 启用并真跑全部模型 (YOLO 已在 vision 阶段).
+
+    - SmolVLA (VEH.5.346): 用刚缓存的本帧真实场景图 → ViT 编码 + 动作头 → [dx,dy,dz,grip];
+    - INTACT 链 (VEH.5.347/427/436/437/438): 真实权重链路 (保存的真实输入 npz, 与状态空间 hook 同口径);
+    - DiT Flow-Matching 动作头 (VEH.5.348): 用本帧真实场景图 + skill_ctx/prev_action → 806d 条件 →
+      action_chunk / q_target_pred.
+    返回结构化证据; 任一模型失败则 models 阶段 ok=False.
+    """
+    import base64
+    t_all = time.time()
+    fp = os.path.join(ROOT, "zmax_data", "state_space", "scene_vision_frames.json")
+    if not os.path.isfile(fp):
+        raise RuntimeError("缺少本帧场景图: %s (自动调度应先跑 vision 阶段)" % fp)
+    fj = json.load(open(fp, encoding="utf-8"))
+    frames = fj.get("frames") or []
+    if not frames:
+        raise RuntimeError("scene_vision_frames.json 没有 frames")
+    frame = next((f for f in frames if str(f.get("side")).upper() == "R"), frames[0])
+    img = frame.get("img") or ""
+    if not img:
+        raise RuntimeError("场景帧没有图像数据")
+    b64 = img.split(",", 1)[1] if str(img).startswith("data:") else str(img)
+    fdir = os.path.join(ROOT, "reports", "live_scene_frames")
+    os.makedirs(fdir, exist_ok=True)
+    rfile = os.path.join(fdir, "live_R.jpg")
+    with open(rfile, "wb") as f:
+        f.write(base64.b64decode(b64))
+
+    # 场景训练样本提供 skill_ctx / prev_action (场景侧没有实时标签); q0 优先用场景页真实关节
+    meta = json.load(open(os.path.join(ROOT, "zmax_data", "scene_train", "samples_meta.json"),
+                          encoding="utf-8"))
+    S = meta.get("samples") or []
+    if not S:
+        raise RuntimeError("samples_meta.json 没有 samples")
+    val_idx = [i for i, s in enumerate(S) if (int(s.get("k", 0)) // 40) % 5 == 0]
+    pick_i = val_idx[0] if val_idx else 0
+    s = S[pick_i]
+    try:
+        pg = CMD.snapshot(include_history=0).get("page") or {}
+    except Exception:                                              # noqa: BLE001
+        pg = {}
+    rarm = pg.get("R") if isinstance(pg.get("R"), dict) else {}
+    q0 = rarm.get("q") if isinstance(rarm.get("q"), list) and len(rarm.get("q")) >= 6 else s.get("q0")
+    tcp = rarm.get("tcp") if isinstance(rarm.get("tcp"), list) and len(rarm.get("tcp")) >= 3 else [650.0, -95.0, 430.0]
+    q0_src = "scene_page.R.q" if q0 is rarm.get("q") else "samples_meta.q0"
+    scene_input = {"hist": [rfile, rfile, rfile], "goal": rfile,
+                   "skill_ctx": s.get("skill_ctx"), "prev_action": s.get("prev_action"), "q0": q0}
+
+    models = {}
+    # 预加载 INTACT 权重 (服务重启后首次调用需要 ~3s; 已加载时瞬时返回)
+    code_w, iw, wall_w = _post_json("/space/model/api/intact/warmup", {}, timeout=180)
+    preload = {"intact_warmup": {"ok": bool(iw.get("ok")), "http": code_w, "wall_ms": wall_w,
+                                 "load_s": iw.get("load_s"), "device": iw.get("device"),
+                                 "reason": iw.get("reason") or iw.get("err")}}
+    # ---- DiT (VEH.5.348): 真图 → INTACT ViT → 806d 条件 → Flow-Matching 动作块 ----
+    code, flow, wall = _post_json("/space/model/api/intact/chain/flow", {
+        "scene_input": scene_input, "steps": 16, "seed": 0, "n_samples": 8, "q0": q0}, timeout=180)
+    models["dit_flow_veh_5_348"] = {
+        "ok": bool(flow.get("ok")), "http": code, "wall_ms": wall, "ms": flow.get("ms"),
+        "cond_dim": flow.get("cond_dim"), "cond_source": flow.get("cond_source"),
+        "out_of_domain": flow.get("out_of_domain"), "action": flow.get("action"),
+        "action_chunk_shape": flow.get("action_chunk_shape"),
+        "q_target_pred": flow.get("q_target_pred"), "manifold6": flow.get("manifold6"),
+        "reason": flow.get("reason") or flow.get("err"),
+    }
+
+    # ---- INTACT 链 (VEH.5.347/427/436/437/438) ----
+    code, enc, wall = _post_json("/space/model/api/intact/chain/encode", {}, timeout=120)
+    models["intact_encode_veh_5_347"] = {
+        "ok": bool(enc.get("ok")), "http": code, "wall_ms": wall, "ms": enc.get("ms"),
+        "z_dim": enc.get("z_dim") or (len(enc.get("z") or []) if isinstance(enc.get("z"), list) else None),
+        "z_norm": enc.get("z_norm"), "input_npz": enc.get("input_npz"),
+        "reason": enc.get("reason") or enc.get("err")}
+    code, lat, wall = _post_json("/space/model/api/intact/chain/latent",
+                                 {"_bus_upstream": {"VEH.5.347": {"z": enc.get("z")}}}, timeout=120)
+    models["intact_latent_veh_5_427"] = {
+        "ok": bool(lat.get("ok")), "http": code, "wall_ms": wall, "ms": lat.get("ms"),
+        "dim": lat.get("dim"), "aligned": lat.get("aligned"),
+        "upstream_used": lat.get("upstream_used"), "source": lat.get("source"),
+        "reason": lat.get("reason") or lat.get("err")}
+    code, it, wall = _post_json("/space/model/api/intact/chain/intent",
+                                {"_bus_upstream": {"VEH.5.427": {"latent": lat.get("latent")},
+                                                   "VEH.5.347": {"z": enc.get("z")}}}, timeout=120)
+    models["intact_intent_veh_5_436"] = {
+        "ok": bool(it.get("ok")), "http": code, "wall_ms": wall, "ms": it.get("ms"),
+        "intent_norm": it.get("intent_norm"), "u_ff_4d": it.get("u_ff_4d"),
+        "upstream_used": it.get("upstream_used"),
+        "reason": it.get("reason") or it.get("err")}
+    code, lo, wall = _post_json("/space/model/api/intact/chain/lora",
+                                {"_bus_upstream": {"VEH.5.427": {"latent": lat.get("latent")}}}, timeout=120)
+    models["intact_lora_veh_5_437"] = {
+        "ok": bool(lo.get("ok")), "http": code, "wall_ms": wall, "ms": lo.get("ms"),
+        "dim": lo.get("dim"), "lora2_adapter_found": lo.get("lora2_adapter_found"),
+        "applied": lo.get("applied"), "reason": lo.get("reason") or lo.get("err")}
+    code, ma, wall = _post_json("/space/model/api/intact/chain/manifold",
+                               {"_bus_upstream": {"VEH.5.437": {"u_lora": lo.get("u_lora")}}}, timeout=120)
+    models["intact_manifold_veh_5_438"] = {
+        "ok": bool(ma.get("ok")), "http": code, "wall_ms": wall, "ms": ma.get("ms"),
+        "manifold6": ma.get("manifold6"), "z_in_dim": ma.get("z_in_dim"),
+        "upstream_node": ma.get("upstream_node"),
+        "reason": ma.get("reason") or ma.get("err")}
+
+    # ---- SmolVLA (VEH.5.346): 看本帧真实场景图 → [dx,dy,dz,grip] ----
+    code, sm, wall = _post_json("/space/tray/scene/smolvla_action", {
+        "image": img, "side": "R", "tcp": tcp,
+        "instruction": "put the optical module into the tray slot"}, timeout=180)
+    models["smolvla_scene_veh_5_346"] = {
+        "ok": bool(sm.get("ok")), "http": code, "wall_ms": wall, "infer_ms": sm.get("infer_ms"),
+        "encode_ms": sm.get("encode_ms"), "head_ms": sm.get("head_ms"),
+        "action": sm.get("action"), "delta_mm": sm.get("delta_mm"),
+        "target_tcp": sm.get("target_xyz") or sm.get("target_tcp"), "embeds_shape": sm.get("embeds_shape"),
+        "used_queue": sm.get("used_queue"), "state_mode": sm.get("state_mode"),
+        "reason": sm.get("reason") or sm.get("err")}
+
+    ok_all = all(bool(v.get("ok")) for v in models.values())
+    bad = [k for k, v in models.items() if not v.get("ok")]
+    out = {
+        "ok": ok_all,
+        "models": models,
+        "preload": preload,
+        "scene_frames": {"path": fp, "updated_at": fj.get("updated_at"),
+                         "image_source": "live /space/tray/scene/yolo_vision 缓存 (网页 Three.js 离屏渲染)"},
+        "scene_sample": {"index": pick_i, "k": s.get("k"),
+                         "skill_ctx_source": "samples_meta[val_idx[0]].skill_ctx",
+                         "prev_action_source": "samples_meta[val_idx[0]].prev_action",
+                         "q0_source": q0_src, "q0": q0, "tcp": tcp},
+        "note": ("自动调度 models 阶段: YOLO 在 vision 阶段真前向; 本阶段把 SmolVLA(ViT→动作头), "
+                 "INTACT 链(encode→latent→intent→lora→manifold), DiT(Flow-Matching 806d) 全部真跑; "
+                 "DiT/SmolVLA 输入为本帧场景图; INTACT 链 5 节点输入 reports/intact_last_input.npz (与状态空间 hook 同口径)"),
+        "ms": round((time.time() - t_all) * 1000.0, 1),
+    }
+    if bad:
+        out["err"] = "模型失败: " + ", ".join(bad)
+    try:
+        _atomic_write(os.path.join(ROOT, "reports", "models_stage_last.json"), out)
+    except Exception:                                              # noqa: BLE001
+        pass
+    return out
+
+
 def _run_task(run_id, task, limit, timeout):
     seq = _sequence(task)
     t_all = time.time()
@@ -102,6 +278,22 @@ def _run_task(run_id, task, limit, timeout):
         with _LOCK:
             stages.append(st)
         t0 = time.time()
+        if action == "models":
+            try:
+                mr = _run_models_stage()
+                st["ok"] = bool(mr.get("ok"))
+                st["err"] = mr.get("err")
+                st["result"] = mr
+            except Exception as e:                                 # noqa: BLE001
+                st["ok"] = False
+                st["err"] = "models: %s: %s" % (type(e).__name__, e)
+            st["ms"] = round((time.time() - t0) * 1000.0, 1)
+            st["finished_at"] = _now_iso()
+            if not st["ok"]:
+                ok_all = False
+                err_all = st.get("err") or "stage models failed"
+                break
+            continue
         try:
             body = {"op": "action", "action": action, "wait": True, "timeout": timeout}
             if limit is not None and action in ("load_red", "load_green"):

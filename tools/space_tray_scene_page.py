@@ -1243,7 +1243,7 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" id="bRecDl" title="导出刚刚录制的视频文件" disabled>⬇ 导出视频</button>
     <button class="b" id="bShot" title="把当前画面(含件数看板)上传到服务端 zmax_data/screenshots/, 便于远端逐像素排查" style="border-color:#8a2be2;color:#8a2be2">📤 上报画面</button>
     <button class="b" id="bXls" title="导出节拍/UPH Excel (含甘特图)" style="border-color:#2e7d32;color:#2e7d32">⬇ 导出 Excel</button>
-    <button class="b" id="bState" title="自动调度: 直接调用状态空间 VEH.5.522 总调度服务 /space/skill/orchestrate (task=auto): ①视觉引导 → ②上料 → ⑦上料翻面, 由 VEH.5.271 驱动本场景执行; 不打开新页面" style="border-color:#0369a1;color:#0369a1">自动调度</button>
+    <button class="b" id="bState" title="自动调度: 调用状态空间 VEH.5.522 /space/skill/orchestrate (task=auto): ①视觉引导(YOLO) → 全模型(INTACT 链 + DiT Flow-Matching + SmolVLA 看本帧场景图) → ②上料(右手单吸盘 + 左手 ee4 4吸盘) → ⑦上料翻面; 由 VEH.5.271 驱动本场景执行; 不打开新页面" style="border-color:#0369a1;color:#0369a1">自动调度</button>
     <button class="b" id="bSmolvla" title="SmolVLA 看场景图: 页面渲染 480×480 真帧 → 同进程 SmolVLA (进程内单例) → action [dx,dy,dz,grip] → 目标 TCP → IK → Three.js 右臂动 3 步 (代理状态: metaworld 量纲投影, 未在 Z-MAX 场景微调)" style="border-color:#7c3aed;color:#7c3aed">🤖 SmolVLA 看场景驱动</button>
     <button class="b" id="bCorr" title="安全通道: 用 manifold 流形服务算一条搬运步的可行通道并渲染 (紫色=臂通道, 橙色=模块轨迹, 红框=膨胀障碍); 再点一次收起; 点左侧动作行可切到那一步" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
     <button class="b" id="bPit" title="引力坑: 用 /space/manifold 流形引擎的当前目标/吸引子 (势场引力坑), 在场景中显示红色引力坑标记; 再点一次收起" style="border-color:#dc2626;color:#dc2626">◎ 引力坑</button>
@@ -6530,7 +6530,7 @@ document.querySelectorAll('#btns .b[data-v]').forEach(b=>b.onclick=()=>setViewRa
       const st=document.getElementById('stat');
       const say=(t)=>{ if(st) st.textContent=t; };
       _bState.dataset.busy='1'; _bState.disabled=true; _bState.textContent='自动调度中…';
-      say('自动调度: 调用状态空间 VEH.5.522 总调度服务 /space/skill/orchestrate (①视觉引导→②上料→⑦上料翻面) …');
+      say('自动调度: 调用状态空间 VEH.5.522 总调度服务 /space/skill/orchestrate (①视觉引导(YOLO)→全模型(INTACT+DiT+SmolVLA)→②上料→⑦上料翻面) …');
       try{
         const r=await fetch('/space/skill/orchestrate',{method:'POST',headers:{'content-type':'application/json'},
           body:JSON.stringify({task:'auto',limit:1})});
@@ -6543,9 +6543,9 @@ document.querySelectorAll('#btns .b[data-v]').forEach(b=>b.onclick=()=>setViewRa
           const s=await sr.json();
           if(!s.running){ run=s.run||{}; break; }
           const cur=s.run||{}, stages=cur.stages||[], n=stages.length;
-          _bState.textContent='调度中 '+n+'/3';
+          _bState.textContent='调度中 '+Math.min(n,4)+'/4';
           const last=stages[n-1];
-          say('自动调度运行中 run#'+(cur.run_id||'')+' · 已完成 '+n+'/3 阶段'+(last?(' · '+last.name+(last.ok===true?' ✓':last.ok===false?' ✗':' …')):''));
+          say('自动调度运行中 run#'+(cur.run_id||'')+' · 已完成 '+n+'/4 阶段'+(last?(' · '+last.name+(last.ok===true?' ✓':last.ok===false?' ✗':' …')):''));
         }
         if(!run){ say('自动调度超时: 服务仍在运行 (稍后 GET /space/skill/orchestrate 查看)'); return; }
         const lines=[(run.ok?'✓':'✗')+' 自动调度'+(run.ok?'完成':'失败')+' (VEH.5.522 run#'+run.run_id+' · '+run.ms+' ms)'+(run.err?(' · '+run.err):'')];
