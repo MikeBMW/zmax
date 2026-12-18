@@ -480,8 +480,10 @@ def _snap_brief(snap):
     return res
 
 
-def stage_drive(limit=1, timeout=240.0, no_drive=False, reset=False):
-    section("[阶段 4] 动作驱动 HMI: http://127.0.0.1:8888/space/tray/scene (VEH.5.522 自动调度)")
+def stage_drive(limit=1, timeout=300.0, no_drive=False, reset=False, driver="model"):
+    drv = "model" if str(driver).lower() == "model" else "rule"
+    section("[阶段 4] 动作驱动 HMI: http://127.0.0.1:8888/space/tray/scene "
+            "(VEH.5.522 自动调度 · %s)" % ("模型动作摆盘 auto_model" if drv == "model" else "规则上料 auto"))
     out = {"ok": False}
     try:
         st = http_json("/space/state-space/status", timeout=10)
@@ -522,8 +524,14 @@ def stage_drive(limit=1, timeout=240.0, no_drive=False, reset=False):
         out["err"] = msg
         return out
 
-    body = {"task": "auto", "limit": int(limit), "wait": True, "timeout": float(timeout)}
-    log(f"POST /space/skill/orchestrate {body} (触发 vision → load_red → load_green; 页面轮询执行)")
+    task = "auto_model" if drv == "model" else "auto"
+    body = {"task": task, "limit": int(limit), "wait": True, "timeout": float(timeout)}
+    out["driver"] = drv
+    out["task"] = task
+    if drv == "model":
+        log(f"POST /space/skill/orchestrate {body} (触发 vision(YOLO) → models(全部最新模型) → load_model(模型动作摆盘); 页面轮询执行)")
+    else:
+        log(f"POST /space/skill/orchestrate {body} (触发 vision → load_red → load_green; 页面轮询执行)")
     t0 = time.time()
     try:
         res = http_json("/space/skill/orchestrate", body, timeout=float(timeout) + 15.0)
@@ -584,8 +592,10 @@ def stage_drive(limit=1, timeout=240.0, no_drive=False, reset=False):
 # --------------------------------------------------------------------------
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Z-MAX 全流程调试入口 (状态空间 97 节点 + 全模型 → HMI 摆盘)")
-    ap.add_argument("--limit", type=int, default=1, help="自动调度每侧上料件数 (默认 1)")
-    ap.add_argument("--timeout", type=float, default=240.0, help="orchestrate 超时秒 (默认 240)")
+    ap.add_argument("--limit", type=int, default=1, help="自动调度/模型摆盘件数 (默认 1)")
+    ap.add_argument("--timeout", type=float, default=300.0, help="orchestrate 超时秒 (默认 300)")
+    ap.add_argument("--driver", choices=("model", "rule"), default="model",
+                    help="阶段 4 驱动方式: model=模型动作摆盘(默认, auto_model); rule=规则上料 auto")
     ap.add_argument("--no-drive", action="store_true", help="只跑节点/模型链路, 不下发 HMI 动作")
     ap.add_argument("--reset", action="store_true", help="驱动前先 reset 场景 (方盘回盘/料盘清空/臂回零), 保证摆盘动作可见")
     ap.add_argument("--skip-models", action="store_true", help="跳过阶段 2 模型进程内前向 (只跑状态空间链路与驱动)")
@@ -642,7 +652,7 @@ def main(argv=None):
         log(f"\n已启用节点覆盖: {len(exec_nodes & enabled)}/{len(enabled)}; 未执行={missing or '无'}")
 
         drive = stage_drive(limit=args.limit, timeout=args.timeout, no_drive=args.no_drive,
-                            reset=args.reset)
+                            reset=args.reset, driver=args.driver)
         report["drive"] = _safe_json(drive)
 
         report["elapsed_s"] = round(time.time() - t_start, 2)

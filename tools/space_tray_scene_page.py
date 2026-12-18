@@ -7055,7 +7055,7 @@ setTimeout(resize,150); setTimeout(resize,600);
     const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
     return await r.json().catch(()=>({}));
   }
-  function _sceneBusy(){ return !!(REDLOAD.on || FLIPLOAD.on || (PLAY&&PLAY.on) || DRIVE_BUSY.R || DRIVE_BUSY.L || NAV_BUSY || SMOLVLA_BUSY || INTACT_BUSY); }
+  function _sceneBusy(){ return !!(REDLOAD.on || FLIPLOAD.on || (PLAY&&PLAY.on) || DRIVE_BUSY.R || DRIVE_BUSY.L || NAV_BUSY || SMOLVLA_BUSY || INTACT_BUSY || (window.__MODEL_LOAD&&window.__MODEL_LOAD.on)); }
   function _driveQ(side, qGoal, ms){
     return new Promise(function(res, rej){
       const arm=ARMS[side]; if(!arm) return rej(new Error(side+' 缺少机械臂'));
@@ -7351,12 +7351,175 @@ setTimeout(resize,150); setTimeout(resize,600);
   window.__INTACT_STOP=_intactStopNow;
   window.__INTACT_IS_RUNNING=function(){ return !!INTACT_LOOP.on; };
   window.__INTACT_LOOP_STATE=INTACT_LOOP;
+  /* ── 模型动作摆盘 (F5 全流程): SmolVLA action head 显式 goal_xyz 驱 TCP 到源件/槽 ──
+     每步真渲染 224 场景图 + 当前关节 → /space/tray/scene/smolvla_action → target_xyz → IK → _driveQ;
+     件随 TCP 吸附搬运, 到 tray 槽中心脱离并落盘; 不再由 _flipArmTo 规则轨迹驱动摆盘. */
+  const MODEL_LOAD={on:false, tok:0, steps:0, placed:0, last:null};
+  function _modelLoadStopNow(){
+    if(!MODEL_LOAD.on) return false;
+    MODEL_LOAD.on=false; MODEL_LOAD.tok++;
+    try{ DRIVE_TOK.R=(DRIVE_TOK.R||0)+1; DRIVE_BUSY.R=false; }catch(e){}
+    try{ DRIVE_TOK.L=(DRIVE_TOK.L||0)+1; DRIVE_BUSY.L=false; }catch(e){}
+    return true;
+  }
+  async function _smolvlaTcpTo(side, goal, ctx, opts){
+    opts=opts||{};
+    const arm=ARMS[side]; if(!arm) throw new Error(side+' 缺少机械臂');
+    const tol=opts.tol==null?10:+opts.tol;
+    const maxSteps=opts.max_steps==null?18:+opts.max_steps;
+    const durMs=opts.dur_ms==null?160:+opts.dur_ms;
+    const tok=MODEL_LOAD.tok;
+    let steps=0, rows=[];
+    while(steps<maxSteps){
+      if(!MODEL_LOAD.on || MODEL_LOAD.tok!==tok) throw {cancel:true};
+      const tc0=(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice());
+      const dist0=Math.hypot(tc0[0]-goal[0],tc0[1]-goal[1],tc0[2]-goal[2]);
+      if(dist0<=tol) break;
+      const img=(window.__S && typeof window.__S.viewFrame==='function')
+        ? await window.__S.viewFrame('top',224,224) : await _smolvlaRenderFrame(side);
+      if(!MODEL_LOAD.on || MODEL_LOAD.tok!==tok) throw {cancel:true};
+      const r=await _post('/space/tray/scene/smolvla_action',{side:side, image:img,
+        tcp:tc0, arm_q:arm.q.slice(), goal_xyz:[goal[0],goal[1],goal[2]],
+        source:'/space/tray/scene/top', instruction:'put the optical module into the tray slot'});
+      if(!r || !r.ok) throw new Error((r&&(r.err||r.reason))||'smolvla_action failed');
+      if(!MODEL_LOAD.on || MODEL_LOAD.tok!==tok) throw {cancel:true};
+      const tgt=(r.target_xyz||[]).map(Number);
+      if(tgt.length!==3 || tgt.some(v=>!isFinite(v))) throw new Error('smolvla target_xyz invalid');
+      const rel=[tgt[0]-arm.base[0], tgt[1]-arm.base[1], tgt[2]-arm.base[2]];
+      // 多起点 IK: 当前位置先解, 卡在局部极小再换 home/扰动种子; 选残差最小解
+      const _tryIk=function(seed){
+        let qq=ikSolve(seed.slice(), rel, 120, 2.0);
+        let tt=tcpOf(qq,arm.base);
+        let ee=Math.hypot(tt[0]-tgt[0],tt[1]-tgt[1],tt[2]-tgt[2]);
+        for(let k=0;k<5 && ee>1.5;k++){
+          qq=ikSolve(qq, rel, 160, 1.5); tt=tcpOf(qq,arm.base);
+          ee=Math.hypot(tt[0]-tgt[0],tt[1]-tgt[1],tt[2]-tgt[2]);
+        }
+        return {q:qq, err:ee};
+      };
+      const seeds=[arm.q.slice()];
+      if(arm.q0) seeds.push(arm.q0.slice());
+      const hb=(arm.q0||arm.q).slice();
+      for(const d of [0.45,-0.45,0.9,-0.9]){
+        const sd=hb.slice(); sd[0]+=d; sd[1]-=d*0.4; seeds.push(sd);
+      }
+      let best=null;
+      for(const sd of seeds){
+        const r1=_tryIk(sd);
+        if(!best || r1.err<best.err) best=r1;
+        if(best.err<=3.0) break;
+      }
+      if(!best || best.err>9.0)
+        throw new Error('model tcp 不可达 ['+tgt.map(v=>v.toFixed(0)).join(',')+'] IK残差 '+(best?best.err.toFixed(1):'?')+'mm');
+      const q=best.q;
+      // 若换种子导致关节跳变, 分小段插值走 (每段单关节 ≤0.6rad), 不瞬移
+      const qNow=arm.q.slice();
+      const maxD=Math.max.apply(null, q.map((v,i)=>Math.abs(v-qNow[i])));
+      if(maxD>0.6){
+        const nI=Math.min(12, Math.ceil(maxD/0.6));
+        for(let si=1; si<=nI; si++){
+          const qS=qNow.map((v,i)=>v+(q[i]-v)*si/nI);
+          await _driveQ(side, qS, Math.max(90, Math.round(durMs/Math.min(nI,4))));
+        }
+      } else {
+        await _driveQ(side, q, durMs);
+      }
+      if(ctx){
+        const tc1=(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice());
+        _carryApply(ctx, {x:tc1[0], y:tc1[1], z:tc1[2]}, ctx.cupOff||0, null, 1);
+        if(ctx.carry) ctx.carry.updateMatrixWorld(true);
+      }
+      const tc2=(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice());
+      const dEnd=Math.hypot(tc2[0]-goal[0],tc2[1]-goal[1],tc2[2]-goal[2]);
+      steps++;
+      const rec={action:r.action, delta_mm:r.delta_mm, fallback:!!r.fallback,
+        target_xyz:tgt, tcp_after:tc2.map(v=>+v.toFixed(2)), dist_to_goal_mm:+dEnd.toFixed(1)};
+      rows.push(rec); MODEL_LOAD.steps++;
+      statEl.textContent='模型动作摆盘 · '+side+'臂 → ['+goal.map(v=>Math.round(v)).join(',')+'] · 第 '
+        +steps+' 步 · 距目标 '+rec.dist_to_goal_mm+'mm'+(r.fallback?' · 方向兜底':'');
+      if(dEnd<=tol) break;
+    }
+    const tcE=(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice());
+    const dE=Math.hypot(tcE[0]-goal[0],tcE[1]-goal[1],tcE[2]-goal[2]);
+    return {ok:true, steps:steps, dist_mm:+dE.toFixed(1), rows:rows,
+      actions:rows.map(x=>x.action), fallbacks:rows.filter(x=>x.fallback).length};
+  }
+  async function runModelLoad(opts){
+    opts=opts||{};
+    const side=(String(opts.side||'R').toUpperCase()==='L')?'L':'R';
+    if(MODEL_LOAD.on) throw new Error('model load already running');
+    if(_sceneBusy()) throw new Error('scene busy: 动作进行中');
+    const arm=ARMS[side]; if(!arm) throw new Error(side+' 缺少机械臂');
+    const info0=_redSrcSlots(side);
+    if(!info0.src.length || !info0.slots.length)
+      throw new Error('模型摆盘: 红环源盘或前 tray 无可用件/空槽');
+    const lim=Math.max(1, Math.min(+(opts.limit||1), info0.src.length, info0.slots.length));
+    MODEL_LOAD.on=true; MODEL_LOAD.tok++; const tok=MODEL_LOAD.tok;
+    MODEL_LOAD.steps=0; MODEL_LOAD.placed=0; MODEL_LOAD.last=null;
+    const ctx={side:side, arm:arm, carry:null, carryMany:[], cupOff:0};
+    const report=[];
+    const zHigh=(typeof PHYS!=='undefined'&&PHYS.Z_RED!=null)?PHYS.Z_RED:300;
+    try{
+      for(let i=0;i<lim;i++){
+        if(!MODEL_LOAD.on || MODEL_LOAD.tok!==tok) throw {cancel:true};
+        const info=_redSrcSlots(side);
+        if(!info.src.length || !info.slots.length) break;
+        const item=info.src[0], slot=info.slots[0];
+        const g=item.mesh, p=item.xyz.slice(), s=slot.xyz.slice();
+        const qStart=g.getWorldQuaternion(new THREE.Quaternion());
+        ctx.carry=null; CARRY.delete(g);
+        await _smolvlaTcpTo(side, [p[0],p[1],zHigh], ctx, {tol:12, max_steps:28, dur_ms:150});
+        const a1=await _smolvlaTcpTo(side, [p[0],p[1],p[2]+1], ctx, {tol:8, max_steps:16, dur_ms:140});
+        if(g.parent!==scene) scene.attach(g);
+        ctx.carry=g; CARRY.add(g);
+        { const tc=(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice());
+          _carryApply(ctx, {x:tc[0],y:tc[1],z:tc[2]}, 0, null, 1); g.updateMatrixWorld(true); }
+        await _smolvlaTcpTo(side, [p[0],p[1],zHigh], ctx, {tol:15, max_steps:18, dur_ms:140});
+        // 避基座高位绕行 (半径 350, R 侧走 -Y 半圈)
+        await _smolvlaTcpTo(side, [-350,0,zHigh], ctx, {tol:18, max_steps:18, dur_ms:140});
+        await _smolvlaTcpTo(side, [0,-350,zHigh], ctx, {tol:18, max_steps:24, dur_ms:140});
+        await _smolvlaTcpTo(side, [350,0,zHigh], ctx, {tol:18, max_steps:24, dur_ms:140});
+        await _smolvlaTcpTo(side, [s[0],s[1],zHigh], ctx, {tol:18, max_steps:24, dur_ms:140});
+        await _smolvlaTcpTo(side, [s[0],s[1],Math.max(s[2]+100,140)], ctx, {tol:15, max_steps:16, dur_ms:140});
+        const a2=await _smolvlaTcpTo(side, [s[0],s[1],s[2]], ctx, {tol:8, max_steps:16, dur_ms:140});
+        ctx.carry=null; CARRY.delete(g);
+        g.position.set(s[0],s[1],s[2]); g.quaternion.copy(qStart); g.updateMatrixWorld(true);
+        if(g.userData) delete g.userData._rel;
+        MODEL_LOAD.placed=i+1;
+        try{ refreshCnt(); }catch(e){}
+        try{ draw(); }catch(e){}
+        report.push({side:side, src:p.map(v=>+v.toFixed(2)), dst:s.map(v=>+v.toFixed(2)),
+          pick_steps:a1.steps, place_steps:a2.steps, pick_dist_mm:a1.dist_mm,
+          place_dist_mm:a2.dist_mm, fallbacks:a1.fallbacks+a2.fallbacks});
+        await _smolvlaTcpTo(side, [s[0],s[1],zHigh], ctx, {tol:18, max_steps:18, dur_ms:140});
+      }
+      MODEL_LOAD.on=false;
+      statEl.textContent='✓ 模型动作摆盘完成 · '+side+'臂 '+MODEL_LOAD.placed+' 件 (SmolVLA action head 驱 TCP)';
+      return {ok:true, kind:'model_load', action:'load_model', side:side,
+        placed:MODEL_LOAD.placed, results:report, model:'smolvla_scene_head_dagger',
+        mode:'explicit_goal_xyz', steps:MODEL_LOAD.steps, stat:String(statEl.textContent||'')};
+    }catch(e){
+      MODEL_LOAD.on=false;
+      if(e && e.cancel){ statEl.textContent='模型动作摆盘已停止'; throw e; }
+      statEl.textContent='模型动作摆盘失败: '+((e&&e.message)||String(e));
+      throw e;
+    }finally{
+      if(MODEL_LOAD.tok===tok) MODEL_LOAD.on=false;
+      try{ draw(); }catch(e){}
+    }
+  }
+  window.__MODEL_LOAD=MODEL_LOAD;
+  window.__runModelLoad=runModelLoad;
+  window.__MODEL_LOAD_STOP=_modelLoadStopNow;
   async function _execSceneCmd(c){
     const kind=String(c.kind||'').toLowerCase();
     const side=(String(c.side||'R').toUpperCase()==='L')?'L':'R';
     if(kind==='smolvla'){
       if(_sceneBusy()) throw new Error('scene busy: 动作进行中');
       return await smolvlaDrive(side,{steps:c.steps, dur_ms:c.dur_ms});
+    }
+    if(kind==='model_load'){
+      return await runModelLoad({side:side, limit:c.limit, dur_ms:c.dur_ms});
     }
     if(kind==='joint' || kind==='q'){
       if(REDLOAD.on || FLIPLOAD.on || (PLAY&&PLAY.on)) throw new Error('scene busy: 工艺动作进行中');
@@ -7412,12 +7575,18 @@ setTimeout(resize,150); setTimeout(resize,600);
       if(action==='stop'){
         REDLOAD.tok++; REDLOAD.on=false; FLIPLOAD.tok++; FLIPLOAD.on=false;
         if(PLAY) PLAY.on=false;
+        try{ window.__SMOLVLA_STOP && window.__SMOLVLA_STOP(); }catch(e){}
+        try{ window.__INTACT_STOP && window.__INTACT_STOP(); }catch(e){}
+        try{ window.__MODEL_LOAD_STOP && window.__MODEL_LOAD_STOP(); }catch(e){}
         try{ _flipAbort(); }catch(e){}
         statEl.textContent='已停止 (VEH.5.271 指令)';
         return {ok:true, action:'stop', stat:statEl.textContent};
       }
       if(action==='reset'){
         REDLOAD.tok++; REDLOAD.on=false; FLIPLOAD.tok++; FLIPLOAD.on=false; if(PLAY) PLAY.on=false;
+        try{ window.__SMOLVLA_STOP && window.__SMOLVLA_STOP(); }catch(e){}
+        try{ window.__INTACT_STOP && window.__INTACT_STOP(); }catch(e){}
+        try{ window.__MODEL_LOAD_STOP && window.__MODEL_LOAD_STOP(); }catch(e){}
         try{ _flipAbort(); }catch(e){}
         try{ if(typeof resetScene==='function') resetScene(); else { ['R','L'].forEach(k=>{const a=ARMS[k]; if(a){a.q=a.q0.slice(); updateArm(a);}}); } }catch(e){}
         try{ draw(true); }catch(e){}
@@ -7438,6 +7607,10 @@ setTimeout(resize,150); setTimeout(resize,600);
         return {ok, action:'vision', frozen:ok,
                 n_mod:(r.n_mod!=null?r.n_mod:null), steps:r.steps_per_side||null,
                 stat:String(statEl.textContent||''), err: ok?undefined:String(statEl.textContent||'视觉引导未生成计划')};
+      }
+      if(action==='load_model'){
+        if(_sceneBusy()) throw new Error('scene busy: 动作进行中');
+        return await runModelLoad({side:side, limit:c.limit, dur_ms:c.dur_ms});
       }
       if(action==='load_red' || action==='load_green'){
         if(_sceneBusy()) throw new Error('scene busy: 动作进行中');
