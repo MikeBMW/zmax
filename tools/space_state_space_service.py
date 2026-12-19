@@ -29,6 +29,24 @@ except Exception:                                                  # noqa: BLE00
 ROOT = os.path.dirname(_HERE)
 FLOW_PATH = os.path.join(ROOT, "data", "database", "zmax", "sources", "canvas", "state_space_obs.json")
 HOOK_PATH = os.path.join(ROOT, "zmax_data", "state_space_hooks.json")
+# 当前启用节点的真实数据流依赖边 (来源: _run_vision/_run_load/_run_flip 的 MB.put inputs_from
+# + INTACT 链 _bus_upstream 真实传参; 页面高亮与 nodes.json active_flow 都以此为准)
+ACTIVE_FLOW_EDGES = [
+    ("VEH.5.501", "VEH.5.252", "场景帧 → YOLO 视觉引导"),
+    ("VEH.5.252", "VEH.5.261", "YOLO 检测/槽位 → 测地线规划"),
+    ("VEH.5.252", "VEH.5.267", "YOLO 检测/槽位 → 运动规划 IK"),
+    ("VEH.5.261", "VEH.5.435", "规划航点/槽位 → 流形安全通道"),
+    ("VEH.5.261", "VEH.5.270", "规划槽位 → 精准放置"),
+    ("VEH.5.261", "VEH.5.268", "规划目标位姿 → 翻转朝向判据"),
+    ("VEH.5.267", "VEH.5.268", "IK 位姿 → 自动翻转"),
+    ("VEH.5.268", "VEH.5.270", "翻转结果 → 精准放置"),
+    ("VEH.5.501", "VEH.5.347", "场景帧 → VLM 视觉编码"),
+    ("VEH.5.347", "VEH.5.427", "VLM 潜空间 z → 潜空-流形"),
+    ("VEH.5.347", "VEH.5.436", "VLM 潜空间 z → 意图解码"),
+    ("VEH.5.427", "VEH.5.436", "潜空间 latent → 意图解码"),
+    ("VEH.5.427", "VEH.5.437", "潜空间 latent → LoRA 条件"),
+    ("VEH.5.437", "VEH.5.438", "LoRA 条件 u_lora → 流形专家预测"),
+]
 STATE_DIR = os.path.join(ROOT, "zmax_data", "state_space")
 FRAMES_PATH = os.path.join(STATE_DIR, "scene_vision_frames.json")
 RUN_PATH = os.path.join(STATE_DIR, "last_run.json")
@@ -224,6 +242,54 @@ def _counts(reg):
     return {"total": total, "suspended": total - hooked, "hooked": hooked, "enabled": hooked}
 
 
+def _active_flow_payload(flow_nodes, links, reg):
+    """当前启用节点的真实数据流: 边来自代码实际 inputs_from/链式传参, 对齐全画布 links。"""
+    enabled = {str(nid) for nid, e in reg.items()
+               if isinstance(e, dict) and e.get("state") in ("enabled", "hooked")}
+    by_pair = {}
+    for l in (links or []):
+        if not isinstance(l, dict):
+            continue
+        by_pair.setdefault((str(l.get("f") or ""), str(l.get("t") or "")), []).append(l)
+    edges, active_links, missing, seen = [], [], [], set()
+    for f, t, lab in ACTIVE_FLOW_EDGES:
+        if f not in enabled or t not in enabled:
+            continue
+        ms = by_pair.get((f, t), [])
+        if not ms:
+            missing.append({"f": f, "t": t, "label": lab})
+            edges.append({"f": f, "t": t, "label": lab, "link_ids": [], "present": False})
+            continue
+        ids = []
+        for l in ms:
+            lid = l.get("id")
+            if lid:
+                ids.append(lid)
+            if lid and lid not in seen:
+                seen.add(lid)
+                active_links.append({"id": lid, "f": f, "t": t,
+                                     "label": l.get("label") or lab})
+        edges.append({"f": f, "t": t, "label": lab, "link_ids": ids, "present": True})
+    links_between_enabled = sum(1 for l in (links or []) if isinstance(l, dict)
+                                and str(l.get("f") or "") in enabled
+                                and str(l.get("t") or "") in enabled)
+    return {
+        "ok": True,
+        "source": "代码真实数据流 (MB.put inputs_from + INTACT 链 _bus_upstream; 不是按画布连边猜)",
+        "enabled_nodes": sorted(enabled),
+        "edges": edges,
+        "links": active_links,
+        "missing": missing,
+        "global_check": {
+            "n_nodes": len(flow_nodes), "n_links": len(links or []),
+            "links_between_enabled": links_between_enabled,
+            "n_enabled": len(enabled), "n_active_edges": len(edges),
+            "n_active_canvas_links": len(active_links),
+            "missing_links": len(missing),
+        },
+    }
+
+
 def status_payload():
     with LOCK:
         j, flow_nodes, links = _load_flow()
@@ -292,6 +358,7 @@ def nodes_payload():
             "links": [{"id": l.get("id"), "f": l.get("f"), "t": l.get("t"),
                        "f_port": l.get("f_port"), "t_port": l.get("t_port"),
                        "label": l.get("label") or ""} for l in links],
+            "active_flow": _active_flow_payload(flow_nodes, links, reg),
             "updated_at": _now_iso(),
         }
 
@@ -1175,9 +1242,17 @@ button:disabled{opacity:.45;cursor:default}
 #view.grabbing{cursor:grabbing}
 svg{width:100%;height:100%;display:block;user-select:none}
 .bgbox{fill:rgba(148,163,184,.07);stroke:rgba(148,163,184,.28);stroke-width:2;pointer-events:none}
-.link{fill:none;stroke:#94a3b8;stroke-opacity:.32;stroke-width:3}
+.link{fill:none;stroke:#94a3b8;stroke-opacity:.14;stroke-width:2.5}
+.link.dim-link{stroke:#94a3b8;stroke-opacity:.09;stroke-width:2}
+.link.active-link{stroke:#0b7f8b;stroke-opacity:1;stroke-width:7;filter:drop-shadow(0 0 5px rgba(11,127,139,.55))}
 .node{cursor:pointer}
+.node.dim-node{opacity:.22}
+.node.dim-node:hover,.node.dim-node.sel{opacity:1}
 .node rect.box{fill:#fff;stroke:#94a3b8;stroke-width:2.5}
+.node.hooked{opacity:1}
+.node.hooked rect.box{fill:#ecfdf5;stroke:#0b7f8b;stroke-width:5}
+.node.hooked text.name{fill:#065f46}
+.node.hooked text.meta{fill:#0f766e}
 .node:hover rect.box{stroke:#0b7f8b}
 .node.sel rect.box{stroke:#0b7f8b;stroke-width:5}
 .node text.name{font-size:30px;font-weight:600;fill:#0f172a;pointer-events:none;dominant-baseline:middle}
@@ -1212,6 +1287,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
     <span class="chip" id="cTotal">节点 —</span>
     <span class="chip" id="cSusp">挂起 —</span>
     <span class="chip ok" id="cHook">启用 —</span>
+    <span class="chip ok" id="cFlow" title="当前启用节点在代码中真实传递数据的连线 (来自 inputs_from / 链式传参)">真实连线 —</span>
     <span class="chip" id="cBus">总线 —</span>
   </div>
 </header>
@@ -1269,7 +1345,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
 (() => {
   const $ = id => document.getElementById(id);
   const svg = $('svg'), view = $('view'), world = $('world'), gBgs = $('bgs'), gLinks = $('links'), gNodes = $('nodes');
-  let DATA = {nodes: [], links: []}, BY = {}, SEL = null, viewState = {tx: 0, ty: 0, scale: 1};
+  let DATA = {nodes: [], links: [], active_flow: {links: [], edges: []}}, BY = {}, SEL = null, viewState = {tx: 0, ty: 0, scale: 1};
   let drag = null, pan = null, moved = false, nodeEls = {};
   let svcList = [];
 
@@ -1333,17 +1409,23 @@ svg{width:100%;height:100%;display:block;user-select:none}
       r.setAttribute('rx', 28); r.setAttribute('class', 'bgbox');
       gBgs.appendChild(r);
     }
-    // 连线
-    for (const l of DATA.links) {
+    // 连线: 非真实数据流压暗当背景, 代码真实数据流高亮并后画盖在上面
+    const activeIds = new Set((((DATA.active_flow || {}).links) || []).map(x => x && x.id).filter(Boolean));
+    const linksOrdered = DATA.links.slice().sort((a, b) => (activeIds.has(a.id) ? 1 : 0) - (activeIds.has(b.id) ? 1 : 0));
+    for (const l of linksOrdered) {
       const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      p.setAttribute('d', linkPath(l)); p.setAttribute('class', 'link');
+      const on = activeIds.has(l.id);
+      p.setAttribute('d', linkPath(l));
+      p.setAttribute('class', 'link ' + (on ? 'active-link' : 'dim-link'));
+      if (on) p.setAttribute('data-active', '1');
       gLinks.appendChild(p);
     }
     // 普通节点
     for (const n of DATA.nodes) {
       if (n.type === 'row_bg') continue;
       const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-      g.setAttribute('class', 'node' + (n.id === SEL ? ' sel' : '') + (n.hook && (n.hook.state === 'enabled' || n.hook.state === 'hooked') ? ' hooked' : ''));
+      const isHooked = !!(n.hook && (n.hook.state === 'enabled' || n.hook.state === 'hooked'));
+      g.setAttribute('class', 'node' + (n.id === SEL ? ' sel' : '') + (isHooked ? ' hooked' : ' dim-node'));
       g.setAttribute('transform', `translate(${n.x},${n.y})`);
       g.dataset.id = n.id;
       const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
@@ -1380,6 +1462,9 @@ svg{width:100%;height:100%;display:block;user-select:none}
     $('cTotal').textContent = `节点 ${ns.length}`;
     $('cSusp').textContent = `挂起 ${ns.length - hooked}`;
     $('cHook').textContent = `启用 ${hooked}`;
+    const af = DATA.active_flow || {};
+    const nAl = ((af.links) || []).length;
+    $('cFlow').textContent = `真实连线 ${nAl}` + ((af.missing && af.missing.length) ? ` · 缺 ${af.missing.length}` : '');
   }
 
   function renderList() {
@@ -1681,7 +1766,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
   }
   async function load() {
     const j = await getJSON('/space/state-space/nodes.json');
-    DATA = {nodes: j.nodes || [], links: j.links || []};
+    DATA = {nodes: j.nodes || [], links: j.links || [], active_flow: j.active_flow || {links: [], edges: []}};
     const keepView = DATA.nodes.length && viewState.scale !== 1;
     renderScene(); renderList(); renderPanel();
     if (!keepView) fit();

@@ -5382,6 +5382,70 @@
    "f_port": "out1",
    "t_port": "in2",
    "label": "潜空间 192 维 → 意图解码"
+  },
+  {
+   "id": "lk_live_yolo_plan",
+   "f": "VEH.5.252",
+   "t": "VEH.5.261",
+   "f_port": "out1",
+   "t_port": "in1",
+   "label": "YOLO 检测/槽位 → 测地线规划 (真实数据流)"
+  },
+  {
+   "id": "lk_live_yolo_ik",
+   "f": "VEH.5.252",
+   "t": "VEH.5.267",
+   "f_port": "out1",
+   "t_port": "in1",
+   "label": "YOLO 检测/槽位 → 运动规划 IK (真实数据流)"
+  },
+  {
+   "id": "lk_live_plan_mani",
+   "f": "VEH.5.261",
+   "t": "VEH.5.435",
+   "f_port": "out1",
+   "t_port": "in1",
+   "label": "规划航点/槽位 → 流形安全通道 (真实数据流)"
+  },
+  {
+   "id": "lk_live_plan_place",
+   "f": "VEH.5.261",
+   "t": "VEH.5.270",
+   "f_port": "out1",
+   "t_port": "in1",
+   "label": "规划槽位 → 精准放置 (真实数据流)"
+  },
+  {
+   "id": "lk_live_ik_flip",
+   "f": "VEH.5.267",
+   "t": "VEH.5.268",
+   "f_port": "out1",
+   "t_port": "in1",
+   "label": "IK 位姿 → 自动翻转 (真实数据流)"
+  },
+  {
+   "id": "lk_live_flip_place",
+   "f": "VEH.5.268",
+   "t": "VEH.5.270",
+   "f_port": "out1",
+   "t_port": "in1",
+   "label": "翻转结果 → 精准放置 (真实数据流)"
+  },
+  {
+   "id": "lk_live_vlm_intent",
+   "f": "VEH.5.347",
+   "t": "VEH.5.436",
+   "f_port": "out1",
+   "t_port": "in1",
+   "label": "VLM 潜空间 z → 意图解码 (真实数据流)"
+  },
+  {
+   "id": "lk_live_latent_lora",
+   "f": "VEH.5.427",
+   "t": "VEH.5.437",
+   "f_port": "out1",
+   "t_port": "in1",
+   "label": "潜空间 latent → LoRA 条件 (真实数据流)"
   }
  ],
  "params_note": "",
