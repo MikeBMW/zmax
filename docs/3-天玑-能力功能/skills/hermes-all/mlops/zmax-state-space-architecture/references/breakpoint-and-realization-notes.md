@@ -119,3 +119,10 @@ if self.n_calls % 100 == 1:
 
 判读: 这行 `真身执行 #N` **不出现 = 路径没跑**(去查开关/装配), **出现但断点不停 = 绑定问题**(查进程/加载器)。
 交付口径: 先把这三条按序报给用户并给命令, 再说"改了什么"; 控制台/引擎重启只给命令, 不自己重启。
+
+## ⑥ `<module>` 停在 `def main` ≠ 执行了 main（INTACT inproc 加载的断点误判）
+
+- 调用栈形如 `<module> tools/intact_worker.py:361 ← _load_worker_module ← get_runtime ← _warmup ← stage_models ← debug_full_flow::main` 时，是 F5 的**同进程 inproc 路径**：`intact_inproc.get_runtime()` 用 `importlib.util.spec_from_file_location("zmax_intact_worker", path)` + `exec_module(mod)` 加载 `intact_worker.py` 以复用 `Runtime` 类；`def main() -> int:` 是加载时执行的**顶层定义语句**，函数体没有运行，也不会进入 stdin/stdout 的 `hello/act/bye` 循环。
+- 调用栈里 `<module>` 是模块顶层帧（不是函数名）；只有出现名为 `main` 的帧并停在 `_PROTO = os.fdopen(os.dup(1), ...)` / stdin 循环，才是独立 worker 入口。栈里只有 `<module>` 的 `def main` 行 ⇒ 去掉该行断点、按 F10 步过，断点改到 `Runtime.load/act` 或 `intact_model_service._chain_*`。
+- F5 阶段 2 的 INTACT 是同进程直调函数（Python 对象直接传参，不序列化、不走 stdin/stdout JSON）；`hello/act/bye` JSON 行协议只属于 `python tools/intact_worker.py` 子进程模式。阶段 4 HMI 摆盘仍是 F5 到 8888 的 HTTP 跨进程。不要因为文件名/文档字符串含 worker 就判定"又多了一个进程"。
+- `Runtime` 只是持有 repo/ckpt/device/model 的类；`__init__` 只存配置不加载权重，`load()` 才加载；`get_runtime()` 对同一 `(root, ckpt, task, device)` 幂等缓存同一实例。

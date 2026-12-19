@@ -522,6 +522,15 @@ predictor 81 · inverse_actor 14 · projector 9 · pred_proj 9 · action_encoder
 - 🔴 **结构自测不是能力提升**：目前没有物理配对的（11D 状态，INTACT 192D latent，动作）数据集；报告必须写“仅结构/零回退/可训练自测，未证明任务收益”。要做真实验：采配对数据 → 冻结主干只训条件 adapter（零初始化）→ 注入到 **动作产生链**（`inverse_actor` / `intent_actor` 或 predictor 条件输入），不要只注入不产动作的 DiT 纤维分支（已有 48 rollout 全 75% 无提升的负结果）→ 同 seed A/B + 条件置零/打乱/子集消融，有提升才进默认档。
 - 条件输入要保证因果可用（不要用未来轨迹/同拍真值造成泄漏）；`σr/σa` 只是配置常量，`confidence` 缺真值用 0；归一化后的条件才喂 MLP。当前 `/space/model/intact` 服务若 `loaded=false`，上述模块只是离线模块，别声称已在役推理里生效。
 
+## 8i. 场景 GoalDiT 摆盘服务 (24d skill-only)
+
+- 场景策略真前向走 `/space/model/api/intact/chain/flow_goal`（`intact_scene_dit_dagger`），条件 = `z_t(192d)` + `skill_ctx(24d: live q0/π + 锁存参考样本 goal_q/grip/progress/wp)`；`VEH.5.348` 应指向它，不要再用旧 806d `/chain/flow`。
+- **任务域是 YOLO→task_plan 的桌面方盘源件→tray 槽**，页面用 `PLAN_RUN` 的 `mod_id/mod.xyz/slot.xyz` 找源件与目标；不要用 `_redSrcSlots()` 的后灰桌红环源盘（x≈-660）充当 INTACT 源件，否则模型会在错误区域运动。
+- 🔴 **参考周期先核对再归因模型**：`_live_skill_ctx()` 首次 `align/reset_goal` 只按离当前 q0 最近的 `approach` 样本选参考周期；从 home 启动可能选中 tray 上方扫描周期（ref_k 递增但 TCP 只在 tray 上方来回），模型会在 mid-chunk 经过源件触发吸附却不下探落槽。验收要看 `samples_meta[ref_k]` 的 `tcp/goal_tcp` 是否覆盖计划源件与槽位，而不是只看 `ref_wp=approach`。
+- 几何 latch 要贴训练位姿：pick TCP ≈ 源件 z−11mm、place TCP ≈ 槽心 z+10mm；不要用高位宽阈值（xy 57mm / z 上方 95mm）吸件/落件，否则物件凭空跳。收紧后报“已抓取但未到槽”先读 `__INTACT_LOAD_LAST.rows` 的 `ref_k/ref_wp/tcp_after` 与 attach TCP。
+- `load_intact` 要在页面 `_execSceneCmd`、`space_exec_service` 白名单、`space_orchestrator_service` 的 `auto_intact` 三处齐备；漏一处报 `unknown action: load_intact`。
+- 详细口径与自验字段：`references/scene-goal-dit-serving.md`。
+
 ## 9. 纪律
 
 - 每次改动都要**同口径 A/B**(同 seed、每臂独立进程) + 零回退验证(`tools/verify_fiber_zero_regression.py`)

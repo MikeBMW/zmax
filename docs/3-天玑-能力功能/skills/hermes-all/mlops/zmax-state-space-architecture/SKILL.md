@@ -1,6 +1,6 @@
 ---
 name: zmax-state-space-architecture
-description: "Use when 状态空间画布 debug — 字段来源(预定义vs预测), 教学解析层vs真实权重, 节点源码映射."
+description: "Use when 状态空间画布 debug/框架化 — 统一 hook 执行器与溯源."
 ---
 
 # Z-MAX 状态空间画布架构与源码溯源
@@ -8,6 +8,17 @@ description: "Use when 状态空间画布 debug — 字段来源(预定义vs预�
 状态空间(状态空间仿真画布)是 left_right 双脑策略的仿真蒸馏版。用户(老倪)反复 debug
 此区域, 高频问题: "某字段是预先定义还是模型预测的?" / "为什么两个模块源码一样?" /
 "这是不是写死的?"。本技能是溯源方法和架构事实。
+
+## 统一执行器：画布 = 连线 = 执行同源（工程框架化）
+
+- 唯一执行入口 `run_hooked`：按 `_topo_order` 遍历启用节点 → `MB.upstream_values(links,nid)` 从真实画布 links 取上游 → 按 hook 的 `consumes` 过滤 → `MB.call_hook(entry,nid,inputs=...)` → 结果写回 MB；同一执行器把真实 `inputs_from` 边落 `zmax_data/state_space/executor_last.json`。
+- `/space/state-space/nodes.json` 的 `active_flow` 优先读该执行记录（启用集合不一致才回退审计推导）；`active_flow.global_check` 给 enabled/links/active/missing 对照。
+- 验收：`POST /space/state-space/run_hooked {}` → `ok=true`、`errors=[]`、enabled 数一致；`active_flow.source` 指向执行器；`global_check.missing_links=0`；页面 DOM 的 `.hooked/.active-link` 数跟接口同源。
+- 非 DAG 语义：links 有环时 Kahn 排不进的按原顺序补尾，环上节点拿到“执行到当时 MB 已存在的上游值”，报告里要如实写明。
+- `MB.upstream_values` 仍是节点级整份值；端口级字段切分尚未做，`consumes` 只是声明消费哪些上游 node_id 的过渡契约。
+- 与 PyTorch 的对应：node hook ≈ `forward`；注册表 ≈ `register_forward_hook`；MB ≈ 激活缓存；links ≈ 模块接线；`executor_last.json/active_flow` ≈ forward trace。组宏一次跑多节点时也要把每个节点 `node_id/inputs_from` 写回 MB。
+
+详表、命令与边界：`references/unified-hook-executor.md`。
 
 ## 昼夜双模 (Day-Night World Model, 2026-11-21 定调)
 
@@ -974,8 +985,19 @@ xvfb-run -a ./gui-venv311/bin/python tools/ss_level_tests.py [--level L2|L3|L4]
    - **INTACT 看场景图并把意图送进 DiT**：`intact_model_service._dit_scene_cond()` 把场景 hist 3 帧 + goal 1 帧经 INTACT ViT 编码为 `z_t/z_prev1/z_prev2/z_goal`；`_chain_flow` 条件 806 维 = `z_t 192 + z_prev1 192 + z_prev2 192 + delta 192 + manifold6 6 + skill_ctx 24 + prev_action 8`，其中 `delta = z_goal - z_t`，报告 `cond_source=scene_input(真图 INTACT ViT...)`、`out_of_domain=false`。
    - **SmolVLA 没看场景图**：调试阶段 2.3 跑的是它自己的真实数据集 bag（`external/lerobot-smolvla-lew/data/smolvla_peg_v8_d1/` episode0 frame40，image `[3,480,480]`），不是 `/space/tray/scene` 渲染帧；输出也没有传给 DiT 或场景页。
    - **节点名坑**：状态空间 `VEH.5.347` 名字是“VLM 通用视觉编码器 (SmolVLA)”，但实际 hook 是 `/space/model/api/intact/chain/encode`（INTACT ViT）；真 SmolVLA 节点 `VEH.5.346` 是 `suspended` 没接。别把 INTACT ViT 说成 SmolVLA。
-   - **DiT 输出未回灌 Three.js**：调试里的 DiT 输入用的是场景样本自带的 `prev_action`（不是 INTACT `/chain/action` 的输出）；`action_chunk [8,8]` / `q_target_pred` 只落报告、`/chain/flow` 响应、状态空间记忆总线，`space_orchestrator_service.py` / `space_state_space_service.py` / `space_tray_scene_page.py` 均不消费它（grep 无 `chain/flow|action_chunk|q_target_pred|dit`）。当前 Three.js 机器人由 YOLO→规划→IK→VEH.5.271 驱动，不是 DiT。
+   - **DiT 输出未回灌 Three.js**：调试里的 DiT 输入用的是场景样本自带的 `prev_action`（不是 INTACT `/chain/action` 的输出）；`action_chunk [8,8]` / `q_target_pred` 只落报告、`/chain/flow` 响应、状态空间记忆总线，`space_orchestrator_service.py` / `space_state_space_service.py` / `space_tray_scene_page.py` 均不消费它（grep 无 `chain/flow|action_chunk|q_target_pred|dit`）。
+   - **F5 模型动作摆盘已接入页面执行**：`debug_full_flow.py` 默认 `--driver model` → `/space/skill/orchestrate {task:auto_model}`（vision → 最新模型 → `load_model`）→ `/space/tray/scene` 页面 `runModelLoad`；逐步用 SmolVLA action head 显式 `goal_xyz` 驱 TCP（真实 224 渲染、多起点 IK、工件随 TCP 吸附落槽），`_sceneBusy` 把模型摆盘纳入忙碌态；`space_orchestrator_service.py` 的 models 阶段用最新 GoalDiT 24d，`debug_full_flow.py` 的 INTACT 用 `_chain_flow_goal`。规则模式仍保留 `--driver rule`（YOLO→规划→IK→VEH.5.271）。改页面 JS 后必须刷新 `/space/tray/scene` 再按 F5，旧页面不识别 `load_model`。
    - **97/97 节点 ≠ 97 个都执行**：`debug_full_flow` 只遍历全部 97 节点，真正执行的是 16/16 个 `enabled` hook，81 个是 `suspended`。
+
+### 🔬 F5 调试里的 inproc vs worker（`intact_worker.py` / `intact_inproc.py`）
+
+回答“为什么调试器跑到 `intact_worker.py::main()` / `Runtime` 是什么 / 发不发 JSON”时按这套事实：
+
+- **F5 阶段 2 的 INTACT 是同进程 inproc**：`debug_full_flow → intact_model_service._warmup() → intact_inproc.get_runtime() → _load_worker_module()`；`_load_worker_module()` 用 `importlib.util.spec_from_file_location("zmax_intact_worker", tools/intact_worker.py)` + `module_from_spec` + `exec_module` 加载模块，只复用其中的 `Runtime` 类，不启子进程、不走 stdin/stdout JSON 协议。
+- `intact_worker.py` 的 `main()` 和 `hello/act/bye` 行式 JSON 是**独立 worker 子进程模式**；只有 `python tools/intact_worker.py` 或显式调用 `main()` 才执行。importlib 加载时模块名不是 `__main__`，`if __name__ == "__main__": main()` 为假；调试器停在 `def main() -> int:` 那一行是 `<module>` 顶层帧在执行“定义函数”，调用栈应为 `<module> → _load_worker_module → get_runtime → _warmup → stage_models`，里面没有 `main` 帧。按 F10 步过；要看模型加载/前向，断点放到 `Runtime.load/act` 或 `intact_model_service._chain_*`。
+- **`Runtime` 是类对象，不是进程**：它持有 `repo/ckpt/task/device/model/trained/reason` 等字段，提供 `load()` / `act()`；`_warmup()` 里 `_ip.get_runtime()` 内部构造并 `rt.load()`，模型对象存模块级 `_RT["rt"]`，`_warmup()` 返回的 `dict`（不是 list）只是状态回执（`ok/cached/trained/load_s/dims/reason/ckpt_realpath/vram`）。
+- **`tools/intact_inproc_libs/stable_worldmodel` 是 vendored 副本**：由 `intact_inproc.py` 注入 `PYTHONPATH`（不改主 `gui-venv311`）；`wm/utils.py::load_pretrained(name, cache_dir, ...)` 支持 `.pt` + 同目录 `config.json` / 文件夹 / HF `<user>/<repo>` 三种来源，本地相对路径按 `<cache_dir>/checkpoints/` 解析。
+- `_chain_encode({})` 是 `VEH.5.347` 编码阶段：`_chain_run(req)` 有缓存且 req 无 `bag/input_npz` 时复用上次 `_CHAIN`，否则对默认真实输入 `reports/intact_last_input.npz` 真前向，取 192 维 `z_t` 返回报告；空 dict 表示不覆盖参数。
 
 ### 两个 YOLO：节点名一个、权重两套（别把 2D 验证与场景 3D 混为一谈）
 
