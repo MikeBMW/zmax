@@ -50,6 +50,7 @@ ACTIVE_FLOW_EDGES = [
 STATE_DIR = os.path.join(ROOT, "zmax_data", "state_space")
 FRAMES_PATH = os.path.join(STATE_DIR, "scene_vision_frames.json")
 RUN_PATH = os.path.join(STATE_DIR, "last_run.json")
+EXEC_PATH = os.path.join(STATE_DIR, "executor_last.json")
 LOCK = threading.RLock()
 
 DEFAULT_HOOK = {
@@ -242,8 +243,31 @@ def _counts(reg):
     return {"total": total, "suspended": total - hooked, "hooked": hooked, "enabled": hooked}
 
 
+def _executor_record(enabled=None):
+    """读统一执行器最近一次记录; enabled 给定时只在启用集合一致时采用。"""
+    if not os.path.isfile(EXEC_PATH):
+        return None
+    try:
+        j = json.load(open(EXEC_PATH, encoding="utf-8"))
+    except Exception:                                              # noqa: BLE001
+        return None
+    if not isinstance(j, dict) or not j.get("ok"):
+        return None
+    if enabled is not None:
+        try:
+            if sorted(j.get("enabled_nodes") or []) != sorted(enabled):
+                return None
+        except Exception:                                          # noqa: BLE001
+            return None
+    return j
+
+
 def _active_flow_payload(flow_nodes, links, reg):
-    """当前启用节点的真实数据流: 边来自代码实际 inputs_from/链式传参, 对齐全画布 links。"""
+    """当前启用节点的真实数据流: 优先用统一执行器记录的真实 inputs_from, 对齐全画布 links。
+
+    执行器 (run_hooked / run_unified_executor) 每跑一个节点都把 inputs_from 写入记忆总线,
+    并累积落盘 EXEC_PATH; 只有没跑过/启用集合变了才回退到代码声明的 ACTIVE_FLOW_EDGES。
+    """
     enabled = {str(nid) for nid, e in reg.items()
                if isinstance(e, dict) and e.get("state") in ("enabled", "hooked")}
     by_pair = {}
@@ -251,10 +275,22 @@ def _active_flow_payload(flow_nodes, links, reg):
         if not isinstance(l, dict):
             continue
         by_pair.setdefault((str(l.get("f") or ""), str(l.get("t") or "")), []).append(l)
+    rec = _executor_record(enabled)
+    if rec is not None:
+        edge_src = []
+        for e in (rec.get("edges") or []):
+            if not isinstance(e, dict):
+                continue
+            f, t = str(e.get("f") or ""), str(e.get("t") or "")
+            if f in enabled and t in enabled:
+                edge_src.append((f, t, e.get("label") or ""))
+        flow_source = "统一执行器真实记录 (executor_last.json: 按拓扑执行, MB.put inputs_from)"
+    else:
+        edge_src = [(f, t, lab) for f, t, lab in ACTIVE_FLOW_EDGES
+                    if f in enabled and t in enabled]
+        flow_source = "代码声明数据流 (executor_last.json 缺失或启用集合变化时的回退)"
     edges, active_links, missing, seen = [], [], [], set()
-    for f, t, lab in ACTIVE_FLOW_EDGES:
-        if f not in enabled or t not in enabled:
-            continue
+    for f, t, lab in edge_src:
         ms = by_pair.get((f, t), [])
         if not ms:
             missing.append({"f": f, "t": t, "label": lab})
@@ -275,7 +311,8 @@ def _active_flow_payload(flow_nodes, links, reg):
                                 and str(l.get("t") or "") in enabled)
     return {
         "ok": True,
-        "source": "代码真实数据流 (MB.put inputs_from + INTACT 链 _bus_upstream; 不是按画布连边猜)",
+        "source": flow_source,
+        "executor_ran_at": rec.get("ran_at") if rec else None,
         "enabled_nodes": sorted(enabled),
         "edges": edges,
         "links": active_links,
@@ -573,6 +610,31 @@ def _svc_req(method, path, body=None, timeout=120):
         except Exception:                                          # noqa: BLE001
             j = {"err": str(e)}
         return e.code, j, round((time.time() - t0) * 1000, 1), "http-loopback"
+
+
+def _svc_req_http(method, path, body=None, timeout=120):
+    """强制 8888 loopback HTTP (独立进程/调试进程 fallback 用)。"""
+    url = SPACE_BASE + path
+    data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method=method,
+                                 headers={"Content-Type": "application/json"})
+    t0 = time.time()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read().decode("utf-8", "replace")
+            try:
+                j = json.loads(raw)
+            except Exception:                                      # noqa: BLE001
+                j = {"raw": raw[:300]}
+            return int(getattr(r, "status", 200) or 200), j, round((time.time() - t0) * 1000, 1), "http-loopback"
+    except urllib.error.HTTPError as e:
+        try:
+            j = json.loads(e.read().decode("utf-8", "replace"))
+        except Exception:                                          # noqa: BLE001
+            j = {"err": str(e)}
+        return int(e.code), j, round((time.time() - t0) * 1000, 1), "http-loopback"
+    except Exception as e:                                         # noqa: BLE001
+        return 0, {"ok": False, "err": "%s: %s" % (type(e).__name__, e)}, round((time.time() - t0) * 1000, 1), "http-loopback"
 
 
 def _need_hook(reg, key):
@@ -1008,6 +1070,10 @@ def _run_nav(payload, reg):
         70 if action in ("move", "nav_move") else 110)
     code, res, ms, tr = _svc_req("POST", "/space/tray/scene/nav", body, timeout=timeout)
     res = res if isinstance(res, dict) else {"ok": False, "raw": str(res)[:300]}
+    # 独立调试进程里 inproc 导航适配器看不到 8888 常驻进程的页面心跳 -> 强制走 8888 HTTP 真服务
+    if not (code == 200 and bool(res.get("ok"))) and tr != "http-loopback":
+        code, res, ms, tr = _svc_req_http("POST", "/space/tray/scene/nav", body, timeout=timeout)
+        res = res if isinstance(res, dict) else {"ok": False, "raw": str(res)[:300]}
     ok = code == 200 and bool(res.get("ok"))
     if MB is not None:
         MB.put(nid, res, kind="service", target="/space/tray/scene/nav",
@@ -1153,12 +1219,37 @@ def call_node_hook(node_id, inputs=None):
             "kind": entry.get("kind"), "bus": ent, "bus_n": MB.snapshot(with_value=False)["n"]}
 
 
-def run_hooked(payload=None):
-    """按画布 links 拓扑序跑所有已启用 hook 节点 (service/function/db), 结果统一进进程内记忆总线。
+def _exec_edges_from_bus(links, enabled):
+    """从记忆总线 entries 的真实 inputs_from 读边, 只保留画布 links 上真实存在的边。"""
+    labels = {}
+    for l in (links or []):
+        if not isinstance(l, dict):
+            continue
+        f = str(l.get("f") or "")
+        t = str(l.get("t") or "")
+        if f and t:
+            labels.setdefault((f, t), l.get("label") or "数据流")
+    edges = {}
+    if MB is None:
+        return edges
+    snap = MB.snapshot(with_value=False)
+    for nid, ent in (snap.get("entries") or {}).items():
+        if nid not in enabled or not isinstance(ent, dict):
+            continue
+        for fid in (ent.get("inputs_from") or []):
+            fid = str(fid)
+            if fid in enabled and (fid, nid) in labels:
+                edges[(fid, nid)] = labels[(fid, nid)]
+    return edges
 
-    - 内置主链 6 节点 (scene/yolo/plan/ik/manifold/place) 走多步真实 pipeline, 中途结果全进总线;
-      _run_load 从总线读 vision 结果 (不靠函数参数/HTTP 传参)
-    - 其它已启用节点按拓扑序逐节点调 hook; 上游输入从记忆总线按 links 取
+
+def run_hooked(payload=None):
+    """统一执行器: 按画布 links 拓扑序遍历所有已启用节点, 每个节点从记忆总线取上游值,
+    调 hook/service 并把结果写回 MB; 执行器同时记录真实 inputs_from 边到 EXEC_PATH,
+    页面 active_flow 高亮直接读这份记录 (可视化与程序执行同源)。
+
+    主链节点 (场景/YOLO/规划/IK/流形/翻转/放置/导航) 走其真实服务适配器; 其余启用节点
+    (INTACT 链/SmolVLA/DiT/执行器/总调度等) 走通用 MB.call_hook(entry, nid, inputs=upstream)。
     """
     payload = payload if isinstance(payload, dict) else {}
     if MB is None:
@@ -1166,48 +1257,110 @@ def run_hooked(payload=None):
     with LOCK:
         _, flow_nodes, links = _load_flow()
         reg = _ensure_registry(flow_nodes)
-    chain_ids = {v["id"] for v in RUN_NODES.values()}
-    enabled = [nid for nid, e in reg.items()
-               if isinstance(e, dict) and e.get("state") in ("enabled", "hooked")]
+    enabled = {nid for nid, e in reg.items()
+               if isinstance(e, dict) and e.get("state") in ("enabled", "hooked")}
+    enabled_order = [str(n.get("id")) for n in flow_nodes if str(n.get("id")) in enabled]
+    order = [nid for nid in _topo_order(enabled_order, links) if nid in enabled]
     t0 = time.time()
-    out = {"ok": True, "service": "/space/state-space/run_hooked", "ran_at": _now_iso(),
-           "mode": "memory_bus", "nodes": [], "outputs": {}}
+    out = {"ok": True, "service": "/space/state-space/run_hooked",
+           "ran_at": _now_iso(), "mode": "unified_hook_executor",
+           "executor": {"order": order, "groups": [], "nodes_ran": [],
+                        "edges": [], "semantics": [
+                            "topo_order(enabled nodes, canvas links)",
+                            "MB.upstream_values(links, nid) -> MB.call_hook(entry, nid, inputs)",
+                            "MB.put(value, inputs_from) -> executor edges -> active_flow"]},
+           "nodes": [], "outputs": {}, "errors": []}
+    node_group = {
+        "VEH.5.501": "vision", "VEH.5.252": "vision",
+        "VEH.5.261": "load", "VEH.5.267": "load", "VEH.5.435": "load", "VEH.5.270": "load",
+        "VEH.5.268": "flip", "VEH.5.422": "nav",
+    }
+    macros = {
+        "vision": lambda: _run_vision(payload, reg),
+        "load": lambda: _run_load(payload, reg, None),
+        "flip": lambda: _run_flip(payload, reg, None),
+        "nav": lambda: _run_nav({"action": "status"}, reg),
+    }
+    group_done = set()
+    steps_by = {}
+    all_edges = {}
+
+    def _merge_edges():
+        all_edges.update(_exec_edges_from_bus(links, enabled))
+
     try:
-        if chain_ids and chain_ids.issubset(set(enabled)):
-            # 1) 主链: ① 视觉 + ② 上料 + ⑦ 上料翻面 (每步结果写进记忆总线; 下游从总线读 ① 的结果)
-            steps, vis, ms = _run_vision(payload, reg)
-            out["nodes"].extend(steps)
-            out["outputs"]["vision"] = {"stats": vis["stats"], "occ": vis["occ_str"], "n": vis["n_str"],
-                                        "src_n": len(vis["src"]["R"]) + len(vis["src"]["L"])}
-            steps2, out2, ms2 = _run_load(payload, reg, None)
-            out["nodes"].extend(steps2)
-            out["outputs"].update(out2)
-            steps3, out3, ms3 = _run_flip(payload, reg, None)
-            out["nodes"].extend(steps3)
-            out["outputs"].update(out3)
-            rest = [nid for nid in enabled if nid not in chain_ids]
-        else:
-            rest = enabled
-        # 2) 其它已启用节点 (function/db/generic service): 拓扑序, 上游输入来自记忆总线
-        if rest:
-            for nid in _topo_order(rest, links):
+        for nid in order:
+            grp = node_group.get(nid)
+            if grp:
+                if grp in group_done:
+                    continue
+                group_done.add(grp)
+                if grp == "nav" and "VEH.5.422" not in enabled:
+                    continue
+                try:
+                    steps, res, ms = macros[grp]()
+                    out["executor"]["groups"].append({"group": grp, "ok": True, "ms": ms,
+                                                      "nodes": [s.get("node_id") for s in (steps or [])]})
+                    if isinstance(res, dict):
+                        out["outputs"].update(res)
+                    for s in (steps or []):
+                        if isinstance(s, dict) and s.get("node_id"):
+                            steps_by[str(s["node_id"])] = s
+                except Exception as e:                             # noqa: BLE001
+                    out["errors"].append("%s: %s: %s" % (grp, type(e).__name__, e))
+                    out["executor"]["groups"].append({"group": grp, "ok": False,
+                                                      "err": "%s: %s" % (type(e).__name__, e)})
+                _merge_edges()
+                continue
+            try:
                 entry = reg[nid]
                 ups = MB.upstream_values(links, nid)
+                # hook 可声明 consumes=[node_id...] (字段级路由契约): 只把真实消费的上游传进去并记账,
+                # 未声明时保持节点级全量透传 (兼容历史 hook)
+                cons = entry.get("consumes")
+                if isinstance(cons, list):
+                    keep = {str(x) for x in cons}
+                    ups = {k: v for k, v in ups.items() if str(k) in keep}
                 ent = MB.call_hook(entry, nid, inputs=ups)
-                out["nodes"].append({"node_id": nid, "name": entry.get("name"),
-                                     "kind": entry.get("kind"),
-                                     "target": entry.get("target") or entry.get("service"),
-                                     "transport": ent.get("transport"),
-                                     "ok": ent.get("ok"), "err": ent.get("err"),
-                                     "ms": ent.get("ms"), "age_s": ent.get("age_s")})
+                steps_by[nid] = {
+                    "node_id": nid, "name": entry.get("name"), "kind": entry.get("kind"),
+                    "target": entry.get("target") or entry.get("service"),
+                    "transport": ent.get("transport"), "ok": ent.get("ok"),
+                    "err": ent.get("err"), "ms": ent.get("ms"),
+                    "age_s": ent.get("age_s"),
+                    "inputs_from": ent.get("inputs_from") or [],
+                }
+                if not ent.get("ok"):
+                    out["errors"].append("%s: %s" % (nid, ent.get("err")))
+            except Exception as e:                                 # noqa: BLE001
+                out["errors"].append("%s: %s: %s" % (nid, type(e).__name__, e))
+                steps_by[nid] = {"node_id": nid, "name": reg.get(nid, {}).get("name"),
+                                 "ok": False, "err": "%s: %s" % (type(e).__name__, e)}
+            _merge_edges()
+
+        out["nodes"] = [steps_by[nid] for nid in order if nid in steps_by]
+        out["executor"]["nodes_ran"] = [s.get("node_id") for s in out["nodes"]]
+        order_pos = {nid: i for i, nid in enumerate(order)}
+        edges = [{"f": f, "t": t, "label": lab}
+                 for (f, t), lab in sorted(all_edges.items(),
+                                           key=lambda kv: (order_pos.get(kv[0][0], 999),
+                                                           order_pos.get(kv[0][1], 999)))]
+        out["executor"]["edges"] = edges
         b = MB.snapshot(with_value=False)
-        out["bus"] = {"scope": "inproc(8888)", "n": b["n"], "seq": b["seq"],
+        out["bus"] = {"scope": "inproc", "n": b["n"], "seq": b["seq"],
                       "transports": {k: v.get("transport") for k, v in b["entries"].items()}}
-        out["ok"] = all(n.get("ok") for n in out["nodes"]) and not b["errors"]
+        out["ok"] = bool(all(n.get("ok") for n in out["nodes"])) and not out["errors"]
         out["ms"] = round((time.time() - t0) * 1000, 1)
+        rec = {"ok": out["ok"], "ran_at": out["ran_at"], "mode": out["mode"],
+               "enabled_nodes": sorted(enabled), "order": order,
+               "edges": edges, "nodes": out["nodes"], "errors": out["errors"],
+               "ms": out["ms"]}
+        with LOCK:
+            _atomic_write(EXEC_PATH, rec)
     except Exception as e:                                         # noqa: BLE001
         out["ok"] = False
         out["err"] = str(e)
+        out["errors"].append(str(e))
         out["ms"] = round((time.time() - t0) * 1000, 1)
     with LOCK:
         _atomic_write(RUN_PATH, out)

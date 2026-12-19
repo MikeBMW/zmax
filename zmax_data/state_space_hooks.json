@@ -3,7 +3,7 @@
  "service": "/space/state-space",
  "default_state": "suspended",
  "source": "data/database/zmax/sources/canvas/state_space_obs.json",
- "updated_at": "2026-12-18T12:30:07+0800",
+ "updated_at": "2026-12-19T21:40:00+08:00",
  "nodes": {
   "ssbg_data": {
    "state": "suspended",
@@ -471,7 +471,10 @@
    "type": "model",
    "kind": "service",
    "target": null,
-   "endpoint": "/space/model/api/intact/chain/latent"
+   "endpoint": "/space/model/api/intact/chain/latent",
+   "consumes": [
+    "VEH.5.347"
+   ]
   },
   "VEH.5.179": {
    "state": "suspended",
@@ -657,11 +660,14 @@
    "type": "model",
    "kind": "service",
    "target": null,
-   "endpoint": "/space/model/api/intact/chain/encode"
+   "endpoint": "/space/model/api/intact/chain/encode",
+   "consumes": [
+    "VEH.5.501"
+   ]
   },
   "VEH.5.348": {
    "state": "enabled",
-   "service": "/space/model/api/intact/chain/flow",
+   "service": "/space/model/api/intact/chain/flow_goal",
    "method": "POST",
    "body": null,
    "note": "DiT 条件注入动作头 (SceneDiTHead rectified-flow, 真实训练权重; 场景条件走 scene_input, K=8 集合)",
@@ -669,8 +675,10 @@
    "name": "🎯 Flow-Matching Action Head (DiT)",
    "type": "model",
    "kind": "service",
-   "target": null,
-   "endpoint": "/space/model/api/intact/chain/flow"
+   "target": "/space/model/api/intact/chain/flow_goal",
+   "endpoint": "/space/model/api/intact/chain/flow_goal",
+   "updated_at": "2026-12-19T21:30:00+08:00",
+   "consumes": []
   },
   "VEH.5.432": {
    "state": "suspended",
@@ -696,7 +704,11 @@
    "type": "model",
    "kind": "service",
    "target": null,
-   "endpoint": "/space/model/api/intact/chain/intent"
+   "endpoint": "/space/model/api/intact/chain/intent",
+   "consumes": [
+    "VEH.5.347",
+    "VEH.5.427"
+   ]
   },
   "VEH.5.438": {
    "state": "enabled",
@@ -709,7 +721,10 @@
    "type": "model",
    "kind": "service",
    "target": null,
-   "endpoint": "/space/model/api/intact/chain/manifold"
+   "endpoint": "/space/model/api/intact/chain/manifold",
+   "consumes": [
+    "VEH.5.437"
+   ]
   },
   "VEH.5.503": {
    "state": "suspended",
@@ -971,7 +986,10 @@
    "type": "model",
    "kind": "service",
    "target": null,
-   "endpoint": "/space/model/api/intact/chain/lora"
+   "endpoint": "/space/model/api/intact/chain/lora",
+   "consumes": [
+    "VEH.5.427"
+   ]
   },
   "VEH.5.346": {
    "state": "suspended",
@@ -1101,7 +1119,8 @@
    "type": "model",
    "kind": "service",
    "target": null,
-   "endpoint": null
+   "endpoint": null,
+   "consumes": []
   },
   "VEH.5.424": {
    "state": "suspended",
@@ -1153,7 +1172,11 @@
    "type": "model",
    "kind": "service",
    "target": null,
-   "endpoint": null
+   "endpoint": null,
+   "pos": {
+    "x": 7180.0,
+    "y": 4441.0
+   }
   },
   "VEH.5.431": {
    "state": "suspended",
@@ -1274,7 +1297,8 @@
    },
    "kind": "service",
    "target": null,
-   "endpoint": null
+   "endpoint": null,
+   "consumes": []
   }
  }
 }

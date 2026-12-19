@@ -109,10 +109,80 @@ def _sample_bank():
     return _META_CACHE
 
 
-def _live_skill_ctx(side: str, q0, latch_goal: bool = False, reset_goal: bool = False):
-    """用**当前 q0** 重建 skill_ctx 的 q0 段; 目标 q_goal/wp/progress/grip 从同侧最近
-    训练样本借。latch_goal=True 时同一次连续驱动锁死同一目标 (不逐步换最近样本导致
-    q_goal 在重复摆盘轨迹间跳变 → DiT 输出 3+rad 越界动作)。"""
+def _ref_candidates(side: str, bank, pick_xyz=None, place_xyz=None, n: int = 3):
+    """按计划源件/目标槽在训练样本的完整周期里选 reference cycle 候选 (approach k).
+    训练数据里每个周期是 approach→pick→lift→over→place→retreat; 取 pick/place 的
+    tcp 与计划 pick_xyz/place_xyz 最近的前 n 个周期。返回 list[{score,k,cycle_len,...}]。"""
+    import math
+    S = bank["samples"]
+    by_k = (bank.get("by_side_k") or {}).get(side) or {}
+    cyc = (bank.get("cycle_len_by_side_k") or {}).get(side) or {}
+    px = py = pz = None
+    sx = sy = sz = None
+    if isinstance(pick_xyz, (list, tuple)) and len(pick_xyz) >= 3:
+        px, py, pz = [float(v) for v in pick_xyz[:3]]
+    if isinstance(place_xyz, (list, tuple)) and len(place_xyz) >= 3:
+        sx, sy, sz = [float(v) for v in place_xyz[:3]]
+    out = []
+    for k, i in by_k.items():
+        s = S[int(i)]
+        if str(s.get("wp")) != "approach":
+            continue
+        kl = int(cyc.get(int(k)) or 6)
+        pk = pl = None
+        pk_k = pl_k = None
+        for off in range(max(1, kl)):
+            ii = by_k.get(int(k) + off)
+            if ii is None:
+                continue
+            w = str(S[int(ii)].get("wp"))
+            t = S[int(ii)].get("tcp")
+            if w == "pick" and pk is None and isinstance(t, (list, tuple)) and len(t) >= 3:
+                pk, pk_k = t, int(k) + off
+            if w == "place" and pl is None and isinstance(t, (list, tuple)) and len(t) >= 3:
+                pl, pl_k = t, int(k) + off
+        if pk is None or pl is None:
+            continue
+        score = 0.0
+        if px is not None:
+            score += math.hypot(pk[0] - px, pk[1] - py) + 0.25 * abs(pk[2] - pz)
+        if sx is not None:
+            score += math.hypot(pl[0] - sx, pl[1] - sy) + 0.25 * abs(pl[2] - sz)
+        out.append({"score": round(float(score), 2), "k": int(k), "cycle_len": kl,
+                    "pick_k": pk_k, "place_k": pl_k,
+                    "pick_tcp": [round(float(v), 2) for v in pk[:3]],
+                    "place_tcp": [round(float(v), 2) for v in pl[:3]]})
+    out.sort(key=lambda x: (x["score"], x["k"]))
+    return out[:max(1, int(n))]
+
+
+def _select_ref_k(side: str, bank, pick_xyz=None, place_xyz=None):
+    c = _ref_candidates(side, bank, pick_xyz=pick_xyz, place_xyz=place_xyz, n=1)
+    return c[0] if c else None
+
+
+def intact_ref_candidates(body: dict) -> dict:
+    """GET-like helper: 给计划源件/目标槽返回候选训练参考周期 (供页面模型在环预检)。"""
+    body = body if isinstance(body, dict) else {}
+    side = str(body.get("side") or "R").upper()
+    bank = _sample_bank()
+    try:
+        n = int(body.get("n") or 3)
+    except Exception:                                              # noqa: BLE001
+        n = 3
+    cands = _ref_candidates(side, bank, pick_xyz=body.get("pick_xyz"),
+                            place_xyz=body.get("place_xyz"), n=max(1, min(8, n)))
+    return {"ok": True, "service": "intact-scene-bridge", "side": side,
+            "candidates": cands}
+
+
+def _live_skill_ctx(side: str, q0, latch_goal: bool = False, reset_goal: bool = False,
+                    pick_xyz=None, place_xyz=None, start_k=None):
+    """用**当前 q0** 重建 skill_ctx 的 q0 段; 目标 q_goal/wp/progress/grip 从同侧训练
+    样本借。latch_goal=True 时同一次连续驱动锁死同一目标 (不逐步换最近样本导致
+    q_goal 在重复摆盘轨迹间跳变 → DiT 输出 3+rad 越界动作)。
+    提供 pick_xyz/place_xyz (计划源件/目标槽) 或 start_k 时, 显式选与任务几何同源的
+    参考周期 (approach 起点), 不再只按当前 home 关节取最近 approach (会选到托盘扫描周期)。"""
     import math
     import numpy as np
     bank = _sample_bank()
@@ -132,16 +202,38 @@ def _live_skill_ctx(side: str, q0, latch_goal: bool = False, reset_goal: bool = 
     if need_new:
         Q = bank["q0"][idxs]
         d = np.linalg.norm(Q - q[None, :], axis=1)
-        # 从最近的「approach」相位样本起跑, 后续 chunk 沿参考轨迹覆盖 pick/lift/place/retreat 完整周期
-        appr = [t for t, ii in enumerate(idxs) if str(S[int(ii)].get("wp")) == "approach"]
-        j_local = min(appr, key=lambda t: float(d[t])) if appr else int(d.argmin())
-        j = int(idxs[j_local])
+        # 优先用显式参考周期 (计划源件/槽位选出的训练周期, 或调用方指定 start_k);
+        # 没给提示才退回按 q0 选最近 approach。
+        by_k = bank["by_side_k"].get(side, {})
+        j_local = None
+        chosen = None
+        if start_k is not None:
+            try:
+                sk = int(start_k)
+            except Exception:                                      # noqa: BLE001
+                sk = None
+            if sk in by_k and str(S[by_k[sk]].get("wp")) == "approach":
+                chosen = {"k": sk}
+        elif pick_xyz is not None or place_xyz is not None:
+            chosen = _select_ref_k(side, bank, pick_xyz=pick_xyz, place_xyz=place_xyz)
+        if chosen is not None:
+            j = int(by_k[int(chosen["k"])])
+            select_src = "plan_geometry" if pick_xyz is not None or place_xyz is not None else "start_k"
+        else:
+            appr = [t for t, ii in enumerate(idxs) if str(S[int(ii)].get("wp")) == "approach"]
+            j_local = min(appr, key=lambda t: float(d[t])) if appr else int(d.argmin())
+            j = int(idxs[j_local])
+            select_src = "nearest_q0"
         s = S[j]
         ref_k = int(s.get("k"))
+        _dist = (float(d[j_local]) if select_src == "nearest_q0"
+                 else float(np.linalg.norm(q - np.asarray(s.get("q0"), dtype=np.float32))))
         info = {"index": j, "side": side, "k": s.get("k"), "wp": s.get("wp"),
-                "dist_rad": round(float(d[j_local]), 3), "goal_q": s.get("q_goal"),
-                "ref_k": ref_k,
-                "q0_dist_note": "nearest approach-phase same-side training q0; skill_ctx[:6] replaced by live q0/π"}
+                "dist_rad": round(_dist, 3), "goal_q": s.get("q_goal"),
+                "ref_k": ref_k, "ref_select": select_src,
+                "q0_dist_note": "same-side reference approach cycle; skill_ctx[:6] replaced by live q0/π"}
+        if chosen is not None:
+            info["ref_choice"] = chosen
         base = _pad_base(s)
         cyc_len = int((bank.get("cycle_len_by_side_k") or {}).get(side, {}).get(ref_k, 6) or 6)
         info["cycle_len"] = cyc_len
@@ -233,7 +325,9 @@ def intact_scene_action(body: dict) -> dict:
         pass
 
     live_sk = _live_skill_ctx(side, q0, latch_goal=bool(body.get("latch_goal")),
-                              reset_goal=bool(body.get("reset_goal")))
+                              reset_goal=bool(body.get("reset_goal")),
+                              pick_xyz=body.get("pick_xyz"), place_xyz=body.get("place_xyz"),
+                              start_k=body.get("start_k"))
     skill_ctx = live_sk["skill_ctx"]
     if body.get("align"):
         # 仅返回参考轨迹起点姿态, 由页面先平滑对齐 (非模型驱动); 不对齐直接推理是 OOD.

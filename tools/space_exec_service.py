@@ -106,8 +106,8 @@ def exec_api(body):
                 action = "vision"
             elif action in ("model", "model_load", "model_place", "模型摆盘", "模型动作摆盘"):
                 action = "load_model"
-            if action not in ("vision", "load_red", "load_green", "load_model", "stop", "reset"):
-                raise ValueError("action must be vision|load_red|load_green|load_model|stop|reset")
+            if action not in ("vision", "load_red", "load_green", "load_model", "load_intact", "stop", "reset"):
+                raise ValueError("action must be vision|load_red|load_green|load_model|load_intact|stop|reset")
             kw = {"action": action, "source": "VEH.5.271"}
             if body.get("limit") is not None:
                 kw["limit"] = max(0, int(body.get("limit") or 0))

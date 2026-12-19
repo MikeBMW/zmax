@@ -350,86 +350,37 @@ def stage_models():
 # 阶段 3: 状态空间真实链路 (视觉→规划→IK→流形→翻转/放置→导航)
 # --------------------------------------------------------------------------
 def stage_state_space(g, payload=None):
-    section("[阶段 3] 状态空间真链路: 视觉引导 → 规划 → IK → 流形/精度 → 翻转/放置 → 导航")
+    section("[阶段 3] 状态空间统一执行器: 拓扑序遍历启用节点 → MB.upstream_values → call_node_hook → MB")
     SS = g["_SS"]
-    reg = g["reg"]
     payload = payload if isinstance(payload, dict) else {}
-    out = {"steps": [], "outputs": {}, "errors": [], "executed_nodes": []}
-    stage_defs = [
-        ("vision", SS._run_vision),
-        ("load", lambda p, r: SS._run_load(p, r, None)),
-        ("flip", lambda p, r: SS._run_flip(p, r, None)),
-    ]
-    for name, fn in stage_defs:
-        t0 = time.time()
-        try:
-            steps, res, ms = fn(payload, reg)
-            out["steps"].extend(steps or [])
-            if isinstance(res, dict):
-                # tips: 有些输出含 numpy; 等写报告时再转
-                out["outputs"].update(res)
-            ids = [s.get("node_id") for s in (steps or []) if isinstance(s, dict)]
-            log(f"  [{name}] ok={all(s.get('ok') for s in (steps or []))} steps={len(steps or [])} "
-                f"ms={round(ms or (time.time()-t0)*1000, 1)} nodes={ids}")
-            for s in (steps or []):
-                log(f"      - {s.get('node_id')} {s.get('name')}: ok={s.get('ok')} "
-                    f"ms={s.get('ms')} transport={s.get('transport')} {s.get('hook_service')}")
-        except Exception as e:  # noqa: BLE001
-            out["errors"].append("%s: %s: %s" % (name, type(e).__name__, e))
-            log(f"  [{name}] FAIL: {type(e).__name__}: {e}")
-            traceback.print_exc()
-
-    # 物理世界导航 VEH.5.422 (只查 status, 不移动车)
-    # 注意: 本脚本是独立进程, 8888 里页面心跳/指令队列不在这里; _inproc_call 的 nav 适配器
-    #      查不到 page 心跳会返回 "场景页未连接", 因此失败时走 8888 loopback 的真服务再查一次.
+    out = {"steps": [], "outputs": {}, "errors": [], "executed_nodes": [], "executor": {}}
+    t0 = time.time()
     try:
-        steps_n, res_n, ms_n = SS._run_nav({"action": "status"}, reg)
-        nav = (res_n or {}).get("nav", {})
-        if not nav.get("ok"):
-            log("  [nav status] inproc 适配器无页面心跳 -> fallback 8888 HTTP 真服务 /space/tray/scene/nav")
-            nres = http_json("/space/tray/scene/nav", {"action": "status"}, timeout=20)
-            nst = nres.get("state") if isinstance(nres.get("state"), dict) else {}
-            log(f"  [nav status http] ok={nres.get('ok')} action={nres.get('action')} "
-                f"station_cart={nst.get('station_cart')} err={nres.get('err')}")
-            if nres.get("ok"):
-                nid = (steps_n or [{}])[0].get("node_id") or "VEH.5.422"
-                steps_n = [{"node_id": nid, "name": "物理世界导航 status (8888 loopback)", "ok": True,
-                            "ms": nres.get("elapsed_ms") or 0, "transport": "http-loopback",
-                            "hook_service": "/space/tray/scene/nav"}]
-                res_n = {"nav": {"ok": True, "action": nres.get("action"),
-                                 "service": "/space/tray/scene/nav", "node_id": nid,
-                                 "state": nst, "route": nres.get("route"),
-                                 "stat": nres.get("stat"), "err": nres.get("err")}}
-                nav = res_n["nav"]
-        out["steps"].extend(steps_n or [])
-        out["outputs"].update(res_n or {})
-        out["executed_nodes"].extend([s.get("node_id") for s in (steps_n or []) if s.get("ok")])
-        log(f"  [nav status] ok={nav.get('ok')} action={nav.get('action')} stat={nav.get('stat')} ms={ms_n}")
+        r = SS.run_hooked(payload)
+        steps = r.get("nodes") or []
+        out["steps"] = steps
+        out["outputs"] = r.get("outputs") if isinstance(r.get("outputs"), dict) else {}
+        out["errors"] = list(r.get("errors") or [])
+        out["executor"] = r.get("executor") or {}
+        if not r.get("ok") and r.get("err"):
+            out["errors"].append(str(r.get("err")))
+        order = (out["executor"] or {}).get("order") or []
+        edges = (out["executor"] or {}).get("edges") or []
+        log(f"  统一执行器: ok={r.get('ok')} order={len(order)} nodes_ran={len(steps)} "
+            f"edges={len(edges)} ms={r.get('ms')}")
+        log(f"  topo_order: {order}")
+        log(f"  执行器记录真实边: {[(e.get('f'), e.get('t')) for e in edges]}")
+        for s in steps:
+            if isinstance(s, dict):
+                log(f"      - {s.get('node_id')} {s.get('name')}: ok={s.get('ok')} "
+                    f"ms={s.get('ms')} transport={s.get('transport')} {s.get('target') or s.get('hook_service')}")
     except Exception as e:  # noqa: BLE001
-        out["errors"].append("nav: %s: %s" % (type(e).__name__, e))
-        log(f"  [nav status] FAIL: {type(e).__name__}: {e}")
+        out["errors"].append("unified_executor: %s: %s" % (type(e).__name__, e))
+        log(f"  [unified_executor] FAIL: {type(e).__name__}: {e}")
         traceback.print_exc()
-
-    # 其余已启用 hook: VEH.5.271 动作执行器 / VEH.5.522 总调度 (GET 状态, 不触发动作)
-    for nid in ("VEH.5.271", "VEH.5.522"):
-        ent = reg.get(nid) or {}
-        if str(ent.get("state") or "") != "enabled":
-            continue
-        try:
-            r = SS.call_node_hook(nid, inputs={})
-            st = r.get("resp") if isinstance(r, dict) else None
-            ok = bool((r or {}).get("ok"))
-            log(f"  [hook {nid}] ok={ok} kind={ent.get('kind')} service={ent.get('service')} "
-                f"ms={(r or {}).get('ms')}")
-            out["steps"].append({"node_id": nid, "name": "hook status", "ok": ok,
-                                 "ms": (r or {}).get("ms"),
-                                 "hook_service": ent.get("service")})
-            out["executed_nodes"].append(nid)
-        except Exception as e:  # noqa: BLE001
-            out["errors"].append("%s: %s: %s" % (nid, type(e).__name__, e))
-            log(f"  [hook {nid}] FAIL: {type(e).__name__}: {e}")
-
-    out["executed_nodes"] = sorted(set(out["executed_nodes"] + [s.get("node_id") for s in out["steps"] if s.get("node_id")]))
+    out["executed_nodes"] = sorted(set(
+        [s.get("node_id") for s in out["steps"] if isinstance(s, dict) and s.get("ok") and s.get("node_id")]))
+    out["ms"] = round((time.time() - t0) * 1000, 1)
     return out
 
 
@@ -480,10 +431,13 @@ def _snap_brief(snap):
     return res
 
 
-def stage_drive(limit=1, timeout=300.0, no_drive=False, reset=False, driver="model"):
-    drv = "model" if str(driver).lower() == "model" else "rule"
+def stage_drive(limit=1, timeout=300.0, no_drive=False, reset=False, driver="intact"):
+    drv = "intact" if str(driver).lower() == "intact" else (
+        "rule" if str(driver).lower() == "rule" else "model")
     section("[阶段 4] 动作驱动 HMI: http://127.0.0.1:8888/space/tray/scene "
-            "(VEH.5.522 自动调度 · %s)" % ("模型动作摆盘 auto_model" if drv == "model" else "规则上料 auto"))
+            "(VEH.5.522 自动调度 · %s)" % (
+                "INTACT 模型动作摆盘 auto_intact" if drv == "intact" else
+                ("模型动作摆盘 auto_model" if drv == "model" else "规则上料 auto")))
     out = {"ok": False}
     try:
         st = http_json("/space/state-space/status", timeout=10)
@@ -524,11 +478,13 @@ def stage_drive(limit=1, timeout=300.0, no_drive=False, reset=False, driver="mod
         out["err"] = msg
         return out
 
-    task = "auto_model" if drv == "model" else "auto"
+    task = "auto_intact" if drv == "intact" else ("auto_model" if drv == "model" else "auto")
     body = {"task": task, "limit": int(limit), "wait": True, "timeout": float(timeout)}
     out["driver"] = drv
     out["task"] = task
-    if drv == "model":
+    if drv == "intact":
+        log(f"POST /space/skill/orchestrate {body} (触发 vision(YOLO) → models(全部最新模型) → load_intact(INTACT GoalDiT 动作块摆盘); 页面轮询执行)")
+    elif drv == "model":
         log(f"POST /space/skill/orchestrate {body} (触发 vision(YOLO) → models(全部最新模型) → load_model(模型动作摆盘); 页面轮询执行)")
     else:
         log(f"POST /space/skill/orchestrate {body} (触发 vision → load_red → load_green; 页面轮询执行)")
@@ -594,8 +550,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Z-MAX 全流程调试入口 (状态空间 97 节点 + 全模型 → HMI 摆盘)")
     ap.add_argument("--limit", type=int, default=1, help="自动调度/模型摆盘件数 (默认 1)")
     ap.add_argument("--timeout", type=float, default=300.0, help="orchestrate 超时秒 (默认 300)")
-    ap.add_argument("--driver", choices=("model", "rule"), default="model",
-                    help="阶段 4 驱动方式: model=模型动作摆盘(默认, auto_model); rule=规则上料 auto")
+    ap.add_argument("--driver", choices=("intact", "model", "rule"), default="intact",
+                    help="阶段 4 驱动方式: intact=INTACT 真摆盘(默认, auto_intact); model=SmolVLA 动作摆盘 auto_model; rule=规则上料 auto")
     ap.add_argument("--no-drive", action="store_true", help="只跑节点/模型链路, 不下发 HMI 动作")
     ap.add_argument("--reset", action="store_true", help="驱动前先 reset 场景 (方盘回盘/料盘清空/臂回零), 保证摆盘动作可见")
     ap.add_argument("--skip-models", action="store_true", help="跳过阶段 2 模型进程内前向 (只跑状态空间链路与驱动)")

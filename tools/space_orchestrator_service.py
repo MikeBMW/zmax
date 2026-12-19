@@ -57,6 +57,10 @@ def _sequence(task):
         # F5 全流程: 视觉(YOLO) → 全部模型真前向(INTACT+GoalDiT+SmolVLA) → 模型动作摆盘
         return [("vision", "vision"), ("models", "models"),
                 ("model_load", "load_model")]
+    if t in ("auto_intact", "intact_auto", "full_intact", "intact摆盘", "f5_intact"):
+        # 全流程 INTACT: 视觉(YOLO) → 全部模型真前向 → INTACT GoalDiT action_chunk 真摆盘
+        return [("vision", "vision"), ("models", "models"),
+                ("intact_load", "load_intact")]
     if t in ("auto", "cycle", "all", "full", "全流程"):
         # 自动调度: 先跑完整模型链 (INTACT+DiT / SmolVLA; YOLO 在 vision 阶段),
         # 再做 ①视觉引导 → ②上料(右手单吸盘 + 左手 ee4 4吸盘) → ⑦上料翻面
@@ -72,7 +76,9 @@ def _sequence(task):
         return [("green", "load_green")]
     if t in ("model_load", "load_model", "模型动作摆盘"):
         return [("model_load", "load_model")]
-    raise ValueError("unknown task: %r (use auto|auto_model|cycle|models|vision|red|green|load_model)" % task)
+    if t in ("intact_load", "load_intact", "intact摆盘单步"):
+        return [("intact_load", "load_intact")]
+    raise ValueError("unknown task: %r (use auto|auto_model|auto_intact|cycle|models|vision|red|green|load_model|load_intact)" % task)
 
 
 def status_payload():
@@ -303,7 +309,7 @@ def _run_task(run_id, task, limit, timeout):
             continue
         try:
             body = {"op": "action", "action": action, "wait": True, "timeout": timeout}
-            if limit is not None and action in ("load_red", "load_green", "load_model"):
+            if limit is not None and action in ("load_red", "load_green", "load_model", "load_intact"):
                 body["limit"] = limit
             r = EX.exec_api(body)
             cmd = r.get("cmd") or {}
@@ -314,7 +320,8 @@ def _run_task(run_id, task, limit, timeout):
             st["err"] = r.get("err") or res.get("err")
             st["result"] = {k: inner.get(k) for k in
                             ("action", "frozen", "done", "total", "limit", "stat",
-                             "side", "placed", "results", "model", "mode", "steps") if k in inner}
+                             "side", "placed", "results", "model", "mode", "steps",
+                             "reason", "chunks", "attach", "carried") if k in inner}
             if inner.get("done") is not None:
                 st["done"] = inner.get("done")
             if inner.get("total") is not None:
@@ -360,7 +367,7 @@ def orchestrate_api(body):
             return {"ok": False, "service": SERVICE_PATH, "node_id": NODE_ID,
                     "err": "orchestrator busy", "running": True, "run": _RUN}
         if body.get("limit") is None:
-            limit = 1 if any(a in ("load_red", "load_green", "load_model") for _, a in seq) else None
+            limit = 1 if any(a in ("load_red", "load_green", "load_model", "load_intact") for _, a in seq) else None
         else:
             limit = max(0, int(body.get("limit") or 0))
         timeout = float(body.get("timeout") or 180.0)

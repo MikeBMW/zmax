@@ -7227,7 +7227,7 @@ setTimeout(resize,150); setTimeout(resize,600);
   const INTACT_MAX_DQ=0.35;      // rad/步 (≈20°), 与 350ms 步长合速度 ≈1rad/s < 1.5rad/s;
                                   // 训练轨迹 control 步 p95 ≈ 0.72rad, 不能再用 ±0.15 (会把动作全钉成饱和步)
   const INTACT_Q_LIM=6.5;         // 场景训练 q 范围 ±6rad; 旧版锁死 [-π,π] 会让关节一路饱和顶到 ±π 卡死
-  async function _intactStep(side, durMs, stopFn, firstStep){
+  async function _intactStep(side, durMs, stopFn, firstStep, moveFn, hint){
     const arm=ARMS[side]; if(!arm) throw new Error(side+' 缺少机械臂');
     const _clampQ=(v,a,b)=>Math.max(a,Math.min(b,v));
     const tcp0=(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice());
@@ -7239,7 +7239,8 @@ setTimeout(resize,150); setTimeout(resize,600);
           ? await window.__S.viewFrame('top',224,224)
           : await _smolvlaRenderFrame(side);
         const ra=await _post('/space/tray/scene/intact_action',{side:side, image:imgA, q0:arm.q.slice(),
-          tcp:tcp0, source:'/space/tray/scene/top', latch_goal:true, reset_goal:true, align:true});
+          tcp:tcp0, source:'/space/tray/scene/top', latch_goal:true, reset_goal:true, align:true,
+          pick_xyz:hint&&hint.pick_xyz, place_xyz:hint&&hint.place_xyz, start_k:hint&&hint.start_k});
         window.__INTACT_ALIGN_DEBUG={stage:'response', ok:ra&&ra.ok, align:ra&&ra.align, ref:ra&&ra.ref_q0, keys:ra?Object.keys(ra).slice(0,8):null};
         if(ra && ra.ok && ra.align && Array.isArray(ra.ref_q0) && ra.ref_q0.length===6){
           const qS=arm.q.slice();
@@ -7260,7 +7261,9 @@ setTimeout(resize,150); setTimeout(resize,600);
       : await _smolvlaRenderFrame(side);
     if(typeof stopFn==='function' && stopFn()){ const e0=new Error('intact stop'); e0.code='INTACT_STOP'; throw e0; }
     const r=await _post('/space/tray/scene/intact_action',{side:side, image:img, q0:arm.q.slice(),
-      tcp:(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice()), source:'/space/tray/scene/top', latch_goal:true, reset_goal:!!firstStep});
+      tcp:(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice()), source:'/space/tray/scene/top',
+      latch_goal:true, reset_goal:!!firstStep,
+      pick_xyz:hint&&hint.pick_xyz, place_xyz:hint&&hint.place_xyz, start_k:hint&&hint.start_k});
     if(!r || !r.ok) throw new Error((r&&(r.err||r.reason))||'intact_action failed');
     if(typeof stopFn==='function' && stopFn()){ const e0=new Error('intact stop'); e0.code='INTACT_STOP'; throw e0; }
     const raw=(Array.isArray(r.dq6)?r.dq6:(Array.isArray(r.action_chunk0)?r.action_chunk0:(r.action||[])))
@@ -7288,6 +7291,7 @@ setTimeout(resize,150); setTimeout(resize,600);
         const subDur=Math.max(110, Math.round(baseDur/nsub));
         await _driveQ(side, qNext, subDur);
         qCur=arm.q.slice();
+        if(typeof moveFn==='function') moveFn(arm);
       }
     }
     const tcpAfter=tcpOf(arm.q, arm.base);
@@ -7511,6 +7515,253 @@ setTimeout(resize,150); setTimeout(resize,600);
   window.__MODEL_LOAD=MODEL_LOAD;
   window.__runModelLoad=runModelLoad;
   window.__MODEL_LOAD_STOP=_modelLoadStopNow;
+  /* ── INTACT 模型动作摆盘: 每段真实场景图 224 + 当前 q0 → INTACT chain flow_goal (GoalDiT 24d) →
+     action_chunk 关节增量 → _driveQ; 几何上在 TCP 接近源件时吸附、接近 tray 槽时落盘。 ── */
+  const INTACT_LOAD={on:false, tok:0, steps:0, placed:0, last:null};
+  window.__INTACT_LOAD_STATE=INTACT_LOAD;
+  function _intactLoadStopNow(){
+    if(!INTACT_LOAD.on) return false;
+    INTACT_LOAD.on=false; INTACT_LOAD.tok++;
+    try{ window.__INTACT_STOP && window.__INTACT_STOP(); }catch(e){}
+    try{ DRIVE_TOK.R=(DRIVE_TOK.R||0)+1; DRIVE_BUSY.R=false; }catch(e){}
+    try{ DRIVE_TOK.L=(DRIVE_TOK.L||0)+1; DRIVE_BUSY.L=false; }catch(e){}
+    return true;
+  }
+  /* INTACT 训练域 = 视觉/规划任务的「桌面方盘源件 → tray 空槽」(与 task_plan 的 mod_id/mod.xyz/slot.xyz 同源) */
+  function _intactPlanItem(side, idx){
+    if(!PLAN_RUN) return null;
+    const sp=(PLAN_RUN.sides||[]).find(x=>String(x.arm||x.side).toUpperCase()===side);
+    if(!sp || !sp.steps || !sp.steps[idx]) return null;
+    const st=sp.steps[idx];
+    if(!st.mod || !st.slot) return null;
+    let g=null;
+    if(st.mod_id && MODBY_ID[st.mod_id] && MODBY_ID[st.mod_id].visible) g=MODBY_ID[st.mod_id];
+    if(!g && st.mod.xyz){
+      const t=st.mod.xyz, cand=[];
+      modMeshes().forEach(function(mm){
+        if(!mm.visible) return;
+        const q=wpos(mm);
+        const d=(q[0]-t[0])*(q[0]-t[0])+(q[1]-t[1])*(q[1]-t[1])+(q[2]-t[2])*(q[2]-t[2]);
+        if(d<=1600) cand.push([d,mm]);
+      });
+      cand.sort((a,b)=>a[0]-b[0]);
+      if(cand.length) g=cand[0][1];
+    }
+    if(!g) return {missing:true, side:side, idx:idx, mod_id:st.mod_id||'', step:st.i};
+    return {mesh:g, p:wpos(g).slice(), s:st.slot.xyz.slice(), mod_id:st.mod_id||'', step:st.i};
+  }
+  window.__INTACT_PLAN_ITEMS=function(side){
+    const sd=(String(side||'R').toUpperCase()==='L')?'L':'R';
+    const sp=(PLAN_RUN && (PLAN_RUN.sides||[]).find(x=>String(x.arm||x.side).toUpperCase()===sd))||null;
+    return ((sp&&sp.steps)||[]).map((st,i)=>({i:i+1, mod_id:st.mod_id||'', mod:st.mod&&st.mod.xyz||null, slot:st.slot&&st.slot.xyz||null}));
+  };
+  /* 模型在环预检: 对计划里的源件→槽位, 取训练参考周期候选, 真调 INTACT GoalDiT 预测一周期动作
+     并在页内 FK 出 pred_pick/pred_place, 选「模型实际轨迹」最贴合计划几何的 (step,start_k). */
+  async function _intactPreflightPlan(side, maxSteps, nCand){
+    const arm=ARMS[side]; if(!arm) return null;
+    const img=(window.__S && typeof window.__S.viewFrame==='function')
+      ? await window.__S.viewFrame('top',224,224) : await _smolvlaRenderFrame(side);
+    const tested=[]; let best=null;
+    const nc=Math.max(1, Math.min(4, +(nCand||2)));
+    for(let idx=0; idx<Math.max(1,maxSteps); idx++){
+      const it=_intactPlanItem(side, idx);
+      if(!it || it.missing || !it.mesh) continue;
+      const p=it.p.slice(), s=it.s.slice();
+      let cands=[];
+      try{
+        const cr=await _post('/space/tray/scene/intact_candidates',{side:side, pick_xyz:p, place_xyz:s, n:nc});
+        cands=(cr && cr.ok && cr.candidates) || [];
+      }catch(e){ cands=[]; }
+      for(const c of cands){
+        const k=Number(c.k);
+        if(!isFinite(k)) continue;
+        let ra=null, r=null;
+        try{
+          ra=await _post('/space/tray/scene/intact_action',{side:side, image:img, q0:arm.q.slice(),
+            tcp:[0,0,0], source:'/space/tray/scene/top', latch_goal:true, reset_goal:true, align:true,
+            pick_xyz:p, place_xyz:s, start_k:k});
+          if(!ra || !ra.ok || !ra.align || !Array.isArray(ra.ref_q0)) continue;
+          r=await _post('/space/tray/scene/intact_action',{side:side, image:img, q0:ra.ref_q0,
+            tcp:[0,0,0], source:'/space/tray/scene/top', latch_goal:true, reset_goal:true,
+            pick_xyz:p, place_xyz:s, start_k:k});
+        }catch(e){ continue; }
+        if(!r || !r.ok || !Array.isArray(r.dq_chunk) || !r.dq_chunk.length) continue;
+        const rows=r.dq_chunk.slice(0, Math.max(1, Math.min(8, Number(r.cycle_len)||6)));
+        let q=ra.ref_q0.map(Number), preds=[];
+        for(const row of rows){
+          q=q.map((v,j)=>v+Number(row[j]||0));
+          const t=tcpOf(q, arm.base);
+          preds.push([Number(t[0]),Number(t[1]),Number(t[2])]);
+        }
+        const pickPred=preds[0];
+        const placeIdx=(rows.length>=8?5:3);
+        const placePred=preds[Math.min(placeIdx, preds.length-1)];
+        if(!pickPred || !placePred) continue;
+        const dPick=Math.hypot(pickPred[0]-p[0], pickPred[1]-p[1], pickPred[2]-p[2]);
+        const dPlace=Math.hypot(placePred[0]-s[0], placePred[1]-s[1], placePred[2]-s[2]);
+        const score=dPick+dPlace;
+        const rec={idx:idx, plan_step:it.step, start_k:k, score:+score.toFixed(1),
+          d_pick:+dPick.toFixed(1), d_place:+dPlace.toFixed(1),
+          pick_pred:pickPred.map(v=>+v.toFixed(1)), place_pred:placePred.map(v=>+v.toFixed(1)),
+          p:p.map(v=>+v.toFixed(1)), s:s.map(v=>+v.toFixed(1))};
+        tested.push(rec);
+        if(!best || score<best.score) best=rec;
+      }
+    }
+    tested.sort((a,b)=>a.score-b.score);
+    return {side:side, best:best, tested:tested.slice(0,12)};
+  }
+  window.__INTACT_PREFLIGHT_PLAN=_intactPreflightPlan;
+  async function runIntactLoad(opts){
+    opts=opts||{};
+    const side=(String(opts.side||'R').toUpperCase()==='L')?'L':'R';
+    if(MODEL_LOAD.on || INTACT_LOAD.on) throw new Error('model load already running');
+    if(_sceneBusy()) throw new Error('scene busy: 动作进行中');
+    const arm=ARMS[side]; if(!arm) throw new Error(side+' 缺少机械臂');
+    if(!PLAN_RUN){
+      try{ await _execSceneCmd({kind:'action', action:'vision'}); }catch(e){}
+    }
+    if(!PLAN_RUN) throw new Error('INTACT 摆盘: 需要先 ① 视觉引导生成冻结计划');
+    const _sp=(PLAN_RUN.sides||[]).find(x=>String(x.arm||x.side).toUpperCase()===side);
+    if(!_sp || !_sp.steps || !_sp.steps.length)
+      throw new Error('INTACT 摆盘: 冻结计划中 '+side+' 侧没有可用步骤');
+    const lim=Math.max(1, Math.min(+(opts.limit||1), _sp.steps.length));
+    MODEL_LOAD.on=true; MODEL_LOAD.tok++; const tok=MODEL_LOAD.tok;
+    MODEL_LOAD.steps=0; MODEL_LOAD.placed=0; MODEL_LOAD.last=null;
+    INTACT_LOAD.on=true; INTACT_LOAD.tok++; const itok=INTACT_LOAD.tok;
+    INTACT_LOAD.steps=0; INTACT_LOAD.placed=0; INTACT_LOAD.last=null;
+    const ctx={side:side, arm:arm, carry:null, carryMany:[], cupOff:0};
+    const report=[];
+    const maxChunks=Math.max(2, +(opts.max_chunks||10));
+    try{
+      /* 模型在环预检: 扫冻结计划的各步 + 参考周期候选, 真模型预测 pick/place 后选最准的一步。
+         （避免用几何最近参考周期直接开跑 → 模型偏 37mm 时吸不到源件/落不进槽） */
+      let pre=null, order=[], hintBy={};
+      if(opts.step_index!=null){
+        const ix=Math.max(0, Math.min(_sp.steps.length-1, (+opts.step_index||1)-1));
+        order=[ix];
+      }else if(opts.auto_select!==false){
+        try{
+          statEl.textContent='INTACT 模型在环预检: 真调 GoalDiT 预测计划各步轨迹…';
+          pre=await _intactPreflightPlan(side, Math.min(8, _sp.steps.length), 3);
+        }catch(e){ pre=null; }
+        window.__INTACT_PREFLIGHT=pre;
+      }
+      if(pre && pre.best){
+        order=[pre.best.idx];
+        for(let j=0;j<_sp.steps.length && order.length<lim;j++) if(j!==pre.best.idx) order.push(j);
+        hintBy[pre.best.idx]={start_k:pre.best.start_k};
+      }else if(!order.length){
+        for(let j=0;j<lim;j++) order.push(j);
+      }
+      order=order.slice(0,lim);
+      for(let oi=0;oi<order.length;oi++){
+        const i=order[oi];
+        if(!MODEL_LOAD.on || MODEL_LOAD.tok!==tok || !INTACT_LOAD.on || INTACT_LOAD.tok!==itok) throw {cancel:true};
+        const it0=_intactPlanItem(side, i);
+        if(!it0 || it0.missing || !it0.mesh){
+          if(it0 && it0.missing) throw new Error('INTACT 摆盘: 计划步骤 #'+(it0.step||i+1)+' 源件 '+it0.mod_id+' 在场景中不可见/找不到');
+          break;
+        }
+        const g=it0.mesh, p=it0.p.slice(), s=it0.s.slice();
+        const qStart=g.getWorldQuaternion(new THREE.Quaternion());
+        ctx.carry=null; CARRY.delete(g);
+        let carried=false, placed=false, attachAt=null, placeAt=null, chunks=0, rows=[];
+        const trace=[];
+        const onMove=function(a){
+          const tc=tcpOf(a.q,a.base);
+          if(trace.length<400) trace.push({tc:[+tc[0].toFixed(1),+tc[1].toFixed(1),+tc[2].toFixed(1)], c:carried?1:0, pl:placed?1:0});
+          if(!carried && !placed){
+            const dxy=Math.hypot(tc[0]-p[0], tc[1]-p[1]);
+            const dz=tc[2]-p[2];
+            /* 只在模型动作真正下探到 pick 位姿时吸附 (TCP z≈源件 z-11; 而非 approach 高位提前吸) */
+            if(dxy<=28 && dz>=-35 && dz<=30){
+              if(g.parent!==scene) scene.attach(g);
+              ctx.carry=g; CARRY.add(g); carried=true;
+              _carryApply(ctx,{x:tc[0],y:tc[1],z:tc[2]},0,null,1);
+              g.updateMatrixWorld(true);
+              attachAt={tcp:tc.map(v=>+v.toFixed(2)), dist_xy:+dxy.toFixed(1), dz:+dz.toFixed(1)};
+            }
+          } else if(carried && !placed){
+            _carryApply(ctx,{x:tc[0],y:tc[1],z:tc[2]},0,null,1);
+            if(ctx.carry) ctx.carry.updateMatrixWorld(true);
+            const dxy=Math.hypot(tc[0]-s[0], tc[1]-s[1]);
+            /* 只在模型动作真正下探到 place 位姿时落槽 (TCP z≈槽心+10; 而非 over 高位提前放) */
+            if(dxy<=28 && tc[2]<=s[2]+35 && tc[2]>=s[2]-15){
+              ctx.carry=null; CARRY.delete(g);
+              g.position.set(s[0],s[1],s[2]); g.quaternion.copy(qStart); g.updateMatrixWorld(true);
+              if(g.userData) delete g.userData._rel;
+              placed=true; placeAt={tcp:tc.map(v=>+v.toFixed(2)), dist_xy:+dxy.toFixed(1), dz:+(tc[2]-s[2]).toFixed(1)};
+              try{ refreshCnt(); }catch(e){}
+              try{ draw(); }catch(e){}
+            }
+          }
+        };
+        const stopFn=()=>!MODEL_LOAD.on || MODEL_LOAD.tok!==tok || !INTACT_LOAD.on || INTACT_LOAD.tok!==itok;
+        for(let ci=0; ci<maxChunks && !placed; ci++){
+          if(stopFn()) throw {cancel:true};
+          let one;
+          try{
+            one=await _intactStep(side, opts.dur_ms, stopFn, ci===0, onMove,
+              {pick_xyz:p, place_xyz:s, start_k:(hintBy[i]||{}).start_k});
+          }catch(e){
+            if(e && e.code==='INTACT_STOP') break;
+            throw e;
+          }
+          rows.push(one); chunks++;
+          INTACT_LOAD.steps=rows.length; INTACT_LOAD.last=one;
+          const tc=one.tcp_after||tcpOf(arm.q,arm.base);
+          statEl.textContent='INTACT 模型摆盘 · '+side+'臂 第 '+chunks+' 段 (参考 k='+(one.ref_k==null?'-':one.ref_k)+' '+String(one.ref_wp||'')+') · '
+            +'TCP ['+tc.map(v=>Math.round(v)).join(',')+'] · '+(placed?'已落槽':(carried?'已吸附':('距源件 '+Math.hypot(tc[0]-p[0],tc[1]-p[1],tc[2]-p[2]).toFixed(0)+'mm')));
+          if(placed) break;
+        }
+        if(placed){
+          report.push({side:side, plan_step:i+1, src:p.map(v=>+v.toFixed(2)), dst:s.map(v=>+v.toFixed(2)),
+            chunks:chunks, attach:attachAt, place:placeAt, rows:rows.length,
+            ref_k:(rows[rows.length-1]||{}).ref_k, ref_wp:(rows[rows.length-1]||{}).ref_wp,
+            cond_dim:(rows[rows.length-1]||{}).cond_dim,
+            cond_source:(rows[rows.length-1]||{}).cond_source,
+            goal_q:(rows[rows.length-1]||{}).goal_q,
+            last_tcp:(rows[rows.length-1]||{}).tcp_after,
+            evidence_json:(rows[rows.length-1]||{}).evidence_json});
+          MODEL_LOAD.placed=report.length; INTACT_LOAD.placed=report.length;
+        } else {
+          const last=rows[rows.length-1]||{};
+          const why='INTACT 摆盘未完成: '+(carried?'已抓取但未到槽':'未吸附到源件')+' chunks='+chunks+
+            ' last_tcp='+JSON.stringify(last.tcp_after||null)+' ref_k='+(last.ref_k==null?'-':last.ref_k)+' '+String(last.ref_wp||'');
+          window.__INTACT_LOAD_LAST={ok:false, reason:why, side:side, chunks:chunks,
+            rows:rows.map(x=>({ref_k:x.ref_k, ref_wp:x.ref_wp, tcp_after:x.tcp_after, cond_dim:x.cond_dim,
+              chunk_steps:x.chunk_steps, dq6_applied:x.dq6_applied})),
+            attach:attachAt, carried:carried, dst:s, trace0:trace.slice(0,45), traceEnd:trace.slice(-12)};
+          INTACT_LOAD.on=false; MODEL_LOAD.on=false;
+          statEl.textContent=why;
+          return {ok:false, kind:'intact_load', action:'load_intact', side:side, placed:0, reason:why,
+            chunks:chunks, attach:attachAt, carried:carried, results:report};
+        }
+      }
+      MODEL_LOAD.on=false; INTACT_LOAD.on=false;
+      statEl.textContent='✓ INTACT 模型摆盘完成 · '+side+'臂 '+INTACT_LOAD.placed+' 件 (GoalDiT 24d action_chunk 驱动)';
+      const res={ok:true, kind:'intact_load', action:'load_intact', side:side,
+        placed:INTACT_LOAD.placed, results:report, model:'intact_scene_dit_dagger',
+        mode:'intact_flow_goal_action_chunk', steps:INTACT_LOAD.steps,
+        cond_dim:(report[0]||{}).cond_dim, cond_source:(report[0]||{}).cond_source,
+        stat:String(statEl.textContent||'')};
+      window.__INTACT_LOAD_LAST=res;
+      return res;
+    }catch(e){
+      MODEL_LOAD.on=false; INTACT_LOAD.on=false;
+      if(e && e.cancel){ statEl.textContent='INTACT 模型摆盘已停止'; throw e; }
+      statEl.textContent='INTACT 模型摆盘失败: '+((e&&e.message)||String(e));
+      window.__INTACT_LOAD_LAST={ok:false, err:String((e&&e.message)||e), side:side};
+      throw e;
+    }finally{
+      if(MODEL_LOAD.tok===tok) MODEL_LOAD.on=false;
+      if(INTACT_LOAD.tok===itok) INTACT_LOAD.on=false;
+      try{ draw(); }catch(e){}
+    }
+  }
+  window.__runIntactLoad=runIntactLoad;
+  window.__INTACT_LOAD_STOP=_intactLoadStopNow;
   async function _execSceneCmd(c){
     const kind=String(c.kind||'').toLowerCase();
     const side=(String(c.side||'R').toUpperCase()==='L')?'L':'R';
@@ -7578,6 +7829,7 @@ setTimeout(resize,150); setTimeout(resize,600);
         try{ window.__SMOLVLA_STOP && window.__SMOLVLA_STOP(); }catch(e){}
         try{ window.__INTACT_STOP && window.__INTACT_STOP(); }catch(e){}
         try{ window.__MODEL_LOAD_STOP && window.__MODEL_LOAD_STOP(); }catch(e){}
+        try{ window.__INTACT_LOAD_STOP && window.__INTACT_LOAD_STOP(); }catch(e){}
         try{ _flipAbort(); }catch(e){}
         statEl.textContent='已停止 (VEH.5.271 指令)';
         return {ok:true, action:'stop', stat:statEl.textContent};
@@ -7587,6 +7839,7 @@ setTimeout(resize,150); setTimeout(resize,600);
         try{ window.__SMOLVLA_STOP && window.__SMOLVLA_STOP(); }catch(e){}
         try{ window.__INTACT_STOP && window.__INTACT_STOP(); }catch(e){}
         try{ window.__MODEL_LOAD_STOP && window.__MODEL_LOAD_STOP(); }catch(e){}
+        try{ window.__INTACT_LOAD_STOP && window.__INTACT_LOAD_STOP(); }catch(e){}
         try{ _flipAbort(); }catch(e){}
         try{ if(typeof resetScene==='function') resetScene(); else { ['R','L'].forEach(k=>{const a=ARMS[k]; if(a){a.q=a.q0.slice(); updateArm(a);}}); } }catch(e){}
         try{ draw(true); }catch(e){}
@@ -7611,6 +7864,10 @@ setTimeout(resize,150); setTimeout(resize,600);
       if(action==='load_model'){
         if(_sceneBusy()) throw new Error('scene busy: 动作进行中');
         return await runModelLoad({side:side, limit:c.limit, dur_ms:c.dur_ms});
+      }
+      if(action==='load_intact'){
+        if(_sceneBusy()) throw new Error('scene busy: 动作进行中');
+        return await runIntactLoad({side:side, limit:c.limit, dur_ms:c.dur_ms, max_chunks:c.max_chunks});
       }
       if(action==='load_red' || action==='load_green'){
         if(_sceneBusy()) throw new Error('scene busy: 动作进行中');
