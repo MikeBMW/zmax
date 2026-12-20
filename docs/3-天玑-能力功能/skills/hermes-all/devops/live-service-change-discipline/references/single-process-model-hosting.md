@@ -63,10 +63,13 @@ curl -s -X POST http://127.0.0.1:8888/space/state-space/run_hooked -H 'Content-T
 
 要求“模型看到这一帧/这帧图像”时必须走 fresh encode，不能拿 `/infer` 的队列结果冒充当帧证据；页面驱动动作后再从页面状态回读 TCP/关节作为下游证据。场景代理状态（如 `scene_proxy_39d`）与权重域（metaworld_sawyer）要在桥 docstring 与汇报里写明，不能宣称任务精度。
 
-## warmup 竞态与 SmolVLA 动作头 dtype
+## warmup 竞态、显式 float32 与 BrokenPipe 噪声
 
 - 进程内 warmup 由后台线程串行跑（`_ST['loading']=True`）。HTTP 请求线程见 `loaded=false` 时若直接调 `_warmup()` 会并发双载，可能让首个请求失败。调用方固定等待：`loading=true` 时每 0.5s 轮询到 `loaded`；只有 `loading=false && loaded=false` 才启动一次 `_warmup()`。
 - `smolvla_model_service._warmup()` 加载后执行 `pol.model.action_model.float()`：动作头 ckpt 张量（safetensors）是 F32，而加载路径的 dtype/autocast 可能把它留在 bf16，`predict_action` 喂 float32 actions 时 `layer1` 报 `mat1/mat2 dtype mismatch`。转回 F32 不改权重数值，也避免“偶发成功、重启后失败”的假象。
+- **GoalDiT / DiT 采样同样必须显式 float32**：`SceneDiTHead.sample()` 里 `torch.randn`/`torch.full` 不写 dtype 会继承全局默认 dtype；若前面某模型把默认 dtype 改成 bf16，权重是 F32 而 `x`/`t` 是 BF16，就会报 `mat1 and mat2 must have the same dtype, but got BFloat16 and Float`。修法：权重加载后 `m.float()`；`c_t = ...to(device, dtype=torch.float32)`；`sample` 的 `x`/`t` 显式 `dtype=torch.float32`。回归测试把 `torch.set_default_dtype(torch.bfloat16)` 设上再跑 `sample()`，能返回 `torch.float32` 且不报错。
+- **统一服务里单轮模型失败不能让循环退出**：`--loop`/自动循环应记录失败、sleep 后继续下一轮；页面暂时离线等待重连，只有 Ctrl-C/Shift+F5 才停止，否则一次 `dit_flow_veh_5_348` 失败会把内嵌 8888 一起带走。
+- **BrokenPipeError 堆栈是客户端先断**：页面刷新/轮询取消时 `http.server` 的 `parse_request → send_error` 写已关闭 socket 会抛 `BrokenPipeError`。服务器类覆写 `handle_error()`，过滤 `BrokenPipeError` / `ConnectionResetError` / `ConnectionAbortedError`，保留其它异常；这是连接层噪声，不是模型失败。
 - 验收：`GET /space/model/api/smolvla/status` 为 `loaded=true`；fresh 请求响应带 `used_queue:false`、`embeds_shape`、`encode_ms/head_ms`、`action`，且 `action_model` 参数 dtype 为 float32。
 
 ## 自动调度把所有模型并入同一条链

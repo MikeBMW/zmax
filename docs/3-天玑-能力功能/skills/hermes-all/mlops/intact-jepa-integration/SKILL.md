@@ -275,6 +275,7 @@ before action normalization` ⇒ **predictor 没有有效动作可前推** (且 
   `zmax_data/run/{yolo_model,smolvla_model,intact_model}.sock` (fd4/5/6)。状态空间 hook 仍通过本机 unix HTTP 调用,
   **同 PID 但不是直接 Python 函数调用**。判据: `ss -lxnp | grep -E 'yolo_model.sock|smolvla_model.sock|intact_model.sock'`,
   三条应为同一个 python PID、不同 fd。DiT 是 INTACT 服务线程内懒加载模块, 不是第四个线程/进程。
+  `debug_full_flow.py` 现在是单进程统一入口：进程内 `ThreadingHTTPServer` 起 8888（`_start_embedded_server`）+ `_inproc_module` 复用本托管单例；`.vscode/launch.json` 的 preLaunchTask 停 `zmax-space-8888`、postDebugTask 结束后恢复。F5 时 8888 与三个模型 sock 同 PID，`space_server.py`/`space_intact_bridge.py` 断点可直接命中；验证用 `ss -ltnp | grep ':8888'` 与 `ss -lxnp | grep -E 'yolo_model.sock|smolvla_model.sock|intact_model.sock'`。
 - 场景 YOLO3D (`models/yolo_tray_mod3d_pose.pt`) **不在**这三个 inproc 线程里:
   线上 `/space/tray/scene/yolo_vision` 仍由 `space_server.py` 起 `tools/tray_yolo_3d_batch.py` 子进程 (或 8899 常驻 worker);
   只有 F5 的 `tools/debug_full_flow.py` 阶段 2.4 用 `tray_yolo_3d_batch.run_frames()` 在同进程主线程直调。
@@ -390,7 +391,9 @@ predictor 81 · inverse_actor 14 · projector 9 · pred_proj 9 · action_encoder
   从 self.config 填成默认值, 显式传的优先; 另有 `can_return_tuple`) → 真 forward。
   `ViTModel` 类在 `transformers/models/vit/modeling_vit.py:336`, **forward 在 :369**; 要看 encoder 实现就在 369 打断点,
   别 F11 穿胶水。模块顶层按 F10 只会在 `def` 之间跳 —— def 行只创建函数对象、不执行函数体, 不是调试器丢步。
-  在 encode 帧里 Watch `self.encoder` / `self.encoder.__class__` 比单步快得多。
+  完整 wrapper 流水线(`_wrapped_call_impl → _call_impl → merge_with_config_defaults → output_capturing → forward`)、
+  `merge_with_config_defaults` 的优先级/`is_causal`/`return_dict` 语义、`__getattr__` 链式四次查找与 buffer 分工见
+  `references/standalone-project-run-and-debug.md` §7。
 - 交接前自验: `scripts/dap_breakpoint_check.py` 起 debugpy→设断点→读 Locals, 打出 `SELFTEST_OK` 才算交付
   (只跑通 debug_single_step.py 不等于断点能命中)。
 - **他单步时会逐行问「现在到 xxx 了, 在干啥 / 为什么又进循环 / 怎么跑到这里」** —— 每行按四段答:
@@ -457,8 +460,16 @@ predictor 81 · inverse_actor 14 · projector 9 · pred_proj 9 · action_encoder
   · 用 `initial.get("action")`: 缺失给 None, 随后 coerce 抛 `ValueError`(不会自动补零); 注释的 reset 语义是调用方先用 raw zero 初始化历史动作。
   · `info["pixels"].size(1)` 是历史帧数 T, 缺 `pixels` 或维度不足在取 size 时直接 `KeyError/IndexError`; 当前实现接收 `seq_len` 做接口预留, 不再用它校验 T。
   · coerce 真实行为: `to(device,dtype)` → `torch.isfinite` 必须全真 → 2D `[B,D]` 补成 `[B,1,D]` → 只接受 3D `[B,T,D]` → 最后一维等于 `action_dim` 直接返回, 是整数倍则 `repeat` 扩展, 否则 `ValueError`。NaN/Inf 抛错而不是静默清零。
+  · `batch_size` 和 `seq_len` 当前都只收不使用; `repeat` 是沿最后一维整块复制(不是补零/截断), 空最后一维会除零。
 - **`get_action_dim` 的优先级链**: `intent_actor.action_dim` → `action_encoder.patch_embed.in_channels` → `fallback` → `RuntimeError("Could not infer action dimension")`。`fallback` 调用方先取 `prefix_actions.size(-1)`, 否则 `info.get("action")` 是 Tensor 时取 `.size(-1)`, 再交给 `get_action_dim(fallback)`. 这是 root warmstart 口径; paper 的对应头是 `inverse_actor`, 没 `intent_actor` 别套这段。
 - 逐行答法固定五段: 语法(短路/推导式/关键字参数/类型标注) · 代码动作(取哪个字段、变什么形状) · 功能(这行解决什么) · 算法(空计划/过滤/规范化/优先级) · 历史与边界(为什么 fallback、什么情况抛错、当前 `seq_len` 未用)。
+- **`prefix_actions` 是可选强制前缀**: `if prefix_actions is not None and prefix_actions.numel() > 0` 时先 `_coerce_action_history` 成 `[B,T_prefix,A]`, 再对每步调 `rollout_one_step(embeddings, prefix_actions[:, step], actions_so_far, history_size)` 推进世界模型隐状态和动作历史, 之后才进入 horizon 规划循环; 默认 None 的 DirectSolver 在线路径整块跳过。前缀动作只做条件化推演, 不执行真机。
+- **`skill_ctx` 只取当前帧且有硬闸**: `skill = initial.get("skill_ctx")`; `[B,T,K]` 用 `skill[:, -1]` 变 `[B,K]`; 2D 且 `size(0) != batch_size` 置 None; 若 `getattr(self.intent_actor, "skill_enc", None)` 非 None 且 `skill is None` 必须抛 ValueError(拒绝静默退化到无技能), 没有 skill_enc 的老权重才允许 None; 最终作为第 4 参数传给 `intent_actor.action_mean(current, intent, previous_embedding, skill)`。
+- **被说“没懂/怎么一直循环”时的答法**: 先给一句人话 + 入口对照(前台 wrapper 只整理参数/校验, `func(self,*args,**kwargs)` 才进真正 forward), 再指栈顶是当前帧、栈底才是调用者; 同一源码行反复出现只因调用者帧未变或链式属性多次查找(如 `embeddings.patch_embeddings.projection.weight` 四次 `__getattr__`), 不是循环调用; 最后给一张 3~5 行调用链 + 一个可看/可断点的变量, 不要复述整段源码。
+- **调试栈方向**: 栈顶是当前暂停帧、栈底是调用者, 按**下→上**读执行顺序; 完整异构链路(含 `DirectSolver.solve` 与 `LiveDirectPolicy.solve`)及 `encode` 早于 action 的判据见 §8j。`decorate_context` 是 `@torch.inference_mode()` 的装饰器壳; `_chain_encode` 名字像只编码, 实际 `_chain_run → Runtime.act → get_action` 跑整段并缓存。
+- **`_spy` 为什么直接跳到 `JEPA.encode`**: `act()` 先 `_orig_encode = self.model.encode`, 再把实例属性 `self.model.encode = _spy`; 所以 `get_action` 的 `self.encode(initial)` 命中实例上的 `_spy`, `_spy` 第一行 `out = _orig_encode(inf)` 直接调回原绑定方法 `JEPA.encode`, 中间没有额外 pipeline。`_spy` 是只读观察者: 调原 encode → 取 `out["emb"]` → `_rec.append(e.detach())` → **原样返回 `out`**, 不改模型行为; 同一个 wrapper 被 obs/goal 两次 encode 各触发一次, `predict` 也同理截获 `z_pred`, 退出时删掉实例属性恢复。直接在外面重调 `encode` 会重复 ViT 前向且可能与 `get_action` 内部输入/时机不同源, 所以用 spy 而不是另算。
+- **`inf` 是什么**: 只是 `_spy(inf)` 的形参名(缩写 info, 不是无穷大), 实参是 `initial` 字典。Python 传参是按对象引用(call-by-sharing), `inf` 和外面的 `initial` 指向同一个 dict, 不复制图像; dict 里是 Tensor 句柄, 像素本体在 GPU 显存 (`to(device)` 时搬到 GPU, 之后传递零拷贝); `detach()` 也共享 storage, 只有 `to()`/归一化/网络激活才分配新显存。答“指针还是变量”时说: Python 局部变量绑定到对象引用, 底层是 PyObject 指针, 不是 C 风格的裸数据拷贝。
+- **原项目怎么调用 / 改结构了吗**: 原项目 pipeline 是 `eval.py load_pretrained → hydra 实例化 solver → WorldModelPolicy → world.evaluate → DirectSolver.solve(info_dict) → model.get_action(info_dict, horizon=...) → JEPA.encode/predict`, 没有单独叫 Pipeline 的类; `JEPA` 只是 `nn.Module`, 外层调度在 eval/world/policy/solver。我们也是加载整个 `external/INTACT-JEPA`(sys.path + hydra/config + 权重), `Runtime.act` 对应 `DirectSolver.solve` 这一层, `debug_full_flow/service/worker` 是外层调度, `_spy` 是额外诊断。**整体目录与核心算法结构未重构, 但项目不是纯上游**: 有本地 skill 通道提交、配置/调试脚本, 以及 `paper_runtime/jepa.py`、`train.py` 等未提交改动; 被问时诚实拆开“核心结构没重写”与“项目内有二次扩展 + 外围 adapter/spy”。
 
 ## 8e. 世界模型这一步与它的条件块 (`rollout_one_step` / `ConditionalBlock`)
 
@@ -544,7 +555,36 @@ predictor 81 · inverse_actor 14 · projector 9 · pred_proj 9 · action_encoder
 - 🔴 **参考周期按计划几何选，再用真模型在环预检挑 pair（不要只按 home 最近 q0）**：`_live_skill_ctx()` 原来只按离当前 q0 最近的 approach 样本选周期；从 home 启动会选中 tray 上方扫描周期（ref_k 递增但 TCP 只在 tray 上方来回），模型 mid-chunk 经过源件触发吸附却不下探落槽。定式：`/space/tray/scene/intact_candidates`（bridge `_ref_candidates`）按计划源件/槽位给 top-N 周期；页面遍历冻结计划各步 × 候选周期，用真 `chain/flow_goal` 预测 `dq_chunk`，在页面纯 FK（`tcpOf`）上算 predicted pick/place 与计划 p/s 的距离，选最小的一对 `(plan_step, start_k)`；`start_k` 必须随 `pick_xyz/place_xyz` 一起透传到 `intact_action` 的 align 与 flow。实测仅按参考几何选会吃 INTACT ~37mm 残差（pick/place 偏），模型在环预检选 pair 后 attach 8.3mm / place 7.7mm、1 chunk 完成。
 - 几何 latch 要贴训练位姿并保持 28mm 级收紧：pick `dxy<=28 && dz∈[-35,30]`；place `dxy<=28 && tc[2]∈[s[2]-15, s[2]+35]`；不要用高位宽阈值（xy 57mm / z 上方 95mm）吸件/落件，否则物件凭空跳。收紧后报“已抓取但未到槽”先看 `__INTACT_LOAD_LAST.rows`（`ref_k/ref_wp/tcp_after`）、attach TCP 与 `__INTACT_PREFLIGHT.tested` 预测误差，判别是参考周期错还是模型残差；不要先归因“模型没学会”。
 - `load_intact` 要在页面 `_execSceneCmd`、`space_exec_service` 白名单、`space_orchestrator_service` 的 `auto_intact` 三处齐备；漏一处报 `unknown action: load_intact`。
+- 🔴 **GoalDiT 推理 dtype 必须显式 float32**：`SceneDiTHead.sample()` 里 `x = torch.randn(..., dtype=torch.float32)`、时间步 `t` 显式 float32，且模型加载后 `.float()`；SmolVLA/transformers 可能改全局默认 dtype 为 bfloat16，否则会间歇报 `dit_flow_veh_5_348 RuntimeError: mat1 and mat2 must have the same dtype, but got BFloat16 and Float`。自测：`torch.set_default_dtype(torch.bfloat16)` 后调用 `sample()` 仍应返回 float32。
 - 详细口径与自验字段：`references/scene-goal-dit-serving.md`。
+
+## 8j. 实时同构框架: LiveObservationAdapter → DirectSolver → JEPA
+
+- **`solve` 不是所有世界模型的通用方法**: 它是原项目 solver/规划器层的统一接口(`CEMSolver.solve / DirectSolver.solve / PriorOnlySolver.solve`), 统一的是“观测+目标 → 动作计划”; `JEPA` 本体只有 `encode/predict/get_action/rollout_one_step`。VLA (如 SmolVLA) 走 encoder→action head/`predict_action`, 没有 `solve`。被问“为什么 solver 不统一 encoder”时答: encoder 输出中间 latent, 不吃 goal/horizon/skill_ctx, 不产动作; 统一接口必须落在 action 输出端。
+- 目标: 不再让上层直接 `model.get_action` 绕过原项目求解器; 同时保留 "保留原框架" 与实时输入。
+  - 新增 `tools/intact_live_framework.py`:
+    - `LiveObservationAdapter.from_npz(path)` / `from_arrays()`: 替代原项目 dataset/World/WorldModelPolicy 输入层, 只做张量化+device 搬运+`_prep_images` 归一化, 输出原 `info_dict` (`pixels/goal/action/skill_ctx`)。
+    - `LiveDirectPolicy`: 薄封装原 `external/INTACT-JEPA/direct_solver.py::DirectSolver`; 按 horizon 构造并 `CEMSolver.configure(action_space=gym.Box(...), n_envs=1, config=SimpleNamespace(horizon=H, action_block=1))`; `solve(info, horizon)` 调原 `solver.solve(info)` 并带回 timing/diagnostics。
+    - `LatentSpy`: 只读包装 `model.encode/predict`, 截获 `z_t/z_goal/delta/z_pred`, `__exit__` 删除实例属性恢复类方法; 不重算前向。
+  - `tools/intact_worker.py::Runtime.act` 已改为: `adapter.from_npz -> LiveDirectPolicy.solve -> DirectSolver -> JEPA.get_action`, 再用 `LatentSpy.extract` 导出潜变量; 原 npz/HTTP 接口不变。
+  - `Runtime.info()/intact_model_service._status()/_chain_encode()/debug_full_flow.stage_models()` 都带 `framework` 字段: `mode=direct_solver`, `solver_class=direct_solver.DirectSolver`, `solver_file`, `live_pipeline`, `action_source`。
+- 关键判据/坑:
+  - `DirectSolver.solve` 开头要求 `model.has_intent_actor()` 为真 (root `intent_actor` 权重满足); `paper_runtime` (只有 `inverse_actor`) 会走 `LiveDirectPolicy` 的显式 `jepa_get_action_fallback`, `describe().fallback_reason` 写明原因, 不伪装成 DirectSolver。
+  - `Runtime.load()` 会 `os.chdir(repo)`; 导入 `intact_live_framework` 前必须把 `tools/` 加进 `sys.path` (否则 cwd 改变后 `ModuleNotFoundError`)。
+  - 未改 `external/INTACT-JEPA` 的模型/求解器代码; 只在 Z-MAX 侧新增适配器。验证: `Runtime.act` 对同一 npz 走 DirectSolver 与直接 `model.get_action` 输出 `array_equal=True, max_abs_diff=0.0` (CPU, horizon=2 实测), 并导出 `z_t/z_goal/delta/z_pred/z_pred_last` 各 `[1,192]` / actions `[1,2,8]`。
+  - 服务改动要重启 8888 进程才生效 (不能靠热改文件); VSCode F5 进程每次新起, 直接加载新模块。
+  - **调用栈方向**: VSCode 栈顶是当前暂停帧、栈底是调用者, 真实执行顺序是**下→上**: `stage_models → _chain_encode → _chain_run → Runtime.act → LiveDirectPolicy.solve → DirectSolver.solve → JEPA.get_action → _spy → JEPA.encode`。停在 `encode` 时还没生成 action; `get_action:237` 先 `self.encode(initial)`、:241 `_encode_goal`, 之后才进入动作循环; 不要因为栈里 `solve/get_action` 在 `encode` 上面就说“先 action 后 encoder”。
+  - **F11 进入 `self.encoder(pixels)` 会停 `nn.Module.__getattr__`**: `__init__` 里 `self.encoder = ViTModel(...)` 被 `nn.Module.__setattr__` 登记到 `self.__dict__['_modules']['encoder']`, 不在普通 `__dict__`; Python 属性查找失败后走 `__getattr__('encoder')` 查 `_parameters → _buffers → _modules` 再返回模块。这不是报错; 在 `__getattr__` 用 F10 步过或 `justMyCode: true`。同理 `_parameters/_buffers/_modules` 分开管理分别服务 optimizer/state_dict/设备搬运/子模块遍历; `_parameters` 检查用 `_parameters in self.__dict__` 防递归。`self.model.encode = _spy` 因 `_spy` 是普通函数而写入 `__dict__`, 直接遮住类方法, 删除后恢复。**同一源码行连续多次停 `__getattr__` 不是循环**: 如 `expected_dtype = self.embeddings.patch_embeddings.projection.weight.dtype` 沿链分别查 `embeddings → patch_embeddings → projection → weight` (前 3 个在 `_modules`, `weight` 在 `_parameters`), 调用者帧都是 `ViTModel.forward:369` 所以看起来停在同一行; 每次看 `name` 是否在变化即可判别, 真正递归会 name 相同并最终 `RecursionError`。同类自动 wrapper 栈还有 `_wrapped_call_impl → _call_impl`、`merge_with_config_defaults`、`output_capturing`; 它们是一次 `self.encoder(...)` 的调用机制, 不是多次前向。
+  - 前向顺序是图像 encoder 先出 latent 再出动作; 只有训练时 action loss 才通过反向传播把梯度传回 encoder (当前 inference_mode/requires_grad=False 无梯度)。`self.encoder`(图像 ViT) 与 `self.action_encoder`(动作历史) 是两个模块; `encode` 是 JEPA 方法(组织 ViT+projector+action_encoder), `encoder` 是内部组件, 不是重复命名。
+  - **`DirectSolver.solve` 的零搜索证据与返回契约**: `stats` 初始 `solve_time / get_cost_calls=0.0 / candidate_sequences=0.0`, 再只把 `model.last_direct_diagnostics` 里的 `(int,float)` 转 float 合并; 每次 append `self.timing_history`(无界增长), `timing_summary()` 求均值; 返回 `actions` 先 `.detach().cpu()` 成 `[B,horizon,action_dim]`, 返回字典含 `actions`、`mean=[actions]`、`var=[zeros_like]`、`costs=[]`、`timing=stats`。
+  - **`_chain_run(req)` 的缓存不比较 horizon**: 只要 `_CHAIN["out"]` 已存在且 `force=False`、无 `bag/input_npz`, 就直接返回旧缓存 (即使 `req["horizon"]` 变了)。切 horizon 必须传 `force=True` 或新输入路径, 否则会静默返回旧步数结果; 真实输入缺失/模型未就绪抛 RuntimeError (不造合成数据), 成功后同时缓存 `out/ms/res/input_npz`, 并把派生 `manifold6/z7/z_pred7` 清 None。
+  - **root `IntentActionActor` 动作头口径**: `goal_intent = goal - current`, `intent_mode=="waypoint"` 时 `/ float(steps_remaining)` 且要求正数; `action_mean(...)` 返回 `forward(...)[0]` = 确定性 `mean`; `forward` 先用 `actor_features` 拼特征 (默认 `four_slot`: `[z,intent,z*intent,prev_act_emb]`; `five_slot` 加零槽; `three_slot` 去乘积项; 有 `skill_enc` 追加技能嵌入), 再 `net` 出 `2*action_dim` 并在最后一维 `chunk(2)` 为 mean/log_std, `log_std.clamp(min_log_std,max_log_std)` 默认 `[-5,2]`. `last_direct_diagnostics` 的 `terminal_latent_error` 是 rollout 后 latent 与 goal 的 L2 均值, 只作诊断, 不是真机毫米误差/任务成功率。
+
+- **`_chain_run` 默认输入/缓存口径**: 默认读 `reports/intact_last_input.npz` (2026-12-18 留档; pixels/goal 真图, action 与 skill_ctx 全 0), 无新 `input_npz/bag` 时复用 `_CHAIN`; `_chain_encode` 只返回 `z_t(192)` 摘要, **不含 action** (看 `_CHAIN["out"]["actions"]` / `reports/intact_chain_last_out.npz`, 默认 horizon=8 形状 `(1,8,8)`). 不能把旧留档输出说成“当前实时场景图像”的动作; `input_fresh` 按 `_CHAIN.ts` 10s 判。
+- **root 8D 动作语义**: `intact_l4_current` 的 action_dim=8 = `frameskip(2) × 4D`, 每步 `d0:4` 与 `d4:8` 各为 `[dx,dy,dz,gripper]`, npz 是 z-score 空间 (可超 ±1); 执行前用同源 stats `a_raw=z*std+mean` 再 clip ±1 (v6 参考 `reports/optical_insert_v6_action_stats.json`); scene GoalDiT/SmolVLA 的 8D 是 `dq6+grip+pad`, 两者勿混。
+- **`_bus_upstream` 是状态空间记忆总线上游包**: `space_memory_bus.call_hook` 把上游 inputs 注入 HTTP body; debug 手工构造 `{"VEH.5.347":{"z": enc["z"]}}` 传给 `_chain_latent/_chain_intent`, `_upstream_find` 递归找匹配维度向量并优先采用 (`upstream_used=True`, `upstream_node=VEH.5.347`), 但 `_chain_run` 仍可能复用旧 `_CHAIN`。**缓存字段口径**: `_chain_encode/_chain_latent` 返回的 `ms` 是 `_CHAIN` 上次 `_chain_run` 的耗时, 命中缓存不会更新, 所以很大 `ms` 不代表本次接口调用慢; `_chain_latent` 用上游 `z` 覆盖后 `delta_norm` 仍来自缓存 `c["out"]["delta"]` (未用新 z 重算), `aligned` 只检查长度是否 192 不代表语义校验; `input_fresh` 按 `time.time()-_CHAIN["ts"]<10s` 判缓存新旧。
+- **`_chain_lora` 是状态/条件透传 + 资产审计, 不是 LoRA 前向**: `u_lora` = 上游 192d 向量 (通常 `VEH.5.436` intent) 或回退 `delta/8`; 检查 `LORA2_ADAPTER`/`LORA2_DIR/weights.pt`/`meta.json` 并返回 `lora2_adapter_found/lora2_weights/lora2_meta`, 但 `applied=False`、`applied_to_runtime` 仍是 `intact_l4_current`。别把 `u_lora` 说成 LoRA ΔW 或模型输出，也别因文件存在就说 LoRA2 已生效。
+- **`_chain_manifold` 查到上游 ≠ 消费上游**: 代码 `up_node, up_vec = _upstream_find(req, z192.size)` 之后 `z192` 仍取自 `c["out"]["z_pred"]`（缺则 `z_t`），`up_vec` 未参与任何算子，返回只带 `upstream_node`；审计“上游是否真喂进模型”必须看变量是否进入计算，不能只看 `_upstream_find` 命中。流形节点计算是 `models/intact_fiber_map.json` 的 `z7_morph` 线性 `w@z192+b → z7(7)` + 首拍 `actions[0,:4]` → `WorldModelPredictor` → `z_pred7`/`manifold6`；`trained=True` 只表示权重已加载，`ms` 仍是 `_CHAIN` 缓存耗时。
 
 ## 9. 纪律
 

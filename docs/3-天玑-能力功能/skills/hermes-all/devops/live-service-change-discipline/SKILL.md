@@ -649,7 +649,9 @@ metadata:
 - 新增模型桥后要检查承载它的源码是不是**启动时 import 的模块**：`space_server` + `inproc_model_host` 线程加载的 `*_model_service.py` 与页面 Python 字符串改了都要重启一次承载进程并回读 `curl` 新标记；只有 HTML 外部文件才是每请求热读。别把“旧页面/旧模块还在”误判成浏览器缓存。
 - 🔴 **把全部模型并入自动调度时，模型阶段排在帧生产阶段之后**：`vision(YOLO)→models(INTACT+DiT+SmolVLA)→red→green`；先 warmup INTACT，再 fresh 调各模型，失败让阶段失败并中止，证据落 `reports/models_stage_last.json` + 原单/多吸盘/翻转计数。预热后整轮约增加 1.6s 可接受；不要把模型阶段放到 vision 前吃旧帧。
 - 🔴 **后台 warmup 与请求线程会并发竞态**：调用方见 `loaded=false` 时若直接再调 `_warmup()` 会双载模型。要等 `_ST['loading']` 为真时每 0.5s 轮询到 loaded，只有 loading=false 且未 loaded 才发起一次 `_warmup()`。
-- 🔴 **SmolVLA 动作头在加载后强制 float32**：`pol.model.action_model.float()`。ckpt 动作头张量本是 F32，而加载路径的 dtype/autocast 可能把它留成 bf16，`predict_action` 喂 float32 actions 就会 `mat1/mat2 dtype mismatch`；转换不改权重数值，并避免服务重启后首个请求随机失败。详见 `references/single-process-model-hosting.md`。
+- 🔴 **SmolVLA 动作头在加载后强制 float32**：`pol.model.action_model.float()`。ckpt 动作头张量本是 F32，而加载路径的 dtype/autocast 可能把它留成 bf16，`predict_action` 喂 float32 actions 就会 `mat1/mat2 dtype mismatch`；转换不改权重数值，并避免服务重启后首个请求随机失败。
+- 🔴 **其他模型采样/前向也显式 float32，别依赖全局默认 dtype**：`SceneDiTHead.sample()` 的 `torch.randn` / `torch.full` 不带 dtype 时会被默认 dtype（bf16）带偏，报 `mat1 and mat2 must have the same dtype, but got BFloat16 and Float`；权重加载后 `m.float()`，`c_t`/`x`/`t` 全部显式 `dtype=torch.float32`。用 `torch.set_default_dtype(torch.bfloat16)` 下跑一次 `sample()` 能出 float32 即证修好；调度/自动循环不能因一次 dtype 失败退出统一服务。
+- 🔴 **内嵌/常驻 `http.server` 的 BrokenPipeError 是客户端先断开，不是模型/服务故障**：页面刷新、标签切换、轮询取消时 `parse_request → send_error` 往已关闭的 socket 写 body 会抛 `BrokenPipeError` 并刷整段堆栈。让服务器类覆写 `handle_error()` 并静默 `BrokenPipeError` / `ConnectionResetError` / `ConnectionAbortedError`（保留其它异常堆栈），不要沿着模型链去查。
 
 完整步骤、env 清单与回滚顺序见 `references/single-process-model-hosting.md`。
 

@@ -104,6 +104,9 @@ pusht 口径的形状: B=1, T=3(历史帧), action_dim=10(5 步块×2), horizon=
 | `rollout_one_step` 323-339 | 世界模型推一步: 用 `act_ctx[:, -1]=action` **覆盖**最后一槽 → ACT 编码 → `self.predict(...)` → pred_emb 接到 emb 末尾、动作滚入 act_hist。`bypass_predictor=1` 时跳过, 直接用 z_next_star 顶替 | `mean` 是否 finite, `pred_emb` 是否 finite(**z_pred 全 NaN 的入口**) |
 | 收尾 | `torch.stack(actions, dim=1)` → [B,horizon,D] | chunk 形状 |
 
+| `prefix_actions` 块 243-258 | 可选强制动作前缀: `is not None and numel()>0` → coerce 成 `[B,T_prefix,A]` → 对每步 `rollout_one_step(emb, prefix[:,step], actions_so_far, history_size)`，用世界模型把隐状态和动作历史推进前缀长度; 再做正式 horizon 规划。默认 None 的 Direct 在线路径跳过 | `prefix_actions.shape`, `emb.shape[1]` 前缀前后增量 |
+| `skill_ctx` 块 262-271 | `skill=initial.get("skill_ctx")`: `[B,T,K]` 取 `[:,-1]` 得 `[B,K]`; 2D 且 `size(0)!=batch_size` → None; `intent_actor.skill_enc` 存在而 skill 为 None 时抛 `ValueError`(不静默降级); 老无 skill 权重可 None; 传给 `intent_actor.action_mean(current,intent,previous_embedding,skill)` | `skill.shape=[B,K]`, 是否需要技能通道 |
+
 外层 `debug_single_step.py` 的 `for s in range(steps)` 是三个时刻, 每轮: 造 (s,s+1,s+2) 三帧合成观测 → 一次完整前向 →
 `action = concat([action[:,1:], chunk[:1]], axis=1)` 滚一格。所以 3×5=15 次 actor 调用, 第 2 轮输入帧已变, chunk 数值会变。
 
@@ -113,3 +116,65 @@ pusht 口径的形状: B=1, T=3(历史帧), action_dim=10(5 步块×2), horizon=
   `threading._register_atexit(_python_exit)`: 给每个 ThreadPoolExecutor 的 worker 塞 None 唤醒再 join。
   脚本已跑完、进程在收尾; 按 F5 结束, 别 F10 逐行走。
 - 「`load_pretrained` 为什么进 stable_worldmodel」= 函数就定义在 site-packages(`wm/utils.py:47`), `justMyCode:false` 允许进。
+
+## 7. PyTorch/Transformers wrapper 调用栈与 nn.Module 属性机制
+
+用户贴 source 问「怎么又跳这里 / 怎么一直循环」时先区分**调用栈方向**与**一次调用的内部层次**；栈顶是当前帧，栈底是调用者，按「下→上」读执行顺序。
+
+### 7.1 `self.encoder(pixels, ...)` 这一句的真实链路
+
+```text
+JEPA.encode (jepa.py:47)
+  → nn.Module.__call__ = _wrapped_call_impl (module.py ~1748)
+      if self._compiled_call_impl is not None: return compiled
+      else: return self._call_impl
+  → _call_impl (module.py ~1762)
+      forward_call = self._slow_forward if torch._C._get_tracing_state() else self.forward
+      hooks/tracing 处理 → forward_call(*args, **kwargs)
+  → merge_with_config_defaults.wrapper (transformers/utils/generic.py ~1068)
+  → output_capturing wrapper (transformers/utils/output_capturing.py ~262)
+  → ViTModel.forward (transformers/models/vit/modeling_vit.py:369)
+```
+
+- 正常推理 `_compiled_call_impl is None`、无 JIT tracing；`_slow_forward` 是 `torch.jit.trace` 的路径，平时不选。
+- 再往下是嵌套子模块调用，不是同一个 encoder 算多遍：`ViTModel.forward:373 self.embeddings(...)` → `ViTEmbeddings.forward:135/136 self.patch_embeddings(...)` → `ViTPatchEmbeddings.forward:63` → `Conv2d.forward`；每层都再走一遍 `_wrapped_call_impl → _call_impl`。数据依次是 `pixels [B*T,3,224,224]` → patch tokens `[B*T,256,192]` → 拼 CLS `[B*T,257,192]` → 12 层 `ViTLayer` → 最终 LayerNorm → `BaseModelOutputWithPooling`。名字里的 `encoder/embeddings/patch_embeddings/projection/layers/projector` 分属“视觉 encoder/输入嵌入/切 patch/Conv2d/12 层 Transformer/出口投影”，不是重复包装。
+- `merge_with_config_defaults(func)` 是装饰器工厂：`@wraps(func)` 的 `wrapper(self,*args,**kwargs)` 先处理白名单参数，再 `func(self,*args,**kwargs)`。
+  - 白名单：`use_cache`, `vision_feature_layer`, `vision_feature_select_strategy`, `vision_aspect_ratio`。
+  - 位置参数下标：`func.__code__.co_varnames.index(arg_name) - 1`（`-1` 去 `self`）；不在位置参数时写回 `kwargs`。
+  - 优先级：非 None 位置参数 > 非 None 关键字参数 > `getattr(self.config, arg_name, None)` > 原函数默认值；显式传 `None` 会被当成未传。
+  - `use_cache=True` + `gradient_checkpointing` + `self.training` → warning 后强制 `False`；`vision_feature_select_strategy` 只许 `default/full`，否则 `ValueError`。
+  - `is_causal` 同时写 `self.config.is_causal` 和 `kwargs['is_causal']`，`finally` 里恢复原 config 值；不写会导致 mask 构造与 forward 口径不一致。
+  - `debug_io=True` 时在 `model_addition_debugger_context` 里调原 `func`。
+- `output_capturing`/返回格式 wrapper：`return_dict = kwargs.pop('return_dict', getattr(self.config, 'return_dict', True))`。`pop` 把用户要求从 kwargs 拿掉，内部模块始终按 dict/ModelOutput 返回；wrapper 在出口再按 `return_dict` 转 tuple（或保持 dict）。不是模型算两遍。
+- `self.encoder(...)` 只执行一次前向；栈里同一个 `encode:47` 或 `forward:369` 反复出现，是因为每次进入更深层时的调用者帧还是同一行，不是再次调用。
+
+### 7.2 为什么 F11 反复停在 `nn.Module.__getattr__`
+
+`nn.Module.__setattr__` 按值分流：`Parameter` → `self.__dict__['_parameters']`；buffer → `_buffers`；`nn.Module` → `_modules`；普通对象/函数 → 普通 `__dict__`。因此 `self.encoder = ViTModel(...)` 实际存在 `_modules['encoder']`，普通属性查找找不到 `encoder` 时才进入：
+
+```python
+def __getattr__(self, name: str) -> Union[Tensor, "Module"]:
+    if "_parameters" in self.__dict__:
+        _parameters = self.__dict__["_parameters"]
+        if name in _parameters:
+            return _parameters[name]
+    if "_buffers" in self.__dict__:
+        _buffers = self.__dict__["_buffers"]
+        if name in _buffers:
+            return _buffers[name]
+    if "_modules" in self.__dict__:
+        modules = self.__dict__["_modules"]
+        if name in modules:
+            return modules[name]
+    raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
+```
+
+- 用 `"_parameters" in self.__dict__` 而不是 `self._parameters`：属性缺失时直接访问会递归触发 `__getattr__("_parameters")`；初始化/拷贝阶段尤其要防。
+- `return modules[name]` 返回的是子模块对象（如 `ViTModel` 实例），不是 forward 输出；`self.encoder(...)` 再对这个对象执行 `__call__ → forward`。
+- 返回类型不能标 `Any`：否则类型检查器把 `Module` 及所有子类未定义属性都当 `Any`，静态检查失效（PyTorch PR #115074 就是修这个）；应为 `Union[Tensor, "Module"]`。
+- **`self.embeddings.patch_embeddings.projection.weight.dtype`（modeling_vit.py:369）一行会连续触发 4 次 `__getattr__`**：`embeddings` → `patch_embeddings` → `projection` → `weight`（最后 `.dtype` 是 Tensor 属性）。调试器/栈反复回到 `forward:369` 不是死循环；在 `__getattr__` 看 `name` 依次变化即可。下一步 370-371 是 `if pixel_values.dtype != expected_dtype: pixel_values = pixel_values.to(expected_dtype)`。
+- 之后 `embedding_output = self.embeddings(...)` 与 12 层 `for layer in self.layers` 还会为每个子模块/参数触发大量 `__getattr__`；用 F10/`justMyCode: true` 或在 371/373/388 断点，不要 F11 逐层穿胶水。
+- `_parameters/_buffers/_modules` 分开管理：`_parameters` 给 optimizer/梯度；`_buffers`（如 BatchNorm running stats、mask、固定常量）不训练但必须随 `.to(device/dtype)`、`state_dict()`、`buffers()`、DDP 同步；`_modules` 管子模块。buffer 用 `register_buffer(name, tensor, persistent=...)`，`persistent=False` 不进 state_dict（临时构造物）。
+- `self.model.encode = _spy` 中 `_spy` 是普通函数 → 普通 `__dict__`，不是 buffer/parameter/module；直接遮住类方法，cleanup 删除实例属性即恢复原 `JEPA.encode`。
+- 调试栈里 `decorate_context` 是 `@torch.inference_mode()`/`@torch.no_grad()` 的包装壳；`torch.utils._contextlib.context_decorator` 先 `with ctx_factory(): return func(...)`，不是模型层。
+
