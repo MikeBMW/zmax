@@ -147,6 +147,20 @@ metadata:
    别用 `until > now` 自己判）→ 单拍上限 → 台面/工作空间。
 4. 只有以上都过，才去怀疑服务/通道。
 
+## 🔴 红线 5：单步动作模型闭环 = 参考周期相位推进 + 信任域限幅
+
+一个动作头按「关键帧样本→下一关键帧 dq」训练时，单步闭环不能把同一条参考样本锁死给全部步骤。
+
+1. **选参考周期看计划几何**：用计划 `pick_xyz/place_xyz` 选训练周期（`reference_cycle` 的 approach 起点），再先对齐 `ref_q0`；不要按当前 q0 取最近样本（会选到别的扫描/摆盘周期）。
+2. **每次 action 调用推进一个相位**：`approach→pick→lift→over→place→retreat`，每步用当前相位样本的 `skill_ctx`（q0 段替换为页面实时 q0）；相位计数器按一次 pick-place 重置。
+   - 锁死同一参考样本会让模型每拍重复输出同一相位的小 dq → 关节累加漂移（实测 120 拍跑到 `[-180,-66,-217]`）；
+   - 参考周期走完（如 6 关键帧）仍未落槽就返回失败并停，**不要**继续跑到 maxChunks；页面默认 `maxChunks` 也给小上限（如 12），失败原因必须回传 `src/dst/last_tcp/step_err/carried`，不能只报 `failed`。
+3. **动作信任域要同时限幅**：单步 `|dq| ≤ max_dq`（关键帧大抬升可取 0.45 rad）之外，还要把 `q0+dq` 夹在「参考下一关键帧 q_ref_next ± trust」内。
+   - 只做相位推进不够：trust=0.04 rad 时每步累计 ~0.05–0.1 rad 误差，TCP 偏出吸附判据（28mm）→ 未吸附；trust=0.005 rad 时 4 段完成抓取+落槽（attach 26.1mm / place 2.9mm）。
+   - trust 是防止模型误差累积的护栏，不是调松页面几何阈值去迁就模型；页面 attach/place 的 28mm 判据保留。
+4. **先离线闭环自测再上台**：在 bridge 里按 `q += dq_applied` 模拟 6 个相位，打印每相位到 `by_k[k+1].q0` 的 q 误差和 `dq_model vs dq6`；模型单步关节 MAE 几度时，误差会逐相位放大，必须由信任域约束住。
+5. **证据字段分开**：保留 `dq6_model`（模型原输出）、`dq6`（实际下发）、`dq6_ref_clamped`、`safety_dq_max/safety_ref_trust`、`cycle_phase`；否则事后分不清「模型错」与「限幅/护栏起作用」。
+
 ## 停机与善后纪律
 
 - 听到「乱走/别动」：立刻停（moveReset/停），**再**读 state 确认停在哪，别一边停一边查日志。
