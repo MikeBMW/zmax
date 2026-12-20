@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """vscode 调试入口: 单进程内跑通
-  「状态空间 97 节点全遍历 → 模型链 (INTACT/LoRA2/流形/DiT + SmolVLA + YOLO) →
-    视觉/规划/IK/翻转放置/导航 真链路 → 动作输出驱动 /space/tray/scene HMI 摆盘」
+  「状态空间 97 节点全遍历 → 模型链 (INTACT: LiveObservationAdapter→DirectSolver.solve→JEPA
+    / LoRA2 / 流形 / GoalDiT + SmolVLA + YOLO) → 视觉/规划/IK/翻转放置/导航 真链路
+    → 动作输出驱动 /space/tray/scene HMI 摆盘」
 
 运行方式:
   - vscode F5: 选「🎬 全流程 · 状态空间 97 节点 + 全模型 → HMI 摆盘 (debug_full_flow)」
@@ -157,7 +158,7 @@ def stage_graph():
 # 阶段 2: 模型串联 (进程内真实权重前向)
 # --------------------------------------------------------------------------
 def stage_models():
-    section("[阶段 2] 模型串联 (进程内真实前向): INTACT(LoRA2/流形/DiT) + SmolVLA + YOLO")
+    section("[阶段 2] 模型串联 (进程内真实前向): INTACT(LiveObservationAdapter→DirectSolver.solve→JEPA / LoRA2/流形/DiT) + SmolVLA + YOLO")
     out = {"ok": False, "errors": []}
     import numpy as np
 
@@ -188,9 +189,16 @@ def stage_models():
     out["intact_warmup"] = _safe_json(w)
 
     enc = IM._chain_encode({})
+    _fw = enc.get("framework") or {}
     log(f"  VEH.5.347 /chain/encode: ok={enc.get('ok')} z={enc.get('z_dim') or len(enc.get('z') or [])}d "
-        f"norm={enc.get('z_norm')} ms={enc.get('ms')}")
+        f"norm={enc.get('z_norm')} ms={enc.get('ms')} framework={_fw.get('mode')} solver={_fw.get('solver_class')}")
     out["chain_encode"] = _safe_json(_brief(enc, ["ok", "stage", "node", "z_dim", "z_norm", "ms", "input_npz", "reason"]))
+    out["framework"] = _safe_json({
+        "framework": _fw.get("framework"), "mode": _fw.get("mode"),
+        "solver_class": _fw.get("solver_class"), "solver_file": _fw.get("solver_file"),
+        "live_pipeline": _fw.get("live_pipeline"), "source_pipeline": _fw.get("source_pipeline"),
+        "layers": _fw.get("layers"), "action_source": enc.get("action_source"),
+    })
 
     lat_req = {"_bus_upstream": {"VEH.5.347": {"z": enc.get("z")}}}
     lat = IM._chain_latent(lat_req)

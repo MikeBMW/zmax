@@ -72,6 +72,7 @@ _ST: dict = {
     "last_ts": None,
     "last_err": None,
     "last_shape": None,
+    "framework": {},
 }
 _RT = {"rt": None}
 
@@ -126,7 +127,9 @@ def _warmup() -> dict:
     """加载权重 (幂等)。真源 = tools/intact_inproc.get_runtime (与画布节点逐行同一套装配)。"""
     if _RT["rt"] is not None and _ST["loaded"]:
         return {"ok": True, "cached": True, "trained": _ST["trained"],
-                "load_s": _ST["load_s"], "dims": _ST["dims"], "reason": _ST["reason"]}
+                "load_s": _ST["load_s"], "dims": _ST["dims"], "reason": _ST["reason"],
+                "framework": (getattr(_RT["rt"], "framework", None)
+                              or _ST.get("framework") or {})}
     _ST["loading"] = True
     t = time.time()
     try:
@@ -144,11 +147,13 @@ def _warmup() -> dict:
             "dims": dict(getattr(rt, "dims", {}) or {}),
             "device": str(getattr(rt, "device", _ST["device"])),
             "task": str(getattr(rt, "task", _ST["task"])),
+            "framework": dict(getattr(rt, "framework", {}) or {}),
         })
         _ST.update(_ckpt_info())
         return {"ok": bool(_ST["trained"]), "cached": False, "trained": _ST["trained"],
                 "load_s": _ST["load_s"], "dims": _ST["dims"], "reason": _ST["reason"],
-                "ckpt_realpath": _ST["ckpt_realpath"], "vram": _vram_mb()}
+                "ckpt_realpath": _ST["ckpt_realpath"], "vram": _vram_mb(),
+                "framework": _ST.get("framework") or {}}
     except Exception as e:                                   # noqa: BLE001
         _ST.update({"loaded": False, "loading": False, "trained": False,
                     "reason": "加载失败: %s: %s" % (type(e).__name__, e),
@@ -228,6 +233,8 @@ def _bags() -> dict:
 
 
 def _status() -> dict:
+    rt = _RT.get("rt")
+    fw = getattr(rt, "framework", None) or _ST.get("framework") or {}
     return {
         "ok": True,
         "service": "intact-model",
@@ -237,6 +244,7 @@ def _status() -> dict:
         "loaded": _ST["loaded"], "loading": _ST["loading"],
         "trained": _ST["trained"], "reason": _ST["reason"],
         "device": _ST["device"], "task": _ST["task"], "dims": _ST["dims"],
+        "framework": fw,
         "load_s": _ST["load_s"],
         "ckpt": _ST["ckpt"], "ckpt_realpath": _ST["ckpt_realpath"],
         "ckpt_bytes": _ST["ckpt_bytes"], "ckpt_mtime": _ST["ckpt_mtime"],
@@ -588,7 +596,8 @@ def _upstream_find(req, n):
 
 
 def _chain_run(req=None, force=False):
-    """真前向一次 (Runtime.act) → 缓存 z_t/z_goal/delta/z_pred/actions; 不造数。"""
+    """真前向一次 (Runtime.act → LiveObservationAdapter → DirectSolver → JEPA.get_action)
+    → 缓存 z_t/z_goal/delta/z_pred/actions; 不造数."""
     import numpy as np
     import time as _t
     req = req if isinstance(req, dict) else {}
@@ -620,8 +629,10 @@ def _chain_encode(req):
             "encoder": "INTACT ViT-tiny (patch14, 224, 192d) + projector",
             "z": _rvec(z), "z_dim": int(z.size), "z_norm": round(float((z ** 2).sum() ** 0.5), 4),
             "latent_key": "z_t", "input_npz": c["input_npz"], "ms": c["ms"],
+            "framework": (c.get("res") or {}).get("framework"),
+            "action_source": (c.get("res") or {}).get("action_source"),
             "input_fresh": bool((time.time() - c["ts"]) < 10.0),
-            "note": "真 INTACT 前向: 帧窗→ViT→projector→z_t(192); 与 INTACT 潜空间 192 维同源"}
+            "note": "真 INTACT 前向: LiveObservationAdapter→DirectSolver.solve→JEPA.get_action→encode/z_t(192); 保留原项目求解框架"}
 
 
 def _chain_latent(req):
@@ -1119,7 +1130,8 @@ def _chain_action(req):
            "latent_condition_cos_to_z_t": cos,
            "action_chunk_shape": list(acts.shape), "action_chunk": [[round(float(x), 5) for x in row] for row in acts.reshape(-1, acts.shape[-1])[:2]],
            "horizon": int(acts.shape[1]) if acts.ndim >= 3 else 1,
-           "action_source": "INTACT intent_actor action_mean (direct, 零搜索)",
+           "action_source": (c.get("res") or {}).get("action_source") or "INTACT intent_actor action_mean (direct, 零搜索)",
+           "framework_mode": ((c.get("res") or {}).get("framework") or {}).get("mode"),
            "latent_used": "z_t/z_goal/z_pred 192d", "manifold6_used": (_rvec(c["manifold6"], 5) if c.get("manifold6") is not None else None),
            "flow_matching_dit": False,
            "flow_matching_dit_available": bool(os.path.isfile(DIT_W)),

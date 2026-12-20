@@ -106,6 +106,9 @@ class Runtime:
             "INTACT_RUNTIME", "paper" if str(hf_rev).startswith("paper-") else "root")
         self.model = None
         self.solver = None
+        self.live_policy = None
+        self.observation_adapter = None
+        self.framework: dict = {}
         self.trained = False
         self.reason = None
         self.dims: dict = {}
@@ -162,6 +165,26 @@ class Runtime:
                          "action_dim": int(model.get_action_dim(None) or 0),
                          "history_size": int(model.predictor.pos_embedding.size(1)),
                          "img_size": 224}
+            # 同构框架: 实时输入适配器 + 原项目 DirectSolver + 原 JEPA.get_action.
+            try:
+                _here = os.path.dirname(os.path.abspath(__file__))
+                if _here not in sys.path:
+                    sys.path.insert(0, _here)
+                import intact_live_framework as LF               # noqa: PLC0415
+                self.observation_adapter = LF.LiveObservationAdapter(
+                    self.device, prep_images=_prep_images, log=log)
+                self.live_policy = LF.LiveDirectPolicy(model, device=self.device)
+                self.framework = self.live_policy.describe()
+                log(f"框架同构: mode={self.framework.get('mode')} "
+                    f"solver={self.framework.get('solver_class')} "
+                    f"file={self.framework.get('solver_file')}")
+            except Exception as e:                           # noqa: BLE001
+                self.live_policy = None
+                self.observation_adapter = None
+                self.framework = {"framework": "INTACT-JEPA",
+                                  "mode": "unavailable",
+                                  "error": f"{type(e).__name__}: {e}"}
+                log("⚠️ 同构框架初始化失败:", type(e).__name__, e)
             self.trained = True
             log(f"模型就绪 (官方 load_pretrained): policy={policy} "
                 f"action_dim={self.dims['action_dim']} history={self.dims['history_size']}")
@@ -215,127 +238,76 @@ class Runtime:
         self.reason = f"解包后仍找不到 {wpath} (检查资产包内路径)"
         return None
 
+    def framework_info(self) -> dict:
+        return dict(getattr(self, "framework", {}) or {})
+
     def act(self, info_path: str, out_path: str, horizon: int) -> dict:
         import os as _zo, sys as _zs
         if _zo.environ.get("ZMAX_BRK_ACT", "1") != "0" and (_zs.gettrace() is not None or "pydevd" in _zs.modules):
             breakpoint()  # ZMAX-BRK (调试会话下可用于停在 act; ZMAX_BRK_ACT=0 可关)
-        """一次真实前向: obs 滑窗 + goal + 动作历史 → action chunk (零搜索)。
+        """一次真实前向: 实时输入适配 -> 原项目 DirectSolver.solve -> JEPA.get_action (零搜索).
 
-        ★ Step 0 (2026-09-12): 同时**导出潜空间** —— 不是重新推导, 而是**截获模型自己
-          在 get_action 内部两次 self.encode() 的输出** (jepa.py:688 obs 编码 / :700 goal 编码),
-          所以 z_t / z_goal 与动作律实际吃到的潜变量逐位一致:
-            · z_t    = encode(obs 滑窗) 的最后一个时间步 emb   [B,192]
-            · z_goal = encode(goal 帧)   的 emb                 [B,192]
-            · delta  = z_goal − z_t  (goal_displacement 意图, 即四槽语法里的 m_t 通道)
-          落盘 (与 actions 同一个 npz, 键名向后兼容): actions / z_t / z_goal / delta
+        同构口径 (原项目 eval.py 的实时替代):
+          LiveObservationAdapter.from_npz(info_path)   # 替代 dataset/World/WorldModelPolicy
+          -> DirectSolver.solve(info, horizon=...)     # 原项目 direct_solver.py
+          -> JEPA.get_action -> encode/predict         # 原项目模型
+
+        同时用 LatentSpy 只读截获 get_action 内部已算出的 encode/predict 结果:
+          z_t = encode(obs 滑窗) 最后时间步 emb [B,192]
+          z_goal = encode(goal 帧) emb [B,192]
+          delta = z_goal - z_t
+          z_pred / z_pred_last = 按计划动作用原 predict() 推演的潜空间
+        不重新前向、不改变模型行为; 与 actions 同一个 npz 落盘.
         """
         import numpy as np                                    # noqa: PLC0415
-        import torch                                          # noqa: PLC0415
         if not self.trained:
             raise RuntimeError(self.reason or "模型未就绪")
-        d = np.load(info_path, allow_pickle=True)
-        info = {k: torch.from_numpy(d[k]).to(self.device) for k in d.files
-                if d[k].dtype != object}
-        # 🎯 与训练逐位同口径的图像预处理 (修前: 运行时喂 0~255 原始像素 → 编码器退化)
-        _img_acts = _prep_images(info, log)
+        try:
+            import intact_live_framework as LF                # noqa: PLC0415
+        except Exception as e:                                # noqa: BLE001
+            raise RuntimeError(f"同构框架不可用: {type(e).__name__}: {e}") from e
+        if self.observation_adapter is None or self.live_policy is None:
+            if self.observation_adapter is None:
+                self.observation_adapter = LF.LiveObservationAdapter(
+                    self.device, prep_images=_prep_images, log=log)
+            if self.live_policy is None:
+                self.live_policy = LF.LiveDirectPolicy(self.model, device=self.device)
+            self.framework = self.live_policy.describe()
+        # 1) 实时输入适配 (原 dataset/World 这一层的替代)
+        info, _img_acts = self.observation_adapter.from_npz(info_path)
         if not getattr(self, "_img_prep_logged", False):
             self._img_prep_logged = True
             log(f"🎯 图像预处理 (与训练同口径): {_img_acts or '无图像键'}")
-        # ── 潜空间截获 (只读: 不改模型任何参数/行为) ──
-        #   🧬 2026-09-15 Step 2: 同时截获 **world model predictor 预测出来的 z'** ——
-        #   不是另算一遍, 而是截获 get_action 内部 rollout_one_step → self.predict(...) 的返回
-        #   (INTACT-JEPA jepa.py:171-186: prediction = self.predict(embedding_context, act_emb)[:, -1:])。
-        #   所以 z_pred 与"规划器实际用来推演的潜空间"逐位一致, 可直接作为 L4 的**预测潜空间**
-        #   送下游 (流形专家预测器 / 接触丛联络)。
-        _rec: list = []
-        _rec_pred: list = []
-        _orig_encode = self.model.encode
-        _orig_predict = getattr(self.model, "predict", None)
-
-        def _spy(inf):
-            out = _orig_encode(inf)
-            e = out.get("emb") if isinstance(out, dict) else None
-            if torch.is_tensor(e):
-                _rec.append(e.detach())
-            return out
-
-        def _spy_predict(embedding, action_embedding):
-            out = _orig_predict(embedding, action_embedding)
-            if torch.is_tensor(out):
-                _rec_pred.append(out.detach())
-            return out
-
-        self.model.encode = _spy                              # 实例属性遮蔽方法 (仅本次调用)
-        if _orig_predict is not None:
-            self.model.predict = _spy_predict
-        try:
-            with torch.inference_mode():
-                actions = self.model.get_action(info, horizon=int(horizon))
-        finally:
-            try:
-                del self.model.encode
-            except AttributeError:
-                pass
-            try:
-                if _orig_predict is not None:
-                    del self.model.predict
-            except AttributeError:
-                pass
-        actions = actions.detach().cpu().numpy()
-        lat: dict = {}
-        try:
-            if len(_rec) >= 1:
-                lat["z_t"] = _rec[0][:, -1].float().cpu().numpy()
-            if len(_rec) >= 2:
-                lat["z_goal"] = _rec[1][:, -1].float().cpu().numpy()
-            if "z_t" in lat and "z_goal" in lat:
-                lat["delta"] = lat["z_goal"] - lat["z_t"]
-            # 🧬 预测潜空间: 第 1 步 = 当前观测 + 计划动作 → 下一时刻 z' (与规划器同源)
-            if len(_rec_pred) >= 1:
-                _p0 = _rec_pred[0]
-                lat["z_pred"] = (_p0[:, -1] if _p0.ndim == 3 else _p0).float().cpu().numpy()
-            if len(_rec_pred) >= 2:
-                _pn = _rec_pred[-1]
-                lat["z_pred_last"] = (_pn[:, -1] if _pn.ndim == 3 else _pn).float().cpu().numpy()
-            # 🧬 2026-09-15: 零搜索 direct 规划**不调用 predictor** (只在给 prefix_actions 的
-            #   rollout 路径才调, jepa.py:245-253) ⇒ 上面截获在常规闭环里是空的。
-            #   所以这里用**模型自己的 predict()** 显式推演计划动作, 逐位复刻 rollout_one_step:
-            #     emb_ctx = 滑窗最后 history_size 帧, act_ctx = 动作历史(末位换成计划动作)
-            #     z_{k+1} = model.predict(emb_ctx, action_encoder(act_ctx))[:, -1]
-            #   连续推完整个 chunk → z_pred(第1步) / z_pred_last(整段末端) = 预测潜空间轨迹。
-            if "z_pred" not in lat and len(_rec) >= 1:
-                _emb = _rec[0]
-                _H = int(actions.shape[1]) if actions.ndim == 3 else 1
-                _hs = int(getattr(self.model.predictor, "pos_embedding").size(1))
-                _hs = max(1, min(_hs, int(_emb.size(1))))
-                _a_hist = info.get("action")
-                if _a_hist is None:
-                    _a_hist = torch.zeros((1, _hs, int(actions.shape[-1])),
-                                          device=_emb.device, dtype=_emb.dtype)
-                _act_ctx = _a_hist[:, -_hs:].clone()
-                _emb_ctx = _emb[:, -_hs:].clone()
-                _seq = []
-                _acts_t = torch.from_numpy(np.asarray(actions)).to(_emb.device, _emb.dtype)
-                with torch.inference_mode():
-                    for _i in range(_H):
-                        _act_ctx[:, -1] = _acts_t[:, _i]
-                        _nx = self.model.predict(_emb_ctx, self.model.action_encoder(_act_ctx))[:, -1:]
-                        _seq.append(_nx.detach())
-                        _emb_ctx = torch.cat([_emb_ctx, _nx], dim=1)[:, -_hs:]
-                lat["z_pred"] = _seq[0][:, -1].float().cpu().numpy()
-                lat["z_pred_last"] = _seq[-1][:, -1].float().cpu().numpy()
-                if len(_seq) > 1:
-                    lat["z_pred_seq"] = torch.cat(_seq, dim=1)[0].float().cpu().numpy()
-        except Exception as e:                                # 潜空间导出失败不许影响动作路径
-            log("⚠️ 潜空间导出失败 (动作不受影响):", type(e).__name__, e)
-            lat = {}
+        # 2) 原项目 DirectSolver 求解 + 只读潜空间截获
+        with LF.LatentSpy(self.model) as spy:
+            result = self.live_policy.solve(info, horizon=int(horizon))
+        acts_t = result.get("actions")
+        if hasattr(acts_t, "detach"):
+            actions = acts_t.detach().cpu().numpy()
+        else:
+            actions = np.asarray(acts_t)
+        lat = spy.extract(info, actions, log=log)
         np.savez(out_path, actions=actions, **lat)
-        diag = {k: float(v) for k, v in
-                (getattr(self.model, "last_direct_diagnostics", {}) or {}).items()
-                if isinstance(v, (int, float))}
+        # 3) diagnostics: 原 solver timing/diagnostics + 潜空间统计
+        fw_timing = dict(result.get("timing") or {})
+        if self.live_policy is not None:
+            try:
+                self.framework = self.live_policy.describe()
+            except Exception:                                 # noqa: BLE001
+                pass
+        fw_meta = dict(self.framework)
+        fw_meta["mode"] = result.get("framework_mode") or fw_meta.get("mode")
+        fw_meta["last_solver_class"] = fw_timing.get("solver_class")
+        fw_meta["last_horizon"] = int(horizon)
+        fw_meta["last_solve_s"] = round(float(fw_timing.get("solve_time") or 0.0), 6)
+        if result.get("fallback_reason"):
+            fw_meta["fallback_reason"] = result["fallback_reason"]
+        diag: dict = {}
+        for src in (fw_timing, getattr(self.model, "last_direct_diagnostics", {}) or {}):
+            for k, v in src.items():
+                if isinstance(v, (int, float)):
+                    diag[k] = float(v)
         if not diag:
-            # 论文运行时(PriorOnlySolver 路径)不暴露逐次诊断 → 用 **worker 侧真实计数**补充,
-            # 并显式标注来源 (forward_calls = 零搜索直接规划的 horizon 次前向; 无候选搜索)
             diag = {"forward_calls": float(horizon), "candidate_sequences": 0.0,
                     "diag_source_worker": 1.0}
         if lat:
@@ -343,19 +315,27 @@ class Runtime:
             _dl = lat.get("delta", np.zeros_like(_z)).reshape(-1)
             diag.update({"latent_norm": float(np.linalg.norm(_z)),
                          "intent_norm": float(np.linalg.norm(_dl)),
-                         "latent_encode_calls": float(len(_rec)),
+                         "latent_encode_calls": float(len(spy.encode_outputs)),
                          "latent_dim": float(_z.shape[0])})
+        action_source = ("INTACT-JEPA DirectSolver.solve -> JEPA.get_action"
+                         if fw_meta.get("mode") == "direct_solver"
+                         else "JEPA.get_action (DirectSolver fallback)")
         return {"out": out_path, "diagnostics": {**diag, "img_prep_done": 1.0},
                 "img_prep": _img_acts,
                 "shape": list(actions.shape),
                 "latent_keys": sorted(lat.keys()),
                 "latent_path": out_path,
-                "target_mode": os.environ.get("INVERSE_DIRECT_TARGET_MODE", "query")}
+                "target_mode": os.environ.get("INVERSE_DIRECT_TARGET_MODE", "query"),
+                "framework": fw_meta,
+                "action_source": action_source,
+                "pipeline": ["LiveObservationAdapter", "DirectSolver.solve",
+                             "JEPA.get_action", "JEPA.encode", "JEPA.predict"]}
 
     def info(self) -> dict:
         return {"trained": bool(self.trained), "reason": self.reason, "dims": self.dims,
                 "repo": self.repo, "ckpt": self.ckpt, "policy": self.policy,
-                "task": self.task, "hf": f"{self.hf_repo}@{self.hf_rev}"}
+                "task": self.task, "hf": f"{self.hf_repo}@{self.hf_rev}",
+                "framework": self.framework}
 
 
 def main() -> int:

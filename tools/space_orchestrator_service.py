@@ -211,6 +211,8 @@ def _run_models_stage():
         "ok": bool(enc.get("ok")), "http": code, "wall_ms": wall, "ms": enc.get("ms"),
         "z_dim": enc.get("z_dim") or (len(enc.get("z") or []) if isinstance(enc.get("z"), list) else None),
         "z_norm": enc.get("z_norm"), "input_npz": enc.get("input_npz"),
+        "framework": enc.get("framework"),
+        "action_source": enc.get("action_source"),
         "reason": enc.get("reason") or enc.get("err")}
     code, lat, wall = _post_json("/space/model/api/intact/chain/latent",
                                  {"_bus_upstream": {"VEH.5.347": {"z": enc.get("z")}}}, timeout=120)
@@ -266,7 +268,8 @@ def _run_models_stage():
                          "prev_action_source": "samples_meta[val_idx[0]].prev_action",
                          "q0_source": q0_src, "q0": q0, "tcp": tcp},
         "note": ("自动调度 models 阶段: YOLO 在 vision 阶段真前向; 本阶段把 SmolVLA(ViT→动作头), "
-                 "INTACT 链(encode→latent→intent→lora→manifold), GoalDiT(24d skill-only DAgger, Flow-Matching) 全部真跑; "
+                 "INTACT 链(LiveObservationAdapter→DirectSolver.solve→JEPA.get_action; encode→latent→intent→lora→manifold), "
+                 "GoalDiT(24d skill-only DAgger, Flow-Matching) 全部真跑; "
                  "SmolVLA 输入为本帧场景图 224; INTACT 链 5 节点输入 reports/intact_last_input.npz (与状态空间 hook 同口径)"),
         "ms": round((time.time() - t_all) * 1000.0, 1),
     }
