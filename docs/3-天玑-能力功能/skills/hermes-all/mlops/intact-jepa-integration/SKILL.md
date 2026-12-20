@@ -445,6 +445,21 @@ predictor 81 · inverse_actor 14 · projector 9 · pred_proj 9 · action_encoder
 一句话答法: 世界模型问"这么走会到哪", 这里问"想到那儿该怎么走" —— 192(现在)+192(想去哪)+192(刚做了什么) → 960 → 20 → 取前 10 维。
 形状表与派发细节见 `references/vit-and-projector-anatomy.md` §H。
 
+### 8d-2 根运行时 `get_action` 入口与动作历史契约 (`intent_actor` 版)
+
+`external/INTACT-JEPA/jepa.py` 的 root 运行时常被贴 `@torch.inference_mode()` + `def get_action(...)` 问逐行。先核 config 家族: 有 `intent_actor` ⇒ root, 有 `inverse_actor` ⇒ `paper_runtime`; 两边的 `get_action` 不是同一形态, 别拿 paper 行号讲 root。
+
+- **栈为什么先到 `get_action` 而不是 ViT**: 调试器的栈是自下而上 `debug_full_flow → stage_models → intact_model_service._chain_encode → _chain_run → Runtime.act → get_action`; `_chain_encode` 名字像只编码, 实际先 `_chain_run(req) → rt.act(...)` 跑整段并缓存 `_CHAIN`, 再取 `z_t`。`get_action` 的首条可执行语句是 `if horizon < 1:`(约 207 行), ViT 要到 `self.encode(initial)`(约 237 行)与 `_encode_goal`(约 241 行)才进栈; 停在此处说明还没进编码器, 想停在 ViT 要把断点下在 237/241。
+- **`actor_warmstart/ intent_actor` 早退是空计划, 不是策略输出**: `if not self.actor_warmstart or self.intent_actor is None: return torch.zeros(batch_size, horizon, action_dim, device=device, dtype=dtype)`。无 warmstart 或无动作头时返回形状 `[B,H,D]` 的零计划(同模型 device/dtype, inference tensor); 用于 baseline/未启用 actor 的诚实降级, 不能当“模型预测了全零动作”。
+- **`initial` 只过滤张量**: `{k:v for k,v in info.items() if torch.is_tensor(v)}` 生成新 dict, 丢掉 list/str/None 配置项; 不复制数据、不再搬 device(前面已统一搬过)。下一步 `initial = self.encode(initial)`。
+- **动作历史必须先 `_coerce_action_history`**:
+  `initial["action"] = self._coerce_action_history(initial.get("action"), batch_size=batch_size, seq_len=info["pixels"].size(1), action_dim=action_dim, device=device, dtype=dtype)`。
+  · 用 `initial.get("action")`: 缺失给 None, 随后 coerce 抛 `ValueError`(不会自动补零); 注释的 reset 语义是调用方先用 raw zero 初始化历史动作。
+  · `info["pixels"].size(1)` 是历史帧数 T, 缺 `pixels` 或维度不足在取 size 时直接 `KeyError/IndexError`; 当前实现接收 `seq_len` 做接口预留, 不再用它校验 T。
+  · coerce 真实行为: `to(device,dtype)` → `torch.isfinite` 必须全真 → 2D `[B,D]` 补成 `[B,1,D]` → 只接受 3D `[B,T,D]` → 最后一维等于 `action_dim` 直接返回, 是整数倍则 `repeat` 扩展, 否则 `ValueError`。NaN/Inf 抛错而不是静默清零。
+- **`get_action_dim` 的优先级链**: `intent_actor.action_dim` → `action_encoder.patch_embed.in_channels` → `fallback` → `RuntimeError("Could not infer action dimension")`。`fallback` 调用方先取 `prefix_actions.size(-1)`, 否则 `info.get("action")` 是 Tensor 时取 `.size(-1)`, 再交给 `get_action_dim(fallback)`. 这是 root warmstart 口径; paper 的对应头是 `inverse_actor`, 没 `intent_actor` 别套这段。
+- 逐行答法固定五段: 语法(短路/推导式/关键字参数/类型标注) · 代码动作(取哪个字段、变什么形状) · 功能(这行解决什么) · 算法(空计划/过滤/规范化/优先级) · 历史与边界(为什么 fallback、什么情况抛错、当前 `seq_len` 未用)。
+
 ## 8e. 世界模型这一步与它的条件块 (`rollout_one_step` / `ConditionalBlock`)
 
 §8d 讲"出动作", 这里讲"拿动作往前推一格"。被贴一句源码问「现在干啥呢」时按这几点答, 实测表在
@@ -526,8 +541,8 @@ predictor 81 · inverse_actor 14 · projector 9 · pred_proj 9 · action_encoder
 
 - 场景策略真前向走 `/space/model/api/intact/chain/flow_goal`（`intact_scene_dit_dagger`），条件 = `z_t(192d)` + `skill_ctx(24d: live q0/π + 锁存参考样本 goal_q/grip/progress/wp)`；`VEH.5.348` 应指向它，不要再用旧 806d `/chain/flow`。
 - **任务域是 YOLO→task_plan 的桌面方盘源件→tray 槽**，页面用 `PLAN_RUN` 的 `mod_id/mod.xyz/slot.xyz` 找源件与目标；不要用 `_redSrcSlots()` 的后灰桌红环源盘（x≈-660）充当 INTACT 源件，否则模型会在错误区域运动。
-- 🔴 **参考周期先核对再归因模型**：`_live_skill_ctx()` 首次 `align/reset_goal` 只按离当前 q0 最近的 `approach` 样本选参考周期；从 home 启动可能选中 tray 上方扫描周期（ref_k 递增但 TCP 只在 tray 上方来回），模型会在 mid-chunk 经过源件触发吸附却不下探落槽。验收要看 `samples_meta[ref_k]` 的 `tcp/goal_tcp` 是否覆盖计划源件与槽位，而不是只看 `ref_wp=approach`。
-- 几何 latch 要贴训练位姿：pick TCP ≈ 源件 z−11mm、place TCP ≈ 槽心 z+10mm；不要用高位宽阈值（xy 57mm / z 上方 95mm）吸件/落件，否则物件凭空跳。收紧后报“已抓取但未到槽”先读 `__INTACT_LOAD_LAST.rows` 的 `ref_k/ref_wp/tcp_after` 与 attach TCP。
+- 🔴 **参考周期按计划几何选，再用真模型在环预检挑 pair（不要只按 home 最近 q0）**：`_live_skill_ctx()` 原来只按离当前 q0 最近的 approach 样本选周期；从 home 启动会选中 tray 上方扫描周期（ref_k 递增但 TCP 只在 tray 上方来回），模型 mid-chunk 经过源件触发吸附却不下探落槽。定式：`/space/tray/scene/intact_candidates`（bridge `_ref_candidates`）按计划源件/槽位给 top-N 周期；页面遍历冻结计划各步 × 候选周期，用真 `chain/flow_goal` 预测 `dq_chunk`，在页面纯 FK（`tcpOf`）上算 predicted pick/place 与计划 p/s 的距离，选最小的一对 `(plan_step, start_k)`；`start_k` 必须随 `pick_xyz/place_xyz` 一起透传到 `intact_action` 的 align 与 flow。实测仅按参考几何选会吃 INTACT ~37mm 残差（pick/place 偏），模型在环预检选 pair 后 attach 8.3mm / place 7.7mm、1 chunk 完成。
+- 几何 latch 要贴训练位姿并保持 28mm 级收紧：pick `dxy<=28 && dz∈[-35,30]`；place `dxy<=28 && tc[2]∈[s[2]-15, s[2]+35]`；不要用高位宽阈值（xy 57mm / z 上方 95mm）吸件/落件，否则物件凭空跳。收紧后报“已抓取但未到槽”先看 `__INTACT_LOAD_LAST.rows`（`ref_k/ref_wp/tcp_after`）、attach TCP 与 `__INTACT_PREFLIGHT.tested` 预测误差，判别是参考周期错还是模型残差；不要先归因“模型没学会”。
 - `load_intact` 要在页面 `_execSceneCmd`、`space_exec_service` 白名单、`space_orchestrator_service` 的 `auto_intact` 三处齐备；漏一处报 `unknown action: load_intact`。
 - 详细口径与自验字段：`references/scene-goal-dit-serving.md`。
 
