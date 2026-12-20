@@ -30,6 +30,19 @@ _uph_cache = _UphCache()
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
+
+class QuietThreadingHTTPServer(ThreadingHTTPServer):
+    """客户端提前断开连接时不刷 BrokenPipe/ConnectionReset 堆栈 (页面刷新/轮询取消常见, 非服务故障)."""
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def handle_error(self, request, client_address):
+        import sys
+        exc = sys.exc_info()[0]
+        if exc in (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return
+        super().handle_error(request, client_address)
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -95,7 +108,7 @@ MODEL_API_POST = ("/warmup", "/selftest", "/infer", "/reset",
                   "/stage/lew", "/stage/policy", "/sample",
                   "/stage/preprocess", "/stage/forward", "/stage/postprocess",
                   "/chain/encode", "/chain/latent", "/chain/intent", "/chain/lora",
-                  "/chain/manifold", "/chain/action", "/chain/flow", "/chain/flow_goal")
+                  "/chain/manifold", "/chain/action", "/chain/action_live", "/chain/flow", "/chain/flow_goal")
 
 CTYPES = {
     ".html": "text/html; charset=utf-8", ".json": "application/json; charset=utf-8",
@@ -2355,7 +2368,7 @@ def main():
             import traceback as _tb
             print("[space-8888] inproc models FAIL: %s: %s\n%s"
                   % (type(_e).__name__, _e, _tb.format_exc()[-1200:]), flush=True)
-    srv = ThreadingHTTPServer((a.host, a.port), H)
+    srv = QuietThreadingHTTPServer((a.host, a.port), H)
     print("space/tray → http://127.0.0.1:%d/space/tray  (%s)" % (a.port, a.host), flush=True)
     srv.serve_forever()
 

@@ -174,6 +174,16 @@ def set_page_state(payload):
             return {"ok": True, "ignored": "another active scene page is alive (sticky client)",
                     "active_client": cur,
                     "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        if cur and cur != client:
+            # 页面刷新/换标签页时，旧页面正在执行的指令不会再有 ack；
+            # 标成 error 让 wait_cmd/orchestrate 立即失败，避免整条链卡死在 running。
+            for cid in list(_ORDER):
+                c = _CMDS.get(cid)
+                if c and c.get("status") == "running":
+                    c["status"] = "error"
+                    c["ok"] = False
+                    c["err"] = "stale: scene page client changed/reloaded"
+                    c["finished_at"] = now
         _STATE["page"] = payload
         _STATE["client"] = client
         _STATE["page_t"] = _now()

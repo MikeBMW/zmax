@@ -92,9 +92,10 @@ class SceneDiTHead(nn.Module):
     @torch.no_grad()
     def sample(self, cond: torch.Tensor, steps: int = 12, seed: int = 0) -> torch.Tensor:
         g = torch.Generator(device=cond.device).manual_seed(int(seed))
-        x = torch.randn(cond.size(0), self.horizon, self.action_dim, device=cond.device, generator=g)
+        x = torch.randn(cond.size(0), self.horizon, self.action_dim, device=cond.device,
+                        dtype=torch.float32, generator=g)
         for i in range(int(steps)):
-            t = torch.full((cond.size(0),), i / float(steps), device=cond.device)
+            t = torch.full((cond.size(0),), i / float(steps), device=cond.device, dtype=torch.float32)
             v = self.forward(x, t, cond)
             x = x + v / float(steps)
         return x

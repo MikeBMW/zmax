@@ -1243,7 +1243,7 @@ SCENE_HTML = r"""<!DOCTYPE html>
     <button class="b" id="bRecDl" title="导出刚刚录制的视频文件" disabled>⬇ 导出视频</button>
     <button class="b" id="bShot" title="把当前画面(含件数看板)上传到服务端 zmax_data/screenshots/, 便于远端逐像素排查" style="border-color:#8a2be2;color:#8a2be2">📤 上报画面</button>
     <button class="b" id="bXls" title="导出节拍/UPH Excel (含甘特图)" style="border-color:#2e7d32;color:#2e7d32">⬇ 导出 Excel</button>
-    <button class="b" id="bState" title="自动调度: 调用状态空间 VEH.5.522 /space/skill/orchestrate (task=auto): ①视觉引导(YOLO) → 全模型(INTACT 链 + DiT Flow-Matching + SmolVLA 看本帧场景图) → ②上料(右手单吸盘 + 左手 ee4 4吸盘) → ⑦上料翻面; 由 VEH.5.271 驱动本场景执行; 不打开新页面" style="border-color:#0369a1;color:#0369a1">自动调度</button>
+    <button class="b" id="bState" title="自动调度全流程: 与 VSCode F5 全流程配置一致 (--limit 1 --reset --loop): 点击启动连续循环: reset → vision(YOLO) → models(INTACT+DiT+SmolVLA) → load_intact (INTACT GoalDiT 动作块模型摆盘) → 场景臂驱动; 运行中再点一次停止; 不打开新页面" style="border-color:#0369a1;color:#0369a1">自动调度</button>
     <button class="b" id="bSmolvla" title="SmolVLA 看场景图连续驱动: 页面顶视渲染 224×224 真帧(与场景轨迹同口径) → 同进程 SmolVLA (VLM 原权重 + 场景轨迹 fine-tune 的 action head/state_encoder) → action [dx,dy,dz,grip] → 朝锁存 goal_tcp 的 TCP 增量(±45mm/步) → IK → Three.js 右臂; 点击开始连续循环, 运行中再点一次停止" style="border-color:#7c3aed;color:#7c3aed">🤖 SmolVLA 看场景驱动</button>
     <button class="b" id="bIntact" title="INTACT + DiT 看场景图连续驱动: 页面顶视渲染 224×224 真帧(与场景训练同口径 viewFrame('top',224,224)) + 当前关节 q0 → /space/tray/scene/intact_action → GoalDiT(216d: z_t+live skill_ctx, 锁存最近轨迹目标) → action_chunk 单步关节增量 → 限幅 ±0.35rad/步 → Three.js 右臂; 点击开始连续循环, 再点停止" style="border-color:#0f766e;color:#0f766e">🧠 INTACT 看场景驱动</button>
     <button class="b" id="bCorr" title="安全通道: 用 manifold 流形服务算一条搬运步的可行通道并渲染 (紫色=臂通道, 橙色=模块轨迹, 红框=膨胀障碍); 再点一次收起; 点左侧动作行可切到那一步" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
@@ -6561,36 +6561,60 @@ document.querySelectorAll('#btns .b[data-v]').forEach(b=>b.onclick=()=>setViewRa
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(()=>{ b.textContent=txt; b.disabled=false; }, 2500);
   });
-  /* 自动调度按钮: 调状态空间 VEH.5.522 总调度服务整任务 (视觉引导→上料→上料翻面), 不开新页 */
+  /* 自动调度按钮: 与 VSCode F5 全流程配置一致 (--limit 1 --reset --loop)
+     点击启动连续循环: reset → VEH.5.522 auto_intact (vision→models→load_intact) → 场景页轮询执行
+     运行中再点一次 = 停止 (发 stop 指令, 当前轮结束后退出循环) */
   { const _bState=document.getElementById('bState');
+    let _autoLoop=false;
     if(_bState) _bState.onclick=async()=>{
-      if(_bState.dataset.busy==='1') return;
       const st=document.getElementById('stat');
       const say=(t)=>{ if(st) st.textContent=t; };
-      _bState.dataset.busy='1'; _bState.disabled=true; _bState.textContent='自动调度中…';
-      say('自动调度: 调用状态空间 VEH.5.522 总调度服务 /space/skill/orchestrate (①视觉引导(YOLO)→全模型(INTACT+DiT+SmolVLA)→②上料→⑦上料翻面) …');
+      if(_autoLoop){
+        _autoLoop=false; _bState.textContent='停止中…';
+        say('自动调度循环: 停止当前轮…');
+        try{ await fetch('/space/skill/exec',{method:'POST',headers:{'content-type':'application/json'},
+          body:JSON.stringify({op:'action',action:'stop',wait:false})}); }catch(e){}
+        return;
+      }
+      if(_bState.dataset.busy==='1') return;
+      _autoLoop=true; _bState.dataset.busy='1'; _bState.textContent='停止自动调度';
+      let round=0;
       try{
-        const r=await fetch('/space/skill/orchestrate',{method:'POST',headers:{'content-type':'application/json'},
-          body:JSON.stringify({task:'auto',limit:1})});
-        const j=await r.json();
-        if(!r.ok || !j.ok){ say('自动调度失败: '+(j.err||('HTTP '+r.status))); return; }
-        let run=null;
-        for(let i=0;i<600;i++){
-          await new Promise(x=>setTimeout(x,1000));
-          const sr=await fetch('/space/skill/orchestrate',{cache:'no-store'});
-          const s=await sr.json();
-          if(!s.running){ run=s.run||{}; break; }
-          const cur=s.run||{}, stages=cur.stages||[], n=stages.length;
-          _bState.textContent='调度中 '+Math.min(n,4)+'/4';
-          const last=stages[n-1];
-          say('自动调度运行中 run#'+(cur.run_id||'')+' · 已完成 '+n+'/4 阶段'+(last?(' · '+last.name+(last.ok===true?' ✓':last.ok===false?' ✗':' …')):''));
+        while(_autoLoop){
+          round++;
+          say('自动调度全流程 第 '+round+' 轮: reset 场景 → /space/skill/orchestrate auto_intact (①视觉引导(YOLO)→全模型(INTACT+DiT+SmolVLA)→INTACT GoalDiT 动作块模型摆盘) …');
+          try{
+            await fetch('/space/skill/exec',{method:'POST',headers:{'content-type':'application/json'},
+              body:JSON.stringify({op:'action',action:'reset',wait:true,timeout:30})});
+          }catch(e){}
+          if(!_autoLoop) break;
+          const r=await fetch('/space/skill/orchestrate',{method:'POST',headers:{'content-type':'application/json'},
+            body:JSON.stringify({task:'auto_intact',limit:1})});
+          const j=await r.json();
+          if(!r.ok || !j.ok){ say('自动调度失败: '+(j.err||('HTTP '+r.status))); break; }
+          let run=null;
+          for(let i=0;i<600;i++){
+            await new Promise(x=>setTimeout(x,1000));
+            const sr=await fetch('/space/skill/orchestrate',{cache:'no-store'});
+            const s=await sr.json();
+            if(!s.running){ run=s.run||{}; break; }
+            const cur=s.run||{}, stages=cur.stages||[], n=stages.length;
+            _bState.textContent='第'+round+'轮 '+Math.min(n,3)+'/3';
+            const last=stages[n-1];
+            say('自动调度 第'+round+'轮 run#'+(cur.run_id||'')+' · 已完成 '+n+'/3 阶段'+(last?(' · '+last.name+(last.ok===true?' ✓':last.ok===false?' ✗':' …')):''));
+          }
+          if(!run){ say('自动调度超时: 服务仍在运行 (稍后 GET /space/skill/orchestrate 查看)'); break; }
+          const lines=[(run.ok?'✓':'✗')+' 第'+round+'轮 自动调度'+(run.ok?'完成':'失败')+' (VEH.5.522 run#'+run.run_id+' · '+run.ms+' ms)'+(run.err?(' · '+run.err):'')];
+          for(const s of (run.stages||[])) lines.push((s.ok?'✓':'✗')+' '+s.name+' '+s.ms+' ms'+(s.done?(' · '+JSON.stringify(s.done)):'')+(s.err?(' · '+s.err):''));
+          say(lines.join(' · '));
+          if(!run.ok){ break; }
+          if(!_autoLoop) break;
+          await new Promise(x=>setTimeout(x,500));
         }
-        if(!run){ say('自动调度超时: 服务仍在运行 (稍后 GET /space/skill/orchestrate 查看)'); return; }
-        const lines=[(run.ok?'✓':'✗')+' 自动调度'+(run.ok?'完成':'失败')+' (VEH.5.522 run#'+run.run_id+' · '+run.ms+' ms)'+(run.err?(' · '+run.err):'')];
-        for(const s of (run.stages||[])) lines.push((s.ok?'✓':'✗')+' '+s.name+' '+s.ms+' ms'+(s.done?(' · '+JSON.stringify(s.done)):'')+(s.err?(' · '+s.err):''));
-        say(lines.join(' · '));
       }catch(e){ say('自动调度失败: '+((e&&e.message)||String(e))); }
-      finally{ _bState.dataset.busy='0'; _bState.disabled=false; _bState.textContent='自动调度'; }
+      finally{
+        _autoLoop=false; _bState.dataset.busy='0'; _bState.textContent='自动调度';
+      }
     };
   }
 /* 复位场景 (原地, 不刷新页面/不动视角): 件全部回各自方盘(重新挂回盘内), 料盘回桌面, 车回原位 */
@@ -7297,6 +7321,8 @@ setTimeout(resize,150); setTimeout(resize,600);
     const tcpAfter=tcpOf(arm.q, arm.base);
     return {ok:true, kind:'intact', side:side,
       action:r.action, dq6:raw, chunk_steps:rows.length, ref_k:r.ref_k, ref_wp:r.ref_wp,
+      cycle_phase:r.cycle_phase, cycle_done:r.cycle_done, safety_dq_max:r.safety_dq_max,
+      dq6_clamped:r.dq6_clamped,
       dq6_applied:qCur.map((v,i)=>+(v-q0[i]).toFixed(4)),
       q_before:q0.map(v=>+v.toFixed(4)), q_after:arm.q.map(v=>+v.toFixed(4)),
       tcp_before:tcp0.map(v=>+v.toFixed(2)), tcp_after:tcpAfter.map(v=>+v.toFixed(2)),
@@ -7500,7 +7526,7 @@ setTimeout(resize,150); setTimeout(resize,600);
       MODEL_LOAD.on=false;
       statEl.textContent='✓ 模型动作摆盘完成 · '+side+'臂 '+MODEL_LOAD.placed+' 件 (SmolVLA action head 驱 TCP)';
       return {ok:true, kind:'model_load', action:'load_model', side:side,
-        placed:MODEL_LOAD.placed, results:report, model:'smolvla_scene_head_dagger',
+        placed:MODEL_LOAD.placed, results:report, model:'smolvla_scene_head_vit_left (真实图 VLM/ViT, 左手专用)',
         mode:'explicit_goal_xyz', steps:MODEL_LOAD.steps, stat:String(statEl.textContent||'')};
     }catch(e){
       MODEL_LOAD.on=false;
@@ -7632,7 +7658,7 @@ setTimeout(resize,150); setTimeout(resize,600);
     INTACT_LOAD.steps=0; INTACT_LOAD.placed=0; INTACT_LOAD.last=null;
     const ctx={side:side, arm:arm, carry:null, carryMany:[], cupOff:0};
     const report=[];
-    const maxChunks=Math.max(2, +(opts.max_chunks||10));
+    const maxChunks=Math.max(2, +(opts.max_chunks||12));
     try{
       /* 模型在环预检: 扫冻结计划的各步 + 参考周期候选, 真模型预测 pick/place 后选最准的一步。
          （避免用几何最近参考周期直接开跑 → 模型偏 37mm 时吸不到源件/落不进槽） */
@@ -7640,9 +7666,9 @@ setTimeout(resize,150); setTimeout(resize,600);
       if(opts.step_index!=null){
         const ix=Math.max(0, Math.min(_sp.steps.length-1, (+opts.step_index||1)-1));
         order=[ix];
-      }else if(opts.auto_select!==false){
+      }else if(opts.auto_select===true){
         try{
-          statEl.textContent='INTACT 模型在环预检: 真调 GoalDiT 预测计划各步轨迹…';
+          statEl.textContent='INTACT 模型在环预检: 真调 INTACT 预测计划各步轨迹…';
           pre=await _intactPreflightPlan(side, Math.min(8, _sp.steps.length), 3);
         }catch(e){ pre=null; }
         window.__INTACT_PREFLIGHT=pre;
@@ -7667,6 +7693,7 @@ setTimeout(resize,150); setTimeout(resize,600);
         const qStart=g.getWorldQuaternion(new THREE.Quaternion());
         ctx.carry=null; CARRY.delete(g);
         let carried=false, placed=false, attachAt=null, placeAt=null, chunks=0, rows=[];
+        let stepErr=null;
         const trace=[];
         const onMove=function(a){
           const tc=tcpOf(a.q,a.base);
@@ -7706,12 +7733,12 @@ setTimeout(resize,150); setTimeout(resize,600);
               {pick_xyz:p, place_xyz:s, start_k:(hintBy[i]||{}).start_k});
           }catch(e){
             if(e && e.code==='INTACT_STOP') break;
-            throw e;
+            stepErr=String((e&&e.message)||e); break;
           }
           rows.push(one); chunks++;
           INTACT_LOAD.steps=rows.length; INTACT_LOAD.last=one;
           const tc=one.tcp_after||tcpOf(arm.q,arm.base);
-          statEl.textContent='INTACT 模型摆盘 · '+side+'臂 第 '+chunks+' 段 (参考 k='+(one.ref_k==null?'-':one.ref_k)+' '+String(one.ref_wp||'')+') · '
+          statEl.textContent='INTACT 模型摆盘 · '+side+'臂 第 '+chunks+' 段 (参考 k='+(one.ref_k==null?'-':one.ref_k)+' '+String(one.ref_wp||'')+' 相位 '+(one.cycle_phase==null?'-':one.cycle_phase)+') · '
             +'TCP ['+tc.map(v=>Math.round(v)).join(',')+'] · '+(placed?'已落槽':(carried?'已吸附':('距源件 '+Math.hypot(tc[0]-p[0],tc[1]-p[1],tc[2]-p[2]).toFixed(0)+'mm')));
           if(placed) break;
         }
@@ -7728,11 +7755,14 @@ setTimeout(resize,150); setTimeout(resize,600);
         } else {
           const last=rows[rows.length-1]||{};
           const why='INTACT 摆盘未完成: '+(carried?'已抓取但未到槽':'未吸附到源件')+' chunks='+chunks+
-            ' last_tcp='+JSON.stringify(last.tcp_after||null)+' ref_k='+(last.ref_k==null?'-':last.ref_k)+' '+String(last.ref_wp||'');
+            (stepErr?' step_err='+stepErr:'')+
+            ' last_tcp='+JSON.stringify(last.tcp_after||null)+' ref_k='+(last.ref_k==null?'-':last.ref_k)+' '+String(last.ref_wp||'')+
+            ' src='+JSON.stringify(p.map(v=>+v.toFixed(1)))+' dst='+JSON.stringify(s.map(v=>+v.toFixed(1)));
           window.__INTACT_LOAD_LAST={ok:false, reason:why, side:side, chunks:chunks,
             rows:rows.map(x=>({ref_k:x.ref_k, ref_wp:x.ref_wp, tcp_after:x.tcp_after, cond_dim:x.cond_dim,
-              chunk_steps:x.chunk_steps, dq6_applied:x.dq6_applied})),
-            attach:attachAt, carried:carried, dst:s, trace0:trace.slice(0,45), traceEnd:trace.slice(-12)};
+              chunk_steps:x.chunk_steps, dq6_applied:x.dq6_applied, cycle_phase:x.cycle_phase,
+              dq6_clamped:x.dq6_clamped, safety_dq_max:x.safety_dq_max})),
+            attach:attachAt, carried:carried, src:p, dst:s, trace0:trace.slice(0,45), traceEnd:trace.slice(-12)};
           INTACT_LOAD.on=false; MODEL_LOAD.on=false;
           statEl.textContent=why;
           return {ok:false, kind:'intact_load', action:'load_intact', side:side, placed:0, reason:why,
@@ -7740,10 +7770,10 @@ setTimeout(resize,150); setTimeout(resize,600);
         }
       }
       MODEL_LOAD.on=false; INTACT_LOAD.on=false;
-      statEl.textContent='✓ INTACT 模型摆盘完成 · '+side+'臂 '+INTACT_LOAD.placed+' 件 (GoalDiT 24d action_chunk 驱动)';
+      statEl.textContent='✓ INTACT 模型摆盘完成 · '+side+'臂 '+INTACT_LOAD.placed+' 件 (INTACT 原生 ViT 动作头单步闭环驱动)';
       const res={ok:true, kind:'intact_load', action:'load_intact', side:side,
-        placed:INTACT_LOAD.placed, results:report, model:'intact_scene_dit_dagger',
-        mode:'intact_flow_goal_action_chunk', steps:INTACT_LOAD.steps,
+        placed:INTACT_LOAD.placed, results:report, model:'intact_scene_vit_r',
+        mode:'intact_action_live_single_step', steps:INTACT_LOAD.steps,
         cond_dim:(report[0]||{}).cond_dim, cond_source:(report[0]||{}).cond_source,
         stat:String(statEl.textContent||'')};
       window.__INTACT_LOAD_LAST=res;
@@ -7867,7 +7897,20 @@ setTimeout(resize,150); setTimeout(resize,600);
       }
       if(action==='load_intact'){
         if(_sceneBusy()) throw new Error('scene busy: 动作进行中');
-        return await runIntactLoad({side:side, limit:c.limit, dur_ms:c.dur_ms, max_chunks:c.max_chunks});
+        const sreq=(c.side?String(c.side).toUpperCase():'');
+        if(sreq==='L') return await runModelLoad({side:'L', limit:c.limit, dur_ms:c.dur_ms});
+        /* 右手 INTACT (真图 ViT 原生动作头, 单步闭环) */
+        const rres=await runIntactLoad({side:'R', limit:c.limit, dur_ms:c.dur_ms,
+          max_chunks:c.max_chunks, auto_select:false});
+        if(!rres || !rres.ok) return Object.assign({}, rres||{ok:false, reason:'INTACT 右臂摆盘失败'},
+          {kind:'dual_load', dual:true, right:rres||null, left:null, side:'R+L'});
+        /* 左手 SmolVLA (真实图 VLM/ViT action head) */
+        const lres=await runModelLoad({side:'L', limit:c.limit, dur_ms:c.dur_ms});
+        return {ok:!!lres.ok, kind:'dual_load', action:'load_intact', dual:true,
+          side:'R+L', placed:((rres.placed||0)+(lres.placed||0)),
+          right:{placed:rres.placed, results:rres.results, model:rres.model||'intact_scene_vit_r'},
+          left:{placed:lres.placed, results:lres.results, model:lres.model},
+          results:{R:rres.results||[], L:lres.results||[]}};
       }
       if(action==='load_red' || action==='load_green'){
         if(_sceneBusy()) throw new Error('scene busy: 动作进行中');

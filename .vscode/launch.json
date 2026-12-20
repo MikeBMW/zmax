@@ -238,10 +238,13 @@
       "justMyCode": false,
       "subProcess": false,
       "stopOnEntry": false,
+      "preLaunchTask": "zmax-stop-8888 (F5 单进程前释放 8888)",
+      "postDebugTask": "zmax-start-8888 (F5 结束后恢复常驻服务)",
       "args": [
         "--limit",
         "1",
-        "--reset"
+        "--reset",
+        "--loop"
       ],
       "env": {
         "PYTHONUNBUFFERED": "1",
@@ -250,7 +253,7 @@
         "HF_HOME": "/home/ubuntu/zmax/zmax_data/hf_cache",
         "HF_HUB_OFFLINE": "1",
         "STABLEWM_HOME": "/home/ubuntu/zmax/zmax_data/stable-wm-cache",
-        "INTACT_POLICY": "intact_l4_current",
+        "INTACT_POLICY": "intact_scene_vit_r",
         "INTACT_TASK": "optical_insert",
         "INTACT_RUNTIME": "root",
         "INTACT_DEVICE": "cuda",

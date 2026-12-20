@@ -26,7 +26,7 @@ MM_PER_UNIT = float(os.environ.get("SMOLVLA_MM_PER_ACTION", "180"))
 MAX_STEP_MM = float(os.environ.get("SMOLVLA_MAX_STEP_MM", "45"))
 MAX_NORM = float(os.environ.get("SMOLVLA_MAX_NORM", "0.25"))
 SCENE_HEAD_STATS = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints",
-                                "smolvla_scene_head_dagger", "state_stats.json")
+                                "smolvla_scene_head_vit_left", "state_stats.json")
 _META_CACHE = {}
 _GOAL_CACHE = {}
 _EMB_CACHE = {}
@@ -272,7 +272,7 @@ def smolvla_scene_action(body: dict) -> dict:
         # 不走 /infer 动作队列: 每次都用场景图重新跑 VLM 编码 + 动作头, 保证 ViT 看到的就是这一帧
         instr = str(body.get("instruction") or "put the optical module into the tray slot")
         _side_k = str(body.get("side") or "R").upper()
-        _ttl = float(os.environ.get("SMOLVLA_EMB_TTL_S", "8"))
+        _ttl = float(os.environ.get("SMOLVLA_EMB_TTL_S", "0"))
         _now = time.time()
         _c = _EMB_CACHE.get(_side_k)
         _hit = bool((not body.get("no_cache")) and _c and (_now - _c["t"] <= _ttl))
@@ -379,7 +379,7 @@ def smolvla_scene_action(body: dict) -> dict:
         "used_queue": False,
         "instruction": out.get("instruction"),
         "out_npz": out.get("out_npz"),
-        "model": ("smolvla_lew_v10_1h/004000 + smolvla_scene_head_dagger(全量5330样本+3轮闭环DAgger; "
+        "model": ("smolvla_lew_v10_1h/004000 + smolvla_scene_head_vit_left(左手专用, 真实场景图 VLM/ViT 冻结 embeds + l4_cond; " 
                   "VLM frozen; visual tokens pool16; next-keyframe 目标; state via l4_cond token)"
                   if _scene_stats() is not None else "smolvla_lew_v10_1h/004000"),
         "scene_head": (mod._ST.get("scene_head") if hasattr(mod, "_ST") else None),

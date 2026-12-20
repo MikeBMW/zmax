@@ -177,7 +177,7 @@ def intact_ref_candidates(body: dict) -> dict:
 
 
 def _live_skill_ctx(side: str, q0, latch_goal: bool = False, reset_goal: bool = False,
-                    pick_xyz=None, place_xyz=None, start_k=None):
+                    pick_xyz=None, place_xyz=None, start_k=None, hold_ref: bool = False):
     """用**当前 q0** 重建 skill_ctx 的 q0 段; 目标 q_goal/wp/progress/grip 从同侧训练
     样本借。latch_goal=True 时同一次连续驱动锁死同一目标 (不逐步换最近样本导致
     q_goal 在重复摆盘轨迹间跳变 → DiT 输出 3+rad 越界动作)。
@@ -192,6 +192,7 @@ def _live_skill_ctx(side: str, q0, latch_goal: bool = False, reset_goal: bool = 
         raise RuntimeError("samples_meta 没有 side=%s 样本" % side)
     q = np.asarray(q0, dtype=np.float32).reshape(6)
     need_new = reset_goal or (side not in _GOAL_CACHE) or (not latch_goal)
+    cycle_done = False
 
     def _pad_base(sample):
         b = [float(v) for v in (sample.get("skill_ctx") or [])]
@@ -237,39 +238,82 @@ def _live_skill_ctx(side: str, q0, latch_goal: bool = False, reset_goal: bool = 
         base = _pad_base(s)
         cyc_len = int((bank.get("cycle_len_by_side_k") or {}).get(side, {}).get(ref_k, 6) or 6)
         info["cycle_len"] = cyc_len
+        try:
+            _nx = S[int(by_k[ref_k + 1])].get("q0")
+            if isinstance(_nx, (list, tuple)) and len(_nx) >= 6:
+                info["q_ref_next"] = [float(v) for v in _nx[:6]]
+        except Exception:                                          # noqa: BLE001
+            pass
         if latch_goal:
             _GOAL_CACHE[side] = {"skill_base": base, "nearest": info,
-                                 "ref_k": ref_k, "start_k": ref_k, "cycle_len": cyc_len}
+                                 "ref_k": ref_k, "start_k": ref_k, "cycle_len": cyc_len,
+                                 "phase_idx": 1}
         ref_k_out = ref_k
+        cycle_done = False
     elif latch_goal and side in _GOAL_CACHE:
         # 每周期只预测一次 chunk; 页面执行完该周期 L 行(cycle_len)后再调用, 游标推进到下一周期 approach
+        # hold_ref=True: 单步闭环模式每次只执行 1 行, 按参考周期关键帧相位逐步推进 (approach→pick→lift→over→place→retreat),
+        # 到达周期末尾即停, 不原地重复同一目标也不让闭环无限漂移.
         cache = _GOAL_CACHE[side]
-        by_k = bank["by_side_k"].get(side, {})
-        ks = sorted(by_k.keys())
-        if not ks:
-            raise RuntimeError("samples_meta side=%s 没有 k" % side)
-        cyc_len_map = (bank.get("cycle_len_by_side_k") or {}).get(side, {})
-        cur_k = int(cache.get("ref_k", cache.get("start_k", ks[0])))
-        cur_len = int(cache.get("cycle_len") or cyc_len_map.get(cur_k, 6) or 6)
-        nk = cur_k + cur_len
-        if nk > max(ks) or nk not in by_k:
-            # 走完一遍回到起点继续循环 (按钮循环直到点停止)
-            nk = int(cache.get("start_k", min(ks)))
-            while nk <= max(ks) and str(S[by_k[nk]].get("wp")) != "approach":
-                nk += 1
-            if nk > max(ks):
+        cycle_done = False
+        if hold_ref:
+            st_k = int(cache.get("start_k", cache.get("ref_k")))
+            cl = int(cache.get("cycle_len") or 6)
+            phase = int(cache.get("phase_idx", 0))
+            by_k = bank["by_side_k"].get(side) or {}
+            if phase >= cl or (st_k + phase) not in by_k:
+                cycle_done = True
+                ref_k_out = int(cache.get("ref_k", st_k))
+                cyc_len = cl
+                base = cache["skill_base"]
+                info = cache["nearest"]
+            else:
+                kk = st_k + phase
+                j = int(by_k[kk])
+                s = S[j]
+                ref_k_out = int(s.get("k") or kk)
+                cyc_len = cl
+                base = _pad_base(s)
+                info = {"index": j, "side": side, "k": s.get("k"), "wp": s.get("wp"),
+                        "goal_q": s.get("q_goal"), "ref_k": ref_k_out, "dist_rad": None,
+                        "cycle_len": cl, "phase_idx": phase, "ref_select": "cycle_phase"}
+                try:
+                    _nx = S[int(by_k[st_k + phase + 1])].get("q0")
+                    if isinstance(_nx, (list, tuple)) and len(_nx) >= 6:
+                        info["q_ref_next"] = [float(v) for v in _nx[:6]]
+                except Exception:                                  # noqa: BLE001
+                    pass
+                cache["phase_idx"] = phase + 1
+                cache["ref_k"] = ref_k_out
+                cache["nearest"] = info
+                cache["skill_base"] = base
+        else:
+            by_k = bank["by_side_k"].get(side) or {}
+            ks = sorted(by_k.keys())
+            if not ks:
+                raise RuntimeError("samples_meta side=%s 没有 k" % side)
+            cyc_len_map = (bank.get("cycle_len_by_side_k") or {}).get(side, {})
+            cur_k = int(cache.get("ref_k", cache.get("start_k", ks[0])))
+            cur_len = int(cache.get("cycle_len") or cyc_len_map.get(cur_k, 6) or 6)
+            nk = cur_k + cur_len
+            if nk > max(ks) or nk not in by_k:
+                # 走完一遍回到起点继续循环 (按钮循环直到点停止)
                 nk = int(cache.get("start_k", min(ks)))
-        if nk not in by_k:
-            nk = min(ks, key=lambda kk: abs(kk - nk))
-        j = by_k[nk]; s = S[j]
-        ref_k_out = int(s.get("k"))
-        cyc_len = int(cyc_len_map.get(ref_k_out, 6) or 6)
-        cache["ref_k"] = ref_k_out; cache["cycle_len"] = cyc_len
-        cache["nearest"] = {"index": j, "side": side, "k": s.get("k"), "wp": s.get("wp"),
-                            "goal_q": s.get("q_goal"), "ref_k": ref_k_out, "dist_rad": None,
-                            "cycle_len": cyc_len}
-        base = _pad_base(s)
-        info = cache["nearest"]
+                while nk <= max(ks) and str(S[by_k[nk]].get("wp")) != "approach":
+                    nk += 1
+                if nk > max(ks):
+                    nk = int(cache.get("start_k", min(ks)))
+            if nk not in by_k:
+                nk = min(ks, key=lambda kk: abs(kk - nk))
+            j = by_k[nk]; s = S[j]
+            ref_k_out = int(s.get("k"))
+            cyc_len = int(cyc_len_map.get(ref_k_out, 6) or 6)
+            cache["ref_k"] = ref_k_out; cache["cycle_len"] = cyc_len
+            cache["nearest"] = {"index": j, "side": side, "k": s.get("k"), "wp": s.get("wp"),
+                                "goal_q": s.get("q_goal"), "ref_k": ref_k_out, "dist_rad": None,
+                                "cycle_len": cyc_len}
+            base = _pad_base(s)
+            info = cache["nearest"]
     else:
         base = _GOAL_CACHE[side]["skill_base"]
         info = _GOAL_CACHE[side]["nearest"]
@@ -284,6 +328,7 @@ def _live_skill_ctx(side: str, q0, latch_goal: bool = False, reset_goal: bool = 
     return {"skill_ctx": sk, "nearest": info, "goal_q": goal_q,
             "dist_to_goal_rad": dist_goal, "latched": bool(latch_goal),
             "ref_k": ref_k_out,
+            "cycle_done": bool(cycle_done),
             "cycle_len": int(info.get("cycle_len") or 6)}
 
 
@@ -327,8 +372,13 @@ def intact_scene_action(body: dict) -> dict:
     live_sk = _live_skill_ctx(side, q0, latch_goal=bool(body.get("latch_goal")),
                               reset_goal=bool(body.get("reset_goal")),
                               pick_xyz=body.get("pick_xyz"), place_xyz=body.get("place_xyz"),
-                              start_k=body.get("start_k"))
+                              start_k=body.get("start_k"), hold_ref=True)
     skill_ctx = live_sk["skill_ctx"]
+    if live_sk.get("cycle_done"):
+        return {"ok": False, "service": "intact-scene-bridge", "side": side,
+                "reason": "INTACT 参考周期已执行完 (6 关键帧) 仍未落槽, 停止闭环防漂移",
+                "ref_k": live_sk.get("ref_k"), "nearest_sample": live_sk.get("nearest"),
+                "cycle_len": live_sk.get("cycle_len")}
     if body.get("align"):
         # 仅返回参考轨迹起点姿态, 由页面先平滑对齐 (非模型驱动); 不对齐直接推理是 OOD.
         _idx = live_sk["nearest"].get("index")
@@ -345,16 +395,31 @@ def intact_scene_action(body: dict) -> dict:
             prev_action = _sample_bank()["samples"][live_sk["nearest"]["index"]].get("prev_action")
         except Exception:                                          # noqa: BLE001
             prev_action = [0.0] * 8
-    scene_input = {"image_path": img_path, "skill_ctx": skill_ctx, "q0": q0, "side": side}
+    # 参考 goal 帧: 来自最近同侧参考样本的 goal 图 (scene_train 真实场景帧, 经同一 INTACT ViT 编码)
+    goal_path = None
+    try:
+        _S = _sample_bank()["samples"]
+        _sref = _S[int(live_sk["nearest"]["index"])]
+        goal_path = os.path.join(REPORT_DIR, "..", "zmax_data", "scene_train", "images",
+                                 "t%05d.jpg" % int(_sref["goal"]))
+        goal_path = os.path.abspath(goal_path)
+    except Exception:                                              # noqa: BLE001
+        goal_path = None
+    if not goal_path or not os.path.isfile(goal_path):
+        return {"ok": False, "service": "intact-scene-bridge",
+                "reason": "缺少参考 goal 场景图 (scene_train/images): %r" % (goal_path,)}
+    scene_input = {"image_path": img_path, "goal_image_path": goal_path,
+                   "skill_ctx": skill_ctx, "q0": q0, "side": side,
+                   "prev_action": prev_action}
 
     # INTACT 服务可能刚重启尚未加载 -> 先 warmup (已加载时瞬时返回)
     _post_json("/space/model/api/intact/warmup", {}, timeout=180)
-    code, flow, wall = _post_json("/space/model/api/intact/chain/flow_goal", {
-        "scene_input": scene_input, "steps": 16, "seed": 0, "n_samples": 8, "q0": q0,
+    code, flow, wall = _post_json("/space/model/api/intact/chain/action_live", {
+        "scene_input": scene_input, "q0": q0, "horizon": 8,
     }, timeout=180)
     if code != 200 or not flow.get("ok"):
         return {"ok": False, "service": "intact-scene-bridge",
-                "reason": "INTACT /chain/flow_goal 失败: HTTP %s %s" % (code, str(flow)[:300]),
+                "reason": "INTACT /chain/action_live 失败: HTTP %s %s" % (code, str(flow)[:300]),
                 "http": code}
     chunk = flow.get("action_chunk") or []
     act = flow.get("action") or (chunk[0] if chunk else [])
@@ -374,30 +439,59 @@ def intact_scene_action(body: dict) -> dict:
         return {"ok": False, "service": "intact-scene-bridge",
                 "reason": "INTACT action_chunk 首行不足 6 维: %s" % (chunk0 or act)}
     dq6 = chunk0[:6]                                               # 第一步相对关节增量 (rad)
-    chunk_full = flow.get("action_chunk") or []
-    dq_chunk = []
     try:
-        for row in chunk_full:
-            rv = [float(v) for v in row[:6]]
-            if len(rv) == 6:
-                dq_chunk.append(rv)
+        _max_dq = float(os.environ.get("INTACT_LIVE_MAX_DQ", "0.45"))
     except Exception:                                              # noqa: BLE001
-        dq_chunk = []
-    if not dq_chunk:
-        dq_chunk = [dq6]
+        _max_dq = 0.45
+    _max_dq = max(0.02, min(1.0, _max_dq))
+    try:
+        _ref_trust = float(os.environ.get("INTACT_LIVE_REF_TRUST", "0.005"))
+    except Exception:                                              # noqa: BLE001
+        _ref_trust = 0.005
+    _ref_trust = max(0.005, min(0.5, _ref_trust))
+    _raw_dq6 = [float(v) for v in dq6]
+    # 动作闭环限幅 1: 单步 |dq| ≤ max_dq
+    dq6 = [max(-_max_dq, min(_max_dq, float(v))) for v in dq6]
+    # 动作闭环限幅 2: 参考关键帧信任域 — 模型预测的下一关节姿态 q0+dq 不得偏离
+    # 参考周期下一关键帧 q_ref_next 超过 ref_trust (rad), 防止累加误差把臂带出工位.
+    _q_ref_next = live_sk["nearest"].get("q_ref_next")
+    _ref_clamped = False
+    if isinstance(_q_ref_next, (list, tuple)) and len(_q_ref_next) >= 6:
+        _q_pred = [float(q0[i]) + dq6[i] for i in range(6)]
+        _q_cmd = []
+        for i in range(6):
+            lo = float(_q_ref_next[i]) - _ref_trust
+            hi = float(_q_ref_next[i]) + _ref_trust
+            v = max(lo, min(hi, _q_pred[i]))
+            if abs(v - _q_pred[i]) > 1e-9:
+                _ref_clamped = True
+            _q_cmd.append(v)
+        dq6 = [max(-_max_dq, min(_max_dq, _q_cmd[i] - float(q0[i]))) for i in range(6)]
+    chunk_full = flow.get("action_chunk") or []
+    dq_chunk = [dq6]                                               # live 单步: 页面只执行首行
+    chunk_full = chunk_full
     ms = round((time.time() - t_all) * 1000.0, 1)
     out = {
         "ok": True,
         "service": "intact-scene-bridge",
-        "model": "INTACT ViT z_t + SceneGoalDiTHead (216d live cond: z_t+skill_ctx, Flow-Matching)",
+        "model": "INTACT ViT z_t/z_goal(192d) + intent_actor LoRA2 (intact_scene_vit_r, 真图224)",
         "side": side,
         "q0": q0,
         "dq6": dq6,
         "dq_chunk": dq_chunk,
         "ref_k": live_sk.get("ref_k") or live_sk["nearest"].get("ref_k"),
         "ref_wp": live_sk["nearest"].get("wp"),
-        "cycle_len": live_sk.get("cycle_len"),
-        "dq6_note": "DiT 预测整段 action_chunk[H,8] (H 步相对关节增量); 场景页只执行本周期 cycle_len 行(3/6/8) 后推进参考游标到下一周期 approach",
+        "cycle_len": int(flow.get("cycle_len") or 1),
+        "ref_cycle_len": live_sk.get("cycle_len"),
+        "safety_dq_max": _max_dq,
+        "safety_ref_trust": _ref_trust,
+        "dq6_model": [round(float(v), 5) for v in _raw_dq6],
+        "dq6_raw": [round(float(v), 5) for v in _raw_dq6],
+        "dq6_clamped": dq6 != _raw_dq6,
+        "dq6_ref_clamped": _ref_clamped,
+        "cycle_phase": live_sk["nearest"].get("phase_idx"),
+        "cycle_done": bool(live_sk.get("cycle_done")),
+        "dq6_note": "INTACT 原生 intent_actor 真前向 (真图 ViT + skill_ctx + prev_action); live 单步闭环 cycle_len=1",
         "skill_ctx_live": [round(float(v), 5) for v in skill_ctx],
         "nearest_sample": live_sk["nearest"],
         "goal_q": live_sk.get("goal_q"),
@@ -411,15 +505,18 @@ def intact_scene_action(body: dict) -> dict:
         "action_source": flow.get("action_source"),
         "cond_dim": flow.get("cond_dim"),
         "cond_source": flow.get("cond_source"),
+        "image_vit": flow.get("image_vit"),
+        "z_t_norm": flow.get("z_t_norm"),
         "out_of_domain": bool(flow.get("out_of_domain", False)),
         "manifold6": flow.get("manifold6"),
         "flow_ms": flow.get("ms"),
         "wall_ms": wall,
         "ms": ms,
-        "evidence_source": {"image": "scene_page_render (480x480 Three.js dataURL)",
-                            "condition": "z_t(当前帧 INTACT ViT 192d) + skill_ctx(24d: live q0/π + 最近同侧样本锁存 q_goal/grip/progress/wp)",
-                            "endpoint": "/space/model/api/intact/chain/flow_goal"},
+        "evidence_source": {"image": "scene_page_render (480x480 Three.js dataURL) + reference goal image",
+                            "condition": "INTACT ViT z_t(当前图192d)+z_goal(参考goal图192d)+prev_action+skill_ctx",
+                            "endpoint": "/space/model/api/intact/chain/action_live"},
         "image_path": img_path,
+        "goal_image_path": scene_input.get("goal_image_path"),
         "evidence_image": "reports/intact_scene_last.jpg",
         "evidence_json": "reports/intact_scene_last.json",
         "scene_sample": {

@@ -137,7 +137,10 @@ def _warmup() -> dict:
             from tools import intact_inproc as _ip           # noqa: PLC0415
         except ImportError:                                  # 直接跑脚本时 tools 不是包
             import intact_inproc as _ip                      # noqa: PLC0415
-        rt = _ip.get_runtime(ckpt=os.environ.get("INTACT_POLICY") or None,
+        _pol = os.environ.get("INTACT_POLICY") or ("intact_scene_vit_r" if os.path.isdir(
+            os.path.join(os.environ.get("STABLEWM_HOME", os.path.join(ROOT, "zmax_data", "stable-wm-cache")),
+                         "checkpoints", "intact_scene_vit_r")) else "intact_l4_current")
+        rt = _ip.get_runtime(ckpt=_pol,
                             task=_ST["task"], device=_ST["device"])
         _RT["rt"] = rt
         _ST.update({
@@ -595,18 +598,69 @@ def _upstream_find(req, n):
     return None, None
 
 
+def _live_scene_npz(sc: dict) -> str:
+    """把场景页实时渲染帧 + 参考 goal 帧 + live skill_ctx/prev_action 组装成 INTACT 真实输入 npz.
+
+    图像键保持 0~1 float32 HWC→CHW; Runtime.act 内 _prep_images 会 /255→ImageNet 口径.
+    这里不造合成数据: 缺 image_path / goal_image_path 直接 RuntimeError.
+    """
+    import numpy as np
+    from PIL import Image
+    sc = sc if isinstance(sc, dict) else {}
+    ip = sc.get("image_path") or sc.get("image")
+    gp = sc.get("goal_image_path") or sc.get("goal")
+    if not ip or not os.path.isfile(str(ip)):
+        raise RuntimeError("缺真实场景当前图: %r" % (ip,))
+    if not gp or not os.path.isfile(str(gp)):
+        raise RuntimeError("缺真实参考 goal 图: %r" % (gp,))
+
+    resample = getattr(Image, "Resampling", Image).BILINEAR
+    def _load(path):
+        im = Image.open(str(path)).convert("RGB").resize((224, 224), resample)
+        a = np.asarray(im, dtype=np.float32) / 255.0
+        return a.transpose(2, 0, 1)
+
+    hist = sc.get("hist_paths") or []
+    hs = [p for p in hist[-3:] if p and os.path.isfile(str(p))]
+    while len(hs) < 3:
+        hs.append(str(ip))
+    pixels = np.stack([_load(p) for p in hs[-3:]], axis=0)[None].astype(np.float32)  # (1,3,3,224,224)
+    goal = _load(gp)[None, None].astype(np.float32)                                  # (1,1,3,224,224)
+    pa = np.asarray(sc.get("prev_action") or [0.0] * 8, dtype=np.float32).reshape(-1)
+    if pa.size < 8:
+        pa = np.pad(pa, (0, 8 - pa.size))
+    pa = pa[:8]
+    action = np.repeat(pa[None, None, :], 3, axis=1).astype(np.float32)              # (1,3,8)
+    sk = np.asarray(sc.get("skill_ctx") or [], dtype=np.float32).reshape(-1)
+    if sk.size < 24:
+        sk = np.pad(sk, (0, 24 - sk.size))
+    sk = sk[:24]
+    skill = np.repeat(sk[None, None, :], 3, axis=1).astype(np.float32)               # (1,3,24)
+    fd = os.path.join(ROOT, "reports", "live_scene_frames")
+    os.makedirs(fd, exist_ok=True)
+    side = str(sc.get("side") or "R").upper()
+    p = os.path.join(fd, "intact_live_%s.npz" % side)
+    np.savez_compressed(p, pixels=pixels, goal=goal, action=action, skill_ctx=skill)
+    return p
+
+
 def _chain_run(req=None, force=False):
     """真前向一次 (Runtime.act → LiveObservationAdapter → DirectSolver → JEPA.get_action)
     → 缓存 z_t/z_goal/delta/z_pred/actions; 不造数."""
     import numpy as np
     import time as _t
     req = req if isinstance(req, dict) else {}
-    if _CHAIN.get("out") is not None and not force and not req.get("bag") and not req.get("input_npz"):
+    _sc = req.get("scene_input") if isinstance(req.get("scene_input"), dict) else None
+    if (_CHAIN.get("out") is not None and not force and not req.get("bag")
+            and not req.get("input_npz") and not _sc):
         return _CHAIN
     rt = _RT["rt"]
     if rt is None or not _ST["loaded"] or not getattr(rt, "trained", False):
         raise RuntimeError("INTACT 模型未加载/未就绪: %s" % (_ST.get("reason") or "先 POST /warmup"))
-    inp = str(req.get("bag") or req.get("input_npz") or os.path.join(ROOT, "reports", "intact_last_input.npz"))
+    if _sc:
+        inp = _live_scene_npz(_sc)
+    else:
+        inp = str(req.get("bag") or req.get("input_npz") or os.path.join(ROOT, "reports", "intact_last_input.npz"))
     if not os.path.isabs(inp):
         inp = os.path.join(ROOT, inp)
     if not os.path.isfile(inp):
@@ -759,9 +813,13 @@ def _chain_manifold(req):
         z7 = (w @ z192 + b).astype(np.float32)
         a4 = np.asarray(z_out["actions"]).reshape(-1, np.asarray(z_out["actions"]).shape[-1])[0, :4].astype(np.float32)
         with torch.inference_mode():
-            out = m(torch.from_numpy(z7[None]), torch.from_numpy(a4[None]))
-        z_pred7 = out["z_pred"].numpy().reshape(-1)
-        mani = out["manifold"].numpy().reshape(-1)
+            _p = next(m.parameters()) if any(True for _ in m.parameters()) else None
+            _dev = _p.device if _p is not None else "cpu"
+            _dt = _p.dtype if _p is not None else torch.float32
+            out = m(torch.from_numpy(z7[None]).to(device=_dev, dtype=_dt),
+                    torch.from_numpy(a4[None]).to(device=_dev, dtype=_dt))
+        z_pred7 = out["z_pred"].float().cpu().numpy().reshape(-1)
+        mani = out["manifold"].float().cpu().numpy().reshape(-1)
     except Exception as e:
         return {"ok": False, "stage": "chain/manifold", "node": "VEH.5.438",
                 "reason": "%s: %s" % (type(e).__name__, e)}
@@ -817,8 +875,12 @@ def _dit_manifold6(z_t, a4):
     b = np.asarray(fm["z7_morph"]["b"], dtype=np.float32)
     z7 = (w @ np.asarray(z_t, dtype=np.float32).reshape(-1) + b).astype(np.float32)
     with torch.inference_mode():
-        out = m(torch.from_numpy(z7[None]), torch.from_numpy(np.asarray(a4, dtype=np.float32).reshape(1, 4)))
-    return out["manifold"].numpy().reshape(-1).astype(np.float32)
+        _p = next(m.parameters()) if any(True for _ in m.parameters()) else None
+        _dev = _p.device if _p is not None else "cpu"
+        _dt = _p.dtype if _p is not None else torch.float32
+        out = m(torch.from_numpy(z7[None]).to(device=_dev, dtype=_dt),
+                torch.from_numpy(np.asarray(a4, dtype=np.float32).reshape(1, 4)).to(device=_dev, dtype=_dt))
+    return out["manifold"].float().cpu().numpy().reshape(-1).astype(np.float32)
 
 
 _DIT_MEAN = None
@@ -933,7 +995,7 @@ def _chain_flow(req):
     with torch.inference_mode():
         acc = 0.0
         _dev = next(m.parameters()).device
-        c_t = torch.from_numpy(cn[None]).to(_dev)
+        c_t = torch.from_numpy(cn[None]).to(device=_dev, dtype=torch.float32)
         for k in range(K):
             yn = m.sample(c_t, steps=steps, seed=seed + k)
             acc = acc + yn
@@ -1003,6 +1065,7 @@ def _dit_goal_model():
                      depth=int(cfg["depth"]), heads=int(cfg["heads"]),
                      dropout=float(cfg.get("dropout", 0.0))).eval()
     m.load_state_dict(payload["state_dict"])
+    m = m.float()
     if torch.cuda.is_available():
         m = m.to("cuda")
     _DIT_GOAL.update({"model": m, "ready": True, "payload": payload, "weights": DIT_GOAL_W,
@@ -1074,7 +1137,7 @@ def _chain_flow_goal(req):
     with torch.inference_mode():
         acc = 0.0
         _dev = next(m.parameters()).device
-        c_t = torch.from_numpy(cn[None]).to(_dev)
+        c_t = torch.from_numpy(cn[None]).to(device=_dev, dtype=torch.float32)
         for k in range(K):
             yn = m.sample(c_t, steps=steps, seed=seed + k)
             acc = acc + yn
@@ -1109,6 +1172,62 @@ def _chain_flow_goal(req):
             "ms": ms,
             "note": "场景轨迹训练 (max|dq|<=1.5rad 清洗 4251 样本; 3352 train / 899 val; val chunk MAE 9.2°, endpoint q err 6.64° vs zero 10.5°/22.13°); "
                     "live 输入 = 当前场景图 INTACT ViT z_t + 当前关节/锁存目标 skill_ctx; 不含旧版拿不到的未来 goal 图/3帧历史"}
+
+
+def _chain_action_live(req):
+    """INTACT 原生 action 头真前向 (真图 ViT z_t + 参考 goal 图 z_goal + live skill_ctx/prev_action)."""
+    import numpy as np
+    c = _chain_run(req if isinstance(req, dict) else {})
+    acts = np.asarray(c["out"]["actions"], dtype=np.float32)
+    flat = acts.reshape(-1, acts.shape[-1])
+    a0 = flat[0]
+    dq6 = [round(float(v), 5) for v in a0[:6]]
+    sc = (req or {}).get("scene_input") if isinstance(req, dict) else None
+    sc = sc if isinstance(sc, dict) else {}
+    q0 = sc.get("q0") or (req or {}).get("q0")
+    q_target = None
+    try:
+        if isinstance(q0, (list, tuple)) and len(q0) >= 6:
+            q = np.asarray(q0[:6], dtype=np.float32).copy()
+            acc = q.copy()
+            for row in flat[:8]:
+                acc = acc + np.asarray(row[:6], dtype=np.float32)
+            q_target = [round(float(v), 5) for v in acc]
+    except Exception:                                          # noqa: BLE001
+        q_target = None
+    z_t = c["out"]["z_t"].reshape(-1) if "z_t" in c["out"] else None
+    z_g = c["out"]["z_goal"].reshape(-1) if "z_goal" in c["out"] else None
+    out = {
+        "ok": True, "stage": "chain/action_live", "node": "VEH.5.348",
+        "action": [round(float(v), 5) for v in a0],
+        "action_dim": int(a0.size),
+        "dq6": dq6,
+        "dq_chunk": [dq6],
+        "cycle_len": 1,
+        "action_chunk_shape": list(acts.shape),
+        "action_chunk": [[round(float(x), 5) for x in row] for row in flat[:8]],
+        "horizon": int(acts.shape[1]) if acts.ndim >= 3 else 1,
+        "q0": q0,
+        "q_target_pred": q_target,
+        "action_source": "INTACT native ViT z_t/z_goal(192d) + intent_actor LoRA2 (intact_scene_vit_r) direct, 真图 224",
+        "cond_dim": 192,
+        "cond_source": "INTACT ViT-tiny 当前场景图 z_t(192) + 参考 goal 图 z_goal(192) + prev_action(8) + live skill_ctx(24)",
+        "image_vit": "INTACT ViT-tiny patch14 224x224 → 192d (真实图像编码)",
+        "out_of_domain": False,
+        "flow_matching_dit": False,
+        "flow_matching_dit_used": False,
+        "z_t_dim": int(z_t.size) if z_t is not None else None,
+        "z_t_norm": round(float(np.linalg.norm(z_t)), 4) if z_t is not None else None,
+        "z_goal_norm": round(float(np.linalg.norm(z_g)), 4) if z_g is not None else None,
+        "image_norm": round(float(z_t.mean()), 5) if z_t is not None else None,
+        "input_npz": c["input_npz"],
+        "image_path": sc.get("image_path"),
+        "goal_image_path": sc.get("goal_image_path"),
+        "action_uses_image": True,
+        "model": "intact_scene_vit_r (INTACT 原生 intent_actor + ViT)",
+        "ms": c["ms"],
+    }
+    return out
 
 
 def _chain_action(req):
@@ -1187,7 +1306,7 @@ class H(BaseHTTPRequestHandler):
                    "/stage/inverse": _stage_inverse, "/pipeline": _stage_pipeline,
                    "/chain/encode": _chain_encode, "/chain/latent": _chain_latent,
                    "/chain/intent": _chain_intent, "/chain/lora": _chain_lora,
-                   "/chain/manifold": _chain_manifold, "/chain/action": _chain_action,
+                   "/chain/manifold": _chain_manifold, "/chain/action": _chain_action, "/chain/action_live": _chain_action_live,
                    "/chain/flow": _chain_flow, "/chain/flow_goal": _chain_flow_goal}
         if p in _STAGES:
             body = self._body()

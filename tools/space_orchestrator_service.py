@@ -156,15 +156,21 @@ def _run_models_stage():
     if not frames:
         raise RuntimeError("scene_vision_frames.json 没有 frames")
     frame = next((f for f in frames if str(f.get("side")).upper() == "R"), frames[0])
+    frameL = next((f for f in frames if str(f.get("side")).upper() == "L"), frame)
     img = frame.get("img") or ""
+    imgL = frameL.get("img") or img
     if not img:
         raise RuntimeError("场景帧没有图像数据")
-    b64 = img.split(",", 1)[1] if str(img).startswith("data:") else str(img)
+    def _save_live(side, data_url):
+        b64s = data_url.split(",", 1)[1] if str(data_url).startswith("data:") else str(data_url)
+        p = os.path.join(fdir, "live_%s.jpg" % side)
+        with open(p, "wb") as f:
+            f.write(base64.b64decode(b64s))
+        return p
     fdir = os.path.join(ROOT, "reports", "live_scene_frames")
     os.makedirs(fdir, exist_ok=True)
-    rfile = os.path.join(fdir, "live_R.jpg")
-    with open(rfile, "wb") as f:
-        f.write(base64.b64decode(b64))
+    rfile = _save_live("R", img)
+    lfile = _save_live("L", imgL)
 
     # 场景训练样本提供 skill_ctx / prev_action (场景侧没有实时标签); q0 优先用场景页真实关节
     meta = json.load(open(os.path.join(ROOT, "zmax_data", "scene_train", "samples_meta.json"),
@@ -183,8 +189,15 @@ def _run_models_stage():
     q0 = rarm.get("q") if isinstance(rarm.get("q"), list) and len(rarm.get("q")) >= 6 else s.get("q0")
     tcp = rarm.get("tcp") if isinstance(rarm.get("tcp"), list) and len(rarm.get("tcp")) >= 3 else [650.0, -95.0, 430.0]
     q0_src = "scene_page.R.q" if q0 is rarm.get("q") else "samples_meta.q0"
-    scene_input = {"hist": [rfile, rfile, rfile], "goal": rfile,
-                   "skill_ctx": s.get("skill_ctx"), "prev_action": s.get("prev_action"), "q0": q0}
+    larm = pg.get("L") if isinstance(pg.get("L"), dict) else {}
+    q0l = larm.get("q") if isinstance(larm.get("q"), list) and len(larm.get("q")) >= 6 else s.get("q0")
+    tcpl = larm.get("tcp") if isinstance(larm.get("tcp"), list) and len(larm.get("tcp")) >= 3 else [650.0, 95.0, 430.0]
+    goal_img = os.path.join(ROOT, "zmax_data", "scene_train", "images", "t%05d.jpg" % int(s.get("goal", 0)))
+    if not os.path.isfile(goal_img):
+        raise RuntimeError("缺少参考 goal 场景图: %s" % goal_img)
+    scene_input = {"image_path": rfile, "goal_image_path": goal_img,
+                   "hist_paths": [rfile, rfile, rfile],
+                   "skill_ctx": s.get("skill_ctx"), "prev_action": s.get("prev_action"), "q0": q0, "side": "R"}
 
     models = {}
     # 预加载 INTACT 权重 (服务重启后首次调用需要 ~3s; 已加载时瞬时返回)
@@ -192,21 +205,25 @@ def _run_models_stage():
     preload = {"intact_warmup": {"ok": bool(iw.get("ok")), "http": code_w, "wall_ms": wall_w,
                                  "load_s": iw.get("load_s"), "device": iw.get("device"),
                                  "reason": iw.get("reason") or iw.get("err")}}
-    # ---- DiT (VEH.5.348): 最新 skill-only GoalDiT (24d cond, DAgger 3轮) → Flow-Matching 动作块 ----
-    code, flow, wall = _post_json("/space/model/api/intact/chain/flow_goal", {
-        "scene_input": scene_input, "steps": 16, "seed": 0, "n_samples": 8, "q0": q0}, timeout=180)
-    models["dit_flow_veh_5_348"] = {
+    # ---- INTACT 原生动作头 (VEH.5.348): 真图 224 → ViT z_t + 参考 goal 图 z_goal + skill_ctx → action ----
+    code, flow, wall = _post_json("/space/model/api/intact/chain/action_live", {
+        "scene_input": scene_input, "q0": q0, "horizon": 8}, timeout=180)
+    models["intact_live_veh_5_348"] = {
         "ok": bool(flow.get("ok")), "http": code, "wall_ms": wall, "ms": flow.get("ms"),
         "cond_dim": flow.get("cond_dim"), "cond_source": flow.get("cond_source"),
-        "action_source": flow.get("action_source"), "dit_weights": flow.get("dit_weights"),
+        "cloud": flow.get("action_source"), "action_source": flow.get("action_source"),
+        "model": flow.get("model"), "image_vit": flow.get("image_vit"),
+        "z_t_norm": flow.get("z_t_norm"), "image_path": flow.get("image_path"),
+        "goal_image_path": flow.get("goal_image_path"),
         "out_of_domain": flow.get("out_of_domain"), "action": flow.get("action"),
+        "dq6": flow.get("dq6"), "cycle_len": flow.get("cycle_len"),
         "action_chunk_shape": flow.get("action_chunk_shape"),
         "q_target_pred": flow.get("q_target_pred"), "manifold6": flow.get("manifold6"),
         "reason": flow.get("reason") or flow.get("err"),
     }
 
-    # ---- INTACT 链 (VEH.5.347/427/436/437/438) ----
-    code, enc, wall = _post_json("/space/model/api/intact/chain/encode", {}, timeout=120)
+    # ---- INTACT 链 (VEH.5.347/427/436/437/438) 也吃同一帧真图 ----
+    code, enc, wall = _post_json("/space/model/api/intact/chain/encode", {"scene_input": scene_input}, timeout=120)
     models["intact_encode_veh_5_347"] = {
         "ok": bool(enc.get("ok")), "http": code, "wall_ms": wall, "ms": enc.get("ms"),
         "z_dim": enc.get("z_dim") or (len(enc.get("z") or []) if isinstance(enc.get("z"), list) else None),
@@ -215,14 +232,15 @@ def _run_models_stage():
         "action_source": enc.get("action_source"),
         "reason": enc.get("reason") or enc.get("err")}
     code, lat, wall = _post_json("/space/model/api/intact/chain/latent",
-                                 {"_bus_upstream": {"VEH.5.347": {"z": enc.get("z")}}}, timeout=120)
+                                 {"scene_input": scene_input, "_bus_upstream": {"VEH.5.347": {"z": enc.get("z")}}}, timeout=120)
     models["intact_latent_veh_5_427"] = {
         "ok": bool(lat.get("ok")), "http": code, "wall_ms": wall, "ms": lat.get("ms"),
         "dim": lat.get("dim"), "aligned": lat.get("aligned"),
         "upstream_used": lat.get("upstream_used"), "source": lat.get("source"),
         "reason": lat.get("reason") or lat.get("err")}
     code, it, wall = _post_json("/space/model/api/intact/chain/intent",
-                                {"_bus_upstream": {"VEH.5.427": {"latent": lat.get("latent")},
+                                {"scene_input": scene_input,
+                                 "_bus_upstream": {"VEH.5.427": {"latent": lat.get("latent")},
                                                    "VEH.5.347": {"z": enc.get("z")}}}, timeout=120)
     models["intact_intent_veh_5_436"] = {
         "ok": bool(it.get("ok")), "http": code, "wall_ms": wall, "ms": it.get("ms"),
@@ -230,22 +248,24 @@ def _run_models_stage():
         "upstream_used": it.get("upstream_used"),
         "reason": it.get("reason") or it.get("err")}
     code, lo, wall = _post_json("/space/model/api/intact/chain/lora",
-                                {"_bus_upstream": {"VEH.5.427": {"latent": lat.get("latent")}}}, timeout=120)
+                                {"scene_input": scene_input,
+                                 "_bus_upstream": {"VEH.5.427": {"latent": lat.get("latent")}}}, timeout=120)
     models["intact_lora_veh_5_437"] = {
         "ok": bool(lo.get("ok")), "http": code, "wall_ms": wall, "ms": lo.get("ms"),
         "dim": lo.get("dim"), "lora2_adapter_found": lo.get("lora2_adapter_found"),
         "applied": lo.get("applied"), "reason": lo.get("reason") or lo.get("err")}
     code, ma, wall = _post_json("/space/model/api/intact/chain/manifold",
-                               {"_bus_upstream": {"VEH.5.437": {"u_lora": lo.get("u_lora")}}}, timeout=120)
+                               {"scene_input": scene_input,
+                                "_bus_upstream": {"VEH.5.437": {"u_lora": lo.get("u_lora")}}}, timeout=120)
     models["intact_manifold_veh_5_438"] = {
         "ok": bool(ma.get("ok")), "http": code, "wall_ms": wall, "ms": ma.get("ms"),
         "manifold6": ma.get("manifold6"), "z_in_dim": ma.get("z_in_dim"),
         "upstream_node": ma.get("upstream_node"),
         "reason": ma.get("reason") or ma.get("err")}
 
-    # ---- SmolVLA (VEH.5.346): 看本帧真实场景图 → [dx,dy,dz,grip] ----
+    # ---- SmolVLA (VEH.5.346): 左手 L 真实场景图 → VLM ViT + 左手 action head → [dx,dy,dz,grip] ----
     code, sm, wall = _post_json("/space/tray/scene/smolvla_action", {
-        "image": img, "side": "R", "tcp": tcp,
+        "image": imgL, "side": "L", "tcp": tcpl,
         "instruction": "put the optical module into the tray slot"}, timeout=180)
     models["smolvla_scene_veh_5_346"] = {
         "ok": bool(sm.get("ok")), "http": code, "wall_ms": wall, "infer_ms": sm.get("infer_ms"),
@@ -253,6 +273,7 @@ def _run_models_stage():
         "action": sm.get("action"), "delta_mm": sm.get("delta_mm"),
         "target_tcp": sm.get("target_xyz") or sm.get("target_tcp"), "embeds_shape": sm.get("embeds_shape"),
         "used_queue": sm.get("used_queue"), "state_mode": sm.get("state_mode"),
+        "side": "L", "model": sm.get("model"),
         "reason": sm.get("reason") or sm.get("err")}
 
     ok_all = all(bool(v.get("ok")) for v in models.values())
@@ -267,10 +288,9 @@ def _run_models_stage():
                          "skill_ctx_source": "samples_meta[val_idx[0]].skill_ctx",
                          "prev_action_source": "samples_meta[val_idx[0]].prev_action",
                          "q0_source": q0_src, "q0": q0, "tcp": tcp},
-        "note": ("自动调度 models 阶段: YOLO 在 vision 阶段真前向; 本阶段把 SmolVLA(ViT→动作头), "
-                 "INTACT 链(LiveObservationAdapter→DirectSolver.solve→JEPA.get_action; encode→latent→intent→lora→manifold), "
-                 "GoalDiT(24d skill-only DAgger, Flow-Matching) 全部真跑; "
-                 "SmolVLA 输入为本帧场景图 224; INTACT 链 5 节点输入 reports/intact_last_input.npz (与状态空间 hook 同口径)"),
+        "note": ("自动调度 models 阶段: YOLO 在 vision 阶段真前向; SmolVLA 左手 L 真图→VLM ViT→左手 action head; "
+                 "INTACT 右手 R 真图→INTACT ViT z_t/z_goal→intent_actor (intact_scene_vit_r) 真前向; "
+                 "已禁用 SceneGoalDiTHead; 场景驱动分流: 左=SmolVLA, 右=INTACT"),
         "ms": round((time.time() - t_all) * 1000.0, 1),
     }
     if bad:
