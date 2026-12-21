@@ -16,6 +16,8 @@ metadata:
 > `references/lag-triage-swap-and-stop-order.md`。
 > 用户说"风扇声音为什么这么大 / 静音"（以及抱怨吵之后的"清理"= 降载, 不是磁盘清理）见
 > `references/fan-noise-and-quiet-triage.md`。
+> 用户说「静静 元气」/「元气恢复」（开机后那句）见 `references/boot-selfcheck-ritual.md`。
+> 用户说「清理一下 / 有些慢」见 `references/slow-host-triage.md`（分层定责 · 重启循环 unit 排查 · 浏览器 3D 页归因）。
 
 ## GUI 窗口跑到屏幕外 (拔副屏 / 只剩单屏后看不见窗口)
 

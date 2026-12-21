@@ -71,6 +71,16 @@ metadata:
 9. **「打开 VSCode 到 X 的代码」= 定位文件, 不是重建工作区**: 已有实例就用
    `code -g <绝对路径>:1` 复用窗口开 tab (连开多个 = 一组 tab, 最后一个为激活), 然后靠窗口标题自证
    (`wmctrl -l | grep -i "visual studio"` 显示 `文件名 — Visual Studio Code`)。
+   🔴 **裸 `code -n --goto <单文件>:<行>` 会开成“无文件夹工作区”** —— 编辑器能看代码, 但 Explorer 显示
+   `You have not yet opened a folder`, 用户会当场问怎么回事。没有实例时的正确起法也**必须带文件夹/工作区**
+   (`systemd-run --user --scope --no-block … /usr/bin/code /home/ubuntu/zmax` 或 `code -n /home/ubuntu/zmax`),
+   再用 `code -r -g <绝对路径>:<行>` 定位文件。已经误开成单文件窗口的补救: `code -r /home/ubuntu/zmax`
+   挂上文件夹(标题变 `file — zmax — Visual Studio Code`) → `code -r -g /abs/path:line`。
+   在 Hermes terminal 里起 GUI 进程用 `background=true`(命令行带 `&` 会被工具拒掉)。
+   附带口径: 开文件夹≠起调试/读 env; 页面/flask 的运行时是独立常驻服务
+   (核 `systemctl cat <unit>` 的 ExecStart/WorkingDirectory 报给用户), 别让用户以为编辑器一开环境就带了。
+   🔴 **别顺口说"解释器还没选"** —— `.vscode/settings.json` 里有 `python.defaultInterpreterPath` 时, 挂上文件夹后
+   Python 扩展会**自动选中**它(实测挂上文件夹即 resolve, 终端也发了激活); 说之前按「解释器选没选」那节核一遍(否则下一句就被"那你选择一个解释器"打回)。
    **不要** `code <某子目录>` 另起实例 —— 那会把用户的多根工作区换掉, 他会说"原来代码怎么都看不到了"。
    只有**没有任何实例**时才 `systemd-run … /usr/bin/code <ZMAX.code-workspace>`, 起完再 `code -g` 开文件。
    一次定位多处用重复 `-g`(`code -r -g /abs/a.py:311 -g /abs/a.py:346 -g /abs/b.py:196`), 窗口标题只显示当前那个
@@ -95,6 +105,19 @@ metadata:
    ⇒ 一并改成现路径, 否则 F5 找不到解释器; 同时补 `search.exclude` / `files.watcherExclude` /
    `python.analysis.exclude` 排除它的大 venv/数据集(不能靠 `files.exclude`, 那只管侧栏显示)。
    子工程自己的调试配置就放**它**的 `.vscode/launch.json` —— 工作区文件没有 `launch` 段时不会出现重复项。
+
+### 解释器选没选 & 设置作用域报错 (被问「选解释器」「这个提示啥意思」)
+
+**核实当前解释器 (四件, 别凭印象答)**:
+- 截图看状态栏右下: `DISPLAY=:0 scrot -o /tmp/vs.png` → 右下显示 `gui-venv311 (3.11.15)`(旁 `Python` 只是语言模式); 点它会弹选择器, 当前项带 ✓。
+- 工作区存储: `~/.config/Code/User/workspaceStorage/<hash>/state.vscdb`(sqlite 表 `ItemTable`) —— 先读同目录 `workspace.json` 认哪个 hash 是本仓库, 再看 `ms-python.python` 键里的 `lastKnownActiveInterpreter:/home/ubuntu/zmax`.path 与 `ms-python.vscode-python-envs` 键里的 `WORKSPACE_SELECTED`。
+- 扩展日志: `~/.config/Code/logs/<ts>/window1/exthost/ms-python.vscode-python-envs/Python Environments.log` 的 `Resolved Python Environment <path>`、`Terminal activation sent: <path> (succeeded)`; `exthost/exthost.log` 的 `_doActivateExtension ms-python.python`。
+- 告诉用户去哪看: ① 窗口最底部状态栏最右边 `gui-venv311 (3.11.15)`; ② Ctrl+Shift+P → `Python: Select Interpreter`; ③ `.vscode/settings.json` 的 `python.defaultInterpreterPath` 行。
+- Pylance 提示 `python language server is set to "None"` 是降载关掉补全, 与 F5/断点无关 —— 用户看到会以为环境没配好, 主动说一句。
+
+**`Unable to write <key> to Workspace Settings. This setting can be written only into User settings.`**:
+- 含义: 该键是 user/application scope, 只能放 `~/.config/Code/User/settings.json`; 写在 `.vscode/settings.json` 里本就不生效, VSCode 某次写回时弹这句。常见三键: `extensions.autoUpdate` · `update.mode` · `telemetry.telemetryLevel`。
+- 修法: 备份两个文件 → 从 `.vscode/settings.json` 删掉这几个键(保留 `python.*`/git/watcher 等工作区键) → 加进用户设置 → `json.load` 两边校验。旧提示关掉即可(用户设置即时生效); 回复里说清"这几行在工作区里本来也不生效"。
 
 ### 「VSCode 打不开 / 看不到」= 先量窗口在不在、在哪块屏, 再谈重装
 

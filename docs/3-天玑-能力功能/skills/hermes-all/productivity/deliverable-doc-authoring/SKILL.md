@@ -581,6 +581,55 @@ soffice --headless --norestore -env:UserInstallation=file://<临时profile> \
   完整配方（含 PyQt 薄壳与路由）见 `references/editable-pptx-delivery.md`。
 - 🔴 **`add_shape()` 的 left/top/width/height 必须逐个套 `Inches(...)`：裸 float 会按 EMU 存成十几 EMU，标题栏/色块静默变不可见** —— `prs.save()` 不报错，标题仍是白字，整页只剩白底正文；渲染页图看不到蓝条时先检查 slide XML 的 `<a:ext cx/cy>`。长标题（24pt 中文）在固定 0.92in 高标题栏里折行会掉到副标题/Accent 线上：压到单行（缩短文字或按长度缩字号），并逐页看渲染图确认标题完整落在蓝条内。实测见 `references/ppt-layout-pitfalls.md`。
 
+### 就地改一份「手搓」的现有 pptx 页（不是自己生成器出的）
+
+用户丢来一个现存 deck 说「这页加 X / 这页把 Y 改掉」时，页里多半是手工摆的形状（没有生成器、没有 `add_chart`，
+背景常是一张整页 PICTURE）。改法与改生成器完全不同：
+
+1. **先全量 dump 再动笔**：逐 shape 打 `name / type / L,T,W,H / 每段文本 + 首个 run 的字号、粗体、颜色`，
+   认清这一行的「形状组」。图表页常是每行 5 个形状：`名称`（左列）→ `轨道`（圆角矩形，浅灰 `EEF1F5`，固定满宽）
+   → `条`（同位置，有色，宽随数值）→ `数值标签`（条尾 + 0.10 处）→ `副标题`（行底、更小更灰）。
+   条宽与数值严格同比例线性（实测 4.25 in = 225 亿元）—— 加行时比例尺必须重算，不能照抄。
+2. **加一行的几何**：新最大值拿满宽（或按新 max 重算**全部**条宽：`宽 = val × W_max/新max`）、轨道统一到同一满宽；
+   行数 N+1 时压步进（名称高 0.17 + 副标题 y+0.27/高 0.18 ⇒ 步进 ≥0.45 才留缝），
+   并复核末行副标题底 < 下方结论条顶、条尾+标签框（约 1.6 in）< 右侧卡片左缘。
+3. **新行 deepcopy 现有行当模板**：`copy.deepcopy(sh._element)` → `anchor.addprevious(el)` 插进 spTree，再逐元素改 `xfrm` 与文字。
+4. 🔴 **重排后按语义组重设条形颜色**：手工页的颜色常是分组的（头部公司亮蓝 / 上市·Pre-IPO 深蓝 / 递表橙），不是按索引。
+   把形状按新顺序摆好后颜色就错位，必须按组显式改 `spPr/solidFill/srgbClr@val`。错位只是「看着有点怪」，
+   几何/溢出检查全绿，只有渲染看图才发现。
+5. 🔴 **改字保留格式 = 改首个 run 的 `<a:t>`、删掉其余 run**：一个标签常被拆成 3 个 run（`约 ` / `225 ` / `亿元`），
+   整段重写会丢字体/色/字号；只换首 run 文本并删多余 run，格式随首 run 保留。
+6. 🔴 **`txBody` 是 `p:` 命名空间**：`elem.find('{…drawingml}txBody')` 返回 `None`，再 `.find` 就 `AttributeError`；
+   用 `elem.find('.//{*}txBody')`（`xfrm` 同理）。deepcopy 出的元素没有 shape 包装，别调 `shape.text_frame`。
+7. 🔴 **页里孤零零的用户批注文本框 = 待办**：用户常放一个字/一行小字（某公司名）标「这里要补它」。
+   照它补完行后**把这个批注文本框删掉**，别留在成品上。
+8. **另存下一版本号文件**（`…_v3-1` → `…_v3-2`），原件不动；注脚要补口径 —— 新增条目的数字现查公开报道，
+   取最新可核口径并写明「报道值 + 年月 + 轮次」，与同页其它注脚同一句式（见 `references/number-claim-calibration.md`）。
+9. 验：`soffice --headless --convert-to pdf` → `pdftoppm -png -r 110 -f 1 -l 1` → 视觉复核（叠字 / 截断 / 颜色分段 /
+   注脚是否仍一行不压页脚）；改了 `xfrm` 的还要回读 L/T 确认每行都在页内。
+
+### 把一份「单页模板」克隆成 N 家公司页（同一版式，逐家填数）
+
+用户丢一个单页模板（如某公司那一页 pptx）+ 一份多公司分析 deck，说「每个公司整理成 1 页，风格类似模板」时：
+
+1. **以模板 pptx 为底，一页都不新画**：原页填第 1 家；其余各 `add_slide(原 layout)` → 清掉占位符 → 逐 shape `copy.deepcopy(sh._element)` 追加
+   → 图片 rel 建映射 `rel_map[old_rid] = dest.part.relate_to(rel._target, rel.reltype)` 并把副本里 `r:embed`/`r:link`/`r:id` 改写成新 id
+   （整页背景图靠这条；漏了克隆页就是白底，**不报错**）。保存后 `len(prs.slides)` 必须等于公司数。
+2. **填充按 shape 索引，不按名字** —— 克隆后每页 shape 的 `name` 长得一模一样。先把模板每个索引是什么打一张表
+   （如 1 标题 / 2 副标题 / 3 页脚 / 6 左卡标题 / 8·11·14·17 数值卡 / 19 三条 bullet / 24+3k 右卡行 / 44+4k 底部三卡 / 54 来源注），
+   再写 `fill(slide, d)`；多段文本用 `set_text`（改首 run、增删段落数对齐）。
+3. **数据放独立 JSON（公司 → 各字段）**，字段缺失写「未披露 / 公开资料未整理」并在来源注写明口径，不编数字；内容只用用户已有分析 deck 的事实。
+4. 生成后回读每页「标题 + 第一数值」打表核对；再 `soffice → pdftoppm -r 90` 出全页图，**用 PIL 拼 600px 缩略图拼版（4 列 contact sheet）一眼扫 20+ 页**找溢出/叠字，
+   再挑最长标题、最长 bullet 的几页 100dpi 单独看。
+5. 页脚页码逐页写 ` |  N`，顺序照用户那份分析 deck；交付时说明哪家没进这份（已有单独页的）。
+
+### 交付件「文件没有啊」「你给我打开」
+
+- 用户说「这个文件没有啊」先别重做：`ls -b`（看空白/全角/不可见字符）→ `zipfile.ZipFile(p).testzip()` → `python-pptx` 回读内容，
+  确认无误就在原路径回复并**另存一份简名副本**（`_vX-2_bak.pptx`）让他刷新或直接打开；报路径用绝对路径。
+- 用户说「那你给我打开」：`DISPLAY=:0 xdg-open <绝对路径>` 或 `soffice --impress <绝对路径>` 一律 `terminal(background=true)`
+  （`&`/`nohup`/`setsid` 包一层会被工具拒），隔几秒 `DISPLAY=:0 wmctrl -l` 看到「<文件名> — LibreOffice Impress」才算打开。
+
 ## 单节点/单功能描述册：骨架 = 输入 → 功能 → 输出
 
 用户先给了一句定性（「这个功能的描述，输入是 X，输出是 Y」）时，**那就是目录骨架**，不要按「我这次改了什么」排：
