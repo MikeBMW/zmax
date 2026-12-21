@@ -45,12 +45,34 @@ Use when the machine power-cycled (WSL/PC reboot) but Hermes was NOT wiped: memo
    nvidia-smi --query-gpu=memory.used,memory.total,utilization.gpu --format=csv,noheader
    free -h | head -2; df -h / | tail -1; uptime   # "up 0 min" = just booted
    ```
-2. **Gateway**: `terminal(background=true)` long-lived, no notify_on_complete. **Must launch via the venv python**, NOT the bare `hermes`/`./hermes-agent/hermes` launcher — outside an activated venv the launcher dies instantly with `ModuleNotFoundError: No module named 'dotenv'`:
+2. **Gateway**: `terminal(background=true)` long-lived, no notify_on_complete. **Must launch via the venv python**, NOT the bare `hermes`/`./hermes-agent/hermes` launcher — outside an activated venv the launcher dies instantly with `ModuleNotFoundError: No module named 'dotenv'` (老式安装; PM 架构的新安装**没有 `hermes-agent/venv`**, 用 `~/.hermes/hermes-agent/.hermes/bin/hermes gateway run` 或 `~/.local/bin/hermes` —— 见下面「Hermes 自身 Python 环境布局」):
    ```bash
    # from the repo root (~/.hermes/hermes-agent)
    ./venv/bin/python hermes gateway run
    ```
    If the process exits immediately (check `process(action='poll')` → traceback), this is the cause. Also remove stale lock/pid files left by the crashed process BEFORE starting: `rm -f ~/.hermes/gateway.lock ~/.hermes/gateway.pid`. Confirm the Lark/Feishu websocket connect line (`✓ feishu connected`) appears in `~/.hermes/logs/gateway.log` before moving on.
+
+### Hermes 自身 Python 环境布局 (PM 架构: 为什么 3~4 个 env · 哪个在跑)
+
+PM(package manager) 架构起, `~/.hermes` 下有这几类 Python, 别把它们当成「重复的 venv」:
+- `~/.hermes/tools/python-3.14.x+<ver>/` — 工具商店里的**底座解释器**(1G+, 带 numpy/cv2/lxml 等随包库); 上面两个 venv 的 `pyvenv.cfg` `home =` 都指它。跟 Hermes 的 Python pin 走。
+- `~/.hermes/installs/<install_key>/environments/<hash>/venv` — **真正在跑的依赖环境**(238 包: fastapi/httpx/openai/yaml…); `installs/<key>/facts.json` 的 `packages.venv.environment` 指它。随 extras/插件变化 → 新 hash 目录并切换。
+- `~/.hermes/installs/<key>/pm-runtime/generations/<gen>/` — **PM 自己的施工运行时**(2.9M, 只有 packaging/ruamel.yaml/tomli_w/truststore + virtualenv, 带 `pm-runtime.json` 标记); pm/runtime.py 注释: "The dependency manager's runtime, independent of the application graph" —— 刻意不 import 应用依赖, 这样依赖环境坏了/重建时修它的工具还在。**不可合并**。
+- `~/.hermes/hermes-agent/venv` — 老式安装(py3.11)的启动 venv, 只在旧 systemd 单元里挂名; 实际进程一启动就 exec 成托管 python 3.14, lsof 里看不到它的 site-packages。
+
+判「哪个 env 真在用」不靠猜: `lsof -p <gateway_pid> | grep -oE "/home/ubuntu/.hermes/[^ ]*site-packages" | sort | uniq -c` —— 只有 `environments/<hash>/venv/.../site-packages` 出现; 再 `cat /proc/<pid>/cmdline` 看它其实跑的是 `tools/python-3.14.x/bin/python3 -I -c …`。
+
+**删老启动 venv / 重生成 gateway 单元**: 不要手写 unit, 用 Hermes 自己的生成器:
+```bash
+cd ~/.hermes && /home/ubuntu/.hermes/tools/python-3.14.*/bin/python3 -I -c "
+import sys, os; sys.path.insert(0,'/home/ubuntu/.hermes/hermes-agent'); os.environ['HERMES_HOME']='/home/ubuntu/.hermes'
+import hermes_bootstrap; from hermes_cli.gateway import generate_systemd_unit
+print(generate_systemd_unit(system=True, run_as_user='ubuntu'))" > /tmp/unit.new
+```
+核对新 unit 的 ExecStart 是 `~/.hermes/hermes-agent/.hermes/bin/hermes gateway run`(PM 后的单元不再指任何 venv), 旧 unit 备份到隔离目录后 `sudo tee /etc/systemd/system/hermes-gateway.service` + `sudo systemctl daemon-reload`。
+- 🔴 **不重启 gateway**: daemon-reload 不影响运行中进程; 验证 `systemctl is-active hermes-gateway` + `ExecMainPID` 不变 + `~/.hermes/hermes-agent/.hermes/bin/hermes --version` 能跑即可。新入口下次重启才生效, 而它正是当前进程实际用的那条命令。
+- 删前先 `grep -rln "hermes-agent/venv" /etc/systemd/system /home/ubuntu/.hermes/*.yaml /home/ubuntu/.hermes/hermes-agent/.hermes` 确认只有 unit 引用它(另查 `.bashrc`/`.profile` 的 PATH)。
+- 回答用户「为什么 3 个 / 能不能并成 1 个」: 用上面四层 + lsof 证据讲, 结论 = 底座 + 依赖环境 + PM bootstrap 各自角色不同, 只能清掉老 venv(3→2), 不能再少。
 
 ### Gateway 失联诊断 + systemd 自愈守护（根治"飞书又不好使"）
 

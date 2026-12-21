@@ -512,7 +512,7 @@ metadata:
 助手只做两件事 ⇒ **不走授权真动、不碰手动白名单、不下发任何动作**。
 
 ```
-~/zmax/venvs/gs-venv/bin/python tools/gs_map_run.py --manual --incremental --inc-steps 3000 [--tag <已有会话时间戳>]
+~/zmax/gui-venv311/bin/python tools/gs_map_run.py --manual --incremental --inc-steps 3000 [--tag <已有会话时间戳>]
 ```
 - `--manual-every N`(env `GS_MANUAL_EVERY_S`, 默认 45) = 每 N 秒一轮增量建图(建库去重→续训→质检)
   ⇒ **走的过程中地图就在长**, 不是走完才建。会话一直转到 `STOP` 为止(内部把 rounds 抬到 ≥200);

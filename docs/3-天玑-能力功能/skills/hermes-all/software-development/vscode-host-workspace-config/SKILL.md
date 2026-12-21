@@ -114,6 +114,11 @@ metadata:
 - 扩展日志: `~/.config/Code/logs/<ts>/window1/exthost/ms-python.vscode-python-envs/Python Environments.log` 的 `Resolved Python Environment <path>`、`Terminal activation sent: <path> (succeeded)`; `exthost/exthost.log` 的 `_doActivateExtension ms-python.python`。
 - 告诉用户去哪看: ① 窗口最底部状态栏最右边 `gui-venv311 (3.11.15)`; ② Ctrl+Shift+P → `Python: Select Interpreter`; ③ `.vscode/settings.json` 的 `python.defaultInterpreterPath` 行。
 - Pylance 提示 `python language server is set to "None"` 是降载关掉补全, 与 F5/断点无关 —— 用户看到会以为环境没配好, 主动说一句。
+- 删掉/移走 venv 后, 解释器列表里那条不会立刻消失: 扩展把发现到的环境缓存在两处 —— 同一 state.vscdb 的 `ms-python.vscode-python-envs`(`UV_ENVIRONMENTS` 等) 以及 `~/.config/Code/User/globalStorage/ms-python.vscode-python-envs/pythonLocator/*.json`(每个 env 一个文件, 含 executable/prefix/version)。**点一下环境 / 面板刷新 / 普通 Reload Window 都只重读缓存、不重扫** pythonLocator ⇒ 旧条目照样在, 用户会追问「怎么还是 N 个」; 正确修法是让用户 Ctrl+Shift+P → **`Python: Clear Cache and Reload Window`**(清缓存并重扫)。不要手改 DB, 但可以只读核对面板到底列了什么: `sqlite3 state.vscdb` 读该键; 遍历 pythonLocator/*.json 打印 `environment.executable` 并对每条 `os.path.exists` —— `STALE` 数是已删僵尸, 剩下的稳定条数才是用户看到的 N。
+- 🔴 **面板的 N 包含底座解释器和 venv 两层**: 每个 venv 的 `pyvenv.cfg` 里 `home =` 指向它的 base(uv `~/.local/share/uv/python/…`、`/usr/bin/python3`、`~/.hermes/tools/python-*`), 扩展会把 base 和 venv 都各列一行 ⇒ 清完 venv 后「还是 9 个」往往不是没删干净, 而是 4~5 个底座 + venv。回答数量时按「底座几个 + venv 几个、每个 venv 归哪个 base」分层报, 并说明 base 删了对应 venv 会坏。
+- **面板里的"名字"怎么来的 / 为什么看不到名字**: 扩展没有改名设置; 普通 venv 显示 `<目录名> (<版本>)`(如 `gui-venv311 (3.11.15)`), 系统/uv 管理的解释器显示 `Python <版本>` / `Python <版本> (uv)`。由 uv 创建的 venv 在 `pyvenv.cfg` 里带 `uv = 0.11.32` 一行 → PET 归为 Uv kind → 标签变成 `Python 3.11.15 (uv)`, 和底座重名 ⇒ 用户会说"看不到名字"。修法: 备份后从该 venv 的 `pyvenv.cfg` 删掉 `uv = ` 那一行 → 变回普通 Venv kind, 显示目录名; 实测 `uv pip list --python …` 与 import 正常且不会重新加回。**不要为改名造软链**——PET 会把软链和真身各列一条; Hermes 的 `environments/<hash>/venv`、`pm-runtime/generations/<hash>` 路径被 facts.json 记录, 不能改名, 只能不让它们被扫到。
+- **先自证面板会列出什么**: PET 工具 `~/.vscode/extensions/ms-python.python-*/python-env-tools/bin/pet find -l <工作区>` 列出每个环境及 kind(`Venv`/`Uv`/`GlobalPaths`/`LinuxGlobal`); 用 `env -i HOME=… PATH=/usr/local/bin:/usr/bin:/bin pet find -l <工作区>` 模拟"干净 PATH 起 VSCode"会看到哪些。
+- 🔴 **VSCode 继承启动它的 shell 的 PATH**: 在 Hermes 会话里 `code …` 起窗口会把 `~/.hermes/tools/python-*` 和 `~/.hermes/installs/.../venv/bin` 带进 PATH → 面板凭空多出两行 `Python 3.14.7`(重复标签, 也不是工作区的环境)。要干净只能让用户**彻底退出后从桌面/普通终端重开**(进程级 env, Reload Window 改不了)。另一类重复行来自 `~/.local/bin/python3.10`、`3.11` 这些 uv 建的软链(GlobalPaths 与 uv 底座各占一行) → 移走即可, uv 仍从 `~/.local/share/uv/python` 认解释器。
 
 **`Unable to write <key> to Workspace Settings. This setting can be written only into User settings.`**:
 - 含义: 该键是 user/application scope, 只能放 `~/.config/Code/User/settings.json`; 写在 `.vscode/settings.json` 里本就不生效, VSCode 某次写回时弹这句。常见三键: `extensions.autoUpdate` · `update.mode` · `telemetry.telemetryLevel`。
@@ -300,3 +305,8 @@ Python 3.11 的 frozen bytecode 会让 debugpy 漏断点(它自己会在 stderr 
 改了源码/配置要判"新东西到底进没进那个进程"不用猜: `ps -o lstart= -p <调试进程 pid>` 与 `stat -c %y` 比一下 ——
 进程启动时间早于文件 mtime 就是还在用旧的。用 `pgrep -af "debugpy/launcher.*<入口>.py"` 找那个 pid,
 不要 `pkill -f`。
+
+🔴 **断点打在文件里的「内嵌 HTML/JS 字符串」行上 = 永远不会停**: 单文件页面常把整段 HTML+JS 塞进 `X = r"""…"""`,
+字符串区间内的行号不是可执行的 Python 语句(debugpy 静默忽略) ⇒ 先确认断点行不在字符串里; JS 侧改用 Chromium F12 → Sources 给内联脚本打断点。
+另一个自证信号: 命中断点后 debugpy 会挂起该进程**所有线程**, 同端口连 `/healthz` 也超时(`code:000`) —— 这是“已停在断点等你看变量”的证据, 不是服务挂了;
+而且只有 curl 真正触发那条函数的 URL 才会停 (页面路由未必触发它, 如只请求 scene.json 不跑 plan.json 路由)。

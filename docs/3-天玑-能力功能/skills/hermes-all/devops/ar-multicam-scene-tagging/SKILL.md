@@ -103,7 +103,7 @@ AR 服务是常驻轻进程 ⇒ 进程内 import 会顶内存红线(本机同刻
   机位是外部事实(哪路 = 哪个 URL/哪个 key), 只在桥侧登记, 不由模型猜。
 - **多源交叉 = L5 全图 + L5 特写 + 像素统计 + 独立子代理**; 四者一致才写进交付结论,
   不一致的逐条标「不采信」并给出否定依据, 连图带数字存证进 manifest 供回看。
-- 引擎依赖: `tools/ar_l5_understand.py` 要 `huggingface_hub`; 系统 `python3` 与 `venvs/gs-venv`
+- 引擎依赖: `tools/ar_l5_understand.py` 要 `huggingface_hub`; 系统 `python3` 与 `gui-venv311`
   都**没有** ⇒ 用 `gui-venv311/bin/python` 跑(实测 OK)。报错长相:
   `引擎不可用(import 失败): ModuleNotFoundError: No module named 'huggingface_hub'`。
 

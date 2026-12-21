@@ -101,7 +101,7 @@ N 条画布连线若开 N 个 topic, 发现/内存/可读性一起崩。CANoe �
  `MODE_TOPICS` 却不在 `core` 元组里 ⇒ A 档静默滤掉、B 档看得到 (现场表现为"同一话题有时有有时没有")。
  两道闸都要登记, 少一道都是"没发出来"。
 6. **重启对的那个服务**: 信号分析页的实时值来自 `live.json`, 它由 **`zmax-dataspaces-probe.service`**
-   (`venvs/dds-venv` 跑 `src/lerobot/dataspace/probe.py --watch`) 写; `zmax-dataspaces-loop.service` 只写 `loop.json`
+   (`gui-venv311` 跑 `src/lerobot/dataspace/probe.py --watch`) 写; `zmax-dataspaces-loop.service` 只写 `loop.json`
    —— 重启它页面一个字段都不会变(实测白等一轮)。判据 = `live.json` 话题数 N→N+1 **且**该话题下有字段值。
 7. **验证三步**: ① 订阅器真收到 ≥2 帧且间隔符合周期 ② 回读 `live.json` 该话题有值 ③ 页面上能选到它。
    三步缺一步都别宣布"已接进信号分析"。

@@ -59,7 +59,7 @@ description: 磁盘红线守护, 训练产物只留最后ckpt, HF缓存清incomp
 
 ### ⛔ 坑 5 (本次真事故): `~/.local/share/uv` 里住着**共享 Python 解释器**, 整目录清 = 6 个 venv 当场全废
 - 踩法: 把 `~/.local/share/uv/*` 当普通缓存清掉。实际 `uv/python/cpython-3.11.15`、`cpython-3.12.13`、
-  `cpython-3.10.20` 都在里面, 而本机 **6 个 venv** (gui-venv311 · venvs/lerobot-venv · gs-venv · dds-venv ·
+  `cpython-3.10.20` 都在里面, 而本机 **6 个 venv** (gui-venv311 · gui-venv311 · gs-venv · dds-venv ·
   external/lerobot-smolvla-lew/gui-venv311 · external/INTACT-JEPA/.venv) 的 `bin/python` 全是软链指过去。
 - 现象: 控制台起不来; `joint_train_all.py --env-check` 报「INTACT venv python ❌ / 缺 1 项」;
   `./gui-venv311/bin/python` 直接 ENOENT。**venv 本体 (site-packages) 完好, 只是解释器不见了。**

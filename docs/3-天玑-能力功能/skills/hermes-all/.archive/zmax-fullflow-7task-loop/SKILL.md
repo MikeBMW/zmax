@@ -87,7 +87,7 @@ py-spy dump --pid <train_pid>                          # 本机: ~/.hermes/tools
 
 ## 把话题接进「信号分析」(4 处 + 重启哪个服务)
 真源链: 发布者 → DDS topic → `zmax_data/dataspace/live.json` → 信号分析页 (读 live.json + busdb)。
-**live.json 的写者是 `zmax-dataspaces-probe.service`** (`venvs/dds-venv/bin/python src/lerobot/dataspace/probe.py --watch --interval 2`),
+**live.json 的写者是 `zmax-dataspaces-probe.service`** (`gui-venv311/bin/python src/lerobot/dataspace/probe.py --watch --interval 2`),
 **不是** `zmax-dataspaces-loop.service` (那个写 loop.json)。话题清单 = probe 的
 `self.keys = T.topics_for_mode(mode)`, mode 来自 `~/.zmax_telemetry_mode`, 表在
 `src/lerobot/dataspace/topics.py::MODE_TOPICS`。
@@ -106,7 +106,7 @@ py-spy dump --pid <train_pid>                          # 本机: ~/.hermes/tools
 ```
 sudo systemctl restart zmax-dds-ss.service zmax-dataspaces-probe.service
 CYCLONEDDS_URI=file:///home/ubuntu/zmax/dds/cyclonedds_unicast.xml \
-  venvs/dds-venv/bin/python tools/dds_sub_meta_pred.py --seconds 22
+  gui-venv311/bin/python tools/dds_sub_meta_pred.py --seconds 22
 # live.json 话题数应从 10 → 14, 且新话题有 hz/fields
 ```
 元任务预测 topic 已存在: `zmax/ss_meta_pred` (输入 = 流形引擎驱动扭矩 tap; 5s 节拍;

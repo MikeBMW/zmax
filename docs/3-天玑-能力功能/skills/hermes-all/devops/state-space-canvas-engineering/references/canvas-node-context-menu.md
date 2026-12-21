@@ -62,7 +62,7 @@ GUI 读不到，别指望传内存对象。做法是节点每拍把产物原子�
 ## 6. 复现与验收（不改常驻服务也能验）
 
 - 先 `systemctl cat <svc> | grep -E 'ExecStart|WorkingDirectory'` 确认**服务用的是哪个解释器**：
-  引擎跑 `gui-venv311`，不一定是 `venvs/lerobot-venv`；用错 venv 会缺依赖或走另一份代码。
+  引擎跑 `gui-venv311`，不一定是 `gui-venv311`；用错 venv 会缺依赖或走另一份代码。
 - 用同一个 python 起独立进程直接调节点函数（`node_xxx({'log': print})`），看产物是否落盘，
   再 `json.load` 打印源/时间/检出/框坐标 —— 这一步同时证明「节点真写了」和「消费方读得到」。
 - 节点源在独立进程里没有画布内存状态，`_canvas_source()` 返回空 ⇒ 用 `ZMAX_L2_SRC=real|ar|sim`

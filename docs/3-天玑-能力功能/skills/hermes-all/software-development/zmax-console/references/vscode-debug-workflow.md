@@ -29,7 +29,7 @@
 - 播放帧数 < 节点数 ⇒ 后排节点永不执行 (历史坑)。
 
 ## 4. 跨 venv / 跨进程 (最容易吃亏)
-- 控制台 `gui-venv311` · lerobot 工具 `venvs/lerobot-venv` · INTACT 模型 `external/INTACT-JEPA/.venv` (py3.10)。
+- 控制台 `gui-venv311` · lerobot 工具 `gui-venv311` · INTACT 模型 `external/INTACT-JEPA/.venv` (py3.10)。
 - **debugpy 只停它自己启动的那个进程**: INTACT 在正式路径上是跨 venv 子进程桥 ⇒ 在 GUI 调试会话里打 INTACT 仓库的断点**永不命中**, 必须换「模型侧单步」那条配置 (in-process Runtime)。
 - 真输入不造假: `INTACT_KEEP_INPUT=1` 把 worker 收到的真输入留档到 `reports/intact_last_input.npz`, 单步配置重放它。
 

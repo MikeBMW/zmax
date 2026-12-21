@@ -320,7 +320,7 @@ metaworld 真物理路开同一个开关 = **失败**, 默认关:
 6. **加话题要同时改 A 档 core** (`tools/zmax_profile.py`): 否则 A 档 `topics=core` 把它静默滤掉。
 7. **改完必须 restart 对应 systemd 服务**: `zmax-ss-skill-dispatch` / `zmax-dds-ss` / `zmax-dataspaces-probe`
    (在跑的 Python 不热加载); 顺序 = 派发(生产) → 守护(发布) → 探针(DDS→live.json)。
-8. **判据脚本要会挑 venv**: `venvs/dds-venv` 有 cyclonedds 没 numpy/huggingface_hub; `gui-venv311` 反过来 ⇒
+8. **判据脚本要会挑 venv**: `gui-venv311` 有 cyclonedds 没 numpy/huggingface_hub; `gui-venv311` 反过来 ⇒
    纯 numpy 模块 (physics_constraints) 按**文件路径** importlib 加载, DDS 类型声明用 **AST 读字段**,
    运行期"能不能上线"用 `zmax_data/dataspace/live.json` 的实收计数与 fields 证明。
 

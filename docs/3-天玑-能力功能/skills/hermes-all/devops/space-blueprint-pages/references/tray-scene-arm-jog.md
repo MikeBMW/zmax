@@ -14,6 +14,13 @@
 - HMI 点动/复位后调用 `updateWristFeeds(true)`；同时 scene 的 `viewSig()` 必须把左右臂关节角拼进签名，否则 HMI 四路顶视/腕相机图在姿态变化后不刷新（sig 没变被跳过）。
 - **镜像坑**: scene 跨窗口 `anim_state.json` / BroadcastChannel 镜像只看 `on=true` 的源头——新加载的窗口（如 HMI iframe）若镜像了别的窗口 `on=false` 停在某一步（k/f）的静止快照，会把刚保存的默认姿态覆盖成那一步的关键帧角。`setInterval` 镜像循环和 `_applyAnimState` 都要 `if(!m.on) return;`。
 
+## 点击后的响应链 (被问「jog 点了哪里的代码响应 / jog() 是啥」)
+- `pointerdown` 监听 (IIFE 里 `querySelectorAll('[data-i]')` 绑的, HTML 按钮只有 data-i / data-s 没有 onclick) → `go()` = `jog(i,s)` → `stopPlay()` → `window.__S.setArmQ(arm, i, s*step)` → `updateArm(a)` → `armPoints(q,base)` (URDF FK) → 摆圆柱段/球/法兰/TCP → `draw()` → `fmt()` 用 `__S.armQ/armTcp` 写 `#jv0..5` 与 `#jtcp`。
+- 整条路**没有任何 fetch** ⇒ 服务端日志/接口都看不到，别去服务端找。
+- `jog` = 点动（机床术语：按一下转一格、按住连转）。参数：`arm` R/L、`i` 0..5、`s` ±1、`step` 面板步长(rad)。
+- 只停 `PLAY`（`__S.play(false)`）；②上料/⑦翻面在跑时下一帧 `_armAnim` 会把 q 盖回去。
+- `setArmQ` 只做 `a.q[i] += d`，**没有关节软限位 / 碰撞 / 奇异检查**（只有「保存默认」做 ±720° 校验）；HMI 点动按钮直接调 iframe 的 `__S.setArmQ`（3°/下），只在 `|q|>2.75 rad` 时 alarm 不截断。
+
 ## 口径/坑
 - 这是场景内 URDF 正解动画, **不是真机电机驱动**; 无伺服/力矩/速度模型。
 - 点动后点播放 (①~⑥) 会从 q0 开始重播, 点动姿态被覆盖; 回待机 = q0 (HOME_Q_DEG / ar_mj_q.json)。

@@ -11,7 +11,7 @@
 | 仓库内 inproc(`lerobot.policies.intact.service`) | `gui-venv311`(py3.11) + `PYTHONPATH=tools/intact_inproc_libs:src` | 否 | 引擎/控制台/画布节点 |
 
 `gui-venv311` 是**软链**(→ `external/lerobot-smolvla-lew/gui-venv311`, py3.11.15 / torch 2.7.1+cu128, **无 pip**);
-而 `readlink -f /proc/<引擎pid>/exe` 实测到的是 `venvs/lerobot-venv` 的 py3.12 ⇒ 判「这个进程到底用哪个解释器」
+而 `readlink -f /proc/<引擎pid>/exe` 实测到的是 `gui-venv311` 的 py3.12 ⇒ 判「这个进程到底用哪个解释器」
 只认 `/proc/<pid>/exe`, 不按目录名/启动命令猜。
 
 官方数据集本机曾为腾磁盘主动释放(101.9GB), 目录在但空 ⇒ eval 报 FileNotFoundError 属缺数据, 不是安装坏。

@@ -67,4 +67,4 @@
   写 `zmax_data/dataspace/trace.jsonl`，**整体运行=只登记不序列化**（性能闸）。
 - `tools/dds_bus.py --check` 曾整表崩：`busdb.stats_rows` 对「族条目」（`ss_node_out`，没有单个 `topic` 字段）
   取 `m["topic"]` → KeyError。已改成 `.get` 兜底并显示 `ss_node_out (89 个话题)`。
-- DDS 回灌/订阅要 `venvs/dds-venv/bin/python`，档位文件 `~/.zmax_telemetry_mode`（prod 档按量产零开销不发）。
+- DDS 回灌/订阅要 `gui-venv311/bin/python`，档位文件 `~/.zmax_telemetry_mode`（prod 档按量产零开销不发）。
