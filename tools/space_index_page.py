@@ -18,6 +18,9 @@ def _cut(t, n=120):
 
 # (key, 名称, 关键尺寸, 几何结构(形状/构成 + 数据来源), 建立时间)
 ITEMS = [
+    ("tensor/MODELS", "★ SmolVLA vs INTACT · 模块拆解对比", "625.20M vs 20.98M · 每模型归一 1600 块 · 同外框",
+     "仿 /space/tensor/RGB 小立方体: 每个模块一簇方块, 体积 ∝ 参数占比 (encoder/predictor/action/proj 等); 双模型同尺寸外框并排, 可切全局同尺度; 数据真源 zmax_data/ss_live/model_compare.json (权重 numel 实算, tools/model_compare_snapshot.py)",
+     "2026-12-21 13:30"),
     ("state-space", "★ 状态空间整体工程服务 · 97 节点 / 251 连线 + 每节点 Hook",
      "97 节点 (含 10 行背景) · 251 连线 · 10690×7358 画布 · 默认全部挂起 · 可随时挂钩 /space 服务",
      "把状态空间工程作为整体服务: 页面 /space/state-space 可缩放/拖动/搜索节点, 每个节点带 hook 字段 (state=suspended|hooked, service=/space/...), "
@@ -90,9 +93,6 @@ ITEMS = [
     ("tensor/YOLO", "YOLO 输入张量",      "640 × 640 × 3 · 张量 (1,3,640,640)",
      "LetterBox(auto,stride32) → RGB → /255 → CHW · 真源 zmax_data/ss_live/yolo_input.json (yolo_input_snapshot.py 实跑落盘)",
      "2026-12-10 10:35"),
-    ("tensor/MODELS", "SmolVLA vs INTACT · 模块拆解对比", "625.20M vs 20.98M · 每模型归一 1600 块 · 同外框",
-     "仿 /space/tensor/RGB 小立方体: 每个模块一簇方块, 体积 ∝ 参数占比 (encoder/predictor/action/proj 等); 双模型同尺寸外框并排, 可切全局同尺度; 数据真源 zmax_data/ss_live/model_compare.json (权重 numel 实算, tools/model_compare_snapshot.py)",
-     "2026-12-21 13:30"),
     ("tensor/RGB", "INTACT 输入体素 · 224×224×9", "224 × 224 × 9 · 3 帧 × RGB · 1 体素 = 1mm",
      "3 帧 RGB 平面逐体素铺开, 层按 1mm 紧贴堆叠 (形状取 contracts.py [T,C,H,W] + history_size=3) · 页面内按形状合成, 只示结构",
      "2026-12-09 12:40"),

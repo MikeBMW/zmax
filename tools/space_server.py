@@ -165,14 +165,14 @@ def catalog(host_hdr):
         s["listening_here"] = (s.get("port") or 0) in live
     loc = man.get("local_services") or []
     space = man.get("space") or []
-    if not space:
-        try:
-            import space_index_page as _IX
-            space = [{"key": k, "name": nm, "size": dim, "structure": struct, "created": created,
-                      "page": "/space/" + k, "json": "/space/" + k + ".json"}
-                     for k, nm, dim, struct, created in _IX.ITEMS]
-        except Exception:                                   # noqa: BLE001
-            space = []
+    try:
+        import space_index_page as _IX
+        # space_index_page.ITEMS 是唯一真源; 升级包 manifest 里的 space 是发布时快照, 会落后于新增页面
+        space = [{"key": k, "name": nm, "size": dim, "structure": struct, "created": created,
+                  "page": "/space/" + k, "json": "/space/" + k + ".json"}
+                 for k, nm, dim, struct, created in _IX.ITEMS]
+    except Exception:                                       # noqa: BLE001
+        pass
     eps = man.get("endpoints") or {"page": "/update/", "manifest": "/update/manifest.json",
                                    "catalog": "/agent/catalog.json", "space_index": "/space/",
                                    "space_json": "/space/list.json"}
