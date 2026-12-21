@@ -1176,6 +1176,20 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _T.TENSOR_HTML)
             except Exception as e:                                  # noqa: BLE001
                 return self._send(500, "tensor page: %s" % e, "text/plain; charset=utf-8")
+        # 🧩 SmolVLA vs INTACT 模块拆解对比 (小立方体, 同外框相对比例) — tools/space_model_compare_page.py
+        if u.path.rstrip("/").lower() in ("/space/tensor/models", "/tensor/models", "/space/model/compare"):
+            try:
+                import space_model_compare_page as _MC
+                return self._send(200, _MC.page_bytes(), "text/html; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "model compare page: %s" % e, "text/plain; charset=utf-8")
+        if p.lower() in ("/space/tensor/model_compare.json", "/tensor/model_compare.json",
+                         "/space/tensor/models.json", "/tensor/models.json"):
+            try:
+                import space_model_compare_page as _MC
+                return self._send(200, _MC.data_bytes(), "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "model compare data: %s" % e, "text/plain; charset=utf-8")
         if u.path.rstrip("/").lower() in ("/space/tensor/action", "/tensor/action"):
             try:                                    # action chunk [5,10] 三视图
                 import space_action_page as _A
