@@ -13,15 +13,15 @@ description: Use when 在 8888 space 加/改三视图页、场景页或 /space/p
 - 给 space 页加「导出 Excel / PDF / CSV」按钮、节拍与 UPH 统计、甘特图。
 - 页面看着不对(黑屏 / 缺件 / 清单少一行)时定位是代码、派缓存还是服务没起。
 - 新建/修改 `/space/state-space` 状态空间整体工程服务或节点 hook（默认全部挂起；启用=服务替代节点原代码；独立注册表不改画布 JSON）→ `references/state-space-service-hooks.md`。
-- 光模块→references/mod-page.md；车/盘/翻面/安全轨迹→references/tray-scene-racks-modules.md、flip-load-green.md、tray-scene-safe-arm-motion.md。
+- refs: mod-page/tray-scene-racks-modules/flip-load-green/tray-scene-safe-arm-motion/model-module-compare-page.md; 两独立Scene+同相机左右视口、标题不盖canvas; 改后restart8888, 索引<key>.json补别名。
 
 一个 stdlib HTTP 服务承载所有 `/space/*` 三视图页，每页一个页面模块，几何数值集中在 `SPEC`。
 
-**场景页 UI 极简**：只保留 ①~⑦ 动作、视图切换、导出/复制/上报/Excel、🛡 安全通道、录制回放（见 references/tray-scene-recording.md）；无倍速/自动全流程播放/复位场景/顶视相机/复位按钮、右侧栏、加载提示。删按钮必同步删 `getElementById(...).onclick=`/`innerHTML`，否则 TypeError 整页不初始化；改完 console 无报错。
+**场景页 UI 极简**：只保留 ①~⑦ 动作、视图、导出/复制/上报/Excel、🛡 安全通道、录制回放（references/tray-scene-recording.md）；无倍速/自动全流程/复位/顶视/右侧栏/加载提示。删按钮同步删其 onclick/innerHTML，否则 TypeError 整页不初始化；改完 console 无报错。
 
 ## 资源登记与巡检（每个 /space 页/服务都要做）
 
-- 新/改 `/space/*` 页或服务必须登记 `tools/space_index_page.py::ITEMS`（唯一真源）并补 `/space/{key}.json` 路由；`tools/space_resource_scan.py` 巡检页面/JSON/模型/systemd，交付前 0 告警（报告 `zmax_data/resources/space_resource_inventory.{json,md}`）。
+- 新/改 `/space/*` 页登记 `ITEMS` + `/space/{key}.json`，`space_resource_scan.py` 0 告警。**新条目置顶 ITEMS[0]+★**（插同类旁=没进清单）；`/space/`、`/space/list.json`、`/agent/catalog.json` 同源，catalog 直取 ITEMS 不用 manifest 快照。
 - 场景页 `#stat` 文案 ≤~45 汉字（72 等宽），CSS `max-width:min(560px,calc(100vw - 400px)); white-space:normal; overflow-wrap:anywhere; line-height:1.45` 自动换行，别写成横跨整屏的长句。真实 YOLO 视觉引导、`/space/plan` task_plan 服务、安全层/精准落槽分层与看门狗口径见 `references/scene-yolo-precision.md`。
 
 ## 场景页播放不变量 (必读)

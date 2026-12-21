@@ -83,6 +83,8 @@ zmax_data/release_<ver>_<YYYYMMDD>/
 
 - **只说「保存数据，推送代码」且没给版本号/不涉及关机/发版**：不改号、不打 tag。做一份场景快照 `zmax_data/snapshots/<area>_<YYYYMMDD_HHMM>/{code,data,MANIFEST.md,sha256sums.txt}`：`code/` 只放本轮改过的源码，`data/` 放场景/状态/IK json，`MANIFEST.md` 写主题+commit+实测数字；`find . -type f ! -name sha256sums.txt | sort | xargs sha256sum > sha256sums.txt && sha256sum -c --quiet sha256sums.txt`。代码若已在 HEAD 且已推送，`git push origin HEAD` 后必须回读 `git rev-parse HEAD == git ls-remote origin refs/heads/main | cut -f1`，并逐文件 `git hash-object <f> == git rev-parse origin/main:<path>`；工作区里并行 session 的脏 `M`/`??` 不 add、不 commit，汇报点名。
 
+- **「保存数据，记忆，代码推送」里的记忆**: memory 工具接近上限时在**同一次 batch** 里 replace 压缩旧条目 + add 新条目（单 add 超限会被拒）；随后 `cp ~/.hermes/memories/MEMORY.md` 到 `docs/7-瑶光-记录追溯/memory/hermes-jingjing-memory-<date>.md` 与 `hermes-jingjing-memory-latest.md`，commit+push；快照目录也放 `memory/{MEMORY.md,USER.md}`，用 `cmp -s` 回读字节一致。
+
 - **远端在役代码先 `scp` 到 staging 目录, 归档脚本只从 staging 拷** —— 脚本里不嵌 `ssh`（嵌了就没法重跑、
   也没法在远端掉线时看出缺件）。staging 用 `~/.hermes/cache/scratch/rel<ver>/{orin,intel}/`。
 - 🔴 **`scp` 一次传多个文件会部分失败而不报错**: 必须 `ls` 回读 staging 清单, 逐个对名字。
@@ -270,8 +272,9 @@ git branch -f local-backup-$(date +%m%d) HEAD   # 保险
    "数据保存完 + 把命令交给他自己敲", 报告里直接给 `sudo shutdown -h now`。
    收尾顺序固定: commit+push 回读 sha → 被 .gitignore 的配置单独 `cp` 备份 → `sync` 落盘 → 给关机命令。
 9. **`reports/` 里的结论文件是唯一副本，单独归档一遍**: `reports/*.json|*.md|*.patch` 全在 .gitignore 里（消融结果、取证、未应用的补丁），
-   关完机就没了。做法：整目录 `cp` 到 `zmax_data/deliverables/<批次>/reports_archive/`（实测 1970 个文件 / 22 MB），
-   并在关机清单里点名几条**关键结论文件**（哪个文件支撑哪个结论），否则归档了一堆没人知道哪条重要。
+   关完机就没了。先 `du -sh reports`：几十 MB 时整目录 `cp` 到 `zmax_data/deliverables/<批次>/reports_archive/`（实测 1970 个文件 / 22 MB）；
+   GB 级（实测 2.2G）不要整拷，按本轮/最近日期只拷关键结论文件，并在 MANIFEST 与汇报里写明未整拷的原因与范围，绝不静默略过。
+   无论整拷还是精选，都要在关机清单里点名几条**关键结论文件**（哪个文件支撑哪个结论），否则归档了一堆没人知道哪条重要。
 10. **落一份《关机清单_<date>.md》**（放同批次 deliverables 目录）: 版本基线 + git HEAD(已 push) + 交付件路径/大小 + 取证归档路径
    + 本机监听端口与常驻进程 + GPU/内存/磁盘 + **待办与跨机依赖**（如另一台机上未解决的冲突）。
   这份东西的价值是「开机后不用重新考古」；只口头报一遍，第二天就只剩记忆。

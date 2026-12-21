@@ -727,7 +727,7 @@ if p == "/station/x/echo":        # POST {boxes:[[x1,y1,x2,y2],...]}
 ### §14i 张量"小方块"三视图（权重/特征图这类高维张量）
 
 用户口径：「画一个这个张量小方块结构的三视图，叫什么名字？」交付 = 同一 8888 服务加一页（`tools/space_<名>_page.py` + 页面路由 + `/xxx.json` 数据路由），
-四格仍是 主视/左视/俯视/轴视。已交付：`/space/tensor/action`（action chunk 5×10）、`/space/tensor/patch`（patch_embeddings 192×16×16）、`/space/tensor/tokens`（last_hidden_state 257×192）、`/space/tensor/layer`（第 5 层注意力 3×257×257）、`/space/tensor/projector`（投影头漏斗 192→2048→192，见 §14i-3）。
+四格仍是 主视/左视/俯视/轴视。已交付：`/space/tensor/action`（action chunk 5×10）、`/space/tensor/patch`（patch_embeddings 192×16×16）、`/space/tensor/tokens`（last_hidden_state 257×192）、`/space/tensor/layer`（第 5 层注意力 3×257×257）、`/space/tensor/projector`（投影头漏斗 192→2048→192，见 §14i-3）、`/space/tensor/MODELS`（SmolVLA vs INTACT 模块对比+流向箭头，见 §14i-4）。
 
 - **先回答"叫什么"再动手**：`[192,16,16]` 不是 ViT（ViT 是整个 12 层编码器），它是 `ViTModel.embeddings.patch_embeddings` 的**输出 = patch 特征图 / patch token 网格**；
   页标题用张量名（`patch_embeddings`），不写 `ViT`。
@@ -753,6 +753,26 @@ if p == "/station/x/echo":        # POST {boxes:[[x1,y1,x2,y2],...]}
 - **额外的那个 token（CLS）不能塞进网格里**：放在网格**左上方之外**（`CLS_X=-(J/2)*GAP-1.2`, `CLS_Y=(I-1)/2*GAP+1.5`）+ 金色 + 各视图 `ext()` 半宽/半高预留到 ~10.6，
   主视里是一颗金块、左视/俯视里各一条金线、轴测里一条金带 —— 四个视图都看得见；贴进网格内部则会被其它行遮挡，用户只会问「CLS 呢」。
 - **表格口径要写清**：`维度 d=0：下面 16×16 是 patch token(t=1..256)，另有 CLS(t=0)=0.239`，TSV 第一行就是 CLS 列（`t=0`），导出 257 行而非 256。
+
+### §14i-4 模型模块拆解对比页（双模型同框 + 模块立方体 + SVG 流向箭头）
+
+用户口径：「仿照小立方体，做 A 和 B 每个模块的对比(encoder/predictor/action…)，做成 space 下网页，用箭头标传递方向」。
+交付 = 页面 `tools/space_model_compare_page.py` + 数据脚本 `tools/model_compare_snapshot.py` → `zmax_data/ss_live/model_compare.json` + 服务路由 + `space_index_page.py` 条目。
+
+- **参数量只从 checkpoint 张量实算**: 按模块前缀累加张量 `numel`，断言每模块 `share>0`、`sum(module.params)==total`；禁按 config 或印象估。
+  一块立方体 = 一个模块、体积 ∝ 参数占比；双模式 `relative`(各模型归一固定块数看内部占比) / `absolute`(按 total/max_total 同尺度看量级差)。
+- **数据流边必须照真实 forward 写**: 读源码确认分支真的被调；例如 `vlm.hidden_states[-1]` 未走 `lm_expert.forward` ⇒ 该边只能画虚线旁路，并在卡片/详情里明说。
+  主路径实线、辅助/世界模型/语言支路虚线；绝不画「图上有边、实际没跑」。
+- **双模型严格同外框**: 不要在一个场景里摆两堆再调相机；两个独立 scene/meshList 共用一个 renderer/camera，每帧 `setViewport/setScissor` 左右各半。
+  随之所有 X 坐标(pick、标签夹取、高亮、箭头投影)都要先 `- mi*pw` 转面板局部、算完 `+ off` 回全屏；漏一处就左右错位。
+- **箭头用覆盖在 3D 舞台上的 2D SVG 层** (`#arrows`，`position:absolute; inset:0; pointer-events:none`)，每帧把模块世界坐标重投到屏幕画 path+polygon；
+  比 3D 线稳、可加白色 casing 压在方块上仍可读，且能 hover 联动。锚点取**模块基座中心**(地面层，不含高度)，不要取 AABB 边——
+  相邻方块贴合时边到边间隙为 0，箭头会退化成零长度消失；改用中心到中心按固定起止比例(如 0.28~0.72)裁一段，永远可见。
+  实测箭头头 ~9.5px、白 casing ~5.2px。
+- **层序与标签**: 标签 `z-index` 高于箭头、箭头高于方块；标签单行短名(色点+短名，详情放 title/侧栏)，逐项碰撞避让并在**面板局部坐标**里 clamp；
+  `absolute`/全局尺度模式只显示激活项标签，否则小模型一侧 6~8 个标签直接堆叠。块数选项只留 800/1600——2400 时顶部标签必被裁，收益不抵可读性损失。
+- **hover/点选联动**: hover 模块时给相连边 `.hot`、其余 `.dim`；`window.__MC = {state,ranges,models,camera,meshes()}` 供 console 验(`.flow-edge.hot/.dim` 数量、`.mlabel.active` 文本、`#err` 空)。
+  改完 `py_compile` → `systemctl restart zmax-space-8888` → `curl` 200；页面是 Python 字符串，JS 改动也必须重启 8888，不是只刷新。
 
 ### §14j 单件模组 → N 件并列扩展模组（多吸盘/多爪）
 
