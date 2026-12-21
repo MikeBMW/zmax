@@ -38,13 +38,13 @@ AR=8797(systemd;8793/8816裸启);cursor=N+1⇔frames[N]⇔页#N;底图8791+D435@
 §
 任务7=AR·L5进化(ss_scene_switch.py/色标sig_scene_tags.py);reports/fullflow7/;专利20件
 §
-控制进程:按端口/pid(ss -ltnp),禁ps|grep名;杀进程写脚本;sudo免密
+控制进程:按端口/pid(ss -ltnp),禁ps|grep名;杀进程写脚本
 §
 判据图=aoi_surface_rect;10083曝光<20k无信号;点记录必跑verify_points_consistency
 §
 奇异区:姿态>5°被50113拒且腿假报到位;转移=抬50→转身→低位横移→上方升降
 §
-版本只听老倪;VERSION.md为准;MoveIt起点须SDK直采;v5.50.787=tag 831ab929(已推);升级页=550C:8888/update/(make_update_bundle.py)
+版本只听老倪;VERSION.md为准;MoveIt起点须SDK直采;v5.50.787=tag831ab929已推;升级页=550C:8888/update/
 §
 tool0读heartbeat.pose.flange(禁手推R,y差251mm);precheck扣连杆半径(肘r78)+<20mm FAIL
 §
@@ -60,4 +60,6 @@ tool0读heartbeat.pose.flange(禁手推R,y差251mm);precheck扣连杆半径(肘r
 §
 action=真值pose+u·dt(重锚)+u[3]夹爪;无真值不出位姿;Intel非git⇒rsync
 §
-全流程:右INTACT 9.10°/左SmolVLA 9.16mm;MAX_DQ0.45/REF_TRUST0.005/周期6/maxChunks12;placed2 91.68s.断点R intact:537/L smolvla:403;驱动在页JS_driveQ;json.dump仅证据;L右waypoint绕远,_pollCmd串行不抢占
+全流程:右INTACT9.10°/左SmolVLA9.16mm;MAX_DQ.45/REF_TRUST.005/周期6/maxChunks12;placed2 91.68s;断点R537/L403;驱动页JS_driveQ;json.dump仅证据;右waypoint绕远,_pollCmd串行不抢占
+§
+8888/tensor/MODELS=SmolVLA/INTACT模块对比+流向箭头(ss_live/model_compare.json)
