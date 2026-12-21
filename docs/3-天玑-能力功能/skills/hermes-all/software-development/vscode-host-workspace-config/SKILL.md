@@ -309,4 +309,4 @@ Python 3.11 的 frozen bytecode 会让 debugpy 漏断点(它自己会在 stderr 
 🔴 **断点打在文件里的「内嵌 HTML/JS 字符串」行上 = 永远不会停**: 单文件页面常把整段 HTML+JS 塞进 `X = r"""…"""`,
 字符串区间内的行号不是可执行的 Python 语句(debugpy 静默忽略) ⇒ 先确认断点行不在字符串里; JS 侧改用 Chromium F12 → Sources 给内联脚本打断点。
 另一个自证信号: 命中断点后 debugpy 会挂起该进程**所有线程**, 同端口连 `/healthz` 也超时(`code:000`) —— 这是“已停在断点等你看变量”的证据, 不是服务挂了;
-而且只有 curl 真正触发那条函数的 URL 才会停 (页面路由未必触发它, 如只请求 scene.json 不跑 plan.json 路由)。
+而且只有 curl 真正触发那条函数的 URL 才会停 (页面路由未必触发它, 如只请求 scene.json 不跑 plan.json 路由)。`/space/tray/scene` 这类单文件页面模块的行数构成与三段调用链/断点排障见 `space-blueprint-pages` 的 `references/tray-scene-page-call-chain.md`。
