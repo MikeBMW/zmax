@@ -286,6 +286,19 @@ xdotool windowactivate $(wmctrl -l | awk '/mfdbg/{print $1}') && sleep 2 && xdot
   `tools/dap_probe_breakpoint.py` 只在 `debugpy --listen 127.0.0.1:5678` 的会话上可用(**端口写死**);
   他是从 VSCode F5 起的会话, DAP 端口是私有的 ⇒ 那条路只能由他按 F5 验, 你改用审计 json + `sys.settrace` 取证。
 
+### 断点不进(续): 单文件页面/HTTP 服务里，先确认"这条路由被谁触发"
+
+- **先用 VSCode 自己存的断点定位他打在哪一行**，别凭上一轮记忆猜：
+  ```python
+  import sqlite3, json, glob
+  for db in glob.glob('/home/<u>/.config/Code/User/workspaceStorage/*/state.vscdb'):
+      v = sqlite3.connect(db).execute("select value from ItemTable where key='debug.breakpoint'").fetchone()
+      if v:  [print(b['enabled'], b['uri']['fsPath'], b['lineNumber']) for b in json.loads(v[0])]
+  ```
+  `lineNumber` 是 1-based。常见情形：红点打在**只有特定请求才执行**的处理器里（如页面模块里 `plan_payload()` 只在 `GET .../plan.json` 或点"完整动作"按钮时才被调，而 `GET /page` 首次只调 `scene_payload()`）⇒ 打开页面永远不停，不是环境坏了。
+- **修法二选一，先验再回话**：① 把断点挪到首次加载必调的 payload 函数首行；② 直接 `curl` 那个路由触发：`curl -m 6 -o /dev/null -w '%{http_code}\n' <url>`，挂住到超时(rc=28) 基本就是停在断点。
+- **暂停的证据（不用 py-spy）**：debugpy 命中断点会挂起该进程**所有**线程 ⇒ `ThreadingHTTPServer` 调试实例连 `/healthz` 都超时（同端口 `code:000`）；请求一出就超时 + health 也不回 = 已停；health 正常回 = 没停（那条请求只是慢/卡在别处）。继续(F5)后你那条挂住的 curl 才会返回 —— 别因为超时就重发或再触发一次。
+
 ## 一·六、验收口径: 只认"链路末端在动", 不认"配置生效"
 
 改完配置/代码说"可以了"之前, 必须拿到**目标链路执行过的计数证据**, 否则下一次就是他一句

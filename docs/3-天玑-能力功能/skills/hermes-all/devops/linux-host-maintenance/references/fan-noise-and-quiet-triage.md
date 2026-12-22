@@ -13,6 +13,14 @@
    `ps -eo pid,ppid,etime,pcpu,cmd --sort=-pcpu | head -12 | cut -c1-180`
 2. 归属到 unit：`systemctl list-units --type=service --state=running --no-legend`。别按进程名 grep（`ps | grep` 会自匹配），按 unit 名定位。
 3. 停可选重负载：`sudo systemctl stop <unit>` → sleep 8 → 复量 GPU/温度/功耗 → 报「停前→停后」。AR 自进化训练（zmax-evolve-ar）是开机 GPU 满载常客。
+   🔴 **先查是谁拉起的并 disable**：`zmax-evolve-ar.service` 是 `Restart=always` + `RestartSec=90`，手工杀 evolve 树 90s 后会被重新拉起（新 PID、新一轮训练）。
+   用户说「先别训练」= `systemctl stop` **并** `systemctl disable`（必要时 `mask`），复核 `is-active=inactive`、`is-enabled=disabled`、
+   `ps | grep -E 'evolve_ar_world|ar_yolo_train_eval'` 为 0 条；定位 unit 用 `grep -rln evolve_ar_world /etc/systemd/system` + `systemctl cat`。
+   若 unit 本就 inactive 但 GPU 仍 80%+：是手工/nohup 起的 `evolve_ar_world.py`（PPID=1），按 pid 停**父循环 + 当前 `ar_yolo_train_eval.py` 训练子进程整棵树**（只停父进程，训练子进程会继续吃 GPU）；杀前把 `/proc/<pid>/cmdline` 存文件作恢复命令（常带非默认 `--n/--clutter/--epochs/--margin`）。实测停后 GPU 86%→1%、功耗 50→17.4W、温度 66→59°C。
+   停完仍吵 = 常驻基线（~2 核 CPU 渲染链）：把 ACPI 平台档从 balanced 降到 low-power（本机实测有效，区别于无效的 powerprofilesctl）：
+   `cat /sys/firmware/acpi/platform_profile` → `echo low-power | sudo tee /sys/firmware/acpi/platform_profile`。
+   实测 TCPU 83→62°C、coretemp 69→63°C、GPU 57→50°C、功耗 18→10.6W，8888/数据空间接口仍 200。
+   该档运行时生效、重启可能回到 balanced；恢复 = 写回 balanced。不要为此停 8793/8797/8888/8815 常驻服务。
 4. **查崩溃重启循环（最易漏的一环）**：`systemctl --failed` 看不到 `Restart=always` 的服务（它一直 active）。用 `systemctl show <unit> -p NRestarts` 或 `journalctl -u <unit> -n 30 --no-pager | grep -c 'restart counter'`。每 3~5s 重启一轮、每轮吃 ~10s CPU 的 unit 能把 load 顶到 10+、风扇全速。
 5. 定该 unit 自己的日志：`systemctl cat <unit>` 看 `StandardOutput=append:/var/log/...`，再 tail 那个文件；journal 里只有退出码没有原因。
 6. 复量：load average 是 1min 衰减，刚停完会虚高 —— 看运行队列 `ps -eo state= | sort | uniq -c` 的 R 数 + 等 30s 再读一次 load。

@@ -12,7 +12,8 @@ description: Use when 在 8888 space 加/改三视图页、场景页或 /space/p
 - 新建/修改 `/space/plan` 这类 task_plan 任务规划服务页与 `task_plan`/`task_ik` 接口。
 - 给 space 页加「导出 Excel / PDF / CSV」按钮、节拍与 UPH 统计、甘特图。
 - 页面看着不对(黑屏 / 缺件 / 清单少一行)时定位是代码、派缓存还是服务没起。
-- 新建/修改 `/space/state-space` 状态空间整体工程服务或节点 hook（默认全部挂起；启用=服务替代节点原代码；独立注册表不改画布 JSON）→ `references/state-space-service-hooks.md`。
+- `/space/state-space` 服务/hook → `references/state-space-service-hooks.md`。
+- 统一数据空间/单表总线 → `references/unified-dataspace-bus.md`。
 - refs: mod-page/tray-scene-racks-modules/flip-load-green/tray-scene-safe-arm-motion/model-module-compare-page.md; 两独立Scene+同相机左右视口、标题不盖canvas; 改后restart8888, 索引<key>.json补别名。
 
 一个 stdlib HTTP 服务承载所有 `/space/*` 三视图页，每页一个页面模块，几何数值集中在 `SPEC`。

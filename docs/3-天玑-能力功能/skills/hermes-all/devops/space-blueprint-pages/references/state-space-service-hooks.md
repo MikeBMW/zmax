@@ -87,3 +87,4 @@
 - 页面删按钮/删右侧卡片后，必须同步把 `getElementById(...).onclick=`、`listEl.innerHTML` 等改成存在性判断或移除逻辑；否则顶层 TypeError 会让整页不初始化。改完用浏览器 console 确认无报错。
 - 新 `/space` 页/接口必须同时登记 `ITEMS` 并补 `/space/{key}.json`，否则资源巡检和清单缺项；跑 `tools/space_resource_scan.py` 看 pages/endpoints 0 告警。
 - 节点状态持久化在注册表而非画布 JSON；`suspend_all` 会清空 service 与 hooked_at，`unhook` 回到默认挂起。
+- **同名节点/服务先消歧**：画布节点 `VEH.5.271` 的 hook 是 `GET /space/skill/exec`（状态探针，不产动作）；同名服务 `space_exec_service.py` 是 8888 进程内模块，由 VEH.5.522 总调度或外部 `POST /space/skill/exec` 触发动作 → `space_scene_cmd` 队列 → 页面轮询。画布节点走端口/记忆总线（out1→VEH.5.277 读 l2_daemon 回执），两者不是同一条链；详见 `references/tray-scene-architecture-and-debugging.md`。
