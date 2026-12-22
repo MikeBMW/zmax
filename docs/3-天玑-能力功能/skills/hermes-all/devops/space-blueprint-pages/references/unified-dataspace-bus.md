@@ -27,7 +27,9 @@
   - `ds.scene.action` ← `zmax_data/ss_live/action.json` (带文件 mtime 龄)
   - `ds.scene.arm` ← 同进程 `space_scene_cmd.snapshot()` 的 `page` (q/tcp/busy/action, 带 page_age_s/page_connected)
   - `ds.scene.cmd` ← 同上的队列摘要 (pending/running/last/history)
-  - `ds.scene.step` ← `/space/tray/scene/step_state.json`
+  - `ds.scene.step` ← `/space/tray/scene/step_state.json`（只有旧 PLAY 流程写它；`② 上料`/红环搬运走 `_flipArmTo` 不写 step_state，值常为 null）
+  - `ds.scene.step_target` ← `ds.scene.arm` 的 `page.wp`（场景页 `window.__WP_GET_CURRENT()` 每 250ms 随 arm_state 上报的“当前步/实时执行目标”：`mode/live/side/step/step_i/mod_id/slot_id/wp_name/active_index/xyz/rpy_deg/quat_wxyz/tool_axis/yaw_deg/grip/paused/source/updated_ms`）。当前步目标必须取它，不要从 `/space/plan/task_plan` 的第一点或 `ds.scene.step` 推。
+  - `ds.scene.robot_pose` ← `zmax_data/rokae_sdk/tcp_out/latest.json`（真机实时位姿真源，只读）：`x/y/z` m→mm，`rx/ry/rz` rad→deg，四元数统一 `quat_wxyz=[qw,qx,qy,qz]`，带 `frame/src/ts_iso/joint/file_age_s`，文件龄 >5s 标 `stale`。
   - `ds.scene.plan` / `ds.scene.trajectory` ← `/space/plan/task_plan` (摘要 + 逐步 wps)
   - `ds.scene.perception` ← YOLO 真推理结果：`yolo_model_service._scene_vision` 每次调用后把最近一次框写到 `zmax_data/ss_live/yolo_last_boxes.json`；topic 只带每个框的 `side / cls / bbox_2d [x1,y1,x2,y2] / center_mm [x,y,z]`，不带 loaded/device/calls/counts/ts/ckpt 等元数据
   - 🔴 `ds.scene.perception` 为空/陈旧先分两层：topic 本身存在但 `value.n=0`、`age_s` 大 = 最近一次真 YOLO 没产出；`yolo_last_boxes.json` 是唯一真源，它只在 `/space/tray/scene/yolo_vision` 成功后被写。先查 `/space/model/yolo.json` 是否 `ok=false`（常见 `ZMAX_MODEL_REMOTE` 指向已漂移的 WiFi IP / TimeoutError），再查 `yolo_last_boxes.json` 的 mtime 与 `n`。修好模型链后，用 `zmax_data/state_space/scene_vision_frames.json` 里的最近两帧向 `/space/tray/scene/yolo_vision` POST `{"frames":[...]}`，等采集器 3s tick，回读 topic `status=ok, fresh=true, n>0`；不要手改 `yolo_last_boxes.json` 或只翻页面。
@@ -54,17 +56,24 @@
 ## 4. 页面与接口要点 (踩过的坑)
 
 - 页面 `GET /space/dataspace` 每 500ms 拉 `/space/dataspace/topics.json`；不要外部 CDN，内联 CSS/JS。
-- **极简口径：用户说「只显示 X，别的删掉」就只留 X**。删字段必须同时删 HTML 和 JS 赋值/渲染块，再 `grep -c` 确认 0、重启 8888、浏览器 console 无 error。当前页面只保留三张卡：
+- **选中文字会被 500ms 刷新清掉**：`load()` 每次 `innerHTML=` 重写 `#planTraj`，浏览器选区随节点销毁消失，看起来「选不中」——不是 CSS `user-select`。修法：`selectionchange` 维护 `HOLD = !!String(getSelection()).trim()`，`load()` 开头 `if(PAUSED || HOLD) return;`；选区清除后自动恢复刷新。验证：JS 选中 `#planTraj` 文本，等 >1.5s 后 `getSelection().length` 仍不变。不要改成取消实时刷新。
+- **极简口径：用户说「只显示 X，别的删掉」就只留 X**。删字段必须同时删 HTML 和 JS 赋值/渲染块，再 `grep -c` 确认 0、重启 8888、浏览器 console 无 error。当前页面卡片（后追加目标位姿/实时位姿两张，共五张；指令队列/记忆总线表仍不显示）：
   1. 「⚡ 当前动作」：仅保留用户确认过的字段；busy/driving/当前指令/当前步/引擎 action/动作龄/Δ/TCP 等曾按需求逐个删过，不要再默认加回。
-  2. 「🎯 感知结果 · 物体 bounding box」：整行 full-width，左右两栏（R 臂 / L 臂，各带数量），每侧限高滚动，每行只显示 `类别 + bbox_2d + center_mm`，不显示模型元数据/note。
-  3. 「🧭 规划结果 · 左右手未来轨迹」：原「规划摘要」与「轨迹·当前步」合并成这一张整行卡，左右两栏各 24 步；每步 `i. kind/phase mod_id` + 路点链 `approach [x,y,z] → pick […] → …`，每侧限高 ~300px 滚动。round/n_mod/steps/t_s/safe_all/plan_ms/task 等摘要字段全删。
+  2. 「🎯 当前步 · 目标位姿」：取 `ds.scene.step_target`；显示当前步 (`实时执行目标` 或 `规划步骤 · 第 N 步`)、目标点名称/序号、`xyz(mm)`、`rpy(deg)`、`quat wxyz`、`tool_axis`、`grip`/`⏸ 已暂停`、来源；它跟随场景页当前 active 目标，不是固定 task_plan 第一步。
+  3. 「📍 实时位姿 · 真机」：取 `ds.scene.robot_pose`；显示 `xyz(mm)`、`rpy(deg)`、`quat wxyz`、`frame`、来源、`帧龄`；下方另列“场景仿真 TCP：R … · L …”。不要把仿真 TCP 当“实时位姿”主值。
+  4. 「🎯 感知结果 · 物体 bounding box」：整行 full-width，左右两栏（R 臂 / L 臂，各带数量），每侧限高滚动，每行只显示 `类别 + bbox_2d + center_mm`，不显示模型元数据/note。
+  5. 「🧭 规划结果 · 左右手未来轨迹」：原「规划摘要」与「轨迹·当前步」合并成这一张整行卡，左右两栏各 24 步；每步 `i. kind/phase mod_id` + 路点链 `approach [x,y,z] → pick […] → …`，每侧限高 ~300px 滚动。round/n_mod/steps/t_s/safe_all/plan_ms/task 等摘要字段全删。
+- 🔴 **目标位姿新字段依赖场景页新 JS**：`ds.scene.step_target` 取自 `arm_state.page.wp`；用户已打开的旧场景页 HTML 不会上报 `wp`，topic 会是 `status=error, err=场景页未上报当前步目标位姿`。同步代码/重启服务不会刷新已打开标签页；让用户**空闲时** F5 `/space/tray/scene` 一次（刷新会重置场景动作，跑动作期间不要提示刷新）。`ds.scene.robot_pose` 读本地文件，不依赖场景页。
+- 自测这两张卡：不要为了看 UI 去刷新/覆盖用户正在跑的场景页；页面可 `fetch topics.json` 后给 `topics['ds.scene.step_target']` 塞 mock value 调 `render(j)` 验 DOM；采集函数用 monkeypatch `UB.get_state`/`_publish` 调 `_collect_step_target()` 验字段。真机位姿用 `/topics.json` 查 `ds.scene.robot_pose.status` 与 `value.file_age_s`。
 - 「📨 指令队列」卡片和「🧠 记忆总线 · 全部 Topic」表格已从页面删除；后端接口仍在（`/space/dataspace/topics.json`、`/space/state-space/bus`）。记忆总线（source=memory_bus 的 VEH.* 行）是 8888 进程内表，重启即空，只有 hook 真被调用时才有行——用户问「怎么是空」时先说明这条机制，页面不要再默认放这个空表。
 - 🔴 **payload 截断会静默打断页面**：`_json_safe(value, max_chars)` 超出时返回 `{"_truncated":true,...}`，
-  页面取 `value.sides` 拿到 None → 轨迹卡片空白。改大 `max_chars` (如 40000) 或为派生字段出精简版；
-  上线前查 `'_truncated' in value`，并在页面里对 `value.sides` 缺失给占位而不是报错。
+  页面取 `value.sides` 拿到 None → 轨迹卡片空白。给 wps 补齐 6D 字段后 `ds.scene.trajectory` 约 60KB，8000/40000 都会截断；
+  `topics_payload(with_value=True, max_chars=200000)`、dispatch `/topics.json` 同用 200000（默认 120000）；
+  上线前查 `'_truncated' in value` 且 `value.sides` 存在，页面里对 `value.sides` 缺失给占位而不是报错。
 - 嵌套 dict 字段 (如 `round.steps_per_side={'R':24,'L':24}`) 前端不要 `String(obj)` (显示 `[object Object]`)，
   用 `JSON.stringify`。
-- 轨迹数据来自 `ds.scene.trajectory` 的 `value.sides[]`（每项 `{arm, steps:[{i,kind,phase,mod_id,wps:[{n,xyz}]}]}`）：先按 `arm` 分栏，wps 的 `n/xyz` 直接映射显示，缺失时整行占位不抛异常。
+- 轨迹数据来自 `ds.scene.trajectory` 的 `value.sides[]`（每项 `{arm, steps:[{i,kind,phase,mod_id,wps:[{n,xyz,grip,rpy_deg,quat_wxyz,tool_axis,yaw_deg}]}]}`）：先按 `arm` 分栏，wps 显示 `n + xyz + rpy`，缺失时整行占位不抛异常。
+- 6D 位姿字段口径与 3D 场景航点叠加见 `references/tray-scene-waypoint-overlay.md`。
 - 场景页 `action` 常常是空串 (空闲)；场景页连接态用 `page_connected + page_age_s` 判断，断连时不要拿旧动作冒充当前动作。
 
 
@@ -95,7 +104,9 @@
   `setArmQ` 6905 是 J1–J6 点动写入口；`armQ` 6909 是读入口；复位/播放/视觉驱动分别在 3603/3751/4781/4800 等行直接写 `arm.q`。
   Python 调试器断不到这些行（它们在字符串里），只能在浏览器 F12 用 `window.__S.armQ('R' | 'L')` 读。
 - **上报**: 场景页每 250ms `POST /space/tray/scene/arm_state`（相对路径 ⇒ 发回所在端口 origin），
-  `space_server.py:904` → `space_scene_cmd.set_page_state()` → 单表 `space_unified_bus._T` 的 `scene.arm_state` state 行（纯内存，不落盘）。
+  body 带 `R/L` 的 q/tcp 与 `wp`（`window.__WP_GET_CURRENT()` 生成的当前步/实时执行目标 6D 位姿 + paused）；
+  `space_server.py:904` → `space_scene_cmd.set_page_state()` → 单表 `space_unified_bus._T` 的 `scene.arm_state` state 行（纯内存，不落盘）；
+  `ds.scene.step_target` 从该 page.wp 采集（`ds.scene.step` 仍是旧 `step_state`，两者别混）。
 - **数据空间**: 采集器每 1s 用 `space_scene_cmd.snapshot()["page"]` 发布 `ds.scene.arm`（`derived.R_q_deg/L_q_deg`）到同一张表；页面读 `GET /space/dataspace/topics.json`。
 - **直接查**: `curl /space/tray/scene/arm_state.json` 看 `page.R.q_deg / page.R.q / page.L.*`；或 `/space/dataspace/topics.json` 里 `topics["ds.scene.arm"].value.derived`，原始行是 `topics["scene.arm_state"].value`。
 - **口径**: 这是 Three.js 仿真角度，不是真机真值；8888 重启后内存表清空，场景页会在 250ms 内自动重报补回。

@@ -21,13 +21,17 @@
 
 ## 必须遵守的规划结构
 - **每个水平移动都走 VHV**：当前位 → 原地垂直抬到安全高度 `Z` → 水平（必要时绕基座圆弧）→ 目标 xy 正上方 → 垂直下降。`horiz<2mm` 才走纯垂直升降。
-- 安全高度：翻转电机/高位夹持链路 `PHYS.Z_FLIP=430`（新结构夹持中心固定在旋转轴 z=200，叉/模块翻转包络最大 z≈246）；红环直入 `PHYS.Z_RED=300`。高度必须高于途中所有夹具/翻转包络。
+- 安全高度：翻转电机/高位夹持链路 `PHYS.Z_FLIP=430`（新结构夹持中心固定在旋转轴 z=200，叉/模块翻转包络最大 z≈246）；红环直入 `PHYS.Z_RED=380`（不是 300：翻转电机刚体顶面 z≈248 + 连杆半径 58 + keep 3 ≈309，300 高位经过时真实规划会被刚体碰撞拒绝）。高度必须高于途中所有夹具/翻转包络并含连杆半径余量。
 - **禁止沿 TCP 直线直接跨过机械臂底座**：直线段到 base xy 的最近距离 `< PHYS.AVOID_R(300mm)` 时，必须绕半径 `ARC_R(350mm)` 的圆弧；否则手臂经过底座正上方奇异区，CCD 会翻肘/折到桌面下。
   - 方向要停留本臂半区：R 臂 home/回源用 `cw`，源→tray 用 `ccw`；L 臂反过来（home/回源 `ccw`，源→tray `cw`），两臂在 y 向拉开。
   - ⑦ 翻面：R 全用 `cw`、L 全用 `ccw`，直连源→夹具→tray 且不跨底座。
-- **必须做墙面/桌面碰撞检查，不只查 TCP**：`armPoints(q, base)` 返回带 `.z` 的点；连杆球半径 `[58,58,58,58,30,30]` 对应 `pts[1..6]`，`ARM_RAD[i]` 对应 `pts[i]→pts[i+1]`（i=2..6 为臂杆，排除末端工具段 7 和 TCP）。
-  - `clearance = min(pts[i].z - ball_r, lerp(pts[i],pts[i+1],t).z - ARM_RAD[i])`，对 t∈{0,.5,1} 取样。工作台按桌面 z=0 平面处理。
-  - 规划点必须 `err<=1.2mm`、`clearance>=PHYS.CLEAR_MIN`、相邻采样关节跳变 `<=PHYS.MAX_DQ(0.4rad)`；任一不满足就换 IK 分支/换路线，**不要为了让某槽通过而降低 CLEAR_MIN**。负余量的候选轨迹是“规划器提前算到会穿桌”，必须拒绝，绝不能放行执行。
+- **必须做机械臂—桌面刚体碰撞检查，不只查 TCP，也不只查 z=0 平面**：`armPoints(q, base)` 返回带 `.z` 的点；连杆球半径 `[58,58,58,58,30,30]` 对应 `pts[1..6]`，`ARM_RAD[i]` 对应 `pts[i]→pts[i+1]`（i=2..6 为臂杆，i=7 工具段）。
+  - `clearance = min(pts[i].z - ball_r, lerp(pts[i],pts[i+1],t).z - ARM_RAD[i])`，对 t∈{0,.5,1} 取样。半平面 `z=0` 只作兜底；桌面物体（桌板/桌腿/桌面平板/料盘/方盘/翻转电机/桌面光模块）另建刚体 collider（`RIGID`，AABB/OBB，带 `userData.collision=true/rigid=true`）。
+  - **方盘必须拆成盘底 + 四壁 5 个 OBB，不要当实心块**：盘内空腔要允许吸嘴伸进去取件；翻转电机 collider 必须排除 `forkRot` 叉指，否则正常夹持位会被误判撞叉。
+  - **光模块动态 OBB 缓存必须排除 `CARRY.has(g)`**，并在 `_rigidCollidersSnapshot()` 再次排除：搬运件若在缓存里留下松手前的旧位置，运行期每拍 `checkCollisions` 会误报刚体碰撞并置 `ESTOP`、把当前上料以 `{cancel:true}` 取消（几分钟后缓存刷新又自动解除）。刷新在 `_flipArmTo()` 开头与 `checkCollisions` 约 600ms 节流调用。
+  - `_ptColClear()` 求点到 AABB/OBB 的有符号余量（外正内负），`_segColClear()` 沿线采样，`_flipClear()` 合算 7 段连杆 + 吸嘴端面点 + 吸盘本体胶囊 vs 刚体；`checkCollisions()` 实时对当前 R/L 关节角跑同一函数，`hits` 时报警/急停（诊断用 `window.__RIGID.{count,list,checkArm,hits}`）。
+  - **collider 必须缓存，不能每次 `_flipClear` 扫 800+ 模块**：`refreshRigidColliders()` 一次性构建 `RIGID.static`（桌/腿/平板/料盘/方盘底壁/翻转电机）和当前桌面模块 OBB 缓存 `RIGID.mods`（按 `_onTableXY` 过滤，`CARRY.has(g)` 跳过）；`_rigidCollidersSnapshot()` 只在缓存上排除搬运件。若每调一次 `_flipClear` 都遍历 `MODALL` 做 `wpos/updateMatrixWorld`，规划会从约 0.1s 退化到 10s+；`_flipClear` 逐段还必须先用 collider 外接盒粗筛再采样，否则 7 段×100+ collider 会把规划拖死。`window.__NO_RIGID=true` 只用于隔离调试，交付必须关。
+  - 规划点必须 `err<=1.2mm`、`clearance>=PHYS.CLEAR_MIN`、相邻采样关节跳变 `<=PHYS.MAX_DQ(0.4rad)`；任一不满足就换 IK 分支/换路线，**不要为了让某槽通过而降低 CLEAR_MIN**。负余量的候选轨迹是“规划器提前算到会穿桌/穿物”，必须拒绝，绝不能放行执行。
   - 目标点 `z=5/32/64mm` 时，手腕/臂杆仍可能低到 0~2mm 余量；这类姿态要么换分支，要么不要选该槽/该路线。红环直入要排除 tray 世界 `x>700` 的远列槽位（`traySlotWorld` 后过滤），否则低位远伸必然贴桌。
   - 判定“碰撞了么”先看区分：`PHYS.log` 只记录**已执行**段，里面 `minClr` 为正/不小于阈值说明没穿桌；页面上报“轨迹不可行 ... clr -4.1”是**执行前的规划拒绝**，没有发生真实碰撞。答复先一句“没撞，是安全规划拒绝下一步”，再给槽位坐标与余量数值。
 - **采样密度**：全局 `PHYS.DS=10mm`；但低位目标/近奇异处的局部 IK 每 10mm 可能需要 0.5rad 以上（不是真跳变，是采样太粗），垂直升降用 `_flipVerticalPath(...,{dz:1~2})` 或更密采样，再由平滑层统一重采样。
@@ -61,6 +65,22 @@
 - 两个上料按钮都要“再点停止”自洽：`bTask` 点击时若 `REDLOAD.on` 则 `REDLOAD.tok++; REDLOAD.on=false; stat='上料已停止'; return;`，否则调 `runRedLoad()`；`bFlipLoad` 同理。`runRedLoad` 里“再点按钮可停止”的提示只有按钮真做 toggle 才成立。
 - catch 里写 `window.__LAST_LOAD_ERR=message`（红环另写 `REDLOAD.err`）；`#stat` 显示 `上料失败/上料翻面失败: <消息>`。`_flipArmTo` 的 `jtravel` 错误附具体关节 `J{j+1} {deg}°>{maxDeg}°`（`_flipTravelOk` 已返回 `j/deg/maxDeg`，前向/反向/route/key 四条路径都要填），别只回 `jtravel`。
 - 规划本身实测 `planMs≈3~11ms`（`PHYS.log` 带 `planMs`）；页面/动作停住先查逻辑失败与竞态，不要误判成 IK 慢。
+
+## 控制目标点（TCP）≠ 显示/吸取点（必须分清）
+- `_flipArmTo(arm, target, ...)` 的 `target` 是 **TCP（`tool1`/吸盘法兰参考点）**，IK 与规划必须用它，不能改成吸嘴端面。
+- 吸取点（吸嘴端面）高度 = `TCP.z - abs(arm.mouth)`：右手单吸盘 `mouth≈81.6mm`，左手 ee4 `mouth≈95.6mm`。模块中心到 TCP 的换算 `CUP = mouth + H/2`（H=10）：右手 86.6、左手 ee4 100.6。
+- ② 上料取/放目标必须写 `p[2]+CUP` / `s[2]+CUP`（或 `cz+CUP`、`dz+CUP`）；若把模块中心 z 直接当 TCP 目标（如旧 `p[2]+1`），吸嘴会再往下陷 86.6/100.6mm 直接穿桌。
+- 界面/数据空间的“目标点”默认应显示吸取点（`tp - [0,0,mouth]`），同时保留 `tcp_xyz` 控制点字段；控制用 TCP、显示用吸取点，不能混为一个字段。
+
+## 显示/上报口径与 IK 残差（目标点=吸取点，TCP 另存）
+- `__WP_NOTE_TARGET(side, suction, tag, tcp)`：`suction = tp - [0,0,abs(arm.mouth)]` 写进航点 `xyz`（圆圈/白球/面板显示这个）；TCP 写 `tcp_xyz` 供控制与对比。`__WP_NOTE_TARGET_POSE` 按 `tcp_xyz || xyz` 匹配姿态；`__WP_GET_CURRENT` 同时返回 `xyz`（吸取点）与 `tcp_xyz`。
+- `arm_state.page.R/L` 上报 `mouth`；`/space/dataspace` 对比表拆两行且左右同行对齐：`吸取点 xyz (mm) · 吸嘴端面`（左目标吸取点/右当前 `tcp.z-mouth`）与 `TCP 控制点 xyz (mm)`（左目标 TCP/右当前 TCP）。
+- 暂停时左右差 ~0.05–0.2mm 属正常 IK 末端残差（同段规划日志 `maxErr` 同量级；任务公差 xy±0.8/z±0.4mm），不是坐标系或吸取点算错，先算合位移再答。
+
+## 世界坐标轴显示（保持比例，宁小勿大）
+- 场景世界系 mm；原点 `(0,0,0)` 在右臂底座（R base [0,0,0]，L [0,500,0]），桌子长 1600mm。
+- 新增 `worldAxes` group（`userData.noFit=true` 不参与自动取景）；材质/标签/原点球 `depthTest:false`、高 `renderOrder` 防桌面遮挡。标签用 CanvasTexture sprite（白描边 + 彩字）。
+- 老倪对比例很敏感：300/360/300mm 和 150/180/150mm 都被嫌大，最终取 **X=50 / Y=60 / Z=50mm**、杆半径 0.8、箭头 2.6×6.5、标签 scale≈0.020、原点 halo 2.7/dot 1.5。以后加辅助显示先按场景尺度缩到约 3% 桌长，别默认画几百 mm。
 
 ## ② 上料（红环直入，不翻转）
 - 按钮 `#bTask` 已绑定 `runRedLoad()`，不再依赖 ① 计划。

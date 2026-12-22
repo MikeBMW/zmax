@@ -14,11 +14,12 @@ description: Use when 在 8888 space 加/改三视图页、场景页或 /space/p
 - 页面看着不对(黑屏 / 缺件 / 清单少一行)时定位是代码、派缓存还是服务没起。
 - `/space/state-space` 服务/hook → `references/state-space-service-hooks.md`。
 - 统一数据空间/单表总线 → `references/unified-dataspace-bus.md`。
+- 轨迹 6D 位姿与场景 3D 航点叠加 → `references/tray-scene-waypoint-overlay.md`。
 - refs: mod-page/tray-scene-racks-modules/flip-load-green/tray-scene-safe-arm-motion/model-module-compare-page.md; 两独立Scene+同相机左右视口、标题不盖canvas; 改后restart8888, 索引<key>.json补别名。
 
-一个 stdlib HTTP 服务承载所有 `/space/*` 三视图页，每页一个页面模块，几何数值集中在 `SPEC`。
+一个 stdlib HTTP 服务承载 `/space/*` 页，每页一模块，几何在 `SPEC`。
 
-**场景页 UI 极简**：只保留 ①~⑦ 动作、视图、导出/复制/上报/Excel、🛡 安全通道、录制回放（references/tray-scene-recording.md）；无倍速/自动全流程/复位/顶视/右侧栏/加载提示。删按钮同步删其 onclick/innerHTML，否则 TypeError 整页不初始化；改完 console 无报错。
+**场景页 UI 极简**：只留动作/视图/导出/上报/Excel/安全通道/录制回放；无倍速/全流程/复位/侧栏；删按钮同步删 onclick。**标题只写短服务名**，不写括号层级/算法/参数；title/h1/ITEMS/模型总览同改并同步 550C。
 
 ## 资源登记与巡检（每个 /space 页/服务都要做）
 

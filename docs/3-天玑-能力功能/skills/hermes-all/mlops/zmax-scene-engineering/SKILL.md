@@ -308,6 +308,30 @@ description: Use when Z-MAX 场景工程化/原子技能/合作闭环. 场景JSO
 - 报告表格的「档位状态」串里含 `|`（`... ／ 推理=intel 线程=all`）⇒ 写 markdown 前必须 `.replace("|", "／")`，
   否则整张表错列（实测首版列错位）。
 
+## 场景页教师/学生在线学习 (`/space/tray/scene`, 2026-12-22 实採)
+
+老倪: 「点学生 → 根据教师动作自主学习，左手 SmolVLA、右手 INTACT 分别学习」。
+- **链路**: 页内 `__TEACHER_REC` 采顶视 224 真帧 + 双臂 `q/tcp/grip`（`__SCENE_GRIP` 按 `ctx.carry||ctx.carryMany.length` 记夹爪），
+  POST `/space/tray/scene/teacher_record` 落 `zmax_data/scene_student/{teacher.jsonl,images/,status.json,train.log}`；
+  学生按钮停教师 → flush → POST `/space/tray/scene/student_learn`（后台 `student_learn_scene.py`），轮询 `/space/tray/scene/student_status`。
+- **分臂**: 左臂只训 SmolVLA 场景头 (`smolvla_scene_head_vit_left/action_model.pt`)；右臂只训 INTACT 场景头
+  (`intact_scene_vit_r/weights.pt`，LoRA merge)；各自备份、指标回写、失败回滚；不混用左右数据。
+- 🔴 **550C 目录遮蔽**: `/home/intel/zmax_550c/tools` 也有旧 `intact_inproc.py/intact_inproc_libs`（缺 stable_pretraining）。
+  训练子进程必须把 `/home/intel/zmax_models/{pylibs,tools,src}` 强制提到 `sys.path` 最前（不能 `if p not in sys.path`），
+  并 `sys.modules.pop('intact_inproc', None)`，否则 Hydra 报 `Error locating target 'stable_pretraining.backbone.utils.vit_hf'`。
+- 🔴 **550C INTACT 热重载坑**: `/reset`+`/warmup` 一定返回 200 但 `ok=false`（启动时能加载、重置后丢路径），且 `/status` 仍可能报 loaded=true；
+  不能信状态，必须看 `/warmup` 响应 `ok/reason`，失败就 `sudo -n systemctl restart zmax-intel-intact-model.service`，
+  轮询 `/status` 要求 `loaded && trained` 才允许保留新权重，否则回滚备份。
+- 实测（33 条教师样本）: 左 SmolVLA tcp_err 31.17→18.75mm；右 INTACT mae 4.238→0.866°；双模型 loaded=true 已生效。
+- **迭代学→动作循环 (2026-12-22)**: 学生按钮改为循环: 学一点(4→12 epochs, max_samples=64) → 指标写状态条 → 左 SmolVLA 2 步 + 右 INTACT 1 段真模型动作 → `resetArm` 回 home → 下一轮；再点「停止学生」停。
+  - 🔴 **550C 缺 `zmax_data/scene_train`** (samples_meta/ik/images) → `/smolvla_action`/`/intact_action` 会 FileNotFound; 从 4060 `rsync --exclude='*.pt'` 拷 44M 过去。
+  - 🔴 **550C space_server 系统 python 无 torch** → `space_smolvla_bridge` 走 unix socket `/stage/encode`+`/stage/policy`；encode 输出 (1,1135,960) 必须按 token_pool=16 adaptive_avg_pool 再发 JSON（否则 ~14MB BrokenPipe）；state_stats 路径要回退 `/home/intel/zmax_models/...`。
+  - 🔴 **动作演示从 home 起步时不要 align** (align 直线关节插值会撞桌/料盘)；用 `noAlign:true`，SmolVLA 目标 z 钳 ≥60mm，左右动作后 `__S.resetArm` 回 home；否则下轮臂停在低处持续碰撞急停。
+  - 训练器用 `best` 初始化为 before 指标，验证未严格提升则拒绝覆盖；embedding 按 path+mtime+size 缓存 `scene_student/emb_cache_<svc>/`，迭代后续轮 ~15s。
+  - **右上角 loss 曲线**: `student_learn_scene.py` 每 epoch 把 `left_curve/right_curve` (`[{ep,loss,val_*}]`) 写 status.json；场景页 `#lossPanel`（`right:12px;top:12px;z-index:50`，须高于 `#wpp` 的 9，否则被轨迹航点面板遮住）画上下两幅 canvas 折线（紫=左 SmolVLA，青=右 INTACT），`studentUI(on)` 显隐，`waitStudentDone` 每次轮询调 `drawLossChart(s)`。
+  - **跨轮不清零 (2026-12-22 用户要求)**: 曲线持久化 `scene_student/loss_history.json` (`left_curve/right_curve/rounds`，条目带 `round`)，每轮追加不覆盖；首轮启用时 `_bootstrap_history_from_log` 从 `train.log` 最后 N 个 `[done]` job 反解析历史。`student_learn_scene.py --round N`；`space_scene_student.py` 透出 `last_round` 并自动 `round=last_round+1`。页面 `studentLearn()` 先 fetch status/last_round 续号（刷新不清零）；`drawLossChart` 用全部点：细线每 epoch loss + 粗线滚动平均 + `R1..Rn` 分段线/标签。
+  - 🔴 **训练输入不得含未来帧 (2026-12-22 审计修正)**: 左 `state_39` 必须 `_scene_state_39_raw(tcp_a, tcp_a)`（旧代码传 `tcp_b` 把下一步真值当 goal → 泄漏，val 假优）；右 `z_g=z_t.clone()`（不用 `img_goal=i+3` 未来图）、skill 的 `q_goal` 用当前 q、`grip_b` 槽用 `grip_a`。验证必须按 episode 留出 (`_split_rows` 选样本少的 episode 做 val)，不能 linspace 同轨抽样。改后 val_before 从假 14mm/1.25° 变真 48.7mm/5.13°；干净第1轮左 48.728→31.448mm，右 5.134→1.643° 才可信。重启干净训练：备份并恢复最早 backup 权重、`mv` 掉 status/loss_history/train.log、写 `loss_history.json` 含 `"no_bootstrap":true` 防从旧日志反解析、重启两个模型服务。
+
 ## 验证
 - offscreen: `load_flow_file` 后断言节点/连线数 + data×2 + row_bg×4
 - 公网: `urllib` POST scene-api.php 3 端点 HTTP 200 + 保存文件可读

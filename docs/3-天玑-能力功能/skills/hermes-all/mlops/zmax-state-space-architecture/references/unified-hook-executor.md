@@ -21,6 +21,19 @@
 - 执行记录：`zmax_data/state_space/executor_last.json`（`ok/mode/enabled_nodes/order/edges/nodes/errors/ms`）。
 - 接口：`POST /space/state-space/run_hooked {}`、`GET /space/state-space/nodes.json`、`GET /space/state-space/status`、`GET /space/state-space/bus.json`。
 
+## 补全启用节点的完整数据流连线 (画布)
+
+- 画布真源：`data/database/zmax/sources/canvas/state_space_obs.json`（`flows/state_space_obs.json` 是软链）；活跃边声明表：`tools/space_state_space_service.py` 的 `ACTIVE_FLOW_EDGES`。
+- 用户要求「启用节点从数据源到动作执行器完整数据流」时，两个地方必须同时补：
+  1. `ACTIVE_FLOW_EDGES` 加声明边；
+  2. flow JSON 的 `links` 加对应 `{id,f,t,f_port,t_port,label}`。
+  只改其中一个，页面仍显示 `missing_links>0` 或边不亮。
+- 🔴 **没有 `id` 的 link 不会高亮**：active_flow 按 `(f,t)` 匹配，但高亮 id 列表只取 truthy id；补齐边时把启用节点之间 `id:null` 的旧 link 也赋唯一 id（如 `267→271`、`268→267`、`270→267`、`348→267`）。
+- 完整链路至少要含终点与分支：`267→271`（运动规划→执行器）、`268→267`、`270→267`、`348→267`；SU(2)/流形分支 `501→257→261/435`；调度/导航分支若节点启用则补 `501→422→522→271`。
+- 验收用接口同源数据（不必先重启）：`PYTHONPATH=tools python3 -c "import space_state_space_service as S; p=S.status_payload(); ..."`，断言 `active_flow.missing_links==0`、`active_flow.edges` 含到 `271`，且从 `501` 可达全部 enabled、全部 enabled 可达 `271`。
+- 改完备份 flow JSON + service，同步 4060 与 550C（8817），重启两侧后 curl 页面/接口复核。
+- ⚠️ 改 links/声明边不会让旧 `executor_last.json` 自动变成新执行记录；`active_flow` 仍可能标「代码声明数据流（回退）」。只有真跑 `run_hooked` 或对应执行入口并写入新 `inputs_from` 后，才能对外说「真实执行流已更新」。
+
 ## 验收判据
 
 - `run_hooked` 返回 `ok=true`、`errors=[]`、`enabled_nodes` 数量与注册表启用数一致、`order` 非空。

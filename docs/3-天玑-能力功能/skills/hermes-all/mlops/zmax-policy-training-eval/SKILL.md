@@ -1138,6 +1138,17 @@ print(len(B), len(nz), max(float(v.abs().max()) for v in B.values()))
 - 模型动作要加闭环安全兜底而不是冒充模型提升：距目标 >30mm 且 action 方向余弦 <0.5（或步长 <10mm）时退回目标方向增量，响应记 `fallback/goal_dist_mm`；离线同时报无/有兜底的 cycle_max_mean · p95 · success，并写明兜底步占比（实测 1.6% 步换离群 86.9→37.0mm）。
 - 视觉 token dropout 微调按“实际视觉条件成功率不降”设门槛：零视觉成功率变好但 actual 下降（如 81.9%→76.4%）就不部署；选模与报告口径同源，不拿改善的 ablated 数当归档结果。
 
+### 在线教师-学生 BC 场景头 (左右臂各自学习)
+
+老倪要求学生循环（学一点立刻用新权重动作，再学）时，按这条口径做：
+- **数据去泄漏是硬闸**: 输入 state 只能当前量；左臂 `state=_scene_state_39_raw(tcp_a, tcp_a)` 不能传 `tcp_b`；右臂 `z_g=z_t.clone()` 不能编码 `img_goal=i+3` 未来图，`q_goal` 用当前 q，`grip_b` 槽只能用 `grip_a`。验证必须按 episode 留出（样本少的 episode 做 val），禁止 linspace 同轨相邻帧。泄漏时会得到 14mm/1.25° 假优，修后真实是 48.7mm/5.13°（干净第 1 轮改善到 31.45mm/1.64°）；指标先看跨 episode 验证，训练 batch loss 有 0.02~0.05 抖动不能当学会证据。
+- **只有严格提升才覆盖权重**: 训练器 `best` 初值取 before 指标；左 `first_tcp_err_mm`/右 `mae_deg` 严格下降才保存并 reload，否则保留线上权重并写“未覆盖”。连续 2 轮未提升自动降 lr + 加 epoch（左 lr 下限 2e-5/epoch 上限 24，右 lr 下限 1e-4/epoch 上限 40），别重复同一超参。
+- **跨轮曲线不清零 + 干净重置顺序**: 曲线写 `scene_student/loss_history.json`，每轮追加带 `round` 的 `{ep,loss,val_*}` 点和轮次摘要。重置必须先把旧页面 `STUDENT_LOOP` 停掉/杀掉 `student_learn_scene` 进程，否则清空 status 后旧浏览器立刻 POST 下一轮把旧历史带回来（“还是显示第 31 轮”的真因）；然后备份并移走 `status.json`/`loss_history.json`/`train.log`、恢复最早权重、写 `{"left_curve":[],"right_curve":[],"rounds":[],"no_bootstrap":true}` 防从旧 train.log 回填，最后重启模型服务并核对 `student_status` 返回 idle/last_round=0。
+- **reload 轮询**: SmolVLA 在 550C 内存紧张时重载可耗时 ~30s，期间 `/status` 短暂 `loaded=false`；必须等 `loaded=true`（INTACT 还要 `trained=true`）才动作/汇报。
+- **短演示 ≠ 学会完整操作**: 当前循环只做左 2 步 + 右 1 段、`noAlign` 从 home 起步并立刻 `resetArm` 回 home，是权重生效演示，不是完整取件→搬运→放料/翻面闭环；数据只有 2 episode/104 帧、左留出误差 ~20mm 时不得宣称“学会教师操作”。要验收需补多段完整教师轨迹 + 完整多阶段闭环 rollout + 任务成功率/终点误差。
+- **算力/内存 guard**: 学生训练脚本顶部限制 `OMP/MKL/OPENBLAS/NUMEXPR_NUM_THREADS=4` + `os.nice(10)`；启动前 `_wait_free_mem(min_gb=2.0,timeout=90)`，不足就 error 不硬启动（550C 无 swap，训练中可用内存约 4GB）。两台主机用 `sudo -n systemd-run --unit=zmax-resource-watch --collect --property=Restart=always --property=RestartSec=5 /usr/bin/python3 <repo>/tools/resource_watch.py --interval 30` 常驻只读采样，写 `zmax_data/resource_monitor/resource.jsonl`；阈值（可用<1.5GB/内存>94%/load>1.5核/磁盘>92%/swap>85%）只记 alerts，不杀服务。训练保持单任务串行；4060 常驻服务 GPU 100% 属现有 AR/YOLO 叠加，别误判成学生训练占用。
+
+
 ## 关键文件
 - tools/eval_insert.py (run_episode 评估, _load_stats 按模型)
 - tools/gen_metaworld_data.py (--stop-after-grab/--rel-vec/--grab-only/--far)

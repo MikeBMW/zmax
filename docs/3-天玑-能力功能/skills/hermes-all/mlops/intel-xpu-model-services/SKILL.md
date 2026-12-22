@@ -18,6 +18,7 @@ metadata:
 ## 结构（已验证）
 - 每个模型一个独立 systemd unit（独立端口）+ 前置统一网关（聚合 `/health`、按 `/yolo/*`、`/smolvla/*`、`/intact/*` 转发）。
 - 调用方只保留一个远端开关（如 `ZMAX_MODEL_REMOTE=http://<intel>:8890`）并可关闭 inproc 模型加载；保留原 inproc 路径作为一键回退。
+- 若要求对外只留 8888、去掉 8890/8891/8892/8893 TCP：三个模型 unit 的 ExecStart 去掉 `--port`（默认 0 不监听 TCP，仅 `--unix`），调用方 `space_server` 设 `ZMAX_MODEL_SOCK_DIR=<模型仓库>/zmax_data/run` 且 `ZMAX_MODEL_REMOTE` 为空；停用禁用网关 8890。`/space/tray/scene/yolo_vision` 在无 inproc 模块时必须走 `_model_api("/infer", svc="yolo")` 经 unix socket，不能直接 import 模型模块。
 - 不要把三个模型塞进同一个页面进程；单进程退出不会拖死其他模型，网关可以单独重启。
 
 ## 步骤
