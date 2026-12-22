@@ -95,11 +95,29 @@ HOME_Q_DEG = [-31.0, -21.3, -108.6, -130.1, 79.1, -6.4]
 
 def arm_joints():
     """8797 场景推的关节角 (ar_mj_q.json, 度) → rad + 新鲜度; 显示用待机位 HOME_Q_DEG"""
+    _err = None
     try:
         with open(MJQ, encoding="utf-8") as fh:
             d = json.load(fh)
     except Exception as e:                                     # noqa: BLE001
-        return {"ok": False, "err": "读不到 %s: %s" % (MJQ, e)}
+        d = None
+        _err = "%s: %s" % (type(e).__name__, e)
+    hp, hp_at = load_home_pose()
+    if not isinstance(d, dict):
+        # 新部署主机(如 550C)可能还没有 ar_mj_q.json；双臂几何仍应显示，退避到已存待机位/HOME_Q_DEG，不伪装成实时臂角
+        out = {"ok": True, "src": "home_pose_fallback",
+               "err": "读不到 %s: %s; 用待机位显示" % (MJQ, _err),
+               "src_tag": "home", "t_epoch": None, "seq": None, "staleness_s": None,
+               "home_saved": hp is not None, "home_saved_at": hp_at,
+               "home_file": os.path.relpath(HOME_FILE, REPO), "arms": {}, "fallback": True}
+        for k, base_y in (("R", 0.0), ("L", 500.0)):
+            deg_show = list(hp[k]) if hp else list(HOME_Q_DEG)
+            out["arms"][k] = {"base_mm": [0.0, base_y, 0.0],
+                              "q_deg": [round(float(v), 3) for v in deg_show],
+                              "q_rad": [round(float(v) * 3.141592653589793 / 180.0, 6) for v in deg_show],
+                              "q_real_deg": [round(float(v), 3) for v in deg_show],
+                              "pose": "home_saved" if hp else "home_retreat"}
+        return out
     out = {"ok": True, "src": os.path.relpath(MJQ, REPO), "src_tag": d.get("src"),
            "t_epoch": d.get("t"), "seq": d.get("seq"), "staleness_s": None, "arms": {}}
     if d.get("t"):
