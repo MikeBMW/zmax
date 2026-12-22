@@ -143,6 +143,12 @@ ls -d ~/.hermes/skills.bak.* 2>/dev/null        # 安装器一般留了备份
 加新文件就同步追加进 `manifest.txt`(hub 侧一份即可, 节点每次 fetch)。
 判据不止 `一致=N 不同=0`, 还要 `本机缺=0` **且** 目标机 `python -c 'import <模块>'` 不报错。
 
+## 多目录 rsync 到同一台: 每个目录单独一条, 别多源写一个 dest
+
+- 🔴 `rsync -a --update tools/ src/ deploy/ VERSION.md host:/home/x/zmax_550c/` 会把**每个带 `/` 的源目录的“内容”** 合并到目标根目录，而不是 `<root>/tools`、`<root>/src` —— 实测把 2200+ 个文件铺进运行根，污染/覆盖根目录。必须**逐目录指定目标**: `rsync -a --update tools/ host:<root>/tools/`；`src/`、`deploy/` 同理；顶层单文件单独传。
+- 用 `--update` 后不要只看 exit 0：源文件比目标旧会被跳过。同步后逐个 `md5sum` 或 `rsync -rnc` 回读；`rsync -rnc` 忘带 `-a`/`-l` 会打印 `skipping non-regular` 噪声，过滤后再判差异；运行中会自动回写的 flow/hooks 文件被跳过时用 `scp` 或 `-c` 强制覆盖。
+- 已经误铺进根目录要**先隔离不 rm**：按 `find <root> -maxdepth 1 -printf '%y\t%f\n'` 与主仓顶层/已知对方专有目录求差，把多出来的条目 `mv` 到 `_cleanup_<日期>_<name>/`，再按正确目录重同步；报告根目录顶层文件数前后对比。
+
 ## 推给中枢的落地位置是运行根, 不是 hub/root
 
 hub/root 只是权威副本; 550C 真在跑的进程 cwd 是 `/home/intel/zmax_550c`(无 .git)。

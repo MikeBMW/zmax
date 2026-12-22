@@ -141,6 +141,7 @@ metadata:
   定式: ① 先离线验内容与语法 `python3 -c "import <mod>; h=<mod>.page_html(); print('<新标记>' in str(h))"`；② 语法/导入自检；
   ③ `sudo systemctl restart <承载页面的 unit>`（如 `space_server` 的 8888 单元）；④ 两样回读都要: `curl | grep -c '<新标记>'` ≥1 且 API status 200。
   别把「改完刷新还是老样子」判成缓存，也别只重启数据服务而不重启抛页面的那个进程。
+- 🔴 **路由 200 ≠ 清单有入口；改注册表后必须重启承载页面的进程**: 例如 `/space/dataspace` 页面一直能开，但 `/space/` 与 `/space/list.json` 只认 `tools/space_index_page.py` 的 `ITEMS`（启动时 import 缓存）；补条目后 live 页仍 45 项，需重启 `zmax-space-8888`（550C 为 `8817`）。验收必须同时回读 `list.json` 的 `n` 增 1 + 新 key 与 HTML 出现 `href="/space/<key>"`；先 `curl /space/<key>` 确认路由，再查 list 区分“路由在但未登记”。
 - 🔴 **用户重复说「没有啊 / 你要加」时，先确认 live HTML 里有没有新标记，不要再改一遍代码**：
   `curl <page> | grep -c '<新标记>'` 为 0 ⇒ 长驻进程还吐 import 时的旧串；用户这句重复请求本身就是「修/你要加」授权，
   直接 `systemctl restart <承载页面的 unit>`（只重启这一个），然后回读 live HTML 标记 ≥1 + 用真实 URL 截图验收，再回复。
@@ -679,3 +680,4 @@ metadata:
   ② 隧道的健康要单独进巡检，「站点挂了」和「隧道断了」是两件事，先分清再动手。
   同时想清另一半：目标机的**本地入口**（车间网卡/网线）一掉，隧道与站点一起消失 ⇒ 排障第一步是量本机到目标机网段的连通性
   （`ip -br addr` 看那块网卡还在不在 + `dmesg` 找 USB/网卡 disconnect），别先怀疑 nginx 或证书。
+- 🔴 **把本机模型服务卸到另一台 Intel XPU 主机时，用「每模型独立端口 + 聚合网关 + 原机只改 `ZMAX_MODEL_REMOTE`」**，保留原机页面与编排不动；目标机先冒烟 `conv2d` 再选 venv（`torch 2.14+xpu` 可能在 `conv2d` 报 level_zero 44，`torch 2.10+xpu` 正常）。场景页缺手臂先查 `scene.json` 的 `arms.ok` 和 `ar_mj_q.json`：缺数据时用待机位显式回退（标 `fallback=true`，不伪装实时），再验 `scene/ik` 与浏览器实际画出双臂。若页面已显示但“不动了”：查 `scene.json` 的 `arms.src` / `/space/tray/scene/cmd.json` 的 `pending/running` / `anim_state.json` 的 `age_s` —— `arms.src=home_pose_fallback` 且无 `ar_mj_q.json` 就是静态待机位（不是页面/服务冻结，队列空、`anim_state` 高龄）；`ar_mj_q.json` 只有 AR 页 POST 8802 `/armq` 才更新，不是真机关节直读（真机最新关节在 `zmax_data/rokae_sdk/tcp_out/latest.json`）；要让场景页跟真机实时动，需把关节真值持续转成 `ar_mj_q.json` 送到目标机并回读 `arms.src` 不再 fallback。完整配方见 `references/intel-xpu-model-offload.md`。

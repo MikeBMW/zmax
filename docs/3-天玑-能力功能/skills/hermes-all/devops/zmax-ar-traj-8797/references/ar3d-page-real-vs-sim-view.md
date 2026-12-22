@@ -276,6 +276,19 @@ Object.defineProperty(PREV,'q',{configurable:true,get(){return _q;},
 改完必须 bump 页面版本戳（`<title>` 与 `#bVer` 里的 `rNN`）再让用户刷新 —— 不 bump 你无法证明他看的是新页，
 他也无法自证。
 
+## 2l. 从另一台机(550C/Intel)访问 8797/ar: 用 4060 的实时页, 别用 550C 本机旧副本
+
+- 真正实时的 AR 页在工位机 4060 的 `:8797/ar`（`tcp_ar_server` + `tcp-ar.html`）；它读本机的
+  `zmax_data/ss_live` / `tcp_out/latest.json` / 相机和 `:8802/bones.json`。用 `/api/tcp` 的 `age_s<~1s && stale=false`
+  证明它真在跟机器人，不是静态副本。
+- **跨机访问**：550C/Intel 浏览器直接开 `http://<4060 guest IP>:8797/ar`。访问前在目标机自检四路：
+  `/ar` 200（约 635KB）· `/api/tcp` 200 且 `stale=false` · `/snap/arm.jpg` 200 · `:8802/bones.json` 200。
+  页面里 `fetch('http://'+location.hostname+':8802/...')` 跟随页面 host，跨机访问不会回落到 `127.0.0.1`。
+- 🔴 **550C 本机 `:8797/ar` 可能只是旧副本**：它也有 `tcp_ar_server`（systemd `zmax-traj-ar`），但
+  `/api/tcp` 可能读旧 `latest.json`（实测 `age_s` 到 10^5 s、`stale=true`、`fallback_err` 503），`:8791` 没有
+  本地 cam_live_stream，`/api/ar/mode` 还可能因缺 `zmax_data/ss_live/exec_switches.json` 报 FileNotFoundError。
+  别看到 200 和有页面就当实时；先看 `/api/tcp` 的 `age_s/stale/fallback_err`，不新鲜就别让用户用这个地址。
+
 ## 3. 位姿数值「看着离谱」不一定是坐标错
 
 实测一次 z≈650mm 被当成坐标错，实际是 215 点轨迹的高位段: `frame[128]=456.6/206.3/662.0`，

@@ -76,6 +76,26 @@ rsync -av          --files-from="$TMPDIR/sync_list.txt" user@host:<远端根>/ <
 - 远端**不展开花括号**: `rsync ...:'a/{b,c}'` 报 `link_stat ... failed`; 改逐行清单或逐条 scp。
 - 本地 git 干净时直接拉 + 一次 commit 最省事; 脏就先 stash。
 
+### 多目录同步: 每个源必须单独指定同名目标目录
+
+`rsync -a tools/ src/ deploy/ file.json host:/dest/` 中多个带尾斜杠的目录会把**目录内容摊进 `/dest` 根目录**，不是各自成子目录：工具脚本会变成 `/dest/space_server.py` 等散文件，mtime 较新的还会覆盖根目录同名文件。实测一次把 2233 个文件铺进 550C 仓库根。
+
+正确写法：
+
+```bash
+rsync -a --update --exclude '__pycache__' --exclude '*.pyc' tools/ host:/dest/tools/
+rsync -a --update --exclude '__pycache__' --exclude '*.pyc' src/   host:/dest/src/
+rsync -a --update --exclude '__pycache__' --exclude '*.pyc' deploy/ host:/dest/deploy/
+# 单文件单独传，避免多源尾斜杠语义
+scp file.json host:/dest/expected/path/file.json
+```
+
+误放后的清理定式：
+- **不要直接 `rm -rf`**；把误放条目 `mv` 到目标机隔离目录（如 `/home/<user>/_cleanup_<date>_sync_stray/`）留回滚面。
+- 允许保留的顶层名 = 本机仓库根顶层名单 ∪ 目标机专有的运行目录（`zmax_data/ data/ .venv/ VERSION.txt` 等）；候选误放 = 来源 `tools/ src/ deploy/` 的顶层名字减去该集合。用脚本生成名单并统计数量，别手删。
+- 清理后确认根目录顶层文件数回落，再按上面的逐目录命令重同步，逐关键文件 `md5sum` 回读；单文件 flow/hooks 等也要按嵌套路径重传。
+- `--update` 按 mtime 跳过旧源文件：源工作树比目标旧时不会覆盖，需要强制内容对齐用 `--checksum` 或单独 `scp`。
+
 ## 4. 验收 (缺一项不算完成)
 
 ```bash
@@ -117,6 +137,29 @@ find skills -name SKILL.md | wc -l                             # 必须 ≥ 覆�
 - 装完顺手核对它没动别的: `find ~ -maxdepth 2 -newermt '-90 minutes' \( -name '*.bashrc*' -o -name '*.profile' \)` + `crontab -l` + `ls -lt /etc/systemd/system/*.service`。
 - 用 `comm` 比技能名集合(不是比目录数): 两侧都 `find . -name SKILL.md | sed 's|/SKILL.md$||' | sort`, 再
   `comm -13 本地 远端` = 本机缺的。**别用 `maxdepth` 数技能** —— 技能在 `<分类>/<技能>/SKILL.md`, 深度算错会把 300 个报成 12 个。
+
+## 5b. 跨机门户反代: 把 A 机页面/API 挂到 B 机的 8888 门户
+
+同步代码不是唯一交付形式。若 B 机(如 550C)的 `:8888` 才是用户入口，而模型/页面服务跑在 A 机(工位机 4060)，就在 B 机 nginx 做反代：
+
+1. **先认同号不同主**：B 机 `:8888` 可能由 nginx 提供(`/` 静态 SPA；`/space/` → `127.0.0.1:8817`，即 B 机自己的精简 `space_server`)，A 机 `:8888` 才是完整 `tools/space_server.py`。B `/space/` 200 ≠ A 的 `/space/*` 在 B 存在 —— 先 `curl` 实测 B 目标 URL，再看 `sudo -n cat /etc/nginx/conf.d/*.conf` + `ss -ltnp` / `readlink /proc/<pid>/cwd` 确认 B 机实际在跑的代码树。
+2. **在 B 机 nginx 加精确/前缀 location** 指向 A 机 guest IP，例：
+   ```nginx
+   location =  /space/model/<name>        { proxy_pass http://<A-guest-ip>:8888; proxy_set_header Host $http_host; proxy_read_timeout 120s; }
+   location =  /space/model/<name>.json   { proxy_pass http://<A-guest-ip>:8888; proxy_set_header Host $http_host; proxy_read_timeout 30s; }
+   location ^~ /space/model/api/<name>/  { proxy_pass http://<A-guest-ip>:8888; proxy_set_header Host $http_host; proxy_read_timeout 180s; }
+   location =  /space/model/api/l3intent  { proxy_pass http://<A-guest-ip>:8888; proxy_set_header Host $http_host; proxy_read_timeout 30s; }
+   ```
+   `=`/`^~` 比通用 `location ^~ /space/` 优先，不用改原有 `/space/` 上游。推理/加载接口 timeout ≥120s。
+3. **B 机页面清单只认它自己的** `space_index_page.py::ITEMS`：只追加对应条目（不要整文件覆盖——B 的条目是子集），`py_compile` 后 `systemctl restart zmax-space-8817`。
+4. 改 nginx 先 `cp` 备份 `.bak_<标签>` → `nginx -t` → `reload`；改 Python 清单先 `py_compile` 再 restart。
+5. **验收逐面回读**：B 页面 200 且与 A `cmp` 字节一致；`.json`/状态 API 200 且带真实状态；至少一个 **POST**(如 `/warmup`) 200 验透传；页面 JS 的兄弟 API 也 200；原有页面仍 200；nginx 与 space 服务 active。
+6. 🔴 **反代的 upstream 写「A 的有线固定 IP 主 + WLAN 备份」，不要只写 WiFi DHCP 地址**：A 的 WiFi 租约一换，B 侧 nginx 就 **502**（页面与快照全断）而 A 服务本身正常。先判定：在 **B 机**逐候选 `curl -s -m 4 -o /tmp/x -w '%{http_code}' http://<ip>:<port>/station`（B 走有线能通的通常是 A 的 USB 有线地址，WiFi 段未必可达）；把 `upstream zmax_station` 的主 server 改为该有线 IP、备份保留 WLAN IP，顺带把 `proxy_connect_timeout` 保持短（3s）。改前 `cp` 备份 `/etc/nginx/conf.d/zmax-station-8799.conf.bak_<date>` → `nginx -t` → `systemctl reload nginx`；验收主页面 200 + 兄弟接口 `/snapshot/{arm,local2,depth}.jpg` 均 200，不要只看 nginx active。
+
+坑：
+- 页面 JS 除主 API 前缀外可能还 fetch 兄弟接口(如 `/space/model/api/l3intent`)，漏代理会「页面开着但局部空白/报错」；先从 HTML 搜全 `/space/...api` 路径。
+- 接口里的 `bag: "/dev/shm/xxx.npz"` 由**实际执行模型的那台机**解析，经 B 门户调用时文件要在 A 机 `/dev/shm`；要在门户侧造数据就调 A 机的 `/sample` 类接口。
+- 模型留在有 GPU/有权重的机器上；门户只反代就是完整交付，别为了「部署到 B」把模型硬搬到没有适配环境的机器。
 
 ## 6. 不要覆盖的清单 (同步前在源侧找改动记录)
 
@@ -201,6 +244,8 @@ systemctl cat <unit> | grep -E 'WorkingDirectory|PYTHONPATH|ExecStart'
 | 用 `find -maxdepth 2 -name SKILL.md` 数技能 | 300 个报成 12 个 | 不设 maxdepth, 按 `/SKILL.md$` 去后缀比集合 |
 | rsync 远端路径带 `{a,b}` | `link_stat ... failed`, 部分文件静默没传 | 逐行清单文件, 别用花括号 |
 | 只看 rsync 退出码就宣布完成 | 文件在但内容是旧的 | md5 逐文件对 + `py_compile`/`json.load` |
+| 多目录写成 `rsync tools/ src/ deploy/ file host:/dest/` | 内容被摊进 `/dest` 根目录(实测 2233 个文件铺进仓库根, 还覆盖 mtime 较新的同名文件) | 每个目录单独 rsync 到同名目标；误放先 mv 到清理目录，按「仓库根白名单 + 目标专有目录」清点后再逐目录重同步 (§3) |
+| 版本号字符串一致就答「代码是 X, 全同步」 | HEAD 可能在 tag 之后多个提交, 工作区未提交改动也一起同步了；对端只同步了部分目录不等于全仓/全数据镜像 | 分开报: 显示版本(VERSION.md/studio/版本戳) · `git log -1`/`git describe --tags` 与 tag 距离 · 工作区脏文件数 · 对端逐目录 checksum 无差异；明确未同步的数据/外部目录 |
 | 把位姿/链路断了当成本次同步失败 | 报告里混两件事 | 同步判据只看文件内容; 链路另算(见 related skill) |
 | CLI 说「已是最新」就宣布完成 | 用户打开服务站/控制台仍显示旧版本, 感觉「你根本没同步」 | 版本有多个显示面(页面接口 `/agent/VERSION`、生成器常量、发布包、冻结 exe); 用 `sudo tail /var/log/nginx/<站点>.log` 看页面真正请求了什么, 再逐面修+逐面回读(清单见技能 `zmax-release-versioning`) |
 | 同步完 `update_checker` 已是新号, 用户打开控制台还是旧号 | 那个进程是在同步前起的, 读的是旧代码/旧号 | 看 `ps -o lstart= -p <pid>` 与 `readlink /proc/<pid>/cwd`; 确认旧了就用 `kill -9` 停(跳过 closeEvent 自动存档)再后台重起, 窗口约 8s 后出现, 截图核对标题版本 |

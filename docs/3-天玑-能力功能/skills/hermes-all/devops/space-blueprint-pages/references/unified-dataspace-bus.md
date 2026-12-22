@@ -29,7 +29,8 @@
   - `ds.scene.cmd` ← 同上的队列摘要 (pending/running/last/history)
   - `ds.scene.step` ← `/space/tray/scene/step_state.json`
   - `ds.scene.plan` / `ds.scene.trajectory` ← `/space/plan/task_plan` (摘要 + 逐步 wps)
-  - `ds.scene.perception` ← `/space/model/yolo.json` (last_dets/last_counts/last_ts)
+  - `ds.scene.perception` ← YOLO 真推理结果：`yolo_model_service._scene_vision` 每次调用后把最近一次框写到 `zmax_data/ss_live/yolo_last_boxes.json`；topic 只带每个框的 `side / cls / bbox_2d [x1,y1,x2,y2] / center_mm [x,y,z]`，不带 loaded/device/calls/counts/ts/ckpt 等元数据
+  - 🔴 `ds.scene.perception` 为空/陈旧先分两层：topic 本身存在但 `value.n=0`、`age_s` 大 = 最近一次真 YOLO 没产出；`yolo_last_boxes.json` 是唯一真源，它只在 `/space/tray/scene/yolo_vision` 成功后被写。先查 `/space/model/yolo.json` 是否 `ok=false`（常见 `ZMAX_MODEL_REMOTE` 指向已漂移的 WiFi IP / TimeoutError），再查 `yolo_last_boxes.json` 的 mtime 与 `n`。修好模型链后，用 `zmax_data/state_space/scene_vision_frames.json` 里的最近两帧向 `/space/tray/scene/yolo_vision` POST `{"frames":[...]}`，等采集器 3s tick，回读 topic `status=ok, fresh=true, n>0`；不要手改 `yolo_last_boxes.json` 或只翻页面。
   - `ds.scene.current_action` ← 派生：引擎 action + 场景页 action/busy + 最新 cmd + 当前步 (算 Δ 到目标)
   - `ds.clock` ← 采集器心跳
 - **失败如实写 `status=error`**，不要保留旧值冒充实时；空值要写 `note` 说清原因
@@ -53,14 +54,19 @@
 ## 4. 页面与接口要点 (踩过的坑)
 
 - 页面 `GET /space/dataspace` 每 500ms 拉 `/space/dataspace/topics.json`；不要外部 CDN，内联 CSS/JS。
-- 提供过滤框、展开行看完整 JSON、单行复制、复制全部 JSON、暂停刷新、原始 JSON/场景页/画布直链。
+- **极简口径：用户说「只显示 X，别的删掉」就只留 X**。删字段必须同时删 HTML 和 JS 赋值/渲染块，再 `grep -c` 确认 0、重启 8888、浏览器 console 无 error。当前页面只保留三张卡：
+  1. 「⚡ 当前动作」：仅保留用户确认过的字段；busy/driving/当前指令/当前步/引擎 action/动作龄/Δ/TCP 等曾按需求逐个删过，不要再默认加回。
+  2. 「🎯 感知结果 · 物体 bounding box」：整行 full-width，左右两栏（R 臂 / L 臂，各带数量），每侧限高滚动，每行只显示 `类别 + bbox_2d + center_mm`，不显示模型元数据/note。
+  3. 「🧭 规划结果 · 左右手未来轨迹」：原「规划摘要」与「轨迹·当前步」合并成这一张整行卡，左右两栏各 24 步；每步 `i. kind/phase mod_id` + 路点链 `approach [x,y,z] → pick […] → …`，每侧限高 ~300px 滚动。round/n_mod/steps/t_s/safe_all/plan_ms/task 等摘要字段全删。
+- 「📨 指令队列」卡片和「🧠 记忆总线 · 全部 Topic」表格已从页面删除；后端接口仍在（`/space/dataspace/topics.json`、`/space/state-space/bus`）。记忆总线（source=memory_bus 的 VEH.* 行）是 8888 进程内表，重启即空，只有 hook 真被调用时才有行——用户问「怎么是空」时先说明这条机制，页面不要再默认放这个空表。
 - 🔴 **payload 截断会静默打断页面**：`_json_safe(value, max_chars)` 超出时返回 `{"_truncated":true,...}`，
   页面取 `value.sides` 拿到 None → 轨迹卡片空白。改大 `max_chars` (如 40000) 或为派生字段出精简版；
   上线前查 `'_truncated' in value`，并在页面里对 `value.sides` 缺失给占位而不是报错。
 - 嵌套 dict 字段 (如 `round.steps_per_side={'R':24,'L':24}`) 前端不要 `String(obj)` (显示 `[object Object]`)，
   用 `JSON.stringify`。
-- 页面上的「当前动作」空值时按层次降级：场景页 action → 引擎 action (带龄) → 提示「空闲·场景页已连接」。
-- 场景页 `action` 常常是空串 (空闲)，不要用空串覆盖引擎目标；卡片要同时展示引擎 action/目标/右臂 TCP/Δ。
+- 轨迹数据来自 `ds.scene.trajectory` 的 `value.sides[]`（每项 `{arm, steps:[{i,kind,phase,mod_id,wps:[{n,xyz}]}]}`）：先按 `arm` 分栏，wps 的 `n/xyz` 直接映射显示，缺失时整行占位不抛异常。
+- 场景页 `action` 常常是空串 (空闲)；场景页连接态用 `page_connected + page_age_s` 判断，断连时不要拿旧动作冒充当前动作。
+
 
 ## 5. 改动与验证流程 (保证现有功能稳定)
 
@@ -96,3 +102,11 @@
 - **多端口坑**: 18890 调试副本的页面只上报 18890；副本服务死了以后旧标签页仍能本地点动（jog 是纯浏览器 FK、不发请求）但 8888 永远收不到。
   采集器可顺带读 18890 的 `arm_state.json`，按 `page.ts` 取更新者并标 `source_port`；页面必须有「场景页已连接/未连接」徽标，
   断连时 `action_text=null` 只保留 `last_action_text`，旧动作不能当当前动作显示。
+
+## 8. 场景页统一机器人对象 (robot.leftArm / robot.rightArm)
+
+- 产品级对象在 `src/lerobot/state_space/scene_robot.py`：`SceneRobot()`（或 `get_runtime().robot`）持有 `leftArm`/`rightArm`（别名 `L`/`R`），方法 `set_q / set_q_deg / jog(joint 1..6, delta_deg) / move_tcp(xyz) / home() / wait_idle / status`，属性 `q / q_deg / tcp`。
+- 底层仍是 `POST /space/skill/exec {op:joint|tcp, side, … , wait:true}` → `space_scene_cmd` 队列 → 浏览器场景页 80ms 轮询 `_execSceneCmd` → `_driveQ` → `cmd_ack`；`real_send=false`，只动仿真臂。
+- 等待回执依赖场景页在线：先 `GET /space/tray/scene/arm_state.json` 看 `page_connected=true` 且 `page_age_s` 小；否则命令超时（顶层 `ok=false` 且 `result.timeout=true`，没有 `err`）。
+- `home()` 先 `GET /space/tray/scene/home` 读已保存默认位姿（`saved=false` 则用 `HOME_Q_DEG`），`POST /space/tray/scene/home` 才是保存。
+- HTTP 路由在 `/api/v1/state-space/robot*`（GET 状态/单臂，POST `/robot/arms/{arm}/q|jog|tcp`、`/robot/home`），细节与单测见 `zmax-state-space-architecture` 的 `references/state-space-framework-api.md`。

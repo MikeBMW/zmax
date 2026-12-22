@@ -48,7 +48,7 @@ AR=8797(systemd;8793/8816裸启);cursor=N+1⇔frames[N]⇔页#N;底图8791+D435@
 §
 tool0读heartbeat.pose.flange(禁手推R,y差251mm);precheck扣连杆半径(肘r78)+<20mm FAIL
 §
-同步:550C=192.168.23.70;8888=nginx静态 /home/intel/zmax_web/console(SPA回退);代码落/home/intel/zmax_550c;WiFi段不通23段
+550C=192.168.23.70/guest10.163.149.123;8888=nginx静态/home/intel/zmax_web/console;代码落/home/intel/zmax_550c
 §
 新版必跑canvas_selfheal;打包红线=软链解引用(cp -L)否则Win画布崩
 §

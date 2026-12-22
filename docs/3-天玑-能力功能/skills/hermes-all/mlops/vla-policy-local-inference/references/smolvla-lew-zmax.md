@@ -26,3 +26,8 @@ LeWorldModel initialized: hidden_dim=192, layers=6, attn_mode=adaln
 `zmax_data/ss_live/l3_live_status.json`:
 - `layer_calls.L3` = L3 被调用次数 · `nodes.ss_vlm.last_log` 指向 `vlm_encoder.py` 的"真实实现"
 - `struct_only` 列表里的节点(如 `action_head` / `ss_lora_l3`)是**只画结构、未接真权重** ⇒ 汇报不许算成在跑
+
+## 服务化页面/API 入口
+- 页面：`/space/model/smolvla`（`tools/space_smolvla_page.py`）；状态别名：`/space/model/smolvla.json`（转发 `_model_api('/status','GET',svc='smolvla')`）。页内 JS 调 `/space/model/api/smolvla/*`，另拉 `/space/model/api/l3intent`。
+- API base：`/space/model/api/smolvla`；`GET /status`、`GET /stage/graph`、`POST /warmup`（幂等）、`POST /sample {episode,frame}`、`POST /infer|/pipeline|/stage/{encode,lew,policy} {bag}`、`POST /reset`。
+- 跨机门户：550C `http://<550c>:8888/space/model/smolvla` = nginx 精确/前缀反代到工位机 `10.163.148.97:8888`（页面/.json/API/`l3intent` 都代理），推理仍在工位机 4060 CUDA；`bag` 路径必须是工位机 `/dev/shm` 上的文件，或在工位机侧调 `/sample` 生成。通用反代做法见 `cross-host-update-sync` 的「5b. 跨机门户反代」节。

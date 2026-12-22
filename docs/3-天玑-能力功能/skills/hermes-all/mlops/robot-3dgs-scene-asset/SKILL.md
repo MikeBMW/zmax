@@ -607,6 +607,38 @@ metadata:
 
 ## 在线渲染推流: Intel 渲 → 4060 只显示 · 视角跟随手臂相机 (2026-10-25 落地)
 
+### 🔧 550C 3DGS 跑在哪套环境 / 怎么启停（先认环境，别在 4060 上找渲染进程）
+
+- **渲染和训练都在 550C 的 Intel Arc B390 XPU 上**，工位机/4060 只做代理显示；本机 `gui-venv311` 里 `torch 2.7.1+cu128 + gsplat 1.5.3` 是 CUDA 备件，实际没有 `gs_train/gs_render` 进程。
+- 550C 的 3DGS venv = `/home/intel/gsxpu-venv`：Python 3.12.3 · `torch 2.10.0+xpu` · `gsplat 1.5.3+pt210xpu`（SYCL 后端，import 时打印 `gsplat: Using SYCL XPU backend.`）· `numpy 2.2.6`；无 IPEX/numba。自证一行：`/home/intel/gsxpu-venv/bin/python -c "import torch,gsplat;print(torch.__version__, torch.xpu.is_available(), gsplat.__version__)"`。
+- 550C systemd 单元（`ssh intel@10.163.149.123` 或 `intel-corp`，`sudo -n` 可用）：
+  - `zmax-gs-render-stream.service` → 8816，常驻壳 `/home/intel/zmax_map/tools/gs_render_loop.sh`（按 PSNR 挑资产、LIFE 轮换，起 `gs_render_stream_intel.py`）
+  - `zmax-gs-train-intel.service` → 8814，入口 `/usr/bin/python3 .../gs_train_service_intel.py --port 8814`，内部用 `gsxpu-venv` 跑 `gs_train.py`
+  - `zmax-gs-autocap.service` → 8806 自动采集 · `zmax-gs-autotrain.service` 自动训练编排
+- 启停/看状态：
+  ```bash
+  sudo systemctl start zmax-gs-render-stream.service   # 渲染 8816
+  sudo systemctl start zmax-gs-train-intel.service     # 训练 8814
+  sudo systemctl start zmax-gs-autocap.service zmax-gs-autotrain.service
+  systemctl status zmax-gs-render-stream.service --no-pager
+  journalctl -u zmax-gs-render-stream.service -n 50 --no-pager
+  curl -s http://10.163.149.123:8816/health             # gaussians/fps/dev=xpu/age_s
+  curl -s http://10.163.149.123:8814/health             # gpu/busy/jobs
+  curl -s http://10.163.149.123:8806/health             # 采集会话
+  ```
+- 不走 systemd 手起渲染（**先停 unit，否则 8816 被占**）：
+  ```bash
+  /home/intel/gsxpu-venv/bin/python /home/intel/zmax_map/tools/gs_render_stream_intel.py \
+    --ply /home/intel/zmax_data/gs_rt/out_merged_3k/gs.ply \
+    --cameras /home/intel/zmax_data/gs_rt/ds_merged_1124/cameras.json \
+    --report /home/intel/zmax_data/gs_rt/out_merged_3k/train_report.json \
+    --port 8816 --fps 6 --width 960 --quality 92 --sync off
+  # 或走轮换壳（端口/帧率/宽度/LIFE 由 env 传）
+  GSRENDER_PORT=8816 GSRENDER_FPS=6 GSRENDER_WIDTH=960 GSRENDER_LIFE=900 \
+    bash /home/intel/zmax_map/tools/gs_render_loop.sh
+  ```
+- 判活认内容不认 `is-active`：`8814 /health` 的 `dev=xpu`/`gpu` + `8816 /health` 的 `gaussians>0, fps>0, age_s` 秒级 + `/frame.jpg` 非 18 字节占位帧；页面那格先看 `8793 /gs/live/health`（代理到 550C:8816），再往下查渲染。
+
 老倪两条原话即架构铁律: 「把建好的图送到这里, 本来就有实景查看器」+「**4060 只是显示, 而 intel 要渲染好, 推流过来**」
 以及「现在的手臂相机没有动, 你要将 **3DGS 的视角与手臂相机同步**」。页面文案统一叫**「手臂相机」**(他明确要求把「机器人臂上 D405」改名, 不再露出 D405)。
 

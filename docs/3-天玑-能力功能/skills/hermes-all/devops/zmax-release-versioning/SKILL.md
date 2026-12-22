@@ -23,6 +23,11 @@ metadata:
    (实测记忆里记 5.50.753 而仓里 HEAD 已是 5.50.756)。`head -30 VERSION.md` + `grep -rn '5\.50\.\d{3}' tools/gui/studio.py | head -3`
    先定基线, 再 `bump_version.py --to <用户给的目标号>`。**用户给的目标号与当前号之间的号不补、不改** ——
    `bump_version.py` 会打印 `旧号 → 新号` 两行, 对不上就是基线读错了。
+1b. **被问「代码是 X.Y.Z 么 / 功能都同步了吗」先分清版本标签与 git 位置 + 报清同步边界**:
+   - 版本标签看 `VERSION.md`、`studio.py`、`update_checker.CURRENT_VERSION`、对方 `VERSION.txt`；git 看 `git log -1` + `git describe --tags`。HEAD 可能在 tag 之后很多提交（实见过 tag 后 207 个提交）⇒ 不能只答“是 X.Y.Z”掩盖代码比 tag 新，也不能只报 HEAD 让用户以为不是该版本；**两件分别写**。
+   - “同步了”要有对账：对目标机 `rsync -rnc` 或逐文件 md5 对比代码目录；`--update` 会因 mtime 跳过内容不同文件，必要时用 `scp`/`--checksum` 强制；每轮把差异清零（过滤掉 `skipping non-regular` 噪声）。
+   - 同步范围要明说：核心 `tools/src/deploy` + 关键 flow/hooks/home 同步 ≠ 全量 `zmax_data`/模型权重/训练产物/`external`/`docs`/`tests` 镜像；没做的目录/数据点名，不要答“所有功能都同步”让用户误解。
+
 2. **数据不靠 commit 保存。** `zmax_data/` **和 `data/`** 都在 `.gitignore` 里（画布真源 `data/database/zmax/sources/canvas/state_space_obs.json` 也在其中）⇒ 「保存数据」= **归档目录 + 清单 + sha256**,
    不是 `git add zmax_data`(会 fatal 或静默不入库)。实测 `git add data/.../state_space_obs.json` 直接回
    `The following paths are ignored by one of your .gitignore files` ⇒ 画布/配置改动的留档只能靠

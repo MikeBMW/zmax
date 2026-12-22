@@ -139,20 +139,14 @@ v4l2-ctl -d /dev/videoN --list-formats-ext   # 见到 MJPG/YUYV 才配叫"可采
 - 🔴 **别用 kill 当解法**: 守卫每几分钟把停掉的实例拉回来, 用户用一阵又被抢 ⇒ 正解是 `kind: "off"`(见上), kill 只是临时腾位并要说明会被拉回。
 - 汇报口径: 先说**谁占着**(进程名+参数, 一眼看出是推流服务而不是"微信坏了"), 再给两个选择, 代价一并写清。
 
-## 🌈 深度格(及任何"容器里生产、宿主读文件"的路)冻结 —— 看着像"没反映", 其实是生产者死了
+## 🌈 深度格（D405 深度图）唯一口径：实时源 = Orin 8794 `/depth.png` + 主机原子落盘
 
-8791 的深度格**不直连相机**: 真源是**容器 `ss-remote-tap` 内常驻的 `tools/ros_depth_stream.py`** 落的
-`~/zmax_ss_remote/zmax_scene/depth_raw.npy`(宿主只读它)。重启/容器重建后没人拉它,
-宿主就一直读旧图 —— 2026-09-28 实测冻结 **26.6h**(`age_s=95802 · frames_served=1 · dead=true`),
-而且这份旧深度会被**拼进慢层判据画面**, 一直在给"画面异常/时间戳不同步"扣分 → 抬高拒发率。
-
-- 判据: ①源文件 `mtime` 是否与同目录其它产物同时冻结 ②`sudo docker exec ss-remote-tap bash -lc
-  "ps -eo cmd | grep -c '[r]os_depth_stream.py'"` 是否 ≥1; `/stats.depth` 看 `frames_served` 是否递增。
-- 修法(官方用法, 分离运行): `sudo docker exec -d ss-remote-tap bash -lc 'source /opt/ros/humble/setup.bash &&
-  export ROS_DOMAIN_ID=0 && python3 /repo/tools/ros_depth_stream.py --hz 5 >> /tmp/depth_stream.log 2>&1'`;
-  修后实测: 源文件 0.1s 刷新 · `age_s` 0.3~1.4s · `stalled/dead=false` · 41~44KB/帧 · 重彩图 mean=121.3/非零 94.3%。
-- 别再忘: `tools/cam_stream_guard.py` 已有**判据 D**(容器进程不在 或 源文件龄>20s ⇒ 自动拉起, 正常静默),
-  `tools/boot_restore.sh` 开机补拉 + check ②b 体检。判据新增/改动后记得跑一次**故障复现**(杀进程→守护拉起→恢复静默)。
+- **首选实时源**：Orin `rs_sdk_hd.py` 的 `http://<orin>:8794/depth.png`，16 位 PNG、`848×480`、与臂上彩色同源同比例、原始单位 **0.1mm**；`GET 8794/` 的 `depth_age_s` 是源端新鲜度。
+- **主机落盘**：`tools/zmax_depth_pull.py`（`/usr/local/bin/zmax-depth-pull.py`，`zmax-depth-pull.service` 用 `gui-venv311` python）约 0.8s 轮询一次，**成功解码后才原子替换** `zmax_data/ss_live/zmax_scene/depth_raw.npy` 和 `depth_meta.json`，meta 的 `t/src_stamp_age_s` 只反映真实拉取结果。8791 的 depth worker 读它并用 `depth_colorize.py` 上色。
+- 🔴 **假新鲜陷阱**：旧拉取脚本 scp 旧 Orin 路径失败时仍把 `meta.t=now/src_stamp_age_s=0` 写下去，导致页面报 `age_s=0.0`，但 `depth_raw.npy` mtime 停在旧日期且是旧 `640×480` 画面——深度图与当前臂相机对不上。判据必须同时看 **raw mtime、raw shape、meta t**；拉取失败绝不能改时间戳。
+- 旧容器 `ss-remote-tap` 的 `ros_depth_stream.py` 在 ROS 话题无帧时不会更新 raw；切换源后停掉它，避免第二个 writer 互相覆盖。`scp/rsync` 会保留源 mtime，不能只凭 meta mtime 判活。
+- 验收：`/station/status` 的 `depth.online=true / age_s<2 / dead=false`，raw 几秒内 mtime 变化且 `(480,848)`，`/snapshot/depth.jpg` 顶部真值带显示 `848×480` 且与当前臂相机同视角。顶部真值带先看 w/h/valid/最近/中位/中心，再判画面。
+- 完整命令、旧故障复现、彩色化量程和参考脚本见 `references/station-depth-source.md`。
 
 ## 📡 面板要看“现场摄像头”时, 别接远端 ECS 快照 (2026-09-28 老倪: 「也不是现场摄像头」)
 
@@ -185,9 +179,27 @@ v4l2-ctl -d /dev/videoN --list-formats-ext   # 见到 MJPG/YUYV 才配叫"可采
 
 ## 🔌 本机不在产线网时，站点页**每一路**指向产线 IP 的源都必须走隧道
 
+### 550C 同在 guest 网段时，先改工位页里 550C 的硬编码地址
+
+- 判据与定 IP：`ip -br addr` 看本机是否在 guest 网段（本机实测 `10.163.148.97/23`）且产线 IP `192.168.23.70` 不通（ping 100% loss）。同网段扫 `8888/8806/8814/8816`，命中四口的即 550C（本机实测 guest IP **10.163.149.123**；`http://<ip>:8888/` 标题 = `Z-MAX 服务站 · Intel 550C`）。只改本机取数地址，不动 550C。
+- `tools/cam_live_stream.py` 里 550C 有 **4 处**硬编码，漏一处对应面板照旧断：`/gs/live.jpg` 与 `/gs/live/health`（8816，`ZMAX_GS_RENDER` 可覆盖）· `/arch_status` 的 L4 三路（8806 采集 / 8814 训练 / 8816 渲染）· `GOLD_DEFECT_URL`（8821）。收口为 `INTEL_HOST = os.environ.get("ZMAX_INTEL_HOST") or "<550C guest ip>"`，四处 url 一律拼 `INTEL_HOST`；保留 `ZMAX_GOLD_DEFECT_URL` 兜底。
+- 改完 **必须 `systemctl restart zmax-cam-live-stream`**（`cam_live_stream.py` 不是热读；只有 `station.html` 是 mtime 热读）。验收三证缺一不算通：`curl /gs/live.jpg` 200 且 `Content-Type:image/jpeg` + 几十 KB 真图 · `/gs/live/health` 有 `gaussians/fps/dev=xpu/age_s` · `/arch_status` 的 `l4` 有 `autocap_session/train_jobs/gpu/gs_gaussians`（不是空 dict）。再确认 `/station` 200、`8791` 仍 200。
+
+- 🔴 用户说「8793/station 改成 550C」/「`http://<550C>:8799/station` 打不开」= 要 **550C 的 nginx 8799 反代工位机 8793**，不只是改页面里的 550C 取数地址。同端口号两家主人不同，别混：工位机本机 `:8799` 是 dashboard_server，550C `:8799` 是 nginx（配置 `/etc/nginx/conf.d/zmax-station-8799.conf` 里的 `upstream zmax_station`）。
+  - 症状：TCP 能连但 **0 字节挂到超时**（`proxy_read_timeout 3600s` 把上游故障拖成浏览器转圈），连 550C 本机 `curl 127.0.0.1:8799/station` 也超时 —— 不是 404/502。根因是 upstream 写的是工位机旧 guest DHCP IP（换网/续租后失效），不是页面坏。
+  - 判据/修法：`ssh intel@<550C> "sudo -n cat /etc/nginx/conf.d/zmax-station-8799.conf"`，与本机 `ip -br addr` 的 guest IP 比对 → 先 `sudo -n cp` 备份 conf → 主 `server` 改成 `server <本机guest IP>:8793 max_fails=1 fail_timeout=5s;`（旧的产线 backup 可留）→ `sudo -n nginx -t && sudo -n systemctl reload nginx`。
+  - 验收：从本机 `curl http://<550C>:8799/station` 200（几百 KB）+ `/station/status` 200 + `/gs/live.jpg` 200。若 550C 的 guest WiFi 瞬断（ping 丢包/ARP incomplete/ssh 超时），先重试确认可达再判服务故障，别把闪断当配置错。
+
 判据（一眼定性）：8791 `/snapshot/<name>.jpg` 回 **503「该路还没有帧（检查相机/源）」**，而源头设备本身正常。
 本机只连办公室 WiFi、没插产线网卡时，`192.168.23.66:*` 与 `192.168.23.23:*` 都不可达 —— **不是相机坏，是 URL 指到了够不到的地址**。
 先 `ip -br addr` 确认本机没有 192.168.23.x 网卡，再改源；**别在相机那头排查**。
+
+### Orin 也换到 Corp-Guest 网段时：arm 源直接改指 Orin 的 guest IP，别死守 192.168.23.66
+
+- 症状：`station` 其他格能看到 550C/3DGS，只有手臂相机空；`/station/status` 里 `arm.online=false`、`arm.err` 是连 `192.168.23.66` 超时（8791 日志 `读帧失败`）。同机 `cam_live_stream` 和 `ssh` 配置里的 `orin`/`orin-lan` 都还写着旧产线地址，而 Orin 已和本机、550C 同处 guest 网。
+- 定位 Orin 当前地址：在本机 guest 同网段扫 `8792/8794/8797`（或 `ssh` 逐台认 hostname），不要假设旧 IP；`curl -m 4 -o /dev/null -w '%{http_code}' http://<orin-guest-ip>:8794/frame.jpg` 为 200 即可直连。Orin 上 `rs_sdk_hd.py`（`RS_PORTS=8792,8794`）两端口是同一路相机，改一个源即可。
+- 改两处，**两处都要热加载**：① `~/.ssh/config` 的 `Host orin` / `Host orin-lan` 的 `HostName` 改成实测 guest IP（否则 `zmax-orin-legs` 等 ssh 隧道一直重启失败）；② `zmax-cam-live-stream.service.d/*.conf` 中实际生效的 `--arm-http` 候选源改成 `http://<orin-guest-ip>:8794/frame.jpg,http://<orin-guest-ip>:8792/frame.jpg,http://127.0.0.1:18792/frame.jpg`。drop-in 按字典序合并，`zzz-local-src-auto.conf` 会覆盖 `zz-arm-direct.conf`；逐个查 `grep -l -- '--arm-http' /etc/systemd/system/zmax-cam-live-stream.service.d/*.conf`，改完 **先 `daemon-reload` 再 restart**，否则 restart 仍带旧 ExecStart。
+- 验收（经 550C 也要验）：本机与 `http://<550C>:8799/station/status` 的 `arm.online=true`、`fps≈25`、`age_s≈0.02`；`/snapshot/arm.jpg` 200（约 44KB，image/jpeg）且 `/snapshot/overlay_arm.jpg` 200（约 57KB）；Orin 或 550C 网络偶发瞬断时先重试一次，不要马上下结论服务坏了。
 
 ⚠️ **修好用户问的那一格不等于修好页面**：同一根因会同时打死所有写着产线 IP 的格
 （arm · aoi_gold 判据图 · aoi_gold_raw 整板原图 · aoi_surface · depth）。改完一次要把每格都取一张验过再回话，
@@ -213,6 +225,16 @@ zmax-orin-aoi-fwd : ssh -NT -p 22022 -L 127.0.0.1:10082:192.168.23.23:10082 \
   本机没有第二台 USB 相机时**别让这一格空着**：启动器按「550C 隧道 → ECS 中转」顺序探，探到哪个用哪个并把来源打印出来。
   该 unit 曾 `NRestarts=96` 长期崩（跳板口变更后 `Connection to UNKNOWN port 65535 timed out`），
   先修跳板再加它——先查 8812 有没有响应，再看 unit 状态。
+- 🔴 **有 `--local2-url` 却被静默关掉 = `--no-local2` 默认值陷阱**：`--no-local2` 默认原为 `not os.environ.get("ZMAX_CAM_LOCAL")`；
+  工位机 drop-in 为释放笔记本相机只写 `--no-local`、没设 `ZMAX_CAM_LOCAL=1` ⇒ `local2` 线程根本不启动：
+  `/station/status` 里 `local2.online=false`、`label=""`、`frames_served=0`，中央相机格黑屏，但 8812 隧道和
+  `zmax-usb-cam-http` 实际都是 200。判据：`/proc/<pid>/cmdline` 确实有 `--local2-url`，而启动日志没有「相机② 网络」行
+  ⇒ 是参数闸不是源坏。修法：`--no-local2` 默认改 `False`（只有显式 flag 才关闭），有 `--local2-url` 就启动；
+  重启后验 `/station/status` 的 `local2.online=true`、`label` 非空、`frames_served` 递增和 `/snapshot/local2.jpg` 200；
+  550C 的 `:8799/station` 只是反代到工位机 `:8793`，同样要验 `local2.online=true`。
+- **`8799/station` 是否实时看 `age_s/fps`，不是看 200**：nginx 反代关缓存后主相机 `age_s≈0`、overlay `≈0.1s`，
+  页面轮询 local2 400ms / arm 600ms / depth 1500ms / 状态 5s；AOI 源本身低帧率。它是准实时监控页，
+  不是 30fps 连续视频——汇报要把“相机源 fps”和“页面刷新周期”分开说。
 - **第三条路 = ECS 中转（源侧推帧）**：设备上只读推帧 `POST /api/relay/cam/push?cam=<name>`（body 就是 JPEG 字节），
   本机/网页读 `GET /api/snapshot/<name>`。⚠️ `/api/relay/cam/<name>.jpg` 是 404；`/cam/latest.jpg` 会回**几周前的归档快照**
   （永远 200）—— 拿它当实时画面就是把旧图说成现场。契约细节、push→回读 md5 验证与测试帧清理见
@@ -657,6 +679,7 @@ D405 彩色 profile 实测（pyrealsense 枚举）：`1280×720@30/15` · `848×
 - 帧率/IP/体积都写实测值，不写"应该"。
 
 ## 支持文件
+- `references/station-depth-source.md` — D405 深度源口径：Orin 8794 `/depth.png`、`zmax_depth_pull.py` 原子落盘、假新鲜 meta 陷阱、验收命令
 - `references/ecs-cam-relay-and-intel-tunnel.md` — 本机不在产线网时的三条取流路：Orin 反代(臂) · 550C:8812 隧道(中央相机) ·
   ECS 中转 push/pull 契约(含 `/cam/latest.jpg` 会回几周前归档的坑 · push→回读 md5 验证 · 测试帧必须清掉)
 - `references/remote-usb-cam-as-station-tile.md` — 把**另一台机器**的 USB 相机接成工位页一格（源端 `/snap.jpg` +

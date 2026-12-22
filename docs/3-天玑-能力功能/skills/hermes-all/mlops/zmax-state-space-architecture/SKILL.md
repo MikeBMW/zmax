@@ -20,6 +20,22 @@ description: "Use when 状态空间画布 debug/框架化 — 统一 hook 执行
 
 详表、命令与边界：`references/unified-hook-executor.md`。
 
+## 产品级封装：lerobot.state_space（v1 框架 + 服务契约）
+
+- 统一机器人对象 `SceneRobot`（`robot.leftArm` / `robot.rightArm` + `/api/v1/state-space/robot*`）的 API、超时判据与验收口径见 `references/scene-robot-unified-api.md`。
+
+- 用户要求「封装成良好工程框架 / 定义产品级 API 与服务接口」时：新建 `src/lerobot/state_space/` 门面包旧实现，**不重写执行逻辑**（runtime 全部委托 legacy `status_payload/nodes_payload/hook_node/call_node_hook/run_hooked`），旧路由 `/space/state-space/*` 一行不动；新 API 用独立版本前缀 `/api/v1/state-space`。
+- 模块：`graph.py`（FlowGraph 唯一读 `state_space_obs.json`，Kahn 拓扑 + 环报告不抛错）、`bus.py`（MemoryBus 包统一单表）、`hooks.py`（HookRegistry 委托 legacy 保持注册表格式）、`runtime.py`（StateSpaceRuntime 唯一 Python 门面）、`service.py`（handle_get/handle_post + OpenAPI 3.0.3）、`errors.py/models.py`（统一信封与 400/404/502/500/504 错误码）、`scene_robot.py`（SceneRobot 统一机器人对象：leftArm/rightArm）、`__main__.py` CLI。
+- 信封：成功 `{ok:true, api_version:"v1", service, data, meta}`；失败 `{ok:false, error:{code,message,detail}, meta}` + 对应 HTTP 状态码。`GET .../openapi.json` 自描述；`POST /bus/clear` 必须带 topic 或 node_id，禁止整表清空。
+- 挂载：`space_server.py` 的 GET/POST 在 legacy `/space/state-space` 分支**之前**按前缀分流；POST 先校验 Content-Length 再读 body。验收：新 API 全 200 + POST `/bus/call VEH.5.257` 成功 + 旧路由全 200 + `systemctl --failed` 空。
+- 测试用 stdlib unittest（`gui-venv311` 无 pytest）：`PYTHONPATH=src:tools:tests gui-venv311/bin/python -m unittest test_state_space_framework -v`；跑前后核对 `zmax_data/state_space_hooks.json` sha256 不变。
+- 常见坑：`space_unified_bus.get_state` 没有 `with_value`（用 `raw=True` 再 `_UB._state_view`）；总线是进程内表，独立测试进程 n=0 正常；OpenAPI paths 字典同名键会覆盖（GET/POST 合并进同一个 dict）；`browser_snapshot` 紧跟 navigate 可能只看到空卡片标题，需用 `browser_console` 读 innerText 复核。
+- 统一机器人对象：`StateSpaceRuntime.robot` / `SceneRobot()` 暴露 `leftArm`/`rightArm`（别名 L/R）：`set_q` / `set_q_deg` / `jog(joint 1..6, delta_deg)` / `move_tcp` / `home` / `status` / `q_deg` / `tcp`；底层 `POST /space/skill/exec {op:joint|tcp, wait:true}` → scene cmd 队列 → 场景页 `_execSceneCmd`，`real_send=false` 只动 Three.js 仿真臂；场景页必须开着（`arm_state.json` `page_connected=true`）才能回执，否则 `wait_cmd` 超时。
+- `/space/skill/exec` 在 wait 超时时返回顶层 `ok:false` 但 `result.timeout=true` 且无 `err`：客户端必须先判 `result.timeout` 再判 `ok`，分别抛 `RobotTimeoutError(504)` / `RobotCommandError(502)`。
+- lerobot 原生 `Robot` 抽象 (`src/lerobot/robots/robot.py`) 与 `robots/zmax/zmax_robot.py`(L2/L3/L4) 是 mock 骨架(TODO gRPC)，不接当前摆盘场景，也不被状态空间画布调用；被问「状态空间是不是 lerobot Robot 框架」时如实说明两层分离，SceneRobot 是本次新增的统一门面。
+
+详表与全部踩坑：`references/state-space-framework-api.md`。
+
 ## 昼夜双模 (Day-Night World Model, 2026-11-21 定调)
 
 状态空间不是一个常驻推理环，而是 **两个相位 + 一道闸门**：白天只写噪声日志，夜间只产候选先验，候选过闸才原子切换。

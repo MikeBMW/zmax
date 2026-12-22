@@ -70,7 +70,7 @@ PY
 
 ## 坑
 - `transformers` 的 `torch_dtype` 已弃用、`pad_token_id` 越界之类的告警不影响加载，不要在汇报里当风险。
-- 加载会联网拉基座权重，除非 `HF_HOME` 指向本地缓存 —— 无网环境下先确缓存里有。
+- **服务化加载在无外网环境会卡几分钟**: 先确认 `HF_HOME` 缓存里已有模型快照（如 `models--*/snapshots/*`）；否则 `huggingface_hub` 对每个配置/模板文件发 HEAD，日志刷 `Network is unreachable ... Retrying in 8s`（重试 5 次），端口 `/health` 可能 200 但 `/status` 长时间 `loading:true`、`load_s:null`。给加载模型的 systemd unit 加 drop-in：`Environment=HF_HUB_OFFLINE=1` + `Environment=TRANSFORMERS_OFFLINE=1`，`daemon-reload && restart`。判据只看 `/status` 的 `loaded`/`load_s`（本地缓存实测从卡几分钟降到 ~10s），不要把端口 200 当加载完成。
 - 同一台机器上"之前跑过"的痕迹可能在 `zmax_data/reports/*.log`：`grep num_total_params` `grep mem_gb` 就能拿到
   当时的参数量/步速/显存，是回答"跑过么"最快的一手证据。
-- 本仓 SmolVLA(L3, ±LeWM) 的具体路径/实测数字: `references/smolvla-lew-zmax.md`。
+- 本仓 SmolVLA(L3, ±LeWM) 的具体路径/实测数字/服务化页面入口: `references/smolvla-lew-zmax.md`。
