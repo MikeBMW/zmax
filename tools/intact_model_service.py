@@ -854,8 +854,10 @@ def _dit_model():
                      depth=int(cfg["depth"]), heads=int(cfg["heads"]),
                      dropout=float(cfg.get("dropout", 0.0))).eval()
     m.load_state_dict(payload["state_dict"])
-    if torch.cuda.is_available():
-        m = m.to("cuda")                                     # DiT 21M 参数很小; 上 GPU 让 K=8 集合推理 <0.5s
+    _dv = ("cuda" if torch.cuda.is_available() else
+           ("xpu" if (hasattr(torch, "xpu") and torch.xpu.is_available()) else None))
+    if _dv:
+        m = m.to(_dv)                                        # DiT 21M 参数很小; 上 GPU/XPU 让 K=8 集合推理 <0.5s
     _DIT.update({"model": m, "ready": True, "payload": payload, "weights": DIT_W,
                  "why": None, "meta": payload.get("meta"), "metrics": payload.get("metrics"),
                  "cond_spec": payload.get("cond_spec"), "stats": payload.get("stats")})
@@ -1066,8 +1068,10 @@ def _dit_goal_model():
                      dropout=float(cfg.get("dropout", 0.0))).eval()
     m.load_state_dict(payload["state_dict"])
     m = m.float()
-    if torch.cuda.is_available():
-        m = m.to("cuda")
+    _dv = ("cuda" if torch.cuda.is_available() else
+           ("xpu" if (hasattr(torch, "xpu") and torch.xpu.is_available()) else None))
+    if _dv:
+        m = m.to(_dv)
     _DIT_GOAL.update({"model": m, "ready": True, "payload": payload, "weights": DIT_GOAL_W,
                       "why": None, "meta": payload.get("meta"), "metrics": payload.get("metrics"),
                       "cond_spec": payload.get("cond_spec"), "stats": payload.get("stats")})

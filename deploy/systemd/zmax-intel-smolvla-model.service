@@ -1,0 +1,23 @@
+[Unit]
+Description=Z-MAX Intel 550C SmolVLA+LeWM model service (port 8892, XPU)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=intel
+WorkingDirectory=/home/intel/zmax_models
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONPATH=/home/intel/zmax_models/pylibs:/home/intel/zmax_models/tools:/home/intel/zmax_models/src
+Environment=HF_HOME=/home/intel/zmax_models/zmax_data/hf
+Environment=HF_HUB_OFFLINE=1
+Environment=TRANSFORMERS_OFFLINE=1
+Environment=SMOLVLA_DEVICE=xpu
+Environment=SMOLVLA_CKPT=/home/intel/zmax_models/outputs/train/smolvla_lew_v10_1h/checkpoints/004000/pretrained_model
+Environment=SMOLVLA_SCENE_HEAD=/home/intel/zmax_models/zmax_data/stable-wm-cache/checkpoints/smolvla_scene_head_vit_left/action_model.pt
+ExecStart=/home/intel/gsxpu-venv/bin/python -u /home/intel/zmax_models/tools/smolvla_model_service.py --unix /home/intel/zmax_models/zmax_data/run/smolvla_model.sock --port 8892 --host 127.0.0.1 --warm
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

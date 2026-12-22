@@ -191,7 +191,8 @@ def _warmup() -> dict:
                 params_m = round(sum(p.numel() for p in model.model.parameters()) / 1e6, 3)
             except Exception:                                   # noqa: BLE001
                 params_m = None
-            dev = str(getattr(model, "device", "cpu") or "cpu")
+            _env_dev = (os.environ.get("YOLO_DEVICE") or "").strip()
+            dev = _env_dev or str(getattr(model, "device", "cpu") or "cpu")
             _M["model"] = model
             _ST.update({
                 "loaded": True, "loading": False,
@@ -278,7 +279,7 @@ def _scene_vision(frames, imgsz=None, conf=None) -> dict:
             out = _TYB.run_frames(frames, weights=_ST["ckpt"],
                                   imgsz=int(imgsz or IMGSZ),
                                   conf=float(conf if conf is not None else CONF),
-                                  model=_M["model"])
+                                  model=_M["model"], device=_ST.get("device"))
         except Exception as e:                                  # noqa: BLE001
             _ST.update({"calls": _ST["calls"] + 1,
                         "err_calls": _ST["err_calls"] + 1,
@@ -299,6 +300,30 @@ def _scene_vision(frames, imgsz=None, conf=None) -> dict:
                     "last_ms": ms, "last_dets": total,
                     "last_frames": len(frames), "last_counts": counts,
                     "last_ts": _now()})
+        # 数据空间用: 落一份「最近一次真实感知的 bbox 列表」给统一数据空间展示 (只存位置, 不存图像)
+        try:
+            _compact = []
+            for _fr in out.get("frames") or []:
+                for _b in _fr.get("boxes_3d") or []:
+                    _compact.append({
+                        "side": _fr.get("side"),
+                        "cls": _b.get("class_name") or str(_b.get("class_id")),
+                        "conf": _b.get("conf"),
+                        "center_mm": _b.get("center_mm"),
+                        "bbox_2d": _b.get("bbox_2d"),
+                        "yaw_deg": _b.get("yaw_deg"),
+                        "top_z_mm": _b.get("top_z_mm"),
+                    })
+            _fp = os.path.join(ROOT, "zmax_data", "ss_live", "yolo_last_boxes.json")
+            os.makedirs(os.path.dirname(_fp), exist_ok=True)
+            _tmp = _fp + ".tmp"
+            with open(_tmp, "w", encoding="utf-8") as _f:
+                json.dump({"ok": True, "ts": time.time(), "ts_iso": _now(),
+                           "weights": out.get("weights"), "frames": len(frames),
+                           "n": len(_compact), "boxes": _compact}, _f, ensure_ascii=False)
+            os.replace(_tmp, _fp)
+        except Exception:                                      # noqa: BLE001
+            pass
         return out
 
 

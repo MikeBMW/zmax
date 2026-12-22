@@ -62,6 +62,28 @@ def _model_api(sub, method="GET", body=None, timeout=None, svc="intact"):
     """
     import http.client
     import socket
+    to = timeout or (1800 if sub == "/warmup" else 120)
+    _remote = (os.environ.get("ZMAX_MODEL_REMOTE") or "").strip().rstrip("/")
+    if _remote:
+        from urllib.parse import urlsplit as _usplit
+        _u = _usplit(_remote)
+        _rp = (_u.path.rstrip("/")) + "/" + str(svc) + (sub if str(sub).startswith("/") else "/" + str(sub))
+        _rc = http.client.HTTPConnection(_u.hostname or "127.0.0.1", _u.port or 80, timeout=to)
+        try:
+            _rdata = json.dumps(body or {}, ensure_ascii=False).encode("utf-8") if method == "POST" else None
+            _rc.request(method, _rp, body=_rdata, headers={"Content-Type": "application/json"})
+            _rr = _rc.getresponse()
+            return _rr.status, _rr.read().decode("utf-8", "ignore")
+        except Exception as e:                               # noqa: BLE001
+            return 503, json.dumps({
+                "ok": False,
+                "reason": "远端模型服务不可用 (%s %s%s): %s: %s" % (_remote, svc, sub, type(e).__name__, e),
+            }, ensure_ascii=False)
+        finally:
+            try:
+                _rc.close()
+            except Exception:                                # noqa: BLE001
+                pass
     _f, _start, _unit = SVC.get(svc, SVC["intact"])
     _sockdir = os.environ.get("ZMAX_MODEL_SOCK_DIR") or os.path.join(REPO, "zmax_data", "run")
     sock = os.environ.get("ZMAX_MODEL_SVC_SOCK") or os.path.join(_sockdir, _f)
@@ -77,7 +99,6 @@ def _model_api(sub, method="GET", body=None, timeout=None, svc="intact"):
             s.connect(self.path_unix)
             self.sock = s
 
-    to = timeout or (1800 if sub == "/warmup" else 120)
     conn = _UnixConn(sock, to)
     try:
         data = json.dumps(body or {}, ensure_ascii=False).encode("utf-8") if method == "POST" else None
@@ -713,6 +734,26 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": "plan post: %s" % e}, ensure_ascii=False),
                                   "application/json; charset=utf-8")
+        # 🧱 状态空间工程框架 产品 API v1 POST (/api/v1/state-space)
+        if u.startswith("/api/v1/state-space"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 1024 * 1024:
+                    return self._send(413, json.dumps({"ok": False, "api_version": "v1",
+                        "error": {"code": "VALIDATION_ERROR", "message": "body too large"}},
+                        ensure_ascii=False), "application/json; charset=utf-8")
+                try:
+                    body = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+                except Exception:                              # noqa: BLE001
+                    body = None
+                import lerobot.state_space.service as _SSFW
+                code, out = _SSFW.handle_post(u[len("/api/v1/state-space"):], body)
+                return self._send(code, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "api_version": "v1",
+                    "error": {"code": "INTERNAL_ERROR", "message": "state-space api: %s" % e}},
+                    ensure_ascii=False), "application/json; charset=utf-8")
         # 🧠 状态空间整体工程服务 POST: hook/unhook/suspend_all/layout
         if u.startswith("/space/state-space/"):
             try:
@@ -764,18 +805,57 @@ class H(BaseHTTPRequestHandler):
                     return self._send(400, json.dumps({"ok": False, "err": "frames 1~4"}), "application/json")
                 _t0 = time.time()
                 _engine = "inproc-yolo3d"
-                try:
-                    import inproc_model_host as _IMH
-                    _mod = _IMH.get_module("yolo")
-                except Exception:                                  # noqa: BLE001
-                    _mod = None
-                if _mod is None:
-                    import yolo_model_service as _mod                # 兜底: 同进程直接 import, 仍不起子进程
-                    _engine = "direct-yolo3d"
-                out = _mod.scene_vision(frames, imgsz=body.get("imgsz"), conf=body.get("conf"))
+                import os as _osr
+                import json as _jsr
+                _remote_y = (_osr.environ.get("ZMAX_MODEL_REMOTE") or "").strip()
+                if _remote_y:
+                    _engine = "remote-intel-yolo3d"
+                    _rc, _rb = _model_api("/infer", "POST",
+                                          {"frames": frames, "imgsz": body.get("imgsz"), "conf": body.get("conf")},
+                                          timeout=120, svc="yolo")
+                    try:
+                        out = _jsr.loads(_rb) if isinstance(_rb, str) else _rb
+                    except Exception:                              # noqa: BLE001
+                        out = {"ok": False, "reason": "remote yolo bad json: %s" % str(_rb)[:200]}
+                else:
+                    try:
+                        import inproc_model_host as _IMH
+                        _mod = _IMH.get_module("yolo")
+                    except Exception:                              # noqa: BLE001
+                        _mod = None
+                    if _mod is None:
+                        import yolo_model_service as _mod            # 兜底: 同进程直接 import, 仍不起子进程
+                        _engine = "direct-yolo3d"
+                    out = _mod.scene_vision(frames, imgsz=body.get("imgsz"), conf=body.get("conf"))
                 if isinstance(out, dict):
                     out["server_ms"] = round((time.time() - _t0) * 1000.0, 1)
                     out["engine"] = _engine
+                    if _remote_y:
+                        try:
+                            _compact = []
+                            for _fr in out.get("frames") or []:
+                                for _b in _fr.get("boxes_3d") or []:
+                                    _compact.append({
+                                        "side": _fr.get("side"),
+                                        "cls": _b.get("class_name") or str(_b.get("class_id")),
+                                        "conf": _b.get("conf"),
+                                        "center_mm": _b.get("center_mm"),
+                                        "bbox_2d": _b.get("bbox_2d"),
+                                        "yaw_deg": _b.get("yaw_deg"),
+                                        "top_z_mm": _b.get("top_z_mm"),
+                                    })
+                            _fp = os.path.join(REPO, "zmax_data", "ss_live", "yolo_last_boxes.json")
+                            os.makedirs(os.path.dirname(_fp), exist_ok=True)
+                            _tmp = _fp + ".tmp"
+                            with open(_tmp, "w", encoding="utf-8") as _f:
+                                _jsr.dump({"ok": True, "ts": time.time(),
+                                           "ts_iso": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                           "weights": "yolo_tray_mod3d_pose.pt@intel-550c",
+                                           "frames": len(frames), "n": len(_compact), "boxes": _compact},
+                                          _f, ensure_ascii=False)
+                            os.replace(_tmp, _fp)
+                        except Exception:                          # noqa: BLE001
+                            pass
                     # 缓存本帧真实场景图: 自动调度的 models 阶段 (SmolVLA/INTACT-DiT) 与状态空间 hook 共用
                     try:
                         import os as _os2
@@ -1327,6 +1407,46 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "three: %s" % e, "text/plain; charset=utf-8")
 
+        # 🌐 统一数据空间服务 (/space/dataspace): 单表 topic(记忆总线 + 摆盘场景) + 实时页面
+        if p in ("/space/dataspace", "/space/dataspace.html", "/space/dataspace/index.html",
+                 "/space/data-space", "/space/data-space.html"):
+            try:
+                import space_dataspace_service as _DS
+                return self._send(200, _DS.page_bytes(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "dataspace page: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/dataspace.json", "/space/dataspace/topics.json",
+                 "/space/dataspace/topics", "/space/data-space.json"):
+            try:
+                import space_dataspace_service as _DS
+                return self._send(200, json.dumps(_DS.topics_payload(), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "dataspace: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
+        if p.startswith("/space/dataspace/"):
+            try:
+                import space_dataspace_service as _DS
+                code, out = _DS.dispatch_get(p[len("/space/dataspace"):])
+                if isinstance(out, (bytes, bytearray)):
+                    return self._send(code, out, "text/html; charset=utf-8")
+                return self._send(code, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "dataspace: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
+
+        # 🧱 状态空间工程框架 产品 API v1 (/api/v1/state-space): 统一封装
+        if p.startswith("/api/v1/state-space"):
+            try:
+                import lerobot.state_space.service as _SSFW
+                code, out = _SSFW.handle_get(p[len("/api/v1/state-space"):], qs)
+                return self._send(code, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "api_version": "v1",
+                    "error": {"code": "INTERNAL_ERROR", "message": "state-space api: %s" % e}},
+                    ensure_ascii=False), "application/json; charset=utf-8")
         # 🧠 状态空间整体工程服务 (/space/state-space): 画布 + 每节点 hook
         if p in ("/space/state-space", "/space/state-space.html", "/space/state-space/index.html"):
             try:
@@ -1752,6 +1872,12 @@ class H(BaseHTTPRequestHandler):
         if p == "/space/model/yolo.json":
             try:
                 _c, _b = _model_api("/status", "GET", timeout=5, svc="yolo")
+                return self._send(_c, _b, "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": str(e)}), "application/json")
+        if p == "/space/model/smolvla.json":
+            try:
+                _c, _b = _model_api("/status", "GET", timeout=5, svc="smolvla")
                 return self._send(_c, _b, "application/json; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": str(e)}), "application/json")

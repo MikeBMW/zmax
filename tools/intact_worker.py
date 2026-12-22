@@ -69,17 +69,19 @@ def _prep_images(info: dict, log) -> str:
         v = info.get(k)
         if not torch.is_tensor(v) or v.ndim < 3 or v.shape[-3] != 3:
             continue
-        mn, mx = float(v.min()), float(v.max())
-        m, s = _stats_like(v)
+        # Intel XPU level_zero 对 min/max 归约有 UNSUPPORTED_FEATURE；统计与归一化放到 CPU 再做，结果搬回原设备
+        v_cpu = v.detach().to("cpu").to(torch.float32)
+        mn, mx = float(v_cpu.min()), float(v_cpu.max())
+        m, s = _stats_like(v_cpu)
         if mx > 2.0:                       # 0~255 量级 (h5/引擎原生帧)
-            v = (v.to(torch.float32) / 255.0 - m) / s
+            v_cpu = (v_cpu / 255.0 - m) / s
             acts.append(f"{k}:0-255→/255+ImageNet")
         elif mn >= -0.01 and mx <= 1.01:   # 已 /255 但没做 ImageNet (如 skill 自检脚本)
-            v = (v.to(torch.float32) - m) / s
+            v_cpu = (v_cpu - m) / s
             acts.append(f"{k}:0-1→+ImageNet")
         else:                              # 已是归一化量级 → 原样 (防重复归一化)
             acts.append(f"{k}:已归一化(原样)")
-        info[k] = v
+        info[k] = v_cpu.to(v.device) if str(v.device) != "cpu" else v_cpu
     return ", ".join(acts)
 
 

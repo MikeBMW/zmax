@@ -1,0 +1,25 @@
+[Unit]
+Description=Z-MAX Intel 550C INTACT-JEPA model service (port 8893, XPU)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=intel
+WorkingDirectory=/home/intel/zmax_models
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONPATH=/home/intel/zmax_models/pylibs:/home/intel/zmax_models/tools:/home/intel/zmax_models/src
+Environment=HF_HUB_OFFLINE=1
+Environment=TRANSFORMERS_OFFLINE=1
+Environment=STABLEWM_HOME=/home/intel/zmax_models/zmax_data/stable-wm-cache
+Environment=INTACT_DEVICE=xpu
+Environment=INTACT_RUNTIME=root
+Environment=INTACT_POLICY=intact_scene_vit_r
+Environment=INTACT_TASK=optical_insert
+Environment=INTACT_REPO=/home/intel/zmax_models/external/INTACT-JEPA
+ExecStart=/home/intel/gsxpu-venv/bin/python -u /home/intel/zmax_models/tools/intact_model_service.py --unix /home/intel/zmax_models/zmax_data/run/intact_model.sock --port 8893 --host 127.0.0.1 --warm
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

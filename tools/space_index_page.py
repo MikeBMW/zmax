@@ -40,6 +40,12 @@ ITEMS = [
      "页面 4 个按钮点了必出结果 (原文 JSON), 权重路径/时间/大小/显存/调用计数/最近错误全可查 · "
      "源 tools/space_model_page.py + tools/intact_model_service.py",
      "2026-12-13 10:20"),
+    ("model/smolvla", "★ SmolVLA + LeWM 模型服务 (L3 · SmolVLM2-500M + SmolVLA expert + DiT action)",
+     "625.2M 参数 · VLM SmolVLM2-500M · 动作 4 维 / chunk 7 · 39D 状态 · 64×64 图像 · 已加载 cuda (27.4s)",
+     "页面 /space/model/smolvla · API /space/model/api/smolvla/{status, warmup, sample, stage/encode, stage/lew, stage/policy, pipeline, infer, reset}; "
+     "真机量纲反归一化 (unnorm_out=false); scene head smolvla_scene_head_vit_left; "
+     "源 tools/space_smolvla_page.py + space_smolvla_bridge.py",
+     "2026-12-22 14:55"),
     ("model/intact", "★ INTACT 模型服务 (L4 · 论文策略 JEPA + recovery_delta)",
      "权重 weights_epoch_5.pt 80.9 MB · action_dim=25 · 内部 unix socket · 不占端口 · 当前未加载",
      "页面 /space/model/intact · API /space/model/api/intact/{status,warmup,selftest,infer,reset}; "

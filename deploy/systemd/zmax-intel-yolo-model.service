@@ -1,0 +1,20 @@
+[Unit]
+Description=Z-MAX Intel 550C YOLO3D model service (port 8891, XPU)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=intel
+WorkingDirectory=/home/intel/zmax_models
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONPATH=/home/intel/zmax_models/tools:/home/intel/zmax_models/src
+Environment=YOLO_DEVICE=xpu
+Environment=YOLO_IMGSZ=768
+Environment=HF_HUB_OFFLINE=1
+ExecStart=/home/intel/train_venv/bin/python -u /home/intel/zmax_models/tools/yolo_model_service.py --unix /home/intel/zmax_models/zmax_data/run/yolo_model.sock --port 8891 --host 127.0.0.1 --warm
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

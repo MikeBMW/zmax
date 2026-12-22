@@ -25,7 +25,7 @@ def decode_img(s):
     return cv2.imdecode(arr, cv2.IMREAD_COLOR)
 
 
-def run_frames(frames, weights=None, imgsz=768, conf=0.25, model=None):
+def run_frames(frames, weights=None, imgsz=768, conf=0.25, model=None, device=None):
     """对场景顶视帧做真实 YOLO3D 推理 (YOLO11n-Pose + PnP/平面约束).
 
     可直接在 Python 进程内调用 (debug 单步也走这里), CLI 与 8888 服务共用同一口径。
@@ -43,7 +43,9 @@ def run_frames(frames, weights=None, imgsz=768, conf=0.25, model=None):
             continue
         cam = fr.get("cam") or {}
         K, Rwc, twc = cam_from_meta({"cam": cam})
-        res = model.predict(im, imgsz=imgsz, conf=conf, verbose=False)[0]
+        _dev = device or os.environ.get("YOLO_DEVICE") or None
+        res = model.predict(im, imgsz=imgsz, conf=conf, verbose=False,
+                            **({"device": _dev} if _dev else {}))[0]
         boxes = []
         if res.keypoints is not None and len(res.boxes):
             bxy = res.boxes.xyxy.cpu().numpy()
