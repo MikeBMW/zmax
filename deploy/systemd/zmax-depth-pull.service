@@ -1,0 +1,12 @@
+[Unit]
+Description=Z-MAX 深度拉取 (Orin D405 depth_raw.npy → 4060 zmax_scene, 供 8793 深度窗口)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/home/ubuntu/zmax/gui-venv311/bin/python /usr/local/bin/zmax-depth-pull.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
