@@ -2919,7 +2919,10 @@ def _aoi_guide_move(port: int = 10082, max_step_mm: float = 5.0, speed: float = 
     return out
 
 
-GOLD_DEFECT_URL = os.environ.get("ZMAX_GOLD_DEFECT_URL", "http://192.168.23.70:8821")
+# 🛰 550C 现在与工控机同在 guest 局域网 (2026-12-22 实测 10.163.149.123:8806/8814/8816/8821 通);
+# 可用 ZMAX_INTEL_HOST / ZMAX_GOLD_DEFECT_URL 覆盖
+INTEL_HOST = os.environ.get("ZMAX_INTEL_HOST") or "10.163.149.123"
+GOLD_DEFECT_URL = os.environ.get("ZMAX_GOLD_DEFECT_URL", "http://%s:8821" % INTEL_HOST)
 
 def _gold_true_verdict(lr):
     """从 10082 /last_result 合成**真判决**(不信 finger_det.verdict)。
@@ -3084,9 +3087,9 @@ def _arch_status() -> dict:
         out["l3"] = {}
     # L4: 550C 三路
     l4 = {}
-    for key, url in (("autocap", "http://192.168.23.70:8806/health"),
-                     ("train", "http://192.168.23.70:8814/health"),
-                     ("gs", "http://192.168.23.70:8816/health")):
+    for key, url in (("autocap", "http://%s:8806/health" % INTEL_HOST),
+                     ("train", "http://%s:8814/health" % INTEL_HOST),
+                     ("gs", "http://%s:8816/health" % INTEL_HOST)):
         try:
             with _u.urlopen(url, timeout=3.0) as r:
                 d = json.loads(r.read().decode("utf-8", "ignore"))
@@ -6768,7 +6771,7 @@ class Handler(BaseHTTPRequestHandler):
            而 Intel 上 8816 是 0.0.0.0 监听, 本机直连 192.168.23.70:8816 是通的(实测 200/11KB)。
            ⇒ 改成可配置基址, 默认直连 Intel; 要回到隧道就设 ZMAX_GS_RENDER=http://127.0.0.1:8816。
         """
-        _base = os.environ.get("ZMAX_GS_RENDER", "http://192.168.23.70:8816").rstrip("/")
+        _base = os.environ.get("ZMAX_GS_RENDER", "http://%s:8816" % INTEL_HOST).rstrip("/")
         try:
             r = urllib.request.urlopen(_base + "/frame.jpg", timeout=6)
             b = r.read()
@@ -6781,7 +6784,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send_gs_live_health(self):
         """Intel 渲染器的健康/帧率透传(页面与 curl 取证用)。基址同上, 默认直连 Intel:8816。"""
-        _base = os.environ.get("ZMAX_GS_RENDER", "http://192.168.23.70:8816").rstrip("/")
+        _base = os.environ.get("ZMAX_GS_RENDER", "http://%s:8816" % INTEL_HOST).rstrip("/")
         try:
             r = urllib.request.urlopen(_base + "/health", timeout=5)
             self._send(200, "application/json; charset=utf-8", r.read(), {"Cache-Control": "no-store"})
@@ -7448,7 +7451,7 @@ class Handler(BaseHTTPRequestHandler):
                     os.makedirs(os.path.dirname(_log), exist_ok=True)
                     _flags = ("--manual --incremental --inc-steps 3000" if _manual else "")
                     subprocess.Popen(["bash", "-lc",
-                                      "cd %s && nohup /home/ubuntu/zmax/venvs/gs-venv/bin/python tools/gs_map_run.py %s >> %s 2>&1 &"
+                                      "cd %s && nohup /home/ubuntu/zmax/gui-venv311/bin/python tools/gs_map_run.py %s >> %s 2>&1 &"
                                       % (_REPO_ROOT, _flags, _log)],
                                      start_new_session=True)
                     return self._send(200, "application/json", json.dumps(
@@ -7786,9 +7789,8 @@ def main():
                     help="相机②显示名 (如 '🎥 中央相机'); 空=按设备名/URL 自动取")
     ap.add_argument("--local2-fps", type=float, default=0.0,
                     help="相机②单独限帧 (0=沿用 --fps; 网络相机按源端真实帧率给, 别跟着 30 空转)")
-    ap.add_argument("--no-local2", action="store_true",
-                    default=not os.environ.get("ZMAX_CAM_LOCAL"),
-                    help="不启第二路相机 (默认不启; ZMAX_CAM_LOCAL=1 打开)")
+    ap.add_argument("--no-local2", action="store_true", default=False,
+                    help="显式关闭第二路相机 (中央相机; 有 --local2-url/--local2-dev 时默认启用)")
     ap.add_argument("--width", type=int, default=640)
     ap.add_argument("--height", type=int, default=480)
     ap.add_argument("--host", default="0.0.0.0")
