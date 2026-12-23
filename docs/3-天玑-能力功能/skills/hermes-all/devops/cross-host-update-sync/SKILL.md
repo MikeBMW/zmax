@@ -233,6 +233,17 @@ systemctl cat <unit> | grep -E 'WorkingDirectory|PYTHONPATH|ExecStart'
   `state-space-canvas-engineering` 的 `references/cross-machine-canvas-union.md`，脚本即 `tools/canvas_union.py`。
 - 清理旧副本目录前先确认没有 unit/进程引用它（上面的 ① 就是取证）；不确定就只改引用，不删目录。
 
+## 8b. 同步一个页面/功能到另一台机：镜像整条依赖链，不能只传页面文件
+
+只 `scp` 页面 `.py` 到目标机通常不够：目标机的旧 `space_server.py` 可能没有该页面的路由、静态 JS loader、数据 JSON 和 mesh 资产；现象是页面 200 但浏览器停在「加载中…」，或 `/space_marvin` 直接 404，而 `/space/tray/scene` 旧页还能打开。
+
+1. **先拿目标机路由表对比**：`grep -n '<功能路径片段>' <目标>/tools/space_server.py`；缺页面路由/数据路由/静态 JS/资源目录就逐段补（备份 `space_server.py` 后只插入新增块，不要整文件覆盖——目标机常有自己的 nginx/端口/hook 定制）。
+2. **把页面运行时要的文件一起带走**：页面 `.py` 依赖的模块（如 `space_marvinpro_3d_geom.py`）、`tools/GLTFLoader.js|BufferGeometryUtils.js|STLLoader.js`、`zmax_data/urdf/.../meshes*` 等；用 md5 对照源/目标，再看大小（小文件 404 不显眼）。
+3. **逐资源 curl 验收**，不要只验页面 URL：页面 HTML、`scene.json`、`robot.json`、`mesh/Link1_L.STL`、每个 JS import 路径都要求 200 且非 3 字节。
+4. **浏览器端到端验收**：目标机页面打开后轮询 `window.__S.ready`、`window.__MARVIN`、标题/H1；只看 HTTP 200 会把「脚本模块 import 404 导致整页 JS 不执行」误判为成功。
+5. 页面入口有 variant 路径区分时（`/space/tray/scene` 是旧双箱体标准页，`/space/tray/scene_marvin` 才是 Marvin 机器人页），给用户的链接必须是 variant 对应的 URL；同步完成后在回复里明确两条路径差异。
+6. 重启目标机服务用 `sudo -n systemctl restart <unit> --no-block` + 轮询 active；再回读目标机本地端口与门户端口（如 8817 与 8888）都 200。
+
 ## Pitfalls
 | 坑 | 症状 | 修法 |
 |---|---|---|
