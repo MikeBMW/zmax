@@ -133,6 +133,10 @@ ssh <设备> 'ip route | head -3; getent hosts <业务域名> || echo dns-fail'
 不是“机器不通”；热点内找 DHCP 设备用并发 ping 扫 `/24` + 端口指纹认机（如 `<ip>:39061` 开 = Orin 臂桥），
 比凭记忆猜 IP 快。
 
+🔴 **SSH「timeout」先分两半：链路建连超时 vs 远端命令阻塞。** `ConnectTimeout` 只管建连；`systemctl restart <慢加载服务>` 等旧进程退出/新进程加载模型权重常需 10~20s（偶发 50s+），会超过 agent 命令超时被中断或转后台，看起来像 SSH 断。改用 `systemctl restart --no-block` + 轮询 `/status`，或把命令超时给到 90s；不要因此改 ssh config 或换 IP。
+
+🔴 **`No route to host` 先看本机网卡/路由，不怪对端服务。** 查 `ip -br link` + `ip -4 route`：USB 有线网卡 `enx*` 显示 `DOWN/NO-CARRIER` 且只有 `wlp*` 默认路由在 `10.x` 网段 ⇒ 到 `192.168.23.0/24` 根本没路由（网线松 / USB 网卡掉 / 对端断电）；先恢复有线口拿到 `192.168.23.x` 地址再同步，别先去重启远端。
+
 ## 4. 自动切换的判据要「三条同时满足」，宁可不切
 本机 timer（30s）自动切 LAN，只有当：
 1. 出现有线网卡（排除 `wl*` `docker*` `veth*` `br*`）且 `carrier=1`

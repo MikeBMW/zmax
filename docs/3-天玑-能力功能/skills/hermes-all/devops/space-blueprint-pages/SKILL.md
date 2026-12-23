@@ -7,19 +7,20 @@ description: Use when 在 8888 space 加/改三视图页、场景页或 /space/p
 
 ## When to Use
 
-- 新建/修改 `/space/*` 三视图页、体素页、特征图页、权重页。
-- 拼工位全景场景页(`/space/tray/scene` 这类)，或在里面加动作规划、播放、搬运仿真。
-- 新建/修改 `/space/plan` 这类 task_plan 任务规划服务页与 `task_plan`/`task_ik` 接口。
-- 给 space 页加「导出 Excel / PDF / CSV」按钮、节拍与 UPH 统计、甘特图。
-- 页面看着不对(黑屏 / 缺件 / 清单少一行)时定位是代码、派缓存还是服务没起。
+- 新建/改 `/space/*` 三视图/体素/特征图/权重页。
+- 拼工位场景页(`/space/tray/scene`类)或加规划/播放/搬运仿真。
+- 新建/改 `/space/plan` 任务规划页与 `task_plan`/`task_ik` 接口。
+- 给 space 页加导出 Excel/PDF/CSV、节拍/UPH、甘特图。
+- 页面不对(黑屏/缺件/清单少行):查代码/缓存/服务。
 - `/space/state-space` 服务/hook → `references/state-space-service-hooks.md`。
-- 统一数据空间/单表总线 → `references/unified-dataspace-bus.md`。
-- 轨迹 6D 位姿与场景 3D 航点叠加 → `references/tray-scene-waypoint-overlay.md`。
-- refs: mod-page/tray-scene-racks-modules/flip-load-green/tray-scene-safe-arm-motion/model-module-compare-page.md; 两独立Scene+同相机左右视口、标题不盖canvas; 改后restart8888, 索引<key>.json补别名。
+- 数据空间/单表总线 → `references/unified-dataspace-bus.md`。
+- 轨迹 6D 位姿/场景 3D 航点 → `references/tray-scene-waypoint-overlay.md`。
+- 三视图换真实 URDF 网格(非示意杆) → `references/urdf-mesh-arm-three-view.md`。
+- refs: mod-page/tray-scene-racks-modules/flip-load-green/tray-scene-safe-arm-motion/model-module-compare-page.md; urdf-mesh-arm-three-view.md; restart8888/索引json别名。
 
-一个 stdlib HTTP 服务承载 `/space/*` 页，每页一模块，几何在 `SPEC`。
+一个 stdlib HTTP 服务承载 `/space/*` 页,每页一模块,几何在 `SPEC`。
 
-**场景页 UI 极简**：只留动作/视图/导出/上报/Excel/安全通道/录制回放；无倍速/全流程/复位/侧栏；删按钮同步删 onclick。**标题只写短服务名**，不写括号层级/算法/参数；title/h1/ITEMS/模型总览同改并同步 550C。
+**场景页 UI 极简**：只留动作/视图/导出/上报/Excel/安全通道/录制回放；无倍速/全流程/复位/侧栏；删按钮同步删 onclick。**标题只写短服务名**；title/h1/ITEMS/模型总览同改并同步550C。
 
 ## 资源登记与巡检（每个 /space 页/服务都要做）
 

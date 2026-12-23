@@ -141,6 +141,7 @@ metadata:
   定式: ① 先离线验内容与语法 `python3 -c "import <mod>; h=<mod>.page_html(); print('<新标记>' in str(h))"`；② 语法/导入自检；
   ③ `sudo systemctl restart <承载页面的 unit>`（如 `space_server` 的 8888 单元）；④ 两样回读都要: `curl | grep -c '<新标记>'` ≥1 且 API status 200。
   别把「改完刷新还是老样子」判成缓存，也别只重启数据服务而不重启抛页面的那个进程。
+  - 🔴 **回读 live HTML 的验收标记必须是新代码独有的**：旧页面本来就带“右臂 R”等文案时，`grep -c '右臂 R'` 恒 >0，会把还没重启的旧 HTML 当成已上线；用新函数名/唯一模板串（如 `labelSprite` / 新 CSS 属性）计数，不能拿通用中文标题当标记。
 - 🔴 **路由 200 ≠ 清单有入口；改注册表后必须重启承载页面的进程**: 例如 `/space/dataspace` 页面一直能开，但 `/space/` 与 `/space/list.json` 只认 `tools/space_index_page.py` 的 `ITEMS`（启动时 import 缓存）；补条目后 live 页仍 45 项，需重启 `zmax-space-8888`（550C 为 `8817`）。验收必须同时回读 `list.json` 的 `n` 增 1 + 新 key 与 HTML 出现 `href="/space/<key>"`；先 `curl /space/<key>` 确认路由，再查 list 区分“路由在但未登记”。
 - 🔴 **用户重复说「没有啊 / 你要加」时，先确认 live HTML 里有没有新标记，不要再改一遍代码**：
   `curl <page> | grep -c '<新标记>'` 为 0 ⇒ 长驻进程还吐 import 时的旧串；用户这句重复请求本身就是「修/你要加」授权，
@@ -568,6 +569,8 @@ metadata:
   **不要重发 restart** (会再起一个, 两个实例抢同一份产物)。
   ⚠️ 同一脚本常带自保闸 ("起不到 300s 拒绝 stop/restart", 退出码 3 + 一行中文): 看到它是**闸生效**, 不是重启失败;
   确需强制才加 `--force`。脚本不碰 systemd 单元的, 别指望它替你拉起常驻循环 —— 它只管自己那一个进程。
+
+- 🔴 **SSH 的 `ConnectTimeout` 只限制建连，不限制远程命令阻塞**: `systemctl restart` 等旧模型进程退出/新模型加载常 10~50s，短 terminal 超时会转后台/报 timeout；远程重启用 `systemctl restart --no-block` + 轮询 `/status|is-active`（或把 tool timeout 放到 90s），不要把它当 SSH 网络故障。
 
 ## 8b. 用户说「你来重启, 刷新」= 替他做完, 连页面一起刷出来
 

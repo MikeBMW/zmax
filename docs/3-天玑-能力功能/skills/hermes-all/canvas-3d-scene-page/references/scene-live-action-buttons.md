@@ -100,3 +100,31 @@
 3. **IK 多起点**：`ikSolve(arm.q)` 单种子在回程/换侧会卡局部极小（实测 `[-595,-62,300]` 残差 44.4mm 报不可达）；固定用多起点：当前 q → home q0 → q0 的 `±0.45/±0.9` 扰动，各自跑 CCD 120×5 次取最小残差，≤3mm 可提前停，>9mm 才失败；选中解若最大单关节变化 >0.6rad，按 ≤0.6rad 分段插值多次 `_driveQ`（禁止瞬移）。
 4. **停止与状态**：`_modelLoadStopNow()` 置 `MODEL_LOAD.on=false; tok++` 并取消 `DRIVE_TOK/DRIVE_BUSY`；`MODEL_LOAD.on` 必须进 `_sceneBusy()`；`action==='stop'/'reset'` 里一并调用 `__SMOLVLA_STOP/__INTACT_STOP/__MODEL_LOAD_STOP`。**程序化停止只调 STOP 函数，绝不能紧接着 `.click()` 同一按钮——它是 toggle，会重启循环。**
 5. **实测口径（本机）**：`auto_model` 一件约 52~60s（全流程 `debug_full_flow --limit 1 --reset` 约 78.6s），页面约 90~98 步、pick 误差 2~4mm、place 3~8mm；取件前 `reset` 可清盘和臂位。旧浏览器标签页不加载新 JS：若可见页仍是旧 `load_model` 缺失版本，F5 阶段 4 会失败，交付说明必须让用户刷新一次 `/space/tray/scene` 再按 F5；自验用无头页时先回读 `arm_state.json.client == window.__SCENE_CLIENT`，别被旧可见页的 sticky active client 挡住，验完 kill 无头并确认 active 回到用户页。
+
+## 5. 场景页 UI 交互：节拍甘特 / 教师交替 / 小车布局 / 换吸盘治具
+
+页面仍是 `tools/space_tray_scene_page.py`（Python 字符串，不是热读 HTML）。改完固定跑：`python3 -m py_compile` → 用正则抽全部 `<script>` 到 `/tmp/scene_js.js` 并 `node --check` 得 `JS_OK` → `sudo -n systemctl restart --no-block zmax-space-8888` + `sleep 3; systemctl is-active` → 浏览器回读 `window.__XXX` 状态 + 截图。页面内函数多不在 `window` 上；验证入口/状态必须显式挂 `window.__XXX`。
+
+### 5.1 生产节拍 HUD 与步骤甘特
+- `#taktHud` 固定右上 `right:12px;top:12px;z-index:60`；`body.hasTakt` 下推 `#lossPanel/#card`，不得盖住右下 `#wpp`（`420×430`、`height:430px`，继续时高度不变）。
+- 甘特时间轴固定 60s、只从左向右：刻度 `0.0s/30.0s/60.0s`，不随动作时长缩放或反向；每个步骤一行并编号（红环 `1接近 2吸取 3抬起 4移载 5放置 6退出`；绿环翻面 `1吸取 2送夹 3退避 4翻面 5再吸 6放置 7停放`）；R 蓝 / L 橙；批量 4 件按 4 个模块拆账记入 `TAKT.modules`。
+- 暂停按钮只冻结 HUD 刷新（`TAKT.paused` 时跳过 UI render，数据继续累积），「继续」恢复；页面文案必须说明「固定 60s 窗」。
+
+### 5.2 教师/学生交替
+- 刷新后**不自动启动教师**：仅内部 `location.reload()` 前写 `RESUME_KEY` 续跑；手动刷新清 `zmax_scene_teacher_v1`、按钮显示「教师」。点启动后按钮切「停止教师」，再点停止并清状态。
+- 教师交替顺序为红环单件 → 绿环取件+翻面到 tray → 红环…；`STATE.alt` 持久化交替状态。每步预规划完整列表并按序执行，禁止清空/跳步。
+- 双臂必须一起工作，禁止把 `doL` 写死 `false`。左臂单件路径曾因 ee4 单杯 IK 不可行失败，改用 ee4 4吸盘批量或按 `arm.ee4` 分支到 `_redSideRun`；左臂换单吸盘后要确认 `runRedLoad/runAltPiece` 都按 `arm.ee4` 分支，`_redSideRun4L` 在 `!arm.ee4` 会直接 throw。
+- 验证：`__runAltPiece('red')` 后回读 `window.__REDLOAD/__ALT_RED_RESULT/__ALT_TEST_ERR`，要求 R/L 都 `1/1`。
+
+### 5.3 小车布局修改
+- 改小车位置必须同时改几何、`CART2/CART3.pos`、`PARK`、`STATION_CART`、`resetScene()`；否则刷新回原位或导航槽位不认。
+- 红车站台、蓝车沿 +X 让位：`PARK.st=红车站台`，`PARK.fwd=蓝车 +X 位`，`PARK.aft=远侧空位`，`STATION_CART='red'`；蓝车中心 = 红车 x + `D.cart.spec.L`(≈600) + 150 安全缝。
+- 所有滑动时长/空位排序距离用 `Math.hypot(dx,dy)`，不能只用 `Math.abs(dy)`（X 向布置时 dy=0 会 0ms 瞬移）。
+
+### 5.4 换吸盘治具（双臂自换末端执行器）
+- 两侧 ±Y 小桌各一套治具，底板 `180×340×10` 放 x≈250、y≈-330/+820；两工位沿 Y 间隔 170：`S` 单吸盘 y=cy-85、`Q` 4吸盘 y=cy+85；每工位 4 根锥顶定位柱、停放垫、状态 LED/占用标识。
+- 用 `makeToolMesh(type)` 生成带元数据的工具 `{group,mouth,ee4,cups,ks,pitch,setPitch}`；不要直接复用 `buildArm` 的原生 `arm.mod`（缺元数据）。初始化时移除原生网格，`_tcAdoptTool` 接管。
+- 停放基准 `TC_ZPARK=12`：工具组 `z = tool.mouth + 12`；机器人 TCP 下压到同高。换工具序列：去当前工具空位 → 下降到停放高度 → 释放（`arm.mod=null; arm._tool=null`，网格留在工位）→ 抬到 z=220 → 移到备用工位 → 下降 → 接管备用工具（更新 `mod/mouth/ee4/_ee4/setPitch/pitch`）→ 抬升 → 回 home 关节位。
+- IK 动画用多 seed `ikSolve` + 关节线性插值 + `updateArm(arm); draw(true)`；不能用只靠 y 的旧规划。
+- 刷新初始：**双臂都是单吸盘**，两套治具 Q 位各停 1 个备用 4 吸盘、S 位空，按钮 `R单/L单`；点一次「更换吸盘」→ 双臂 4 吸盘 `R4/L4`，再点回双单吸盘。换工具会改变 `arm.ee4` 能力，所有上料/教师路径必须按 `arm.ee4` 分支（右臂可变成 ee4、左臂可变成单吸盘）。
+- 验证句柄：`window.__TOOLCHANGER.state()` 回 `{R,L,bays:{R:{S,Q},L:{S,Q}},busy}`；`window.__TOOLCHANGER.change()` 返回 Promise/last；换完回读状态 + `browser_vision` 确认工具/LED。看治具细节可临时 hide `#taktHud/#wpp/#lossPanel` 并用 `__CAM_LOOK` 近景/俯视，验完刷新恢复，不把隐藏 UI 留进页面。

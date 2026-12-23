@@ -840,7 +840,7 @@ if p == "/station/x/echo":        # POST {boxes:[[x1,y1,x2,y2],...]}
 - **`load_intact` / `runIntactLoad`（`auto_intact` 的 INTACT 模型摆盘）**：源件与目标槽必须取 `PLAN_RUN`/`PLAN_RUN_IK`（`sides[].steps[].mod_id/mod.xyz/slot.xyz`，`MODBY_ID` 或按 `mod.xyz` 找桌面上模块），不要用 `_redSrcSlots()`；后者是后灰桌红环源盘（x≈-660），而 INTACT/GoalDiT 训练域是桌面方盘→tray 槽（x≈535..765），拿错源件模型会去完全不同的区域。无 `PLAN_RUN` 先走一次 `vision` 冻结计划；`load_intact` 要在页面 `_execSceneCmd`、`space_exec_service` action 白名单、`space_orchestrator_service` 的 `auto_intact`/`intact_load` 三处齐备，漏一处报 `unknown action: load_intact`。
 - **`_intactStep(side,durMs,stopFn,firstStep,moveFn)` 走 `chain/flow_goal` 的 `dq_chunk`**：按 `cycle_len` 执行多行并在每个子步后调 `moveFn` 更新携带件（不是只取首行）；`ref_wp` 全是 `approach` 不代表参考对，必须用 `samples_meta[ref_k].tcp/goal_tcp` 核它是否覆盖计划源件与目标槽（home 启动容易选到 tray 上方扫描周期，模型会在 mid-chunk 经过源件触发吸附却不下探落槽）。吸附/落槽 latch 要贴训练位姿（pick TCP≈源件 z−11mm、place TCP≈槽心 z+10mm；xy≤~28mm、z 窗口收紧），不要用高位宽阈值（xy 57mm / z 上方 95mm）导致物件凭空跳。
 - **验证新命令前先确认自己的标签页是 active client**：`GET /space/tray/scene/arm_state.json` 的 `client` 必须等于 `window.__SCENE_CLIENT`；多个 Chromium（桌面旧页、旧 9333 无头、新 9447 无头）都会心跳抢命令，旧页报 `unknown action: load_intact` 不是服务端没改。关掉旧标签/旧浏览器后对自己的页 `location.reload()` 再验 `client`，收尾用 `pkill -f '[r]emote-debugging-port=9447'`（方括号避免自杀）。
-更细的命令、槽位坐标、架子车对应与自测步骤：`references/scene-live-action-buttons.md`。
+更细的命令、槽位坐标、架子车对应与自测步骤：`references/scene-live-action-buttons.md`（含 §5 场景页节拍 HUD/甘特、教师交替、小车布局、换吸盘治具自换）。
 
 一页的模块骨架、helper 清单、路由/`?param=` 映射写法与已交付十页（tray / pan / table / eeprom / gripper / operator / rack / switch / bi）的真源对照表：
 `references/space-three-view-pages.md`。
