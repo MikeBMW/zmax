@@ -7,16 +7,11 @@ description: Use when 在 8888 space 加/改三视图页、场景页或 /space/p
 
 ## When to Use
 
-- 新建/改 `/space/*` 三视图/体素/特征图/权重页。
-- 拼工位场景页(`/space/tray/scene`类)或加规划/播放/搬运仿真。
-- 新建/改 `/space/plan` 任务规划页与 `task_plan`/`task_ik` 接口。
-- 给 space 页加导出 Excel/PDF/CSV、节拍/UPH、甘特图。
-- 页面不对(黑屏/缺件/清单少行):查代码/缓存/服务。
-- `/space/state-space` 服务/hook → `references/state-space-service-hooks.md`。
-- 数据空间/单表总线 → `references/unified-dataspace-bus.md`。
-- 轨迹 6D 位姿/场景 3D 航点 → `references/tray-scene-waypoint-overlay.md`。
-- 三视图换真实 URDF 网格(非示意杆) → `references/urdf-mesh-arm-three-view.md`。
-- refs: mod-page/tray-scene-racks-modules/flip-load-green/tray-scene-safe-arm-motion/model-module-compare-page.md; urdf-mesh-arm-three-view.md; restart8888/索引json别名。
+- 新建/改 `/space/*` 三视图/体素/特征图/权重页、场景页、`/space/plan`。
+- 页面异常(黑屏/缺件/清单少行):查代码/缓存/服务。
+- 深度: state-space → `references/state-space-service-hooks.md`; 数据空间 → `references/unified-dataspace-bus.md`; 6D 位姿/航点 → `references/tray-scene-waypoint-overlay.md`; URDF 网格 → `references/urdf-mesh-arm-three-view.md`; 其他 refs: mod-page/tray-scene-racks-modules/flip-load-green/tray-scene-safe-arm-motion/model-module-compare-page.md; restart8888/索引json别名。
+- 从真实场景尺寸设计夹爪/工装并出三视图页 → `references/three-view-page-from-requirements.md`。
+- 从复合三视图页拆出单独变体页(只画某一种模块/颜色) → `references/derived-variant-page.md`。
 
 一个 stdlib HTTP 服务承载 `/space/*` 页,每页一模块,几何在 `SPEC`。
 
@@ -24,7 +19,7 @@ description: Use when 在 8888 space 加/改三视图页、场景页或 /space/p
 
 ## 资源登记与巡检（每个 /space 页/服务都要做）
 
-- 新/改 `/space/*` 页登记 `ITEMS` + `/space/{key}.json`，`space_resource_scan.py` 0 告警。**新条目置顶 ITEMS[0]+★**（插同类旁=没进清单）；`/space/`、`/space/list.json`、`/agent/catalog.json` 同源，catalog 直取 ITEMS 不用 manifest 快照。
+- 新/改 `/space/*` 页登记 `ITEMS` + `/space/{key}.json`，`space_resource_scan.py` 0 告警。**新条目置顶 ITEMS[0]+★**（插同类旁=没进清单）；用户说“链接给我 / 放到 list 里”时，改既有条目也要把它移到 `ITEMS[0]` 并加 ★，只原位改文案用户会认为没进清单；`/space/`、`/space/list.json`、`/agent/catalog.json` 同源，catalog 直取 ITEMS 不用 manifest 快照。
 - 场景页 `#stat` 文案 ≤~45 汉字（72 等宽），CSS `max-width:min(560px,calc(100vw - 400px)); white-space:normal; overflow-wrap:anywhere; line-height:1.45` 自动换行，别写成横跨整屏的长句。真实 YOLO 视觉引导、`/space/plan` task_plan 服务、安全层/精准落槽分层与看门狗口径见 `references/scene-yolo-precision.md`。
 
 ## 场景页播放不变量 (必读)
