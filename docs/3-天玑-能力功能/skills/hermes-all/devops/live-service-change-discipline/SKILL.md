@@ -476,6 +476,10 @@ metadata:
   ③ **最稳**: 扫描与 kill 放进 `execute_code` 的 Python 里（遍历 `/proc/*/cmdline` 自己比对 + `os.kill`）—— 你的命令行里
   根本不出现被匹配的字符串。内联 `for p in $(pgrep -f …)`、甚至 `case "$c" in *<关键词>*)` 这种“已经绕了一层”的写法
   仍会因**脚本自身 argv 含那个关键词**把自己 SIGTERM 掉（实测同一条命令连续两次 exit -15，后半段一条都没跑）。
+  🔴 **连 terminal 里内联 `python3 - <<'PY'` 读 `/proc/*/cmdline` 也会自杀**：heredoc 的正文在父 bash 的 argv/cmdline 里，
+  遍历 `/proc` 时照样命中执行它的 shell（实测整条命令 exit -15，free/后续测量都没跑）。要么用 `write_file` 落成脚本文件再执行，
+  要么在脚本里显式跳过自身 PID 与父链（`pid == os.getpid()` 或 `ppid`），并只匹配目标进程的 `comm`/exe 路径（如 `chrome`），
+  不要只按关键词子串匹配。
   ④ **服务占端口时最省事**: `fuser -k <port>/tcp` 或先 `ss -ltnp | grep ':<port>'` 取 pid 再 `kill <pid>` ——
   端口号/pid 不在你的命令行文本里，天然不会匹配到自己。**Tunnel 这类“语法里就带地址”的进程尤其适用**:
   `pkill -f "8812:127.0.0.1:8812"` 会把你刚拼的那条转发命令一起杀掉（实测 exit -15，后半段全没跑）。

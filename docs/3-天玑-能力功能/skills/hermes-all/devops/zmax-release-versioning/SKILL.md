@@ -187,8 +187,9 @@ git branch -f local-backup-$(date +%m%d) HEAD   # 保险
 - 若多出的提交全是 `sync: Hermes … 记忆同步 (daily)` 且**不碰你要提交的文件** ⇒ 直接 `git merge origin/main --no-edit`。
   不要 rebase: 工作区常有几十个不是自己改的 `M`(并行 session/画布回写), rebase 会因脏树拒绝或 autostash 冲突。
 - 冲突几乎只会落在 `docs/*/memory/hermes-*-memory-<date>.md`(add/add, 两边各自生成过同一日期快照)。
-  这类文档取**本地较新的一份**: `git checkout --ours -- "docs/7-*/memory/" && git add "docs/7-*/memory/"`,
-  再 `git commit --no-edit -m "merge: origin/main … 冲突文件取本地较新一份 (memory 快照, 不影响代码)"`。
+  这类文档取**本地较新的一份**: 用 `git diff --name-only --diff-filter=U -z | xargs -0 -I{} git checkout --ours -- "{}"` 再 `git diff --name-only --diff-filter=U -z | xargs -0 git add --`，
+  最后 `git commit --no-edit -m "merge: origin/main … 冲突文件取本地较新一份 (memory 快照, 不影响代码)"`。
+  ⚠️ 不要照抄 `git checkout --ours -- "docs/7-*/memory/"`: 引号内 glob 不展开，git 报 `pathspec ... did not match any file(s)`，冲突完全没解。
 - 然后 `git push origin HEAD:main`。**脏工作区下绝不 `reset --hard` / `rebase`** —— 会把并行 session 未提交的改动一起清掉。
 - 验收两件, 缺一件不算推上去:
   ① `git ls-remote origin refs/heads/main` == 本地 `git rev-parse HEAD`;
@@ -224,7 +225,7 @@ git branch -f local-backup-$(date +%m%d) HEAD   # 保险
    ⇒ 对你改过的每个路径跑 `git check-ignore -v <path>`, 命中的 `cp` 一份进 `zmax_data/ss_live/<name>.bak-<date>`,
    报告里给绝对路径; 否则关完机这份"下次能复现"的配置没有任何副本。
    🔴 **未跟踪的 `??` 文件可能是并行 session 的产出** (如 `tools/shadow_*.py`): 不要当垃圾删, 也不要不声不响地留着——
-   先 `./gui-venv311/bin/python -m py_compile <f>` 逐个过一遍, 能编译的一并 `git add` 入库,
+   先 `./gui-venv311/bin/python -m py_compile <f>` 逐个过一遍 (只对 `.py` 跑; `*.sh` 混进同一批会报 invalid character 误判), 能编译的一并 `git add` 入库,
    commit 里写一句"并行 session 产出, 非本轮开发", 汇报时点名。关机前的唯一目标是**不留未入库的可执行文件**。
    🔴 **被跟踪文件的批量改动先定性再决定入不入库**: 收工时常见几十个**已跟踪**文件同时是 `M`
    (并行脚本/索引器扫过一轮: 实测 80 个 `nodes/n_*.py` 的 `SOURCE_SYMBOL` 被统一改成 `def main` 之类,
@@ -237,6 +238,7 @@ git branch -f local-backup-$(date +%m%d) HEAD   # 保险
    `zmax_engineering.db`、`zmax_space.proj`、`config_meta.json`, 再拷一份 `/etc/systemd/system/zmax-*.service`
    + `~/.config/systemd/user/zmax-*.service` (下次重建环境靠它); 最后 `tar czf archive/zmax_state_<ts>.tar.gz`,
    报出 tar 体积与文件数。
+   - **关机归档不要扫整个 `tools/`**: `tools/intact_inproc_libs/` 可达 274MB、`docs/*/preview/` 35MB 以上、旧 `_synced_bak_*` 目录都不入库; 只 `cp` 本轮明确清单或按 `git status` 分主题提交, 在 MANIFEST 点名未入库大件与原因。
    - **场景/画布数据别手搓打包**: 有现成 `./gui-venv311/bin/python tools/scene_data_snapshot.py` ——
      一步出 `zmax_data/snapshots/scene_<ts>.tar.gz` + 同目录 `MANIFEST_<ts>.json`(逐文件 sha256 前 16 位),
      末尾自带 `--verify` 自校验; 收尾再跑一次 `--verify` 把 sha 报给用户(实测 49 文件 / sha[:16])。
@@ -247,6 +249,7 @@ git branch -f local-backup-$(date +%m%d) HEAD   # 保险
      对端已掉线就把该项标成"在远端磁盘, 未取回", **绝不静默略过** —— 否则清单看起来齐全, 实际少件。
 3. **工程库重建并核对**: `./gui-venv311/bin/python tools/engineering_db.py build` 然后 `... check`,
    必须看到"判据全绿"。改了 config/产品真源不重建 = 下次 check 报漂移。
+   🔴 **check 红但非本轮引入时如实点名**: 如 `⑦b fn_notes 86/87`（一条新功能缺 note）这类历史缺口，报「除 ⑦b 外全绿 + 缺失功能名」，不要为了关机假报全绿，也不要把判据红甩给本轮代码。
    🔴 **收工前 `git checkout` 还原过被 GUI 回写的真源(如 `flows/state_space_obs.json`)就必须再 `build` 一次**: 库里记的
    还是还原前那份 sha ⇒ 直接 `check` 报 `❌ 判据失败: drift ['canvas']`, 而画布内容本来就是对的。顺序固定: 还原 → build → check。
 4. **开机自启清单**: 逐个 `systemctl is-active/is-enabled` (含 `systemctl --user` 的 GUI 服务),
@@ -281,6 +284,7 @@ git branch -f local-backup-$(date +%m%d) HEAD   # 保险
    GB 级（实测 2.2G）不要整拷，按本轮/最近日期只拷关键结论文件，并在 MANIFEST 与汇报里写明未整拷的原因与范围，绝不静默略过。
    无论整拷还是精选，都要在关机清单里点名几条**关键结论文件**（哪个文件支撑哪个结论），否则归档了一堆没人知道哪条重要。
 10. **落一份《关机清单_<date>.md》**（放同批次 deliverables 目录）: 版本基线 + git HEAD(已 push) + 交付件路径/大小 + 取证归档路径
+   🔴 **`sha256sums.txt` 最后生成**: 写完 `MANIFEST.md`/关机清单并完成所有 `cp` 后再算；若边写文档边生成，必须串行重跑一次 `sha256sum -c --quiet`，否则清单记的是旧正文哈希。
    + 本机监听端口与常驻进程 + GPU/内存/磁盘 + **待办与跨机依赖**（如另一台机上未解决的冲突）。
   这份东西的价值是「开机后不用重新考古」；只口头报一遍，第二天就只剩记忆。
 11. **拔了 USB/产线网卡导致的「No route to host」是预期，不是故障**: 关机前用户常先拔卡，远端

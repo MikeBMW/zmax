@@ -14,6 +14,8 @@ nvidia-smi pmon -c 1 -s u | tail -n +3        # 按进程看瞬时 sm%
 - 本机（32 核 / 30G / 4060 8G）健康线：load < 6、swap 0、GPU 空闲 < 5% 且 < 1G、盘 < 70%。
 - "点什么都等"的三件套：**swap 被吃满(7~8G) + GPU sm 60~100% + 桌面合成只剩个位数**。
 - GPU 只看 `pmon` 的瞬时 sm%；`ps %CPU` 是生命周期均值，会把"静止但曾经很忙"的进程判成元凶。
+- 🔴 **一次 `nvidia-smi` 的 100% 可能只是瞬时 burst**：连续采 5 拍（间隔 1 秒）再判；实测首拍 100%、5 拍里 0~7%，GPU 不是持续主因，真正卡顿来自 swap 换页。别拿单拍 `util=100%` 去停 GPU 服务。
+- 先扫循环重启的 unit（`systemctl --failed` 看不全）：`systemctl list-units --state=activating --no-legend` + 每 unit 的 `NRestarts`；`Restart=always` 的失败 SSH/路径错服务会在 `active/auto-restart` 间跳。实测 6 个失败单元（3DGS 训练端口冲突、画布循环指向别机 `/home/intel/...`、4 条到不可达 550C/Orin 的 SSH 隧道）每 1~20 秒重起：`ExecStart` 的 `code=exited status=255/203/1` + `NRestarts` 上万次。**只 stop 这几条失败循环**（不 disable、不碰在役服务），load 1m 21→10、封装温 85→79°C；恢复命令留 `systemctl start <units>`，并注明网络/路径修复条件。
 - 桌面自己吃 GPU：一个 10Hz 的 CUDA 常驻吃到 60%+，Xorg 就只剩几 %，体感是拖窗口/滚轮一顿一顿。
 - 🔴 **停完一批要立刻重新 `pmon`，利用率可能"反弹"**: 多个中小户并存时 util 是被平摊的;
   最大的那个停掉后, 原本被稀释的第二个大户独占 GPU ⇒ 数字反而更高(实测停自进化训练后 79%→100%,
@@ -66,6 +68,9 @@ sudo swapoff -a && free -h
 sudo swapon -a && free -h
 ```
 
+- 🔴 **先算这笔账再决定**：`MemAvailable` 必须 ≥ `SwapTotal - SwapFree`（留余量）；实测 MemAvailable 13.1G < swap 已用 14.2G ⇒ 直接 `swapoff -a` 会把机器压进 OOM，只能先重启或停掉一批常驻进程后再做；汇报里明确写"没做 swapoff，因为会 OOM"，不要让用户以为 swap 已清。
+- 清 swap 前不要杀用户自己开的桌面应用（HMI/3D Chromium renderer 可占单核 87%、ToDesk 单核 ~29%、飞书/Calc/LibreOffice）；只报数字让用户决定关窗口；自己用于截图的 headless Chromium 要关掉再取"改后"数字。
+
 实测 7.8G → 0，代价是一次 7~8GB 读写风暴（几十秒），换来后续不再反复换页。顺序反了会把机器压进 OOM。
 swapoff 后 `used` 会明显上升、`free` 变小，这是正常的（页回到内存），别当成"更糟了"。
 
@@ -86,6 +91,7 @@ swapoff 后 `used` 会明显上升、`free` 变小，这是正常的（页回到
   处理＝`systemctl stop <unit>`（**不 disable**，也别 `kill -9` 父进程留孤儿 worker），并在交付里附恢复命令。
 - 🔴 `ps %CPU` 可显示 0.0、`pmon` 也可能暂时不列该 PID，但停掉 `zmax-evolve-ar` 这类 `--rounds 0` 服务后，整卡 GPU util 仍可能从 90% 掉到 1%（显存 4.4→3.2GB、温度 68→61°C）。清理前先停它，再重取 GPU 数字，不能因 `ps` 显示 0 就跳过。
 - 遗留的 `debugpy` 适配器（几小时前的调试会话）会一直挂着 ~1G swap + 一个 CUDA context，可安全 kill。
+- 清理进程时**不要在命令行文本里带上要匹配的关键词**：内联 `python3 - <<'PY' ... cmdline 匹配 '<关键词>' ... PY` 同样会被 `/proc/<父bash>/cmdline` 匹配到，脚本把执行它的 shell 先 SIGTERM（本机实测 exit -15）；要么用 `write_file` 落成脚本再执行并在脚本内跳过 `os.getpid()` + 父链，要么按 pid/port 精确杀，且把清理动作写到独立脚本。见 `live-service-change-discipline` §8。
 
 ## 6. 清理次序与"别删数据"
 
