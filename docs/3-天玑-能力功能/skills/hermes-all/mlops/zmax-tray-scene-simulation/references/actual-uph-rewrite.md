@@ -6,8 +6,9 @@
 - 数据源：`/tmp/zmax_scene_beats.jsonl`（`sid/stat/trep/_ts`，筛 `教师模式启动|教师完成|教师循环结束` 找完整一轮），或录制末帧/900 页面右侧「生产节拍」面板的 HUD，两者对一下。
 - 典型完整 7 盘：红4→绿2→黄1，共 210 件，约 780 s。
 - 换算：`UPH = 件数 / 阶段秒数 × 3600`，单件 = 阶段秒数 / 件数；只报整线口径时不要写「双臂」。
-- 示例实测（2026-12-24 07:22:02–07:35:02）：红 120/255=2.13s/件→1694；绿 60/300=5.00→720；黄 30/225=7.50→480；整线 210/780=3.71→969 件/h。
-- HUD 运行中「实测节拍/UPH」是动态有效累计（例如中间读数 1.94s/件·1859），会随阶段变慢/变快；设计验收只用完整 7 盘的 969，HUD 数字不能反推配置值。外部参考线 1741 不是配置值。
+- 示例历史实跑（2026-12-24 07:22:02–07:35:02）：红 120/255=2.13s/件→1694；绿 60/300=5.00→720；黄 30/225=7.50→480；整线 210/780=3.71→969 件/h。
+- 当前**优化配置**（用户给出底线红900/绿660/黄450，要求整线仍 969）：按等余量约 1.34× 底线反算红 1208（2.98s/件，357.6s）、绿 886（4.06s/件，243.8s）、黄 604（5.96s/件，178.8s）。三色同时贴底线只有 722 件/h，不能到 969。HMI/scene 注/配置卡统一显示 1208/886/604，历史 1694/720/480 仅作为实跑依据备注。
+- 实时 UPH 曲线目标线改为 `REF=969`；教师整批口径下 `TAKT.activeMs` 在 `TAKT.count>0 && __TEACHER_STATUS.on` 时累计 (含换盘/交接/换夹空档)，避免只算 busy 导致曲线偏高。
 
 ## 2. 需要同步改的面（缺一就会对不上）
 1. `tools/space_tray_hmi_page.py`：`const CFGS`（uph/ct/li）、`renderCfg` 模板、配置表、`#uph3` 三行、操作指引/帮助表、callout、表头「实测 UPH」。
@@ -20,10 +21,10 @@
 
 ## 3. 构建与验收
 - `cd /home/ubuntu/zmax && ./gui-venv311/bin/python docs/build_tray_design_docs.py`（内部先重跑 `make_tray_design_figs.py`）。
-- `py_compile` 全部改动文件 → `sudo systemctl restart zmax-space-8888 --no-block` → 轮询 `curl -s -o /tmp/hmi.html -w '%{http_code}' http://127.0.0.1:8888/space/tray/hmi` 到 200，并 `grep 1694/720/480` + 断言无 `880|660|450|440|7.66` 旧值（注意 450 可能是尺寸，按上下文/NOT 匹配过滤）。
-- 浏览器登录 HMI（`browser_click` 登录门 → sleep 6~10s），用 `browser_console` 读 `document.body.innerText` 验证右栏/指引含 1694/720/480 且无 880/660；视觉看一遍并截图保存。
-- 下载导出 `curl 'http://127.0.0.1:8888/space/tray/scene/export.xlsx' -o /tmp/export.xlsx`，用 `openpyxl.load_workbook` 逐 cell 查旧值=0、有 1694/720/480/969。**不要用 raw XML grep 判 880/660**：zip 里的 style id/数字会把 `880` 这种子串误报成内容命中，只有 cell value 才是口径。
-- 产物核对：python-docx 读 docx 段落+表格；python-pptx 读每页 shape+table；断言 `880=0, 660=0, 7.66=0, 1694>0, 969>0`，并把 450/440 的命中打上下文确认是尺寸（如 450mm）而不是旧 UPH。
+- `py_compile` 全部改动文件 → `sudo systemctl restart zmax-space-8888 --no-block` → 轮询 `curl -s -o /tmp/hmi.html -w '%{http_code}' http://127.0.0.1:8888/space/tray/hmi` 到 200，并 `grep 1208/886/604` + 断言无 `880|1694|720|480|440|7.66` 旧值（注意 450 是当前底线，按上下文/NOT 匹配过滤）。
+- 浏览器登录 HMI（`browser_click` 登录门 → sleep 6~10s），用 `browser_console` 读 `document.body.innerText` 验证右栏/指引含 1208/886/604 且无 1694/720/480；视觉看一遍并截图保存。
+- 下载导出 `curl 'http://127.0.0.1:8888/space/tray/scene/export.xlsx' -o /tmp/export.xlsx`，用 `openpyxl.load_workbook` 逐 cell 查旧值=0、有 1208/886/604/969。**不要用 raw XML grep 判 880/660**：zip 里的 style id/数字会把 `880` 这种子串误报成内容命中，只有 cell value 才是口径。
+- 产物核对：python-docx 读 docx 段落+表格；python-pptx 读每页 shape+table；断言 `880=0, 1694=0, 7.66=0, 1208>0, 969>0`，并把 450/440 的命中打上下文确认是尺寸（如 450mm）而不是旧 UPH。
 - 渲染视觉复查：`soffice --headless --convert-to pdf --outdir /tmp/render/{word,ppt}` 分开目录，`pdftoppm` 出节拍页/拆解页/HMI页，`vision_analyze` 看表格不溢出、数值正确。
 - 550C 若可达，按双端同步流程 scp tools+docs+assets 并重启 8817/对应服务，md5 对拍；不可达则在回复里明确未同步。
 
