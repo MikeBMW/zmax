@@ -480,6 +480,7 @@ bind('cFr',drawFront); bind('cSd',drawSide);
 
 _BEATS = []
 _BEAT = {}
+_MARKS = []
 # 当前步吸引子 (跨窗/跨浏览器同步: 动作源头场景页 POST, HMI lite 窗轮询)
 _STEP_STATE = {"step": None, "xyz": None, "t": 0.0, "src": ""}
 # 动画状态中继 (跨浏览器: 动作源头场景页 POST 当前 k/f, HMI/其它窗轮询镜像动作)
@@ -598,6 +599,44 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path).path
         _uq = urlparse(self.path).query
         _uq = ("?" + _uq) if _uq else ""
+        if u == "/space/tray/scene/rec_mp4":
+            # 场景录制导出: 浏览器 webm (VP9) → H.264 MP4 (手机飞书可直接播放)
+            try:
+                import subprocess, shutil, time as _t
+                n = int(self.headers.get("Content-Length") or 0)
+                if n <= 0 or n > 400 * 1024 * 1024:
+                    return self._send(400, json.dumps({"ok": False, "err": "bad size"}),
+                                      "application/json; charset=utf-8")
+                body = self.rfile.read(n)
+                os.makedirs("/tmp/zmax_scene_recs", exist_ok=True)
+                ts = _t.strftime("%Y%m%d_%H%M%S")
+                src = "/tmp/zmax_scene_recs/src_%s_%d.webm" % (ts, os.getpid())
+                name = "tray_scene_%s.mp4" % ts
+                out = os.path.join("/tmp/zmax_scene_recs", name)
+                with open(src, "wb") as fh:
+                    fh.write(body)
+                ff = "/home/ubuntu/.hermes/tools/ffmpeg-9.0.1-linux-x64/bin/ffmpeg"
+                if not os.path.exists(ff):
+                    ff = shutil.which("ffmpeg") or "ffmpeg"
+                cmd = [ff, "-y", "-i", src, "-an",
+                       "-vf", "scale=1920:-2:force_original_aspect_ratio=decrease:force_divisible_by=2:in_range=full:out_range=tv",
+                       "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                       "-pix_fmt", "yuv420p", "-color_range", "tv", "-movflags", "+faststart", out]
+                rr = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=180)
+                try:
+                    os.remove(src)
+                except Exception:
+                    pass
+                if rr.returncode != 0 or not os.path.exists(out):
+                    return self._send(500, json.dumps({"ok": False, "err": "ffmpeg: " + (rr.stderr or b"")[-300:].decode("utf-8", "ignore")},
+                                                      ensure_ascii=False), "application/json; charset=utf-8")
+                return self._send(200, json.dumps({"ok": True, "name": name,
+                                                   "size": os.path.getsize(out),
+                                                   "url": "/space/tray/scene/rec/" + name},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "rec_mp4: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
         # 🧠 模型服务 POST (/space/model/api/intact/{warmup,selftest,infer,reset}) — 透传给模型进程
         if u.startswith("/space/model/api"):
             sub = u[len("/space/model/api"):] or "/status"
@@ -774,6 +813,36 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": "state-space post: %s" % e},
                                                   ensure_ascii=False), "application/json; charset=utf-8")
+        # 👩‍🏫→🧑‍🎓 场景页教师轨迹记录 + 学生学习 (左 SmolVLA / 右 INTACT 分别行为克隆)
+        if u == "/space/tray/scene/teacher_record":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n <= 0 or n > 32 * 1024 * 1024:
+                    return self._send(413, json.dumps({"ok": False, "err": "body size %d" % n}),
+                                      "application/json; charset=utf-8")
+                body = json.loads(self.rfile.read(n).decode("utf-8"))
+                import space_scene_student as _SST
+                out = _SST.record_samples(body)
+                return self._send(200 if out.get("ok") else 400,
+                                  json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "teacher record: %s" % e},
+                                                  ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+        if u == "/space/tray/scene/student_learn":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(min(n, 1024 * 1024)).decode("utf-8")) if n > 0 else {}
+                import space_scene_student as _SST
+                out = _SST.start_learn(body)
+                return self._send(200 if out.get("ok") else 400,
+                                  json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "student learn: %s" % e},
+                                                  ensure_ascii=False),
+                                  "application/json; charset=utf-8")
         # 🎯 摆盘执行链: 安全通道建立 + 每拍 correct 修正 (与 /space/plan 精准层分离)
         if u in ("/space/tray/scene/exec_corridor", "/space/tray/scene/exec_correct"):
             try:
@@ -823,10 +892,18 @@ class H(BaseHTTPRequestHandler):
                         _mod = _IMH.get_module("yolo")
                     except Exception:                              # noqa: BLE001
                         _mod = None
-                    if _mod is None:
-                        import yolo_model_service as _mod            # 兜底: 同进程直接 import, 仍不起子进程
-                        _engine = "direct-yolo3d"
-                    out = _mod.scene_vision(frames, imgsz=body.get("imgsz"), conf=body.get("conf"))
+                    if _mod is not None:
+                        out = _mod.scene_vision(frames, imgsz=body.get("imgsz"), conf=body.get("conf"))
+                    else:
+                        # 非 inproc 形态 (模型进程独立运行、只开 unix socket): 经 _model_api 走 unix 转发
+                        _engine = "unix-yolo3d"
+                        _rc, _rb = _model_api("/infer", "POST",
+                                              {"frames": frames, "imgsz": body.get("imgsz"), "conf": body.get("conf")},
+                                              timeout=120, svc="yolo")
+                        try:
+                            out = _jsr.loads(_rb) if isinstance(_rb, str) else _rb
+                        except Exception:                          # noqa: BLE001
+                            out = {"ok": False, "reason": "unix yolo bad json: %s" % str(_rb)[:200]}
                 if isinstance(out, dict):
                     out["server_ms"] = round((time.time() - _t0) * 1000.0, 1)
                     out["engine"] = _engine
@@ -1092,7 +1169,27 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         p = u.path.rstrip("/") or "/"
         qs = parse_qs(u.query)
+        if p.startswith("/space/tray/scene/rec/"):
+            import os as _os, re as _re
+            fn = _os.path.basename(p[len("/space/tray/scene/rec/"):])
+            fp = _os.path.join("/tmp/zmax_scene_recs", fn)
+            if (not _re.fullmatch(r"[A-Za-z0-9_.-]+\.mp4", fn)) or not _os.path.isfile(fp):
+                return self._send(404, "not found", "text/plain; charset=utf-8")
+            with open(fp, "rb") as fh:
+                return self._send(200, fh.read(), "video/mp4",
+                                  extra={"Content-Disposition": 'attachment; filename="%s"' % fn})
+
         # 页面心跳: 用户在真浏览器里"卡住"时, 用它把现场(状态栏/播放/报错/在飞请求)带回来
+        if p in ("/space/tray/scene/student_status", "/space/tray/scene/student_status.json"):
+            try:
+                import space_scene_student as _SST
+                out = _SST.learn_status()
+                return self._send(200, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "student status: %s" % e},
+                                                  ensure_ascii=False),
+                                  "application/json; charset=utf-8")
         if p in ("/space/tray/scene/step_state.json", "/space/tray/scene/step_state"):
             import time as _t
             r = dict(_STEP_STATE)
@@ -1144,6 +1241,16 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": "scene cmd: %s" % e},
                                                   ensure_ascii=False), "application/json; charset=utf-8")
+        if p == "/space/tray/scene/beats_all":
+            return self._send(200, json.dumps({"ok": True, "n": len(_BEATS), "beats": _BEATS},
+                                               ensure_ascii=False), "application/json; charset=utf-8")
+        if p in ("/space/tray/scene/mark", "/space/tray/scene/marks"):
+            m = qs.get("m", [""])[0]
+            if m:
+                _MARKS.append({"m": m[:500], "_ts": _clock.strftime("%H:%M:%S")})
+                del _MARKS[:-120]
+            return self._send(200, json.dumps({"ok": True, "marks": _MARKS[-120:]}, ensure_ascii=False),
+                              "application/json; charset=utf-8")
         if p in ("/space/tray/scene/beat", "/space/tray/scene/beats"):
             global _BEAT
             d = qs.get("d", [""])[0]
@@ -1156,6 +1263,11 @@ class H(BaseHTTPRequestHandler):
                 o["_ip"] = self.client_address[0]
                 _BEATS.append(o)
                 del _BEATS[:-40]
+                try:
+                    with open("/tmp/zmax_scene_beats.jsonl", "a") as _fh:
+                        _fh.write(json.dumps(o, ensure_ascii=False) + "\n")
+                except Exception:
+                    pass
                 try:
                     fp = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "zmax_data", "tray_scene_beats.json")
                     with open(fp, "w") as f:
@@ -1609,7 +1721,10 @@ class H(BaseHTTPRequestHandler):
                                   "application/json; charset=utf-8")
 
         # 🏭 工位场景 (桌子 + 桌上料盘 + 移动箱体 + 两个单臂) — tools/space_tray_scene_page.py
-        if p in ("/space/tray/scene", "/space/tray/scene.html"):
+        if p in ("/space/tray/scene", "/space/tray/scene.html",
+                 "/space/tray/scene_single", "/space/tray/scene_single.html",
+                 "/space/tray/scene_marvin", "/space/tray/scene_marvin.html",
+                 "/space/tray/scene_marvin_900", "/space/tray/scene_marvin_900.html"):
             try:
                 import space_tray_scene_page as _TS
                 import os as _os, time as _time
@@ -1682,6 +1797,30 @@ class H(BaseHTTPRequestHandler):
                     {"ok": True, "saved": hp is not None, "saved_at": at,
                      "R": hp["R"] if hp else None, "L": hp["L"] if hp else None},
                     ensure_ascii=False), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": str(e)}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+        if p in ("/space/tray/scene_marvin/scene.json", "/space/tray/scene_marvin/json"):
+            try:
+                import space_tray_scene_page as _TS
+                return self._send(200, _TS.scene_bytes(single_tray=True, marvin_robot=True).decode("utf-8"),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": str(e)}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+        if p in ("/space/tray/scene_marvin/robot.json", "/space/tray/scene_marvin/robot"):
+            try:
+                import space_tray_scene_page as _TS
+                return self._send(200, _TS.marvin_robot_bytes().decode("utf-8"),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": str(e)}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+        if p in ("/space/tray/scene_single/scene.json", "/space/tray/scene_single/json"):
+            try:
+                import space_tray_scene_page as _TS
+                return self._send(200, _TS.scene_bytes(single_tray=True).decode("utf-8"),
+                                  "application/json; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": str(e)}, ensure_ascii=False),
                                   "application/json; charset=utf-8")
@@ -2061,6 +2200,34 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _TS.three_js_bytes(), "text/javascript; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, "three: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/tray/scene/GLTFLoader.js", "/space/tray/scene/BufferGeometryUtils.js", "/space/tray/scene/STLLoader.js"):
+            try:
+                import os as _os
+                _fp = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), p.rsplit("/", 1)[-1])
+                return self._send(200, open(_fp, "rb").read(), "text/javascript; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "gltf loader: %s" % e, "text/plain; charset=utf-8")
+        if p.startswith("/space/tray/scene_marvin/mesh/"):
+            try:
+                import os as _os, re as _re
+                _fn = p.rsplit("/", 1)[-1]
+                _root = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+                if _re.fullmatch(r"[A-Za-z0-9_]+\.STL", _fn):
+                    _fp = _os.path.join(_root, "zmax_data", "urdf", "pro_m6s_809", "meshes_lod", _fn)
+                    if not _os.path.isfile(_fp):
+                        _fp = _os.path.join(_root, "zmax_data", "urdf", "pro_m6s_809", "meshes", _fn)
+                    _ct = "model/stl"
+                elif _re.fullmatch(r"link[1-7]\.glb", _fn):
+                    _fp = _os.path.join(_root, "zmax_data", "urdf", "m6s_lite_ccs", "meshes", _fn)
+                    _ct = "model/gltf-binary"
+                else:
+                    return self._send(404, "mesh not found", "text/plain; charset=utf-8")
+                if not _os.path.isfile(_fp):
+                    return self._send(404, "mesh not found", "text/plain; charset=utf-8")
+                return self._send(200, open(_fp, "rb").read(), _ct,
+                                  extra={"Cache-Control": "public, max-age=3600"})
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "mesh: %s" % e, "text/plain; charset=utf-8")
 
         if p in ("/space/tray", "/space/tray.html", "/tray"):
             try:                       # 页面与几何真源: tools/space_tray_page.py (8797 MOD30 同源)
@@ -2131,6 +2298,19 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps(_MD.SPEC, ensure_ascii=False), "application/json")
             except Exception as e:                                  # noqa: BLE001
                 return self._send(500, "mod json: %s" % e, "text/plain")
+        if p in ("/space/modyellow", "/space/modyellow.html", "/space/mod/yellow", "/space/module/yellow"):
+            try:
+                import space_mod_page as _MD
+                return self._send(200, _MD.YELLOW_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "modyellow page: %s" % e, "text/plain")
+        if p in ("/space/modyellow.json", "/space/api/modyellow", "/space/module/yellow.json"):
+            try:
+                import space_mod_page as _MD
+                j = dict(_MD.SPEC); j["variant"] = "yellow"; j["ring_h_mm"] = 3.0
+                return self._send(200, json.dumps(j, ensure_ascii=False), "application/json")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "modyellow json: %s" % e, "text/plain")
         if p in ("/space/modred.json", "/space/api/modred", "/space/module/red.json"):
             try:
                 import space_mod_page as _MD
@@ -2217,6 +2397,34 @@ class H(BaseHTTPRequestHandler):
                                   "application/json; charset=utf-8")
             except Exception as e:                                  # noqa: BLE001
                 return self._send(500, "camring json: %s" % e, "text/plain")
+        if p in ("/space/gripper_thin", "/space/gripper_thin.html", "/space/thin_gripper", "/thin_gripper"):
+            try:
+                import space_thin_gripper_page as _TG
+                return self._send(200, _TG.THIN_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "gripper_thin page: %s" % e, "text/plain")
+        if p in ("/space/gripper_thin.json", "/space/api/gripper_thin"):
+            try:
+                import space_thin_gripper_page as _TG
+                return self._send(200, json.dumps(_TG.SPEC, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "gripper_thin json: %s" % e, "text/plain")
+        if p in ("/space/toolchanger", "/space/toolchanger.html", "/space/changer", "/space/gripper_dock",
+                 "/space/toolchanger_combo", "/space/changer_combo"):
+            try:
+                import space_toolchanger_page as _TCG
+                return self._send(200, _TCG.TOOLCHANGER_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "toolchanger page: %s" % e, "text/plain")
+        if p in ("/space/toolchanger.json", "/space/api/toolchanger", "/space/changer.json",
+                 "/space/gripper_dock.json"):
+            try:
+                import space_toolchanger_page as _TCG
+                return self._send(200, json.dumps(_TCG.SPEC, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "toolchanger json: %s" % e, "text/plain")
         if p in ("/space/gripper", "/space/gripper.html", "/gripper"):
             try:
                 import space_gripper_page as _G
@@ -2439,6 +2647,19 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                                  # noqa: BLE001
                 return self._send(502, json.dumps({"ok": False, "err": str(e)}),
                                   "application/json; charset=utf-8")
+        if p in ("/space/marvinpro", "/space/marvinpro.html", "/marvinpro"):
+            try:
+                import space_marvinpro_page as _MP
+                return self._send(200, _MP.MARVIN_HTML)
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, "marvinpro page: %s" % e, "text/plain")
+        if p in ("/space/marvinpro.json", "/space/api/marvinpro"):
+            try:
+                import space_marvinpro_page as _MP
+                return self._send(200, json.dumps(_MP.SPEC, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                                  # noqa: BLE001
+                return self._send(500, str(e), "text/plain")
         if p in ("/space/cart", "/space/cart.html", "/cart"):
             try:
                 import space_cart_page as _CT

@@ -87,6 +87,97 @@ def fk_tcp(urdf, q, base=(0.0, 0.0, 0.0)):
     return (t[0] * 1000.0 + base[0], t[1] * 1000.0 + base[1], t[2] * 1000.0 + base[2])
 
 
+def _rot_from_rpy(r, p, y):
+    return _rpy(r, p, y)
+
+
+def _rot_to_rpy(R):
+    """R = Rz(yaw) Ry(pitch) Rx(roll) (URDF rpy 约定) → [roll,pitch,yaw] deg"""
+    sp = max(-1.0, min(1.0, -R[2][0]))
+    p = math.asin(sp)
+    cp = math.cos(p)
+    if abs(cp) > 1e-8:
+        r = math.atan2(R[2][1], R[2][2])
+        y = math.atan2(R[1][0], R[0][0])
+    else:
+        r = 0.0
+        y = math.atan2(-R[0][1], R[1][1])
+    return [round(math.degrees(r), 3), round(math.degrees(p), 3), round(math.degrees(y), 3)]
+
+
+def _rot_to_quat_wxyz(R):
+    tr = R[0][0] + R[1][1] + R[2][2]
+    if tr > 0:
+        s = math.sqrt(tr + 1.0) * 2.0
+        w = 0.25 * s
+        x = (R[2][1] - R[1][2]) / s
+        y = (R[0][2] - R[2][0]) / s
+        z = (R[1][0] - R[0][1]) / s
+    elif R[0][0] > R[1][1] and R[0][0] > R[2][2]:
+        s = math.sqrt(max(0.0, 1.0 + R[0][0] - R[1][1] - R[2][2])) * 2.0
+        w = (R[2][1] - R[1][2]) / s
+        x = 0.25 * s
+        y = (R[0][1] + R[1][0]) / s
+        z = (R[0][2] + R[2][0]) / s
+    elif R[1][1] > R[2][2]:
+        s = math.sqrt(max(0.0, 1.0 + R[1][1] - R[0][0] - R[2][2])) * 2.0
+        w = (R[0][2] - R[2][0]) / s
+        x = (R[0][1] + R[1][0]) / s
+        y = 0.25 * s
+        z = (R[1][2] + R[2][1]) / s
+    else:
+        s = math.sqrt(max(0.0, 1.0 + R[2][2] - R[0][0] - R[1][1])) * 2.0
+        w = (R[1][0] - R[0][1]) / s
+        x = (R[0][2] + R[2][0]) / s
+        y = (R[1][2] + R[2][1]) / s
+        z = 0.25 * s
+    return [round(w, 6), round(x, 6), round(y, 6), round(z, 6)]
+
+
+def _fkmap_rot(urdf, q):
+    """与 _fkmap 相同 FK, 额外保留每个 link 的旋转矩阵 R。"""
+    M = {"world": (I3, (0.0, 0.0, 0.0))}
+    qi = 0
+    for j in urdf["joints"]:
+        pR, pt = M.get(j["parent"], (I3, (0.0, 0.0, 0.0)))
+        R = _rpy(j["rpy"][0], j["rpy"][1], j["rpy"][2])
+        pr = _mv(pR, j["xyz"])
+        tw = (pr[0] + pt[0], pr[1] + pt[1], pr[2] + pt[2])
+        if j["type"] in ("revolute", "continuous"):
+            qq = q[qi] if qi < len(q) else 0.0
+            qi += 1
+            R = _mm(R, _arot(j["axis"], qq))
+        M[j["child"]] = (_mm(pR, R), tw)
+    return M
+
+
+def tcp_pose6d(urdf, q, base=(0.0, 0.0, 0.0)):
+    """当前关节角的末端 6D 位姿 (与 task_plan wps 同一姿态约定):
+       tool frame z = 吸嘴轴 (tool0→tool1) 指向末端; x = 基座 +X 在垂直于 z 平面的投影;
+       rpy_deg 按 URDF R=Rz(y)Ry(p)Rx(r); quat_wxyz=[w,x,y,z]。
+    """
+    M = _fkmap_rot(urdf, q)
+    p0, t0 = M.get("tool0", (I3, (0.0, 0.0, 0.0)))
+    p1, t1 = M.get("tool1", (I3, (0.0, 0.0, 0.0)))
+    z = (t1[0] - t0[0], t1[1] - t0[1], t1[2] - t0[2])
+    zn = math.sqrt(z[0] ** 2 + z[1] ** 2 + z[2] ** 2) or 1.0
+    z = (z[0] / zn, z[1] / zn, z[2] / zn)
+    # x = z × base_y (竖直向下时 = +X); 退化时退回 z × base_x
+    x = (z[1] * 0.0 - z[2] * 1.0, z[2] * 0.0 - z[0] * 0.0, z[0] * 1.0 - z[1] * 0.0)
+    xn = math.sqrt(x[0] ** 2 + x[1] ** 2 + x[2] ** 2)
+    if xn < 1e-8:
+        x = (z[1] * 0.0 - z[2] * 0.0, z[2] * 1.0 - z[0] * 0.0, z[0] * 0.0 - z[1] * 1.0)
+        xn = math.sqrt(x[0] ** 2 + x[1] ** 2 + x[2] ** 2) or 1.0
+    x = (x[0] / xn, x[1] / xn, x[2] / xn)
+    y = (z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0])
+    R = ((x[0], y[0], z[0]), (x[1], y[1], z[1]), (x[2], y[2], z[2]))
+    xyz = fk_tcp(urdf, q, base)
+    return {"xyz_mm": [round(xyz[0], 3), round(xyz[1], 3), round(xyz[2], 3)],
+            "rpy_deg": _rot_to_rpy(R), "quat_wxyz": _rot_to_quat_wxyz(R),
+            "tool_axis": [round(z[0], 6), round(z[1], 6), round(z[2], 6)],
+            "tilt_deg": round(tool_tilt(urdf, q), 2)}
+
+
 def tool_len(urdf):
     """法兰(tool0) → TCP(tool1) 距离 mm (视觉上那根工具轴的长度)"""
     for j in urdf["joints"]:
@@ -424,9 +515,18 @@ def build(plan, urdf, arms, box=None, log=None):
                     tlmax, tlat = tl, "步%d %s" % (st["i"], w["n"])
                 if e > emax:
                     emax, eat = e, "步%d %s" % (st["i"], w["n"])
+                pose = None
+                try:
+                    pose = tcp_pose6d(urdf, q, base)
+                except Exception:                                  # noqa: BLE001
+                    pose = {}
                 kf.append({"step": st["i"], "wp": w["n"], "grip": w["grip"], "xyz": w["xyz"],
                            "q": [round(v, 5) for v in q], "err": round(e, 1),
-                           "tilt_deg": round(tl, 1), "clear": (round(cl, 1) if cl < 1e8 else None)})
+                           "tilt_deg": round(tl, 1), "clear": (round(cl, 1) if cl < 1e8 else None),
+                           "rpy_deg": pose.get("rpy_deg"), "quat_wxyz": pose.get("quat_wxyz"),
+                           "tool_axis": pose.get("tool_axis"),
+                           "tcp_xyz_mm": pose.get("xyz_mm"),
+                           "target_rpy_deg": w.get("rpy_deg"), "target_quat_wxyz": w.get("quat_wxyz")})
         out.append({"side": side, "kf": kf, "errMax": round(emax, 1), "errAt": eat,
                     "tiltMax": round(tlmax, 1), "tiltAt": tlat,
                     "clearMin": (round(clmin, 1) if clmin < 1e8 else None), "clearAt": clat,

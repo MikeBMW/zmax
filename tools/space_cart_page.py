@@ -4,29 +4,29 @@
 
 原始需求 (2026-12-06): 「根据 8797/tray 这个场景, 再做一个箱体小车的三视图, 放到 space 路径下」
 
-几何真源: tools/web/tcp-ar.html  var CHS = {L:0.600, W:0.800, H:0.750, HB:0.680,
+几何真源: tools/web/tcp-ar.html  var CHS = {L:0.600, W:0.800, H:0.700, HB:0.630,
                                              cy:0.25, wr:0.075, body:'#1b2732',
                                              plate:'#31404f', edge:'#7f95ad'}
-    · 箱体      长 600 (X, 前后) × 宽 800 (Y, 左右) × 本体高 680 (HB)
-    · 总高      750 (H) —— 顶板 = 两臂安装面 = base z=0, 地面 z=-750
+    · 箱体      长 600 (X, 前后) × 宽 800 (Y, 左右) × 本体高 630 (HB)
+    · 总高      700 (H) —— 顶板 = 两臂安装面 = base z=0, 地面 z=-700
     · 顶板      厚 20 (plate 色), 两臂座 φ120 分别落在 y=0 与 y=+500 (臂心), 间距 500
     · 顶视相机  立柱 φ140, 高 328 (= 1 轴高度), 立在 y=+250 (两臂原心中线)
-    · 轮        4 个 φ150 (wr=0.075), 轮底 = 地面 z=-750 ⇒ 轮心 z=-675
-    ⚠ 口径差 5mm: CHS.H=750 而 HB+wr = 680+75 = 755。本页按 **H=750 落地** 画:
-      箱底 z=-680、轮心 z=-675 ⇒ 轮顶(z=-600) 与箱底重叠 80mm 的部分按安装座/轮罩处理,
+    · 轮        4 个 φ150 (wr=0.075), 轮底 = 地面 z=-700 ⇒ 轮心 z=-625
+    ⚠ 口径: CHS.H=700 而 HB+wr = 630+75 = 705 (差 5mm)。本页按 **H=700 落地** 画:
+      箱底 z=-630、轮心 z=-625 ⇒ 轮顶(z=-550) 与箱底重叠 80mm 的部分按安装座/轮罩处理,
       页面注记写明这一点, 不偷偷改其中任何一个数。
 """
 
-SPEC = {"name": "箱体小车 (移动底盘)", "L": 600.0, "W": 800.0, "H": 750.0, "HB": 680.0,
+SPEC = {"name": "箱体小车 (移动底盘)", "L": 600.0, "W": 800.0, "H": 700.0, "HB": 630.0,
         "plateT": 20.0, "wheelD": 150.0, "wheelBase": 500.0, "wheelTrack": 560.0,
         "armPadD": 120.0, "armY": [0.0, 500.0], "camY": 250.0, "camD": 140.0, "camH": 328.0,
         "colors": {"body": "#1b2732", "plate": "#31404f", "edge": "#7f95ad"},
         "src": "tools/web/tcp-ar.html · CHS",
-        "note": "600×800×750, 本体 680 + 板 20; 轮 φ150×4; 两臂座 φ120 @ y=0/500; 顶视相机 φ140 h328"}
+        "note": "600×800×700, 本体 630 + 板 20; 轮 φ150×4; 两臂座 φ120 @ y=0/500; 顶视相机 φ140 h328"}
 
 CART_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<title>space/cart · 箱体小车 600×800×750</title>
+<title>space/cart · 箱体小车 600×800×700</title>
 <style>
  :root{--bg:#fff;--pn:#fff;--ln:#d7dde5;--tx:#151a21;--dim:#5c6672;
        --cy:#0b7f8b;--or:#b4530a;--ax:#0f172a;
@@ -54,14 +54,14 @@ CART_HTML = r"""<!DOCTYPE html>
   <button class="btn" id="bCopy" title="右键任意视图 → 复制图片；点这里复制四联整图">📋 复制整图</button>
 </header>
 <div class="wrap">
-  <div class="p" id="pFr"><h2>主视图 (FRONT) · X–Z · 600 × 750</h2><canvas id="cFr"></canvas><img id="iFr" class="shot" alt="主视图"></div>
+  <div class="p" id="pFr"><h2>主视图 (FRONT) · X–Z · 600 × 700</h2><canvas id="cFr"></canvas><img id="iFr" class="shot" alt="主视图"></div>
   <div class="p" id="pTop"><h2>俯视图 (TOP) · X–Y · 600 × 800</h2><canvas id="cTop"></canvas><img id="iTop" class="shot" alt="俯视图"></div>
-  <div class="p"><h2>左视图 (SIDE) · Y–Z · 800 × 750</h2><canvas id="cSd"></canvas><img id="iSd" class="shot" alt="左视图"></div>
+  <div class="p"><h2>左视图 (SIDE) · Y–Z · 800 × 700</h2><canvas id="cSd"></canvas><img id="iSd" class="shot" alt="左视图"></div>
   <div class="p" id="pIso"><h2>轴测图 (ISO 30°)</h2><canvas id="cIso"></canvas><img id="iIso" class="shot" alt="轴测图"></div>
 </div>
 <script>
 const Q=new URLSearchParams(location.search);
-const S={L:+Q.get('L')||600, W:+Q.get('W')||800, H:+Q.get('H')||750, HB:+Q.get('HB')||680,
+const S={L:+Q.get('L')||600, W:+Q.get('W')||800, H:+Q.get('H')||700, HB:+Q.get('HB')||630,
          plateT:20, wheelD:150, wheelBase:500, wheelTrack:560, padD:120, camD:140, camH:328};
 S.ground=-S.H;                       // 地面 z
 S.bodyBottom=S.ground+ (S.H-S.HB);   // 箱底 (地面 + 70)
@@ -167,7 +167,7 @@ function drawFront(){
   g.fillStyle=C('--hmi'); g.fillRect(hx+5, hy+5, hw-10, Math.max(10, hh*0.28));
   g.beginPath(); g.arc(hx+hw/2, hy+Math.max(10,hh*0.28)+14, Math.max(2.5, s*7), 0, 7);
   g.fillStyle=C('--red'); g.fill();
-  // 轮(前后面各 1 可见) —— 画在箱体之后: 轮顶 -600 与箱底 -680 重叠 80mm 属轮罩
+  // 轮(前后面各 1 可见) —— 画在箱体之后: 轮顶 -550 与箱底 -630 重叠 80mm 属轮罩
   [ -S.L*0.28, S.L*0.28 ].forEach(wx=>{
     const cx=X(wx), cy=Y(S.wheelZ), r=S.wheelR*s;
     g.beginPath(); g.arc(cx, cy, r*1.12, Math.PI, 0); g.strokeStyle='rgba(127,149,173,.55)';
@@ -247,10 +247,12 @@ function drawSide(){
   const {g,w,h}=setup('cSd');
   const padL=70,padR=80,padT=44,padB=86;
   const Y0=-150, Y1=650;
-  const s=Math.min((w-padL-padR)/S.W,(h-padT-padB)/S.H);
-  const bd=S.W*s, bh=S.H*s;
-  const x=padL+(w-padL-padR-bd)/2, y0=padT+(h-padT-padB-bh)/2;
-  const X=v=>x+(v-Y0)*s, Y=v=>y0-v*s;
+  const Z0=S.ground, Z1=S.camH+45;               // 含顶视相机立柱 (高于顶板 328)
+  const span=Z1-Z0;
+  const s=Math.min((w-padL-padR)/S.W,(h-padT-padB)/span);
+  const bd=S.W*s;
+  const x=padL+(w-padL-padR-bd)/2, ytop=padT+(h-padT-padB-span*s)/2;
+  const X=v=>x+(v-Y0)*s, Y=v=>ytop+(Z1-v)*s;
   const yb=Y(S.ground);
   g.strokeStyle='#c6ced8'; g.lineWidth=1;
   g.beginPath(); g.moveTo(x-18,yb); g.lineTo(x+bd+18,yb); g.stroke();

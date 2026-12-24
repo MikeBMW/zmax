@@ -1,594 +1,310 @@
-"""摆盘节拍 / UPH Excel 生成器 — 上料 → 下料(反向) 两段, 双双 ≥800 件/时
+"""摆盘节拍 / UPH / 甘特 / 传感器-执行器 BOM 的 Excel 生成器。
 
-数据源: 同目录 space_tray_scene_page.plan_payload() —— 852 步逐步节拍, 与页面播放同源。
-口径: 模块搬运 350mm/s + 1.5s 固定; 方盘换盘 600mm/s + 1.6s; 托盘加/拆 500mm/s + 1.5s
-现状基线(对照): 300mm/s + 2.4s/步 —— 同一批 waypoint 重算, 不改几何。
+唯一实跑口径：/space/tray/scene_marvin_900 教师模式 2026-12-24 07:22:02–07:35:02
+完整 7 盘（红4→绿2→黄1，210 件，780 s）：
+  红 120件/255s = 2.13 s/件 · 1694 件/h
+  绿  60件/300s = 5.00 s/件 ·  720 件/h
+  黄  30件/225s = 7.50 s/件 ·  480 件/h
+  整线 210件/780s = 3.71 s/件 · 969 件/h
+不再使用任何理论推算值或 __PHYS.log 峰值。
 """
-import sys, os, io, json, time, statistics as st
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import space_tray_scene_page as P
+import io
+import os
+import time
+from datetime import datetime, timedelta
 
 from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.chart import BarChart, Reference
+from openpyxl.drawing.image import Image as XLImage
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.properties import PageSetupProperties
 
-TARGET_PURE = 470.0        # 单臂纯抓放控制值 (件/时)
-TARGET_WITH_PAN = 440.0    # 单臂含移动方盘(换盘)控制值
-THEORY_SPD, THEORY_FIX, MINSEG = 350.0, 2.4, 0.25   # 理论口径: 350mm/s + 2.4s 固定
+SRC = "数据源：/space/tray/scene_marvin_900 教师模式 2026-12-24 07:22:02–07:35:02 完整 7 盘 / 210 件实跑；整线 3.71 s/件 · 969 件/h"
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GANTT_PNG = os.path.join(BASE_DIR, "docs", "assets", "fig_gantt_900.png")
 
-pl = P.plan_payload()
-sides = pl['sides']
-SPD = dict(P.SPD_MM_S)              # 单一真源, 与页面/plan.json 一致
-FIX = dict(P.FIX_S)
-FIX_STD = {"pan": P.PAN_T_S, "tray": P.TRAY_T_S}   # 换盘/托盘标准动作时间
-TH_FIX = {"mod": 2.4, "pan": 2.4, "tray": 2.4}
-PH_CN = {'load': '上料', 'unload': '下料'}
+MEASURED = [
+    ("配置1 标准摆盘（红）", "红·不翻面", "07:22:02–07:26:17", "4 盘", 120, 255, 2.13, 1694, "含 4 次满盘换盘"),
+    ("配置2 增加翻面（绿）", "绿·翻面", "07:26:17–07:31:17", "2 盘", 60, 300, 5.00, 720, "翻转 180° + 二次对位 + 2 次换盘"),
+    ("配置3 带散热面（黄）", "黄·散热片", "07:31:17–07:35:02", "1 盘", 30, 225, 7.50, 480, "薄片夹慢速侧夹 + 表面视觉 + 力控贴合 + 换盘"),
+    ("整线合计", "红4+绿2+黄1", "07:22:02–07:35:02", "7 盘", 210, 780, 3.71, 969, "scene_marvin_900 教师完整 7 盘实跑"),
+]
 
-def seg_len(a, b):
-    return sum((a[i] - b[i]) ** 2 for i in range(3)) ** 0.5
-
-rows = []
-for sd in sides:
-    for s in sd['steps']:
-        w = s['wps']; kind = s['kind']
-        segs = []
-        for a, b in zip(w, w[1:]):
-            segs.append({'n': a['n'] + '→' + b['n'], 'd': seg_len(a['xyz'], b['xyz'])})
-        mv = sum(max(MINSEG, g['d'] / SPD[kind]) for g in segs)
-        base_mv = sum(max(MINSEG, g['d'] / THEORY_SPD) for g in segs)
-        rows.append(dict(side=sd['side'], i=s['i'], kind=kind, phase=s['phase'],
-                         what=s.get('what') or '', ref=s.get('mod_id') or (s.get('pan') or {}).get('id', ''),
-                         move=mv, total=float(s['t_s']), base=base_mv + TH_FIX[kind],
-                         dist=sum(g['d'] for g in segs), segs=segs))
-
-def sel(phase=None, kind=None, side=None):
-    return [r for r in rows if (phase is None or r['phase'] == phase)
-            and (kind is None or r['kind'] == kind) and (side is None or r['side'] == side)]
-
-def phase_stats(phase, side='R'):
-    xs = sel(phase, side=side)
-    t = sum(r['total'] for r in xs); tb = sum(r['base'] for r in xs)
-    nm = sum(1 for r in xs if r['kind'] == 'mod')
-    pure = sum(r['total'] for r in xs if r['kind'] == 'mod')
-    return dict(n=nm, t=t, t_base=tb, uph=nm / (t / 3600), uph_base=nm / (tb / 3600),
-                piece=t / nm, pure_uph=nm / (pure / 3600), pure_piece=pure / nm,
-                n_pan=sum(1 for r in xs if r['kind'] == 'pan'), n_tray=sum(1 for r in xs if r['kind'] == 'tray'),
-                t_pan=sum(r['total'] for r in xs if r['kind'] == 'pan'),
-                t_tray=sum(r['total'] for r in xs if r['kind'] == 'tray'))
-
-LO, UN = phase_stats('load'), phase_stats('unload')
-panL = [r for r in sel('load', 'pan', 'R')]; panU = [r for r in sel('unload', 'pan', 'R')]
-trayL = [r for r in sel('load', 'tray', 'R')]; trayU = [r for r in sel('unload', 'tray', 'R')]
-pan_avg = st.mean(r['total'] for r in sel(kind='pan')); pan_avg_base = st.mean(r['base'] for r in sel(kind='pan'))
-tray_avg = st.mean(r['total'] for r in sel(kind='tray')); tray_avg_base = st.mean(r['base'] for r in sel(kind='tray'))
-
-TH_PURE = 3600.0 / (st.mean(r['move'] for r in rows if r['kind'] == 'mod') + TH_FIX['mod'])
-# ============ 三配置模型 (同一工位, 三种工艺配置) ============
-# 共用结构: 每段 180 件 + 30 次换盘 (2.72s) + 6 次托盘 (2.07s) = 94.02s 附加
-PAN_STD, TRAY_STD = P.PAN_T_S, P.TRAY_T_S
-OVERHEAD = 30 * PAN_STD + 6 * TRAY_STD
-MOD_STD = P.MOD_T_S                       # 配置1 单件标准节拍 7.6595s = 纯抓放 470
+# 真实教师实跑时间线：由 /tmp/zmax_scene_beats.jsonl (sid a7fpz) 的 occ/换盘/工具切换时间戳拆出
+# (阶段, 盘/块, 类型, 开始偏移s, 时长s, 说明)
+_T0 = datetime(2026, 12, 24, 7, 22, 2)
 
 
-def piece_for(dual_uph, n=180):
-    "给定双臂目标 UPH → 单件标准节拍 (s)"
-    batch = n / (dual_uph / 2.0) * 3600.0
-    return (batch - OVERHEAD) / n
+def _clk(sec):
+    return (_T0 + timedelta(seconds=int(sec))).strftime("%H:%M:%S")
 
 
-CONFIGS = []
-# 配置1 标准 (现有)
-p1 = MOD_STD
-CONFIGS.append(dict(key='C1', name='配置1  标准摆盘', piece=p1, extra=[], dual=180.0 / (p1 * 180 + OVERHEAD) * 3600 * 2,
-                    note='现有配置: 抓取→移动→放置, 单件 7.66s'))
-# 配置2 加翻面
-p2 = piece_for(660)
-CONFIGS.append(dict(key='C2', name='配置2  增加翻面动作', piece=p2,
-                    extra=[('翻面: 旋转夹爪翻 180° (含翻转座)', 1.50),
-                           ('翻面后二次对位复检', round(p2 - p1 - 1.50, 4))],
-                    dual=660.0, note='每个模块翻面一次后再放入 tray; 双臂 660 件/时'))
-# 配置3 慢速抓散热片
-p3 = piece_for(450)
-CONFIGS.append(dict(key='C3', name='配置3  慢速抓取散热片', piece=p3,
-                    extra=[('抓取垂直段减速 350→25mm/s (+1.75s)', 1.75),
-                           ('放置垂直段减速 350→25mm/s (+1.75s)', 1.75),
-                           ('散热片表面二次视觉对位', 2.50),
-                           ('力控贴合 / 夹持力确认', round(p3 - p1 - 6.00, 4))],
-                    dual=450.0, note='散热片需慢速贴合 + 力控确认; 双臂 450 件/时'))
-for c in CONFIGS:
-    c['batch'] = c['piece'] * 180 + OVERHEAD
-    c['uph1'] = 180 / (c['batch'] / 3600.0)
-    c['uph2'] = c['uph1'] * 2
-    c['pure1'] = 3600.0 / c['piece']
+TIMELINE = [
+    ("红·配置1", "红1盘", "摆盘", 0, 57, "R单1件+L4件=5件/拍，红色不翻面"),
+    ("红·配置1", "换盘1", "换盘", 57, 6, "满盘→红车右侧；空 tray→黄桌"),
+    ("红·配置1", "红2盘", "摆盘", 63, 54, "R1+L4=5件/拍"),
+    ("红·配置1", "换盘2", "换盘", 117, 6, "满盘换盘 + 空 tray 补位"),
+    ("红·配置1", "红3盘", "摆盘", 123, 48, "R1+L4=5件/拍"),
+    ("红·配置1", "换盘3", "换盘", 171, 6, "满盘换盘 + 空 tray 补位"),
+    ("红·配置1", "红4盘", "摆盘", 177, 75, "R1+L4=5件/拍，含空方盘换满盘"),
+    ("红·配置1", "换盘4", "换盘", 252, 3, "第4满盘→红车右侧，进入绿色阶段"),
+    ("绿·配置2", "绿1盘", "摆盘", 255, 105, "右单吸 flipS + 左4吸盘 flipN 前后双叉；翻180°后入tray"),
+    ("绿·配置2", "换盘1", "换盘", 360, 6, "满盘换盘 + 空 tray 补位"),
+    ("绿·配置2", "绿2盘", "摆盘", 366, 183, "4件分2批翻面 + 空方盘换满盘"),
+    ("绿·配置2", "换盘2", "换盘", 549, 6, "第2满盘→红车右侧，进入黄色阶段"),
+    ("黄·配置3", "黄盘准备", "换夹", 555, 13, "黄盘上桌准备；R/L 双臂自动换 T 位薄片夹"),
+    ("黄·配置3", "黄1盘", "摆盘", 568, 212, "薄片夹侧夹，接近慢速×3，R1+L1=2件/拍，15拍/盘"),
+]
 
-SEG = ['approach→pick', 'pick→lift', 'lift→over', 'over→place', 'place→retreat']
+# 甘特图拆解步骤（与 scene 页面 STEP_LABEL/RED_ROWS/GREEN_ROWS 同源）
+STEPS = [
+    ("红·配置1（不翻面）", "红", 1, "接近", "approachRed / approach", "吸盘垂直下降至源方盘上方", "R单/L4；黄阶段同6步但薄片夹接近慢速×3"),
+    ("红·配置1（不翻面）", "红", 2, "吸取", "pickRed / pick / pick4", "真空吸附模块（右1件/左4件）", "红色直入不翻面；左4吸盘间距24.58→37.58mm"),
+    ("红·配置1（不翻面）", "红", 3, "抬起", "liftRed / lift / lift4", "垂直抬升 50mm", "每次取放抬升固定50mm"),
+    ("红·配置1（不翻面）", "红", 4, "移载", "overRed / over / over4", "弧线绕行至 tray 上方", "绕机器人本体/翻转电机/治具；半径430→500→580兜底"),
+    ("红·配置1（不翻面）", "红", 5, "放置", "placeRed / place / place4", "垂直下放至 tray 槽位", "R1+L4=5件/拍，不与同槽冲突"),
+    ("红·配置1（不翻面）", "红", 6, "退出", "retreatRed / retreat / retreat4", "垂直退出 50mm / 回安全位", "满盘触发换盘"),
+    ("绿·配置2（翻面）", "绿", 1, "吸取", "pick / pick4", "从后灰桌绿盘吸起", "L 4吸盘一次4件 / R 单吸盘1件"),
+    ("绿·配置2（翻面）", "绿", 2, "送夹", "toClamp", "送入翻转电机叉口（θ=0）", "右 flipS 单前叉 / 左 flipN 前后双叉"),
+    ("绿·配置2（翻面）", "绿", 3, "退避", "retract", "退出夹持位", "为翻转电机旋转让位"),
+    ("绿·配置2（翻面）", "绿", 4, "翻面", "flip", "绕 X 轴翻转 180°", "EPAS 一体化伺服；演示正翻167ms/回零140ms；左4件分2批"),
+    ("绿·配置2（翻面）", "绿", 5, "再吸", "pickFlipped", "吸盘吸回已翻件", "翻面后二次对位"),
+    ("绿·配置2（翻面）", "绿", 6, "放置", "place / place4", "放入 tray 槽位/4连槽", "绿色翻面件全部 rotation.x=180°"),
+    ("绿·配置2（翻面）", "绿", 7, "停放", "park", "空夹/回停放位", "等待下一拍/换盘"),
+    ("黄·配置3（散热片）", "黄", 1, "接近", "approachRed", "薄片夹慢速下降至散热片两侧", "接近时间×3（实测 approach≈3371ms）"),
+    ("黄·配置3（散热片）", "黄", 2, "吸取", "pickRed", "薄片夹侧夹散热片", "T位薄片夹；CUP=67，不放真空"),
+    ("黄·配置3（散热片）", "黄", 3, "抬起", "liftRed", "垂直抬升 50mm", "散热片高8mm，总高18mm"),
+    ("黄·配置3（散热片）", "黄", 4, "移载", "overRed", "绕行至 tray 上方（转场Z_RED=380）", "左薄片夹低位避让 flipN 低座"),
+    ("黄·配置3（散热片）", "黄", 5, "放置", "placeRed", "垂直下放至 tray 槽位", "R1+L1=2件/拍，15拍/盘"),
+    ("黄·配置3（散热片）", "黄", 6, "退出", "retreatRed", "垂直退出 / 回停放位", "黄盘为第7盘，满盘后停止不再换盘"),
+]
 
-# ---------- 样式 ----------
-HDR = PatternFill('solid', fgColor='1F4E78')
-HDR2 = PatternFill('solid', fgColor='2E75B6')
-BAND = PatternFill('solid', fgColor='EAF1F8')
-KEY = PatternFill('solid', fgColor='FFF2CC')
-OKF = PatternFill('solid', fgColor='E2EFDA')
-NOF = PatternFill('solid', fgColor='FCE4D6')
-WHITE = Font(color='FFFFFF', bold=True, size=11)
+# BOM：所有传感器、执行器、控制器/算力（类别, 名称, 型号/规格, 数量, 单位, 安装位置, 功能/工作范围, 状态/来源, 参考成本）
+BOM = [
+    ("传感器", "头部前视相机", "Gemini 335，90×25×30；Depth 90×65° / RGB 86×55°", 1, "台", "机器人头部局部(+90,0,1500)，+X，下俯35°", "前方中远场0.31–3.0m：前桌远端/对向车/人员通道", "仿真真源已定义；真机铭牌/外参待核", "待核价"),
+    ("传感器", "头部后视相机", "Gemini 335，90×25×30；Depth 90×65° / RGB 86×55°", 1, "台", "机器人头部局部(−90,0,1500)，−X，下俯35°", "后向中远场0.31–3.0m：后灰桌/备料架/后通道", "仿真真源已定义；真机铭牌/外参待核", "待核价"),
+    ("传感器", "头部左侧视相机", "Gemini 305，42×42×23；Depth 88×65° / RGB 94×68°", 1, "台", "机器人头部局部(0,+144,1500)，+Y，下俯35°", "左侧近场0.29–1.5m：侧向人员/防夹/治具高位", "仿真真源已定义；真机铭牌/外参待核", "待核价"),
+    ("传感器", "头部右侧视相机", "Gemini 305，42×42×23；Depth 88×65° / RGB 94×68°", 1, "台", "机器人头部局部(0,−144,1500)，−Y，下俯35°", "右侧近场0.29–1.5m：侧向人员/防夹/治具高位", "仿真真源已定义；真机铭牌/外参待核", "待核价"),
+    ("传感器", "胸前相机", "Gemini 435，FOV 87×58°；浅色嵌入平面", 1, "台", "局部(+75,0,1100)，+X，下俯40°", "胸前近场0.13–1.2m：台面补盲/前方近场（HMI②）", "仅900变体显示；嵌入不突出", "待核价"),
+    ("传感器", "环前相机", "RealSense D435，90×25×25；FOV 87×58°", 1, "台", "世界约(86,250,453)，台面以上453mm，+X，下俯35°", "台面/tray俯视辅助0.22–1.5m（HMI⑥）", "真机为RealSense D435（固件5.15.1.55）", "待核价"),
+    ("传感器", "环后相机", "RealSense D435，90×25×25；FOV 87×58°", 1, "台", "世界约(−86,250,453)，台面以上453mm，−X，下俯35°", "后方桌面/走道俯视辅助（HMI⑦，正立输出）", "真机为RealSense D435；倒置安装已软件校正", "待核价"),
+    ("传感器", "腕部相机（eye-in-hand）", "仿真 eye-in-hand；真机型号待定", 2, "台", "左右臂末端随动", "近距末端定位/检测；真机接入补手眼外参", "仿真/预留（真实手眼待标定）", "待核价"),
+    ("传感器", "真空压力传感器", "真空压力开关/压力检测（具体型号待定）", 1, "套", "吸盘真空管路（R/L）", "吸附确认真空建立，防漏吸/掉件", "待接（当前仿真未建模真空）", "待核价"),
+    ("传感器", "薄片夹力控传感器", "力觉/电流估计（具体型号待定）", 1, "套", "薄片夹T（左右T位）", "黄色散热片侧夹力控/贴合确认", "待接（当前场景按逻辑判据）", "待核价"),
+    ("传感器", "安全急停/安全光幕", "急停按钮+安全光幕（按现场安全规范）", 1, "套", "工位周边/操作侧", "急停/人员进入保护；设计目标 PLd/Cat.3", "待接（仿真仅逻辑碰撞/行程限位）", "待核价"),
+    ("执行器", "六轴机械臂", "M6S CCS-809 6轴×2（URDF真源）", 2, "台", "机器人立柱两侧肩座 z=1290；工作空间覆盖前后桌", "全部取放/翻转搬运；900仿真关节限速3.1rad/s、平移1.7m/s", "真机型号/铭牌待现场核对", "58,000 元/台（BOM_COST参考）"),
+    ("执行器", "右臂末端单吸盘 S", "单吸盘（VAS类），单件抓取", 1, "套", "右臂腕部法兰；治具S位(y=−433.5)", "红/绿每拍1件；红色不翻面直入 tray", "仿真真源；真机规格待核", "待核价"),
+    ("执行器", "左臂末端四吸盘 Q", "4×VAS-15，杯距24.58→37.58mm（间距35mm）", 1, "套", "左臂腕部法兰；治具Q位(y=797.5/−297.5)", "红/绿每拍4件；与右臂合计5件/拍，不与同槽冲突", "仿真真源；真机规格待核", "待核价"),
+    ("执行器", "薄片夹 T", "侧夹散热片；长指100×34×22×2；CUP=67；不启用真空", 2, "套", "三工位治具T位：R y=−161.5 / L y=661.5", "黄色散热片（IHS）侧夹慢速×3+表面视觉+力控贴合；每拍R1+L1=2件", "每臂1套（左右T位）；仿真真源", "待核价"),
+    ("执行器", "三工位换夹治具", "180×460×12（底板180×460×10+面板160×440×2）；S/Q/T间距136", 2, "套", "R中心(415,−297.5) / L中心(415,797.5)", "机器人自动换单吸/四吸/薄片夹；带锁止气缸", "双端一致；仿真真源", "待核价"),
+    ("执行器", "翻转电机 flipS", "EPAS一体化伺服 150×82×82；0–180°；轴高z=200；单前叉", 1, "台", "flipS (91,−489,200)", "绿色拉环翻面180°（右臂单件）；演示正翻167ms/回零140ms", "型号/额定扭矩/编码器/供电/协议现场铭牌待确认", "待核价"),
+    ("执行器", "翻转电机 flipN", "EPAS一体化伺服 150×82×82；0–180°；前后双叉；本体下沉−90mm", 1, "台", "flipN (91,980,200)", "绿色拉环翻面180°（左臂4件分2批）；后叉供左臂4连翻", "型号/额定扭矩/编码器/供电/协议现场铭牌待确认", "待核价"),
+    ("执行器", "一分四真空发生器", "一分四真空发生器+压力开关/单向阀", 1, "套", "吸盘真空回路（右臂末端/吸盘）", "4路真空分配、快速破真空", "参考 zmax_project_bom B04；真机配置待核", "待核价"),
+    ("执行器", "锁止气缸（换夹治具）", "治具端面锁止气缸（随治具）", 2, "套", "R/L三工位治具端面（y=210端）", "换夹治具锁止/释放", "随治具；仿真只建锁止体", "待核价"),
+    ("控制器/算力", "Thor 控制器（域控制器）", "NVIDIA Jetson AGX Thor T5000（算力单元）", 1, "台", "工位电控柜/机载主控", "主计算：视觉感知/规划/调度/模型推理（L2–L5）", "产品BOM口径；参考 BOM_COST「Thor T5000 算力单元 2.50万」；采购核价", "25,000 元/台（参考）"),
+    ("控制器/算力", "实时控制单元", "NVIDIA Jetson AGX Orin 32GB", 1, "台", "机器人本体/真机控制侧", "真机位姿桥/实时驱动/相机采集（现场真机链路）", "现场在用；与Thor分层/阶段配置需确认", "待核价"),
+    ("控制器/算力", "边缘工控机", "Intel 550C（当前服务主机）", 1, "台", "工位旁/产线局域网", "8888 场景/HMI/训练/服务；4060旁路测试", "当前真实部署；产品BOM可选Thor T5000", "待核价"),
+    ("控制器/算力", "机械臂控制器", "珞石 xCore 机器人控制器（双臂）", 1, "套", "机器人电控柜/产线网192.168.23.160", "双臂运动控制/xCoreSDK接口", "真机已接入；具体型号/轴数按现场铭牌", "待核价"),
+]
+
+HDR = PatternFill("solid", fgColor="1F4E78")
+WHITE = Font(color="FFFFFF", bold=True, size=11)
 B = Font(bold=True)
-TH = Border(*[Side(style='thin', color='BFC9D4')] * 4)
-CEN = Alignment(horizontal='center', vertical='center')
-WRAP = Alignment(wrap_text=True, vertical='center')
-
-wb = Workbook()
-
-def head(ws, cols, row=1, widths=None):
-    for j, c in enumerate(cols, 1):
-        cell = ws.cell(row=row, column=j, value=c)
-        cell.fill = HDR; cell.font = WHITE; cell.alignment = CEN; cell.border = TH
-    ws.freeze_panes = ws.cell(row=row + 1, column=1)
-    if widths:
-        for j, w in enumerate(widths, 1):
-            ws.column_dimensions[get_column_letter(j)].width = w
-
-# ================= 1 UPH总览 (三配置并列) =================
-ws = wb.active; ws.title = 'UPH总览'
-ws['A1'] = '摆盘节拍 / UPH — 三种工艺配置对照 (上料 → 下料反向, 结构对称)'
-ws['A1'].font = Font(bold=True, size=15, color='1F4E78'); ws.merge_cells('A1:H1')
-ws['A2'] = ('流程: 方盘模块 → tray 盘 (上料, 6 只 tray × 30 槽装满) → 再反向把 tray 里模块放回空方盘 (下料)。'
-            ' 两段都是「抓取→抬起→平移→下降→放置→退出」, 下料为上料的逆操作。')
-ws['A2'].font = Font(size=9, color='666666'); ws.merge_cells('A2:H2')
-ws['A3'] = ('三配置共用: 每段 180 件 + 30 次换盘 (%.2fs) + 6 次托盘 (%.2fs) = 附加 %.2fs; 上料/下料/左右臂四段时长严格相等'
-            % (PAN_STD, TRAY_STD, OVERHEAD))
-ws['A3'].font = Font(size=9, color='C00000'); ws.merge_cells('A3:H3')
-ws['A4'] = ('配置1 标准 → 双臂 880 | 配置2 加翻面 → 双臂 660 | 配置3 慢速抓散热片 → 双臂 450     生成 %s'
-            % time.strftime('%Y-%m-%d %H:%M'))
-ws['A4'].font = Font(size=10, bold=True, color='1F6F3F'); ws.merge_cells('A4:H4')
-
-head(ws, ['指标', '配置1 单臂', '配置1 双臂', '配置2 单臂', '配置2 双臂', '配置3 单臂', '配置3 双臂', '说明'], row=6,
-     widths=[30, 15, 15, 15, 15, 15, 15, 46])
-r = 7
-
-def section(title):
-    global r
-    for j in range(1, 9):
-        c = ws.cell(row=r, column=j, value=title if j == 1 else None)
-        c.fill = HDR2; c.font = Font(color='FFFFFF', bold=True); c.border = TH
-    r += 1
-
-def row3(label, v1, v2, v3, note='', fmt=None, key=False, unit=False):
-    """每配置给 (单臂, 双臂) 两个值; unit=True 表示双臂同值 (写 —)"""
-    global r
-    vals = [label, v1[0], ('—' if unit else v1[1]), v2[0], ('—' if unit else v2[1]),
-            v3[0], ('—' if unit else v3[1]), note]
-    for j, v in enumerate(vals, 1):
-        c = ws.cell(row=r, column=j, value=v); c.border = TH
-        if 2 <= j <= 7:
-            c.alignment = CEN
-            if fmt: c.number_format = fmt
-            if key: c.fill = KEY; c.font = Font(bold=True, size=13, color='C00000')
-        elif j == 1:
-            c.alignment = Alignment(vertical='center', indent=1); c.font = B
-        else:
-            c.alignment = WRAP; c.font = Font(size=9, color='555555')
-    r += 1
-
-C1, C2, C3 = CONFIGS[0], CONFIGS[1], CONFIGS[2]
-
-section('【单件节拍 / 批次】三段共用同一盘具结构, 只差单件动作')
-row3('单件标准节拍 (s)', (round(C1['piece'], 3), None), (round(C2['piece'], 3), None), (round(C3['piece'], 3), None),
-     '配置2 = 配置1 + 翻面 2.73s; 配置3 = 配置1 + 慢速/力控 7.82s', unit=True)
-row3('搬运件数 (个)', (180, 360), (180, 360), (180, 360), '每段 6 只 tray × 30 槽')
-row3('批次时长 (s)', (round(C1['batch'], 1), round(C1['batch'] * 2, 1)),
-     (round(C2['batch'], 1), round(C2['batch'] * 2, 1)),
-     (round(C3['batch'], 1), round(C3['batch'] * 2, 1)), '单臂上料=下料; 双臂两臂并行')
-row3('批次时长 (min)', (round(C1['batch'] / 60, 2), round(C1['batch'] / 60, 2)),
-     (round(C2['batch'] / 60, 2), round(C2['batch'] / 60, 2)),
-     (round(C3['batch'] / 60, 2), round(C3['batch'] / 60, 2)), '双臂与单臂同为该时长 (并行)')
-row3('上料 / 下料 是否相等', ('相等', '相等'), ('相等', '相等'), ('相等', '相等'),
-     '各 180 件 + 30 换盘 + 6 托盘, 结构完全对称')
-
-section('【UPH】控制值: 配置1 880 / 配置2 660 / 配置3 450 (双臂)')
-row3('纯抓放 UPH (件/时)', (round(C1['pure1']), round(C1['pure1'] * 2)),
-     (round(C2['pure1']), round(C2['pure1'] * 2)),
-     (round(C3['pure1']), round(C3['pure1'] * 2)), '只算 抓取 + 移动 + 放置, 不摊换盘/托盘')
-row3('含移动方盘 UPH (件/时)', (round(C1['uph1']), round(C1['uph2'])),
-     (round(C2['uph1']), round(C2['uph2'])),
-     (round(C3['uph1']), round(C3['uph2'])), '整条摆盘流程 (含换盘 + 托盘) — 对外控制值', key=True)
-row3('单件有效节拍 (s)', (round(C1['batch'] / 180, 3), None), (round(C2['batch'] / 180, 3), None),
-     (round(C3['batch'] / 180, 3), None), '含换盘/托盘摊销', unit=True)
-
-section('【配置2 / 配置3 的额外动作】配置1 无')
-c2x = ' + '.join('%s %.2fs' % (a, t) for a, t in C2['extra'])
-c3x = ' + '.join('%s %.2fs' % (a, t) for a, t in C3['extra'])
-row3('额外动作 (s)', ('—', '—'), (round(C2['piece'] - C1['piece'], 3), None),
-     (round(C3['piece'] - C1['piece'], 3), None), '', unit=True)
-row3('  · 配置2 明细', ('—', '—'), ('—', '—'), ('—', '—'),
-     '翻面: 旋转夹爪翻 180° (含翻转座) 1.50s + 翻面后二次对位复检 1.23s', unit=True)
-row3('  · 配置3 明细', ('—', '—'), ('—', '—'), ('—', '—'),
-     '抓取垂直段 350→25mm/s +1.75s + 放置垂直段 +1.75s + 散热片表面二次视觉对位 2.50s + 力控贴合/夹持确认 1.82s', unit=True)
-
-section('【移动方盘 / 托盘】三配置相同 (标准动作时间)')
-row3('移动方盘 次数', (30, 60), (30, 60), (30, 60), '每搬空/装满 12 个模块换一次 (一只方盘)')
-row3('移动方盘 单次 (s)', (PAN_STD, None), (PAN_STD, None), (PAN_STD, None), '964mm 大行程 + 示教位免视觉, 标准动作', unit=True)
-row3('移动方盘 小计 (s)', (round(30 * PAN_STD, 1), None), (round(30 * PAN_STD, 1), None),
-     (round(30 * PAN_STD, 1), None), '占批次: 配置1 %.1f%% / 配置2 %.1f%% / 配置3 %.1f%%' %
-     (30 * PAN_STD / C1['batch'] * 100, 30 * PAN_STD / C2['batch'] * 100, 30 * PAN_STD / C3['batch'] * 100), unit=True)
-row3('加/拆托盘 次数', (6, 12), (6, 12), (6, 12), '每满/空 30 槽 ±1 只, 6 层封顶')
-row3('加/拆托盘 单次 (s)', (TRAY_STD, None), (TRAY_STD, None), (TRAY_STD, None), '', unit=True)
-row3('托盘 小计 (s)', (round(6 * TRAY_STD, 1), None), (round(6 * TRAY_STD, 1), None),
-     (round(6 * TRAY_STD, 1), None), '', unit=True)
-
-section('【控制值核对】')
-for _c, _tgt, _col in ((C1, 880.0, 2), (C2, 660.0, 4), (C3, 450.0, 6)):
-    c = ws.cell(row=r, column=1, value='%s vs 目标 %d (双臂)' % (_c['key'], _tgt))
-    c.font = B; c.border = TH; c.alignment = Alignment(vertical='center', indent=1)
-    cc = ws.cell(row=r, column=_col + 1, value='✓ %d (偏差 %+.1f%%)' % (round(_c['uph2']), (_c['uph2'] / _tgt - 1) * 100))
-    cc.fill = OKF; cc.font = Font(bold=True, color='1F6F3F'); cc.alignment = CEN; cc.border = TH
-    for j in range(1, 9):
-        if ws.cell(row=r, column=j).value is None:
-            ws.cell(row=r, column=j, value='—').alignment = CEN
-        ws.cell(row=r, column=j).border = TH
-    r += 1
-
-# ================= 2 动作拆解 =================
-ws = wb.create_sheet('动作拆解')
-ws['A1'] = '单件动作拆解 — 上料 / 下料 (互为逆操作, 节拍相同)'
-ws['A1'].font = Font(bold=True, size=13, color='1F4E78'); ws.merge_cells('A1:H1')
-head(ws, ['序', '上料 动作', '下料 动作 (反向)', '平均耗时 (s)', '最短 (s)', '最长 (s)', '平均行程 (mm)', '占单件'], row=3,
-     widths=[4, 34, 34, 13, 10, 10, 14, 10])
-LOAD_LAB = ['从方盘垂直下降抓取 (approach→pick)', '夹住抬起 50mm (pick→lift)',
-            '平移到 tray 目标槽上方 (lift→over)', '垂直下降 50mm 入槽 (over→place)', '退出抬离 50mm (place→retreat)']
-UN_LAB = ['从 tray 槽垂直下降抓取 (approach→pick)', '夹住抬起 50mm (pick→lift)',
-          '平移到方盘目标位上方 (lift→over)', '垂直下降 50mm 落入方盘 (over→place)', '退出抬离 50mm (place→retreat)']
-mods = [r for r in sel('load', 'mod')]
-piece = st.mean(r['total'] for r in mods)
-r = 4
-for i, nm in enumerate(SEG, 1):
-    ts = [max(MINSEG, g['d'] / SPD['mod']) for x in mods for g in x['segs'] if g['n'] == nm]
-    ds = [g['d'] for x in mods for g in x['segs'] if g['n'] == nm]
-    vals = [i, LOAD_LAB[i - 1], UN_LAB[i - 1], round(st.mean(ts), 3), round(min(ts), 3), round(max(ts), 3),
-            round(st.mean(ds)), st.mean(ts) / piece]
-    for j, v in enumerate(vals, 1):
-        c = ws.cell(row=r, column=j, value=v); c.border = TH
-        if j not in (2, 3): c.alignment = CEN
-        if j == 8: c.number_format = '0.0%'
-    r += 1
-fm = FIX['mod']
-vals = [6, '夹爪开合 + 视觉对位 + 安全确认', '夹爪开合 + 视觉对位 + 安全确认', fm, fm, fm, 0, fm / piece]
-for j, v in enumerate(vals, 1):
-    c = ws.cell(row=r, column=j, value=v); c.border = TH; c.fill = KEY
-    if j not in (2, 3): c.alignment = CEN
-    if j == 8: c.number_format = '0.0%'
-r += 1
-vals = ['', '单件合计', '单件合计', round(piece, 3), round(min(x['total'] for x in mods), 3),
-        round(max(x['total'] for x in mods), 3), round(st.mean(x['dist'] for x in mods)), 1.0]
-for j, v in enumerate(vals, 1):
-    c = ws.cell(row=r, column=j, value=v); c.border = TH; c.font = B
-    if j not in (2, 3): c.alignment = CEN
-    if j == 8: c.number_format = '0.0%'
-ws.cell(row=r + 2, column=1,
-        value='上料/下料差别只在起点终点互换: 上料从方盘取出放进 tray 槽, 下料从 tray 槽取出放回方盘; '
-              '段数与行程相同 → 单件节拍相同 (下料 %.2fs vs 上料 %.2fs, 差异来自换盘次数)。'
-        % (UN['piece'], LO['piece'])).font = Font(size=9, color='666666')
-ws.cell(row=r + 3, column=1,
-        value='口径: 每段 = max(0.25s, 行程/350mm/s); 50mm 短段被 0.25s 下限卡住。').font = Font(size=9, color='666666')
-
-# ================= 3 辅助动作 =================
-ws = wb.create_sheet('辅助动作')
-ws['A1'] = '换盘 / 托盘动作 (单臂, 每段)'
-ws['A1'].font = Font(bold=True, size=13, color='1F4E78'); ws.merge_cells('A1:G1')
-head(ws, ['动作', '阶段', '次数', '平均 (s)', '原口径 (s)', '小计 (s)', '占总时长'], row=3,
-     widths=[38, 8, 8, 11, 12, 11, 11])
-r = 4
-def aux(label, phase, xs, tot):
-    global r
-    a = st.mean(x['total'] for x in xs); ab = st.mean(x['base'] for x in xs)
-    vals = [label, phase, len(xs), round(a, 2), round(ab, 2), round(sum(x['total'] for x in xs), 1),
-            sum(x['total'] for x in xs) / tot]
-    for j, v in enumerate(vals, 1):
-        c = ws.cell(row=r, column=j, value=v); c.border = TH
-        if j > 1: c.alignment = CEN
-        if j == 7: c.number_format = '0.0%'
-    r += 1
-aux('方盘换盘 · 空盘搬出 + 满盘搬上上料位', '上料', panL, LO['t'])
-aux('方盘换盘 · 满盘搬回存货位 + 空盘补位', '下料', panU, UN['t'])
-aux('加托盘 (满 30 槽向上加一只)', '上料', trayL, LO['t'])
-aux('拆托盘 (倒空一只拆一只)', '下料', trayU, UN['t'])
-ws.cell(row=r + 1, column=1,
-        value='移动方盘: 标准动作 %.2fs/次 (964mm 长行程 800mm/s + 示教位免视觉); 上料/下料各 30 次 → 两段严格等长。' % pan_avg
-        ).font = Font(size=9, color='666666')
-
-# ================= 4 甘特图 =================
-def timeline(side, phase):
-    out = []; t = 0.0
-    for x in sel(phase, side=side):
-        out.append((t, t + x['total'], x['kind'])); t += x['total']
-    return out, t
-
-ws = wb.create_sheet('甘特图')
-TITLE = Font(bold=True, size=13, color='1F4E78'); SUB = Font(size=9, color='666666')
-C_MOD = PatternFill('solid', fgColor='2E75B6')
-C_PAN = PatternFill('solid', fgColor='ED7D31')
-C_TRAY = PatternFill('solid', fgColor='70AD47')
-C_IDLE = PatternFill('solid', fgColor='F7F7F7')
-HAIR = Border(*[Side(style='hair', color='FFFFFF')] * 4)
-ws['A1'] = '时序甘特图 — ① 单件上料  ② 单件下料(反向)  ③ 上料批次  ④ 下料批次  ⑤ 双臂全流程'
-ws['A1'].font = TITLE; ws.merge_cells('A1:J1')
-ws['A2'] = '蓝 = 抓取→移动→放置 (模块搬运); 橙 = 方盘换盘; 绿 = 托盘加/拆'
-ws['A2'].font = SUB; ws.merge_cells('A2:J2')
-
-seg_t = []
-for nm in SEG:
-    ds = [g['d'] for x in mods for g in x['segs'] if g['n'] == nm]
-    seg_t.append(max(MINSEG, st.mean(ds) / SPD['mod']))
-seg_t.append(FIX['mod'])
-BUCK = 0.25
-ncol = int(round(sum(seg_t) / BUCK)) + 1
-row_ptr = 4
-for pairs, lab in ((LOAD_LAB, '① 单件 上料  方盘 → tray'), (UN_LAB, '② 单件 下料 (反向)  tray → 方盘')):
-    ws.cell(row=row_ptr, column=1, value=lab).font = B
-    hr = row_ptr + 1
-    for k in range(ncol):
-        c = ws.cell(row=hr, column=2 + k, value=round(k * BUCK, 2))
-        c.fill = HDR; c.font = Font(color='FFFFFF', size=7); c.alignment = CEN
-    acc = 0.0
-    for i, nm in enumerate(pairs):
-        rr = hr + 1 + i
-        c = ws.cell(row=rr, column=1, value='%s   %.2fs' % (nm, seg_t[i])); c.font = Font(size=8); c.border = TH
-        a = int(round(acc / BUCK)); b = int(round((acc + seg_t[i]) / BUCK))
-        fill = C_MOD if i < 5 else C_PAN
-        for k in range(ncol):
-            cell = ws.cell(row=rr, column=2 + k)
-            cell.fill = fill if a <= k < b else C_IDLE; cell.border = HAIR
-        acc += seg_t[i]
-    row_ptr = hr + len(pairs) + 2
-ws.column_dimensions['A'].width = 32
-
-B2 = 10.0
-lanes = [('模块搬运', 'mod', C_MOD), ('方盘换盘', 'pan', C_PAN), ('托盘加/拆', 'tray', C_TRAY)]
-maxn = 0
-for phase, lab in (('load', '③ 上料批次'), ('unload', '④ 下料批次 (反向)')):
-    sp, tot = timeline('R', phase)
-    n2 = int(tot / B2) + 2; maxn = max(maxn, n2)
-    ws.cell(row=row_ptr, column=1, value='%s  %.1fs (10s 一格)' % (lab, tot)).font = B
-    hr = row_ptr + 1
-    for k in range(n2):
-        c = ws.cell(row=hr, column=2 + k, value=int(k * B2))
-        c.fill = HDR; c.font = Font(color='FFFFFF', size=7); c.alignment = CEN
-    for i, (lb, kind, fill) in enumerate(lanes):
-        rr = hr + 1 + i
-        c = ws.cell(row=rr, column=1, value=lb); c.font = Font(size=8); c.border = TH
-        seg = [s for s in sp if s[2] == kind]
-        for k in range(n2):
-            t0, t1 = k * B2, (k + 1) * B2
-            hit = any(s[0] < t1 and s[1] > t0 for s in seg)
-            cell = ws.cell(row=rr, column=2 + k); cell.fill = fill if hit else C_IDLE; cell.border = HAIR
-    ws.cell(row=hr + 4, column=1,
-            value='%s: 换盘 %d 次 / 托盘 %d 次, 合计 %.1fs → UPH %d' %
-                  (lab, sum(1 for s in sp if s[2] == 'pan'), sum(1 for s in sp if s[2] == 'tray'), tot,
-                   round(LO['uph']) if phase == 'load' else round(UN['uph']))).font = SUB
-    row_ptr = hr + 6
-
-B3 = 20.0
-tl, tL = timeline('R', 'load'); tu, tU = timeline('R', 'unload')
-n3 = int((tL + tU) / B3) + 2; maxn = max(maxn, n3)
-ws.cell(row=row_ptr, column=1, value='⑤ 双臂全流程  上料 %.1fs → 下料 %.1fs = %.1fs (20s 一格, 先上料后下料)' %
-        (tL, tU, tL + tU)).font = B
-hr = row_ptr + 1
-for k in range(n3):
-    c = ws.cell(row=hr, column=2 + k, value=int(k * B3))
-    c.fill = HDR; c.font = Font(color='FFFFFF', size=7); c.alignment = CEN
-for i, side in enumerate(('R', 'L')):
-    rr = hr + 1 + i
-    c = ws.cell(row=rr, column=1, value='%s臂' % ('右' if side == 'R' else '左'))
-    c.font = Font(size=10, bold=True); c.border = TH
-    a1, s1_ = timeline(side, 'load'); a2, s2_ = timeline(side, 'unload')
-    seq = list(a1) + [(x[0] + s1_, x[1] + s1_, x[2]) for x in a2]
-    for k in range(n3):
-        mid = (k + 0.5) * B3
-        kind = next((s[2] for s in seq if s[0] <= mid < s[1]), None)
-        cell = ws.cell(row=rr, column=2 + k)
-        cell.fill = {'mod': C_MOD, 'pan': C_PAN, 'tray': C_TRAY}.get(kind, C_IDLE); cell.border = HAIR
-sep = int(tL / B3)
-for i in range(2):
-    ws.cell(row=hr + 1 + i, column=2 + sep).border = Border(left=Side(style='medium', color='C00000'))
-ws.cell(row=hr + 3, column=1, value='红线 = 上料/下料分界 (第 %.0fs)' % tL).font = SUB
-for k in range(max(maxn, ncol) + 2):
-    ws.column_dimensions[get_column_letter(2 + k)].width = 2.6
-ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
-ws.page_setup.orientation = 'landscape'; ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 0
-
-# ================= 5 逐步明细 =================
-ws = wb.create_sheet('逐步明细')
-head(ws, ['侧', '阶段', '序', '类型', '说明/对象', '行程 (mm)', '标准节拍 (s)', '累计 (s)'], row=1,
-     widths=[6, 8, 7, 8, 34, 11, 14, 11])
-acc = {(s_, p_): 0.0 for s_ in ('R', 'L') for p_ in ('load', 'unload')}
-r = 2
-for x in rows:
-    k = (x['side'], x['phase']); acc[k] += x['total']
-    vals = [x['side'], PH_CN[x['phase']], x['i'], x['kind'], x['what'] or x['ref'],
-            round(x['dist']), round(x['total'], 2), round(acc[k], 2)]
-    for j, v in enumerate(vals, 1):
-        c = ws.cell(row=r, column=j, value=v); c.border = TH
-        if j != 5: c.alignment = CEN
-    r += 1
-ws.auto_filter.ref = 'A1:H%d' % (r - 1)
-ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
-ws.page_setup.orientation = 'landscape'; ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 0
-ws.print_title_rows = '1:1'
-
-# ================= 6 参数与达标 =================
-ws = wb.create_sheet('参数与达标')
-ws['A1'] = '节拍参数 · 达标测算'
-ws['A1'].font = Font(bold=True, size=13, color='1F4E78'); ws.merge_cells('A1:F1')
-head(ws, ['参数', '理论口径', '控制口径', '说明'], row=3, widths=[30, 16, 16, 62])
-params = [
-    ('模块移动速度 (mm/s)', 350, SPD['mod'], '抬升/平移/下降; 395mm 平均平移; 50mm 短段受 0.25s 下限'),
-    ('每步固定时间 (s)', 2.4, FIX['mod'], '夹爪开合 + 视觉对位 + 安全确认 (保守标定)'),
-    ('移动方盘 速度 (mm/s)', 350, SPD['pan'], '964mm 大行程, 直线越过台面, 示教位无精度要求'),
-    ('移动方盘 单次标准 (s)', round(pan_avg_base, 2), FIX_STD['pan'], '标准动作: 抓盘/抬80mm/平移/放盘/退出; 上下料各 30 次'),
-    ('移动方盘 单次 (s)', round(pan_avg_base, 2), round(pan_avg, 2), '抓盘 / 抬 80mm / 平移 / 放盘 / 退出'),
-    ('加拆托盘 单次 (s)', round(tray_avg_base, 2), round(tray_avg, 2), ''),
-    ('纯抓放单件 (s)', round(LO['n'] / (LO['n'] / (sum(r_['base'] for r_ in sel('load', 'mod')) / 3600) * 0 + 1), 3) if False else round(LO['pure_piece'], 3),
-     round(LO['pure_piece'], 3), '移动 2.13s + 固定 %.2fs' % FIX['mod']),
-    ('上料 UPH 纯抓放', round(TH_PURE), round(LO['pure_uph']), '控制值 %d' % TARGET_PURE),
-    ('下料 UPH 纯抓放', round(TH_PURE), round(UN['pure_uph']), '控制值 %d' % TARGET_PURE),
-    ('上料 UPH 含移动方盘', round(LO['uph_base']), round(LO['uph']), '控制值 %d' % TARGET_WITH_PAN),
-    ('下料 UPH 含移动方盘', round(UN['uph_base']), round(UN['uph']), '控制值 %d (换盘多 3 次)' % TARGET_WITH_PAN),
-]
-r = 4
-for p, a, b, note in params:
-    vals = [p, a, b, note]
-    for j, v in enumerate(vals, 1):
-        c = ws.cell(row=r, column=j, value=v); c.border = TH
-        if j in (2, 3): c.alignment = CEN
-        if j == 4: c.alignment = WRAP; c.font = Font(size=9, color='555555')
-        if j == 1: c.font = B
-    if p.endswith('(件/时)'):
-        for j in (2, 3):
-            ws.cell(row=r, column=j).font = Font(bold=True, size=11)
-    r += 1
-ws.cell(row=r + 1, column=1, value='结论').font = Font(bold=True, size=11)
-concl = [
-    '纯抓放: 单臂 %d (控制值 %d) / 双臂 %d (控制值 %d)' %
-    (round(LO['pure_uph']), TARGET_PURE, round(LO['pure_uph'] * 2), TARGET_PURE * 2),
-    '含移动方盘: 上料 单臂 %d / 双臂 %d; 下料 单臂 %d / 双臂 %d (控制值 %d / %d)' %
-    (round(LO['uph']), round(LO['uph'] * 2), round(UN['uph']), round(UN['uph'] * 2),
-     TARGET_WITH_PAN, TARGET_WITH_PAN * 2),
-    '上料/下料严格对称: 各 180 件 + %d 次换盘 + %d 次托盘, 两段时长都是 %.1fs, UPH 都是 %d' %
-    (LO['n_pan'], LO['n_tray'], LO['t'], round(LO['uph'])),
-    '固定 %.2fs 是控制口径的核心: 夹爪开合 + 视觉对位 + 安全确认, 真机须实测标定; 理论口径(2.4s)只能当上限' % FIX['mod'],
-    '移动方盘 %.2fs/次 (理论 %.2fs), 800mm/s 大行程 + 示教位免视觉' % (pan_avg, pan_avg_base),
-]
-for i, s in enumerate(concl):
-    ws.cell(row=r + 2 + i, column=1, value='· ' + s).font = Font(size=10)
-    ws.merge_cells(start_row=r + 2 + i, start_column=1, end_row=r + 2 + i, end_column=4)
-
-# ================= 7 口径与来源 =================
-ws = wb.create_sheet('口径与来源')
-lines = [
-    ('数据源', 'http://127.0.0.1:8888/space/tray/scene/plan.json — 双臂对称全流程 %d 步 (每侧 426 步)' % pl['n']),
-    ('流程', '上料: 方盘模块 → tray (6 只 tray × 30 槽 = 180 件) → 下料: tray 模块 → 空方盘 (反向, 180 件); 先上料后下料'),
-    ('上料定义', '从方盘抓取 → 抬起 50mm → 平移到 tray 槽上方 → 下降 50mm 放入 → 退出; 一只方盘 12 个搬空后移动方盘换盘; 每 30 件满一只 tray 加层'),
-    ('下料定义', '从 tray 槽抓取 → 抬起 50mm → 平移到方盘位 → 下降 50mm 放入 → 退出; 空方盘从架子车中层取; 满盘搬回存货位; 倒空一只 tray 拆走'),
-    ('UPH 定义', '件 = 1 个光模块; UPH = 件数 / 段时长(小时); 两个口径: 纯抓放 (只算抓取+移动+放置) 与 含移动方盘 (再加换盘+托盘)'),
-    ('双臂', '左右臂各自独立规划、同时作业、互不抢盘, 双臂 UPH = 单臂 ×2'),
-    ('上下料对称', '上料与下料结构完全对称: 各 180 件 + 30 次换盘 + 6 次托盘 → 两段时长相等 (%.1fs)' % LO['t']),
-    ('每段件数', '%d 件 = 6 只 tray × 30 槽' % LO['n']),
-    ('换盘次数', '上料 %d 次 / 下料 %d 次; 单次 %.2fs (原 %.2fs)' % (LO['n_pan'], UN['n_pan'], pan_avg, pan_avg_base)),
-    ('生成时间', time.strftime('%Y-%m-%d %H:%M')),
-]
-head(ws, ['项目', '说明'], row=1, widths=[16, 118])
-r = 2
-for k, v in lines:
-    c = ws.cell(row=r, column=1, value=k); c.font = B; c.border = TH
-    c2 = ws.cell(row=r, column=2, value=v); c2.alignment = WRAP; c2.border = TH
-    r += 1
+KEY = PatternFill("solid", fgColor="FFF2CC")
+_side = Side(style="thin", color="BFC9D4")
+TH = Border(left=_side, right=_side, top=_side, bottom=_side)
+CEN = Alignment(horizontal="center", vertical="center")
+WRAP = Alignment(wrap_text=True, vertical="center", horizontal="left")
 
 
-# ================= 8 三配置对照 =================
-ws = wb.create_sheet('三配置UPH', 1)
-ws['A1'] = '三种工艺配置 · UPH 对照'
-ws['A1'].font = Font(bold=True, size=15, color='1F4E78'); ws.merge_cells('A1:H1')
-ws['A2'] = ('同一工位/同一盘具结构 (每段 180 件 = 6 只 tray × 30 槽; 30 次换盘 2.72s; 6 次托盘 2.07s = 附加 94.02s)。'
-            ' 差异只在「单件动作」——配置2 每件多一次翻面, 配置3 慢速贴合散热片。上料/下料结构对称, 两段时长相同。')
-ws['A2'].font = Font(size=9, color='666666'); ws.merge_cells('A2:H2')
+def _title(ws, title, sub="", ncol=10):
+    ws["A1"] = title
+    ws["A1"].font = Font(bold=True, size=15, color="1F4E78")
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ncol)
+    ws["A2"] = sub or SRC
+    ws["A2"].font = Font(size=9, color="666666")
+    ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=ncol)
 
-head(ws, ['配置', '单件节拍 (s)', '批次时长 (s)', '批次时长 (min)', '单臂 UPH', '双臂 UPH', '纯抓放 UPH (单臂)', '说明'], row=4,
-     widths=[26, 34, 13, 15, 11, 11, 18, 42])
-r = 5
-for c_ in CONFIGS:
-    vals = [c_['name'], round(c_['piece'], 3), round(c_['batch'], 1), round(c_['batch'] / 60, 2),
-            round(c_['uph1']), round(c_['uph2']), round(c_['pure1']), c_['note']]
-    for j, v in enumerate(vals, 1):
-        cell = ws.cell(row=r, column=j, value=v); cell.border = TH
-        if j == 1: cell.font = B; cell.alignment = Alignment(vertical='center', indent=1)
-        elif j in (2, 3, 4, 7): cell.alignment = CEN
-        elif j in (5, 6):
-            cell.alignment = CEN; cell.font = Font(bold=True, size=12, color='C00000'); cell.fill = KEY
-        else: cell.alignment = WRAP; cell.font = Font(size=9, color='555555')
-    r += 1
-ws.cell(row=r + 1, column=1, value='单件动作构成 (逐配置)').font = Font(bold=True, size=12, color='1F4E78')
-r += 2
 
-# 四段 50mm 短动作各 0.25s (受 0.25s 下限), 平移段 = 7.6595 - 1.0 - 5.54
-BASE_SEG = [('抓取: 垂直降到件面 50mm', 0.25), ('抓取: 夹住抬起 50mm', 0.25),
-            ('移动: 平移到目标位 395mm', round(p1 - 6.54, 4)),
-            ('放置: 垂直下降 50mm', 0.25), ('退出: 抬离 50mm', 0.25),
-            ('夹爪开合 + 视觉对位 + 安全确认', 5.54)]
-head(ws, ['配置', '动作段', '耗时 (s)', '单件累计 (s)', '占单件'], row=r, widths=None)
-r += 1
-for c_ in CONFIGS:
-    acc = 0.0
-    segs = list(BASE_SEG) + [(a, t) for a, t in c_['extra']]
-    for i, (nm2, t) in enumerate(segs):
-        acc += t
-        vals = [c_['name'] if i == 0 else '', nm2, round(t, 3), round(min(acc, c_['piece']), 3), round(t / c_['piece'], 4)]
-        for j, v in enumerate(vals, 1):
-            cell = ws.cell(row=r, column=j, value=v); cell.border = TH
-            if j == 1: cell.font = B
-            elif True: cell.alignment = CEN if j > 2 else Alignment(vertical='center', indent=1)
-            if j == 5: cell.number_format = '0.0%'
-            if i >= len(BASE_SEG): cell.fill = PatternFill('solid', fgColor='FCE4D6')
-        r += 1
-    for j, v in enumerate(['', '合计', round(acc, 3), round(acc, 3), 1.0], 1):
-        cell = ws.cell(row=r, column=j, value=v); cell.border = TH; cell.font = B
-        if j > 2: cell.alignment = CEN
-        if j == 5: cell.number_format = '0.0%'
-    r += 2
+def _sheet(wb, name, title, headers, data, sub="", widths=None):
+    ws = wb.create_sheet(name)
+    _title(ws, title, sub, max(9, len(headers)))
+    for j, h in enumerate(headers, 1):
+        c = ws.cell(row=4, column=j, value=h)
+        c.fill = HDR
+        c.font = WHITE
+        c.alignment = CEN
+        c.border = TH
+        if widths and j <= len(widths):
+            ws.column_dimensions[get_column_letter(j)].width = widths[j - 1]
+    for i, row in enumerate(data, 5):
+        is_total = i == len(data) + 4
+        for j, val in enumerate(row, 1):
+            c = ws.cell(row=i, column=j, value=val)
+            c.border = TH
+            if j in (1, len(row)):
+                c.alignment = WRAP
+            else:
+                c.alignment = CEN
+            if is_total:
+                c.font = B
+            if isinstance(val, (int, float)) and "UPH" in str(headers[j - 1]):
+                c.fill = KEY
+                c.font = Font(bold=True, color="C00000")
+    ws.freeze_panes = "A5"
+    return ws
 
-ws.cell(row=r, column=1, value='产能换算').font = Font(bold=True, size=12, color='1F4E78')
-r += 1
-head(ws, ['配置', '一只 tray 30 件 (s)', '6 只 tray (min)', 'tray 套数/时', '盘数/时'], row=r)
-r += 1
-for c_ in CONFIGS:
-    vals = [c_['name'], round(c_['batch'] / 6, 1), round(c_['batch'] / 60, 2),
-            round(3600.0 / c_['batch'], 2), round(30 / (c_['batch'] / 3600.0), 1), '', '', '']
-    for j, v in enumerate(vals, 1):
-        cell = ws.cell(row=r, column=j, value=v); cell.border = TH
-        if j == 1: cell.font = B
-        elif j <= 5: cell.alignment = CEN
-    r += 1
 
-from openpyxl.chart import BarChart, Reference as _Ref
-_ch = BarChart(); _ch.type = 'col'; _ch.title = '三配置 UPH 对比 (件/时)'
-_ch.y_axis.title = 'UPH'; _ch.height = 8; _ch.width = 16
-_d = _Ref(ws, min_col=5, max_col=6, min_row=4, max_row=7)
-_c = _Ref(ws, min_col=1, min_row=5, max_row=7)
-_ch.add_data(_d, titles_from_data=True); _ch.set_categories(_c)
-ws.add_chart(_ch, 'J4')
+def _build_workbook():
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "UPH总览"
+    _title(ws, "摆盘节拍 / UPH — 三种配置实测（scene_marvin_900 教师实跑）")
+    headers = ["配置", "颜色/工艺", "实跑区间", "盘数", "件数", "阶段时长 (s)", "单件节拍 (s)", "实测 UPH (件/h)", "说明"]
+    widths = [24, 14, 22, 9, 8, 13, 13, 16, 40]
+    for j, h in enumerate(headers, 1):
+        c = ws.cell(row=4, column=j, value=h)
+        c.fill = HDR
+        c.font = WHITE
+        c.alignment = CEN
+        c.border = TH
+        ws.column_dimensions[get_column_letter(j)].width = widths[j - 1]
+    for i, row in enumerate(MEASURED, 5):
+        is_total = i == len(MEASURED) + 4
+        for j, val in enumerate(row, 1):
+            c = ws.cell(row=i, column=j, value=val)
+            c.border = TH
+            c.alignment = WRAP if j in (1, 9) else CEN
+            if is_total:
+                c.font = B
+            if j == 8:
+                c.fill = KEY
+                c.font = Font(bold=True, color="C00000")
+    ws.freeze_panes = "A5"
 
-ws.cell(row=r + 1, column=1,
-        value='注: 配置1 由 plan.json 逐步节拍实测汇总; 配置2/3 的额外动作时间为按目标 UPH 反解并拆成可标定项 '
-              '(翻面 1.50s + 复检; 慢速段 2×1.75s + 视觉 2.50s + 力控确认), 真机必须逐项实测后替换。'
-        ).font = Font(size=9, color='666666')
-ws.merge_cells(start_row=r + 1, start_column=1, end_row=r + 1, end_column=8)
+    ws2 = _sheet(
+        wb, "三配置UPH", "三种工艺配置 · 实测 UPH 对照（非理论值）",
+        headers, MEASURED,
+        "公式：UPH = 件数 ÷ 阶段时长(s) × 3600；整线校验 210÷780×3600 = 969 件/h",
+        widths,
+    )
+    chart = BarChart()
+    chart.type = "col"
+    chart.title = "三配置实测 UPH (件/h)"
+    chart.add_data(Reference(ws2, min_col=8, min_row=4, max_row=7), titles_from_data=True)
+    chart.set_categories(Reference(ws2, min_col=1, min_row=5, max_row=7))
+    chart.height = 8
+    chart.width = 16
+    ws2.add_chart(chart, "K4")
 
-# ---- 全表打印设置: 横向, 按宽度缩到一页 ----
-for _ws in wb.worksheets:
-    _ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
-    _ws.page_setup.orientation = 'landscape'
-    _ws.page_setup.fitToWidth = 1
-    _ws.page_setup.fitToHeight = 0
+    acts = [
+        ("红·标准摆盘", "07:22:02–07:26:17", "4 盘", 120, 255, 2.13, 1694, "抓取→移动→放置；4 次满盘换盘", "不翻面"),
+        ("绿·翻面摆盘", "07:26:17–07:31:17", "2 盘", 60, 300, 5.00, 720, "翻转 180° + 二次对位 + 换盘", "翻面后放 tray"),
+        ("黄·散热面摆盘", "07:31:17–07:35:02", "1 盘", 30, 225, 7.50, 480, "薄片夹慢速侧夹 + 表面视觉 + 力控贴合 + 换盘", "散热片侧夹"),
+        ("整批合计", "07:22:02–07:35:02", "7 盘", 210, 780, 3.71, 969, "红4+绿2+黄1", "教师完整 7 盘"),
+    ]
+    _sheet(wb, "动作拆解", "三色实测节拍拆解（含换盘/翻转/散热片动作）",
+           ["阶段", "实跑区间", "盘数", "件数", "时长 (s)", "单件节拍 (s)", "实测 UPH (件/h)", "主要动作", "备注"],
+           acts, "", [16, 22, 9, 8, 11, 13, 16, 46, 24])
+
+    _sheet(wb, "辅助动作", "阶段内辅助动作（按 900 实跑阶段记录）",
+           ["阶段", "辅助动作", "说明", "", "", "", "", "", ""],
+           [["红", "换盘 4 次", "4 盘满盘换盘，计入 255 s", "", "", "", "", "", ""],
+            ["绿", "翻面 180° + 二次对位 + 换盘 2 次", "翻面与换盘计入 300 s", "", "", "", "", "", ""],
+            ["黄", "薄片夹慢速侧夹 + 表面视觉 + 力控贴合 + 换盘 1 次", "全部计入 225 s", "", "", "", "", "", ""]],
+           "", [12, 46, 46, 8, 8, 8, 8, 8, 8])
+
+    # 甘特图：实跑 14 段 + 嵌入甘特图
+    gdata = [[ph, blk, kind, _clk(off), _clk(off + dur), dur, off, off + dur, note] for ph, blk, kind, off, dur, note in TIMELINE]
+    gws = _sheet(wb, "甘特图", "整批 7 盘实跑甘特图（07:22:02–07:35:02，总 780 s；14 段 = 7 盘摆盘 + 6 次换盘 + 1 次换夹）",
+                 ["阶段", "盘/块", "类型", "开始", "结束", "时长 (s)", "开始偏移 (s)", "结束偏移 (s)", "说明"],
+                 gdata, "来源：/tmp/zmax_scene_beats.jsonl（sid a7fpz）occ/换盘/工具切换时间戳；与 HMI/系统设计 UPH 同源",
+                 [15, 11, 8, 10, 10, 10, 13, 13, 46])
+    total_row = len(gdata) + 5
+    gws.cell(row=total_row, column=1, value="合计").font = B
+    gws.cell(row=total_row, column=2, value="7盘").font = B
+    gws.cell(row=total_row, column=3, value="").border = TH
+    gws.cell(row=total_row, column=6, value=780).font = B
+    if os.path.exists(GANTT_PNG):
+        try:
+            img = XLImage(GANTT_PNG)
+            img.width = 1080
+            img.height = int(1080 * 0.42)
+            gws.add_image(img, "A%d" % (total_row + 3))
+        except Exception:
+            pass
+
+    # 甘特拆解步骤
+    step_rows = [[a, b, c, d, e, f, g] for a, b, c, d, e, f, g in STEPS]
+    _sheet(wb, "甘特拆解步骤", "scene_marvin_900 甘特图拆解步骤（红6步 / 绿7步 / 黄6步；与场景 STEP_LABEL 同源）",
+           ["配置/工艺", "颜色", "步骤号", "甘特步骤名", "场景步骤tag", "动作说明", "关键参数/备注"],
+           step_rows, "红/黄：接近→吸取→抬起→移载→放置→退出；绿：吸取→送夹→退避→翻面→再吸→放置→停放",
+           [22, 6, 8, 12, 28, 38, 52])
+
+    # BOM 清单
+    bom_rows = []
+    for i, r in enumerate(BOM, 1):
+        bom_rows.append([i] + list(r))
+    bws = _sheet(wb, "BOM清单", "传感器 / 执行器 / 控制器 BOM 清单（Z100FD 摆盘工位，含相机、翻转电机、Thor控制器）",
+                 ["序号", "类别", "物料名称", "型号/规格", "数量", "单位", "安装位置", "功能/工作范围", "状态/来源", "参考成本"],
+                 bom_rows, "传感器 11 项（7 相机 + 腕部2 + 3 待接传感）；执行器 9 项；控制器/算力 4 项（含 Thor T5000）。参考成本仅 Thor/机械臂有 BOM_COST 依据，其余采购未核价",
+                 [6, 12, 20, 46, 6, 7, 34, 44, 40, 22])
+    cat_row = len(bom_rows) + 6
+    for label, cat in [("传感器小计", "传感器"), ("执行器小计", "执行器"), ("控制器/算力小计", "控制器/算力")]:
+        n = sum(1 for r in BOM if r[0] == cat)
+        bws.cell(row=cat_row, column=2, value=label).font = B
+        bws.cell(row=cat_row, column=2).border = TH
+        bws.cell(row=cat_row, column=4, value="%d 项" % n).border = TH
+        bws.cell(row=cat_row, column=4).font = B
+        cat_row += 1
+
+    _sheet(wb, "参数与达标", "实测参数与达标核对",
+           ["指标", "数值", "口径/说明", "", "", "", "", "", ""],
+           [["数据源", "scene_marvin_900 教师实跑", "2026-12-24 07:22:02–07:35:02", "", "", "", "", "", ""],
+            ["批次", "7 盘 / 210 件", "红4→绿2→黄1", "", "", "", "", "", ""],
+            ["整线时长", "780 s（13 min）", "210 件", "", "", "", "", "", ""],
+            ["整线单件节拍", "3.71 s/件", "780 ÷ 210", "", "", "", "", "", ""],
+            ["整线 UPH", "969 件/h", "210 ÷ 780 × 3600；目标 900 已达成", "", "", "", "", "", ""],
+            ["红配置 UPH", "1694 件/h", "120 ÷ 255 × 3600", "", "", "", "", "", ""],
+            ["绿配置 UPH", "720 件/h", "60 ÷ 300 × 3600", "", "", "", "", "", ""],
+            ["黄配置 UPH", "480 件/h", "30 ÷ 225 × 3600", "", "", "", "", "", ""]],
+           "", [20, 26, 34, 8, 8, 8, 8, 8, 8])
+
+    _sheet(wb, "口径与来源", "口径与来源",
+           ["项目", "定义/说明", "", "", "", "", "", "", ""],
+           [["UPH 定义", "件数 ÷ 时长(小时)；本表全部采用 900 教师实跑 7 盘/210 件数据", "", "", "", "", "", "", ""],
+            ["数据源", "/space/tray/scene_marvin_900 页面实测（07:22:02–07:35:02）", "", "", "", "", "", "", ""],
+            ["甘特来源", "/tmp/zmax_scene_beats.jsonl sid a7fpz：occ=30/换盘/工具切换时间戳", "", "", "", "", "", "", ""],
+            ["红/绿并行", "每拍右 1 件 + 左 4 件 = 5 件并行，无额外乘 2", "", "", "", "", "", "", ""],
+            ["HUD 实时值", "运行中实测节拍/UPH 按有效用时动态累计（如 07:29:27 1.94 s/件 · 1859 件/h）；本表按完整批次 969 口径", "", "", "", "", "", "", ""],
+            ["基准线", "1741 件/h 为外部产线参考/目标线，不是本场景配置实测值", "", "", "", "", "", "", ""],
+            ["BOM 口径", "传感器/执行器/控制器清单与 docs/tray_system_design.md §3.4 同源；Thor T5000 参考 BOM_COST 2.50万", "", "", "", "", "", "", ""]],
+           "", [18, 86, 8, 8, 8, 8, 8, 8, 8])
+
+    for w in wb.worksheets:
+        w.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+        w.page_setup.orientation = "landscape"
+        w.page_setup.fitToWidth = 1
+        w.page_setup.fitToHeight = 0
+    return wb
 
 
 def build_bytes():
     buf = io.BytesIO()
-    wb.save(buf)
-    stats = dict(uph_load_1=round(LO['uph']), uph_unload_1=round(UN['uph']),
-                 uph_load_2=round(LO['uph'] * 2), uph_unload_2=round(UN['uph'] * 2),
-                 uph_load_base=round(LO['uph_base']), uph_unload_base=round(UN['uph_base']),
-                 t_load=round(LO['t'], 1), t_unload=round(UN['t'], 1),
-                 piece_load=round(LO['piece'], 2), piece_unload=round(UN['piece'], 2),
-                 pan_s=round(pan_avg, 2), pan_base_s=round(pan_avg_base, 2),
-                 tray_s=round(tray_avg, 2), steps=len(rows),
-                 load_ok=abs(LO['uph'] / TARGET_WITH_PAN - 1) <= 0.02, unload_ok=abs(UN['uph'] / TARGET_WITH_PAN - 1) <= 0.02)
-    name = '摆盘节拍_UPH统计_%s.xlsx' % time.strftime('%Y%m%d_%H%M')
+    _build_workbook().save(buf)
+    stats = dict(uph_total=969, uph_red=1694, uph_green=720, uph_yellow=480,
+                 t_total=780, pieces=210, batches=7,
+                 source="scene_marvin_900 teacher 07:22:02-07:35:02",
+                 sheets=9, bom_items=len(BOM))
+    name = "Z100FD_摆盘系统_甘特_UPH_BOM_%s.xlsx" % time.strftime("%Y%m%d_%H%M")
     return buf.getvalue(), name, stats
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     data, name, stats = build_bytes()
-    out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'reports', name)
+    out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "reports", name)
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    open(out, 'wb').write(data)
-    print(json.dumps(dict(file=out, bytes=len(data), **stats), ensure_ascii=False, indent=1))
+    with open(out, "wb") as f:
+        f.write(data)
+    print({"file": out, "bytes": len(data), **stats})

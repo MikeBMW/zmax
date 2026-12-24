@@ -9,12 +9,11 @@
 画法取值:
     台面  长 X = 1600 mm · 深 Y = 600 mm · 厚 Z = 30 mm
     台高  750 mm (地面 → 台面顶)
-    桌腿  50 × 50 × 720 mm ×4, 内缩 60 mm
-    横撑  40 × 40 方管, 两侧长向各 1 根 (离地 120)
+    桌腿  50 × 50 × 720 mm ×4, 内缩 60 mm (无横撑/横杆)
 """
 
 SPEC = {"name": "实验桌(工作台)", "L": 1600.0, "Dd": 600.0, "T": 30.0,
-        "H": 750.0, "leg": 50.0, "inset": 60.0, "brace": 40.0,
+        "H": 750.0, "leg": 50.0, "inset": 60.0, "brace": 0.0,
         "src": "place_cells: cell.structure.table [600,1600,30] @z-15, 地面 -750"}
 
 TABLE_HTML = r"""<!DOCTYPE html>
@@ -53,7 +52,7 @@ TABLE_HTML = r"""<!DOCTYPE html>
 const Q=new URLSearchParams(location.search);
 const S={L:+Q.get('L')||1600, Dd:+Q.get('D')||600, T:+Q.get('T')||30,
          H:+Q.get('H')||750, leg:+Q.get('leg')||50, inset:+Q.get('inset')||60,
-         brace:+Q.get('brace')||40};
+         brace:+Q.get('brace')||0};
 const LH=S.H-S.T;                       // 腿高
 vL.textContent=S.L; vD.textContent=S.Dd; vT.textContent=S.T; vH.textContent=S.H;
 document.title='space/table · 实验桌 '+S.L+'×'+S.Dd+'×'+S.H;
@@ -94,13 +93,10 @@ function drawFront(){
   const x=padL+(w-padL-padR-bw)/2, topY=padT+(h-padT-padB-bh)/2;   // 台面顶
   const tbH=S.T*s, legW=S.leg*s, lgH=LH*s;
   const zTop=topY, zUnder=topY+tbH;                                // 台面下表面
-  // 腿(两根可见, 内缩 inset)
+  // 腿(两根可见, 内缩 inset; 无横撑)
   const ix=S.inset*s;
   box(g, x+ix, zUnder, legW, lgH, C('--lg'), '#6b5d45', 1);
   box(g, x+bw-ix-legW, zUnder, legW, lgH, C('--lg'), '#6b5d45', 1);
-  // 横撑(离地 120)
-  const by=zUnder+lgH-120*s;
-  box(g, x+ix, by, bw-2*ix, S.brace*s, C('--lg'), '#6b5d45', 1);
   // 台面
   box(g, x, zTop, bw, tbH, C('--top'), '#8a7a5c', 1.6);
   // 地面线
@@ -109,7 +105,7 @@ function drawFront(){
   dimH(g,x,x+bw,topY+bh+24,'长 '+S.L+' mm');
   dimV(g,topY,topY+bh,x+bw+30,'台高 '+S.H+' mm',1);
   g.fillStyle=C('--dim');g.font='11px ui-monospace,monospace';g.textAlign='left';g.textBaseline='alphabetic';
-  g.fillText('台面 '+S.L+'×'+S.Dd+'×'+S.T+' · 腿 '+S.leg+'×'+S.leg+'×'+LH+' ×4 (内缩 '+S.inset+') · 横撑 '+S.brace+'×'+S.brace, 12, h-8);
+  g.fillText('台面 '+S.L+'×'+S.Dd+'×'+S.T+' · 腿 '+S.leg+'×'+S.leg+'×'+LH+' ×4 (内缩 '+S.inset+') · 无横撑', 12, h-8);
 }
 /* 俯视图: 长(X) × 深(Y) */
 function drawTop(){
@@ -144,7 +140,6 @@ function drawSide(){
   const tbH=S.T*s, legW=S.leg*s, lgH=LH*s, ix=S.inset*s;
   box(g, x+ix, topY+tbH, legW, lgH, C('--lg'), '#6b5d45', 1);
   box(g, x+bd-ix-legW, topY+tbH, legW, lgH, C('--lg'), '#6b5d45', 1);
-  box(g, x+ix, topY+tbH+lgH-120*s, bd-2*ix, S.brace*s, C('--lg'), '#6b5d45', 1);
   box(g, x, topY, bd, tbH, C('--top'), '#8a7a5c', 1.6);
   g.strokeStyle='#b9c2cc'; g.lineWidth=1;
   g.beginPath(); g.moveTo(x-18, topY+bh); g.lineTo(x+bd+18, topY+bh); g.stroke();
@@ -158,7 +153,7 @@ function drawIso(){
   const {g,w,h}=setup('cIso');
   const c=Math.cos(Math.PI/6), sn=Math.sin(Math.PI/6);
   const P=(x,y,z)=>[(x-y)*c,(x+y)*sn-z];
-  const L=S.L, Dd=S.Dd, Ht=S.H, T=S.T, lg=S.leg, ins=S.inset, br=S.brace;
+  const L=S.L, Dd=S.Dd, Ht=S.H, T=S.T, lg=S.leg, ins=S.inset;
   const legs=[[ins,ins],[L-ins-lg,ins],[ins,Dd-ins-lg],[L-ins-lg,Dd-ins-lg]];
   const xs=[],ys=[];
   const push=(p)=>{const q=P(...p);xs.push(q[0]);ys.push(q[1]);};
@@ -177,12 +172,10 @@ function drawIso(){
     face([[x0+dx,y0,z0],[x0+dx,y0+dy,z0],[x0+dx,y0+dy,z0+dz],[x0+dx,y0,z0+dz]],f3,'#6b5d45',1);
     face([[x0,y0,z0+dz],[x0+dx,y0,z0+dz],[x0+dx,y0+dy,z0+dz],[x0,y0+dy,z0+dz]],f1,'#6b5d45',1);
   };
-  // 先腿(远→近), 再横撑, 最后台面
+  // 先腿(远→近), 再台面; 无横撑
   legs.slice().sort((a,b)=>(b[0]+b[1])-(a[0]+a[1])).forEach(([lx,ly])=>{
     cuboid(lx,ly,0,lg,lg,Ht-T,'#b8a986','#9c8d6b','#7d7156');
   });
-  cuboid(ins,ins,Ht-T-120, L-2*ins, br, br, '#b8a986','#9c8d6b','#8a7a5c');
-  cuboid(ins,Dd-ins-br,Ht-T-120, L-2*ins, br, br, '#b8a986','#9c8d6b','#8a7a5c');
   cuboid(0,0,Ht-T,L,Dd,T,'#e4d9c2','#c9bb9c','#b1a184');
   // 尺寸
   g.strokeStyle=C('--or');g.fillStyle=C('--or');g.lineWidth=1;

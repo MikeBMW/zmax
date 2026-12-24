@@ -13,6 +13,7 @@
 """
 import glob
 import json
+import math
 import os
 
 import space_tray_scene_page as _P
@@ -26,6 +27,25 @@ TOOL_LEN = 86.6    # 法兰端面 → 工件中心 = EOAT 81.6 (法兰→吸嘴�
                    #   吸嘴端面正好落在模块上表面 (不压进模块), 抬升/摆盘都按这个基准
 UP_MM = 50.0       # 安全抬升高度
 GAP_PAN = getattr(_P, "GAP_PAN", 2.0)   # 方盘内件间距 (真源在页面)
+
+# 每航点目标位姿的姿态约定 (与 URDF 的 R=Rz(yaw)Ry(pitch)Rx(roll) 一致):
+#   tool frame: z=吸嘴轴 (指向末端, 目标竖直向下 [0,0,-1]); x=基座 +X 随 yaw 旋转
+#   竖直向下、yaw=0 → rpy_deg=[180,0,0] (即绕基座 X 轴翻 180°, z 轴朝 -Z)
+TARGET_TOOL_AXIS = [0.0, 0.0, -1.0]
+
+
+def _attach_wp_pose(wps, yaw_deg=0.0):
+    """给每个 waypoint 补齐目标位姿角度字段 (target orientation; 位置 xyz 保持原样)."""
+    y = float(yaw_deg or 0.0)
+    yr = math.radians(y)
+    rpy = [180.0, 0.0, round(y, 3)]
+    quat = [0.0, round(math.cos(yr / 2.0), 6), round(math.sin(yr / 2.0), 6), 0.0]  # w,x,y,z
+    for w in wps:
+        w["rpy_deg"] = list(rpy)              # [roll,pitch,yaw] (deg, URDF RPY)
+        w["quat_wxyz"] = list(quat)           # 四元数 w,x,y,z
+        w["tool_axis"] = list(TARGET_TOOL_AXIS)
+        w["yaw_deg"] = round(y, 3)
+    return wps
 
 
 def _table_pan_ids(d):
@@ -105,7 +125,7 @@ def task_plan(n=None, occ=None):
             s["pan_label"] = lbl_by_id.get(s["pan_id"], "D?")
             s["tray_label"] = "T%d" % (1 if side == "R" else 2)
             # 末端执行器全长 81.6 (法兰 → 吸嘴端面): 规划点给的是「抓取点」, IK 需要「法兰位置」⇒ wps 整体 +TOOL_LEN
-            s["wps"] = [dict(w, xyz=[w["xyz"][0], w["xyz"][1], round(w["xyz"][2] + TOOL_LEN, 2)]) for w in s["wps"]]
+            s["wps"] = _attach_wp_pose([dict(w, xyz=[w["xyz"][0], w["xyz"][1], round(w["xyz"][2] + TOOL_LEN, 2)]) for w in s["wps"]])
             s["what"] = "%s 槽%d → %s [r%dc%d] 吸住·抬50·移·降·摆" % (
                 s["pan_label"], s["k"] + 1, s["tray_label"],
                 int(((d.get("tray") or {}).get("spec") or {}).get("nX", 3)) - s["slot"]["rc"][0],
@@ -126,6 +146,9 @@ def task_plan(n=None, occ=None):
 
     nmod = sum(s["n"] for s in sides)
     return {"ok": True, "unit": "mm", "up_mm": UP_MM, "tool_len": TOOL_LEN, "n_mod": nmod,
+            "pose_convention": {"frame": "base_link", "xyz": "mm (tool1/TCP 目标点)",
+                                "rpy_deg": "URDF R=Rz(yaw)Ry(pitch)Rx(roll); 目标吸嘴轴 tool_axis=[0,0,-1] 竖直向下, yaw 默认0",
+                                "quat_wxyz": "[w,x,y,z] 与 rpy_deg 等价", "source": "wps[].rpy_deg/quat_wxyz/tool_axis"},
             "n": max(s["n"] for s in sides),
             "sides": sides, "pans": pans, "trays": trays,
             "scan": {"cam": "顶视相机 (space/topcam SPEC: 立柱 φ140×h328 @ x=0,y=+250, 俯 35°)",
@@ -139,13 +162,45 @@ def task_plan(n=None, occ=None):
             "src": "space_tray_scene_page.plan_payload() 的 load 件 (同一次规划, 未另造几何)"}
 
 
+def _ik_pose_bytes(b):
+    """给旧版 task_ik 缓存补齐 6D 姿态字段 (只从已有 q 用 FK 重算姿态, 不重解 IK)。"""
+    try:
+        out = json.loads(b.decode("utf-8") if isinstance(b, (bytes, bytearray)) else str(b))
+        if not isinstance(out, dict) or not out.get("ok"):
+            return b
+        import space_tray_scene_ik as _IK
+        d = _P.scene_payload()
+        urdf, arms = d["urdf"], d["arms"]["arms"]
+        changed = False
+        for side in out.get("sides") or []:
+            sd = side.get("side") or side.get("arm")
+            base = tuple((arms.get(sd) or {}).get("base_mm") or (0.0, 0.0, 0.0))
+            for kf in side.get("kf") or []:
+                if kf.get("rpy_deg") is not None and kf.get("quat_wxyz") is not None:
+                    continue
+                q = kf.get("q") or []
+                if len(q) < 6:
+                    continue
+                pose = _IK.tcp_pose6d(urdf, q, base)
+                kf["rpy_deg"] = pose.get("rpy_deg")
+                kf["quat_wxyz"] = pose.get("quat_wxyz")
+                kf["tool_axis"] = pose.get("tool_axis")
+                kf["tcp_xyz_mm"] = pose.get("xyz_mm")
+                changed = True
+        if not changed:
+            return b
+        return json.dumps(out, ensure_ascii=False).encode("utf-8")
+    except Exception:                                              # noqa: BLE001
+        return b
+
+
 def _task_ik_cached():
     """任务序列的双臂 IK 预解 (缓存; 页面直接播)"""
     try:
         import space_tray_scene_ik as _IK
         srcs = [os.path.abspath(__file__), os.path.abspath(_P.__file__), os.path.abspath(_IK.__file__)]
         if os.path.exists(CACHE):          # 有缓存就发, 不在请求里现解 (否则页面卡几分钟)
-            return open(CACHE, "rb").read()
+            return _ik_pose_bytes(open(CACHE, "rb").read())
         pl = task_plan()
         d = _P.scene_payload()
         r = _IK.build(pl, d["urdf"], d["arms"]["arms"])
@@ -304,8 +359,8 @@ def task_plan2(occ="", n="", src="", limit=0, plabel="摆盘"):
                    {"n": "over",     "xyz": [tgt[0], tgt[1], tgt[2] + up],                     "grip": 1},
                    {"n": "place",    "xyz": list(tgt),                                          "grip": 1},
                    {"n": "retreat",  "xyz": [tgt[0], tgt[1], tgt[2] + up],                     "grip": 0}]
-            # 规划点给的是「抓取点」, IK 要「法兰位置」⇒ +TOOL_LEN
-            wps = [dict(w, xyz=[w["xyz"][0], w["xyz"][1], round(w["xyz"][2] + TOOL_LEN, 2)]) for w in wps]
+            # 规划点给的是「抓取点」, IK 要「法兰位置」⇒ +TOOL_LEN; 同时补齐每航点目标姿态
+            wps = _attach_wp_pose([dict(w, xyz=[w["xyz"][0], w["xyz"][1], round(w["xyz"][2] + TOOL_LEN, 2)]) for w in wps])
             wz = [w["xyz"][2] for w in wps]
             steps.append({
                 "i": i + 1, "kind": "mod", "phase": "load", "mod_id": src["id"],
@@ -364,6 +419,9 @@ def task_plan2(occ="", n="", src="", limit=0, plabel="摆盘"):
            "n_measured": sum(sp["n_measured"] for sp in sides),
            "n_assumed": nmod - sum(sp["n_measured"] for sp in sides)}
     return {"ok": True, "unit": "mm", "round": rnd, "up_mm": UP_MM, "tool_len": TOOL_LEN, "n_mod": nmod,
+            "pose_convention": {"frame": "base_link", "xyz": "mm (tool1/TCP 目标点)",
+                                "rpy_deg": "URDF R=Rz(yaw)Ry(pitch)Rx(roll); 目标吸嘴轴 tool_axis=[0,0,-1] 竖直向下, yaw 默认0",
+                                "quat_wxyz": "[w,x,y,z] 与 rpy_deg 等价", "source": "wps[].rpy_deg/quat_wxyz/tool_axis"},
             "n": max([sp["n"] for sp in sides] or [0]),
             "sides": sides, "pans": pans, "trays": trays,
             "task": plabel + ": 视觉检查托盘已占槽 → 只往空槽摆, 每槽挑最近的方盘件",
@@ -390,7 +448,7 @@ def task_ik(occ="", n="", src=""):
             try:
                 srcs = [os.path.abspath(__file__), os.path.abspath(_P.__file__), os.path.abspath(_IK.__file__)]
                 if os.path.exists(cache):      # 同一状态再点: 直接发 (不现解)
-                    return open(cache, "rb").read()
+                    return _ik_pose_bytes(open(cache, "rb").read())
             except Exception:                                          # noqa: BLE001
                 pass
             pl = task_plan2(occ=occ, n=n, src=src)
@@ -452,7 +510,7 @@ def fill_plan():
         for i, src in enumerate(tail, 1):
             s = dict(src)
             s["i"] = i
-            s["wps"] = [dict(w, xyz=[w["xyz"][0], w["xyz"][1], round(w["xyz"][2] + TOOL_LEN, 2)]) for w in s["wps"]]
+            s["wps"] = _attach_wp_pose([dict(w, xyz=[w["xyz"][0], w["xyz"][1], round(w["xyz"][2] + TOOL_LEN, 2)]) for w in s["wps"]])
             s["tray_label"] = "T%d" % (1 if side == "R" else 2)
             s["what"] = "%s 第%d件 → %s [r%dc%d] 吸住·抬50·移·降·摆 (补满)" % (
                 "架顶补盘" if s.get("pan_id") else "方盘", FILL_FROM + i, s["tray_label"],
@@ -557,6 +615,7 @@ def _tray_wps(src, dst):
     wz = [w["xyz"][2] for w in wps]
     ok = (abs((wz[2] - wz[1]) - UP_MM) < 0.6 and abs((wz[7] - wz[6]) - UP_MM) < 0.6
           and min(wz) >= min(fz, tz) - 0.01 and abs(wz[3] - wz[4]) < 0.01)
+    _attach_wp_pose(wps, yaw_deg=0.0)
     return wps, bool(ok), round(tl, 2)
 
 

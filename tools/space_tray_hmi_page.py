@@ -110,8 +110,26 @@ h3.sec{margin:0 0 8px;font-size:12px;color:#7f8fa0;font-weight:600;letter-spacin
 .legend{position:absolute;right:10px;bottom:10px;background:#0b0f14cc;border:1px solid var(--line);
   border-radius:8px;padding:6px 9px;font-size:10.5px;color:#7f8fa0}
 
+/* ── 操作指引 / UIUX 功能描述 ── */
+.uxguide{background:linear-gradient(180deg,#0e1922,#0a1219);border:1px solid #1d3f4c;border-left:3px solid var(--cy);
+  border-radius:8px;padding:7px 9px 8px;margin:0 0 9px}
+.uxguide .uxh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;
+  font-size:11.5px;font-weight:700;color:#a5f3fc;letter-spacing:.2px}
+.uxguide .uxh .uxsub{font-weight:400;font-size:10.2px;color:#6f8698}
+.uxsteps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.uxstep{background:#091017;border:1px solid #162733;border-radius:6px;padding:5px 7px;
+  font-size:10.2px;line-height:1.52;color:#91a6b8;min-width:0}
+.uxstep b{display:block;color:#dbe4ee;font-size:10.7px;margin-bottom:2px;font-weight:600}
+.uxstep b i{font-style:normal;color:var(--cy);margin-right:4px;font-variant-numeric:tabular-nums}
+.uxguide.compact{padding:5px 7px 6px;margin-bottom:7px;border-color:#173743}
+.uxguide.compact .uxh{font-size:11px;margin-bottom:4px}
+.uxguide.compact .uxstep{font-size:9.8px;padding:4px 6px;line-height:1.45}
+.uxguide.compact .uxstep b{font-size:10.3px}
+@media(max-width:1100px){.uxsteps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:780px){.uxsteps{grid-template-columns:1fr}}
+
 /* KPI */
-.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:10px}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:10px}
 .kpi{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
 .kpi .k{color:#6f7f8f;font-size:10.5px}
 .kpi .v{font-size:19px;font-weight:700;letter-spacing:.3px}
@@ -158,7 +176,21 @@ main,aside,nav{min-width:0}
 .arm .j button{height:24px;font-size:12px;line-height:1}
 .arm .j output{font-size:11px;color:var(--cy);font-variant-numeric:tabular-nums;text-align:right}
 
-/* 流程 (P4) */
+/* 作业流程: scene_marvin_900 甘特拆解步骤（红6/绿7/黄6）+ 生产指标 */
+.gflow{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+.gtrack{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:7px 9px}
+.gtrack.on{border-color:#1d6b7f;background:#0b2029}
+.gtrack .gh{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:11.5px;color:#8a99a8}
+.gtrack .gh b{font-size:12px;color:#dbe4ee}
+.gtrack .gh .gtag{font-size:10px;padding:1px 8px;border-radius:999px;border:1px solid #2b3a4a;color:#8a99a8}
+.gtrack.on .gh b{color:#a5f3fc}
+.gsteps{display:flex;align-items:stretch;gap:5px;overflow-x:auto}
+.gstep{flex:1;min-width:0;background:#0a1118;border:1px solid #1a2633;border-radius:7px;padding:5px 4px 6px;text-align:center;white-space:nowrap}
+.gstep .sn{display:block;font-size:9px;color:#5f7385;line-height:1.2}
+.gstep .nm{display:block;font-size:11.5px;font-weight:600;color:#aebdcc;line-height:1.35}
+.gstep .tg{display:block;font-size:8.5px;color:#607485;line-height:1.25}
+.gstep.on{border-color:#1d6b7f;background:#0d2530;box-shadow:0 0 0 1px #1d6b7f inset}
+.gstep.on .nm{color:#a5f3fc}.gstep.on .sn{color:#22d3ee}
 .flow{display:flex;gap:8px;margin-bottom:12px}
 .step{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:9px 10px;position:relative;overflow:hidden}
 .step .no{font-size:10.5px;color:#6f7f8f}
@@ -243,6 +275,13 @@ aside .hd button{height:24px;padding:0 8px;font-size:11px}
 .ev.err{background:#2b1010}
 .ev.warn .tx{color:#fbbf24}
 .ev.err .tx{color:#f87171}
+aside .uph3{padding:8px 10px 9px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:5px}
+aside .uph3 .ut{font-size:11px;color:var(--tx2);display:flex;justify-content:space-between;align-items:center}
+aside .uph3 .row{display:flex;align-items:center;gap:6px;font-size:11px;color:#cbd5e1}
+aside .uph3 .row .dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto}
+aside .uph3 .row .lb{flex:1;min-width:0;white-space:nowrap}
+aside .uph3 .row b{font-size:15px;color:#a5f3fc;font-variant-numeric:tabular-nums}
+aside .uph3 .row small{font-size:10px;color:var(--tx2);margin-left:2px}
 aside .qt{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:9px 10px;border-top:1px solid var(--line)}
 aside .qt button{height:32px;font-size:12px}
 aside .spd{display:flex;gap:5px;padding:0 10px 10px}
@@ -254,6 +293,13 @@ footer{display:flex;align-items:center;gap:16px;padding:0 14px;background:var(--
 footer b{color:var(--tx);font-variant-numeric:tabular-nums}
 footer .sp{flex:1}
 footer .hint{font-size:10.5px;color:#5d6c7b}
+footer .sceneLink{display:flex;align-items:center;gap:6px;flex:0 1 430px;min-width:240px}
+footer .sceneLink>span{white-space:nowrap;color:#8a99a8}
+footer .sceneLink input{flex:1;min-width:120px;height:26px;padding:0 8px;border-radius:6px;border:1px solid var(--line);
+  background:#0a1017;color:var(--tx);font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+footer .sceneLink input:focus{outline:none;border-color:var(--cy)}
+footer .sceneLink button{height:26px;padding:0 9px;font-size:11px;white-space:nowrap}
+@media(max-width:1500px){footer .hint{display:none}}
 
 /* 报警弹窗 (P5) */
 /* ═══ 帮助文档 ═══ */
@@ -352,7 +398,7 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
 <div id="login">
   <div class="box">
     <h1>用户登录</h1>
-    <div class="sub">Z100FD 摆盘工位 HMI · 工位场景 space/tray/scene</div>
+    <div class="sub">Z100FD 摆盘工位 HMI · 工位场景 space/tray/scene_marvin_900</div>
     <label>用户名</label><input id="u" value="operator" autocomplete="off">
     <label>密码</label><input id="p" type="password" value="operator" autocomplete="off">
     <button class="go" id="lg">登 录</button>
@@ -391,11 +437,20 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
       <!-- 总览 -->
       <section class="pane flex on" id="p-ov">
         <h3 class="sec">工位场景实时画面 <span class="tag on">真件 · 3D 场景</span></h3>
+        <div class="uxguide compact" aria-label="总览操作指引">
+          <div class="uxh">🧭 操作指引 · 总览 <span class="uxsub">如何操作｜看全局 → 看细节 → 读状态 → 启停/切换</span></div>
+          <div class="uxsteps">
+            <div class="uxstep"><b><i>1</i>看全局</b>中间 3D 场景自动跟随教师步序；按住拖动旋转、滚轮缩放；左上叠层看步/件/动作/阶段。</div>
+            <div class="uxstep"><b><i>2</i>看细节</b>点击 ②~⑦ 相机小窗（胸前/俯视/左右侧/环前环后）切换为主画面放大显示，再点 ① 场景切回。</div>
+            <div class="uxstep"><b><i>3</i>读状态</b>右侧“各色实测 UPH”红 900（HMI 总览显示）/ 绿 720 / 黄 480（整线件/h，900 实跑）；事件流实时追加，报警弹窗看详情。</div>
+            <div class="uxstep"><b><i>4</i>启停/切换</b>右下 ▶开始（运行后点 ■停止）/ ↺双臂复位 / ⟳复位场景；倍速 ×1~×64；底栏「链接」改场景地址→点应用。</div>
+          </div>
+        </div>
         <div id="views">
           <div class="vw big" data-v="scene">
-            <div class="vh"><b>① 场景 3D</b><span class="cid">space/tray/scene</span><span class="zoom">⛶ 点击放大</span></div>
+            <div class="vh"><b>① 场景 3D</b><span class="cid">space/tray/scene_marvin_900</span><span class="zoom">⛶ 点击放大</span></div>
             <div class="vb">
-              <iframe id="scene" data-src="/space/tray/scene?hmi=1"></iframe>
+              <iframe id="scene" data-src="/space/tray/scene_marvin_900?hmi=1"></iframe>
               <div id="overlay">
                 步 <b id="oStep">—</b> / <b id="oN">—</b>　<span id="oWhat">—</span><br>
                 件 <b id="oMod">—</b>　<b id="oPhase">—</b><br>
@@ -403,21 +458,21 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
               </div>
             </div>
           </div>
-          <div class="vw small" data-v="topcam">
-            <div class="vh" title="圆柱顶前视相机 (朝 +X 看向黄色桌子, 俯 48°)"><b>② 前视</b><span class="cid">前视相机 · 红圈=引力坑</span><span class="zoom">⛶</span></div>
-            <div class="vb"><img class="camImg" data-cam="topcam" alt="前视相机"><div class="catcher"></div></div>
+          <div class="vw small" data-v="chest">
+            <div class="vh" title="胸前 Gemini 435 (嵌入身体前部平面, 实际向下俯 40°)"><b>② 胸前</b><span class="cid">Gemini 435 · 俯 40°</span><span class="zoom">⛶</span></div>
+            <div class="vb"><img class="camImg" data-cam="chest" alt="胸前相机"><div class="catcher"></div></div>
           </div>
           <div class="vw small" data-v="top">
             <div class="vh"><b>③ 俯视</b><span class="cid">88° 俯视 · 红圈=引力坑</span><span class="zoom">⛶</span></div>
             <div class="vb"><img class="camImg" data-cam="top" alt="俯视"><span id="attrNow" class="attrTag">引力坑 —</span><div class="catcher"></div></div>
           </div>
-          <div class="vw small" data-v="wristL">
-            <div class="vh" title="左手腕相机 (仿真 eye-in-hand 视角, 跟随左臂腕部)"><b>④ 左腕</b><span class="cid">腕部相机</span><span class="zoom">⛶</span></div>
-            <div class="vb"><img class="wristImg" data-side="L" alt="左手腕相机"><div class="catcher"></div></div>
+          <div class="vw small" data-v="headL">
+            <div class="vh" title="头部左侧视 Gemini 305 (朝 +Y, 向下俯 35°)"><b>④ 左侧</b><span class="cid">Gemini 305 · 俯 35°</span><span class="zoom">⛶</span></div>
+            <div class="vb"><img class="camImg" data-cam="headL" alt="头部左侧视相机"><div class="catcher"></div></div>
           </div>
-          <div class="vw small" data-v="wristR">
-            <div class="vh" title="右手腕相机 (仿真 eye-in-hand 视角, 跟随右臂腕部)"><b>⑤ 右腕</b><span class="cid">腕部相机</span><span class="zoom">⛶</span></div>
-            <div class="vb"><img class="wristImg" data-side="R" alt="右手腕相机"><div class="catcher"></div></div>
+          <div class="vw small" data-v="headR">
+            <div class="vh" title="头部右侧视 Gemini 305 (朝 −Y, 向下俯 35°)"><b>⑤ 右侧</b><span class="cid">Gemini 305 · 俯 35°</span><span class="zoom">⛶</span></div>
+            <div class="vb"><img class="camImg" data-cam="headR" alt="头部右侧视相机"><div class="catcher"></div></div>
           </div>
           <div class="vw small" data-v="ringF">
             <div class="vh" title="顶视相机上方 φ200 安装环 · 前视相机 (朝 +X, 俯 35°)"><b>⑥ 环前</b><span class="cid">安装环前视 · 俯 35°</span><span class="zoom">⛶</span></div>
@@ -434,7 +489,6 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
       <section class="pane" id="p-ctl">
         <div class="kpis">
           <div class="kpi"><div class="k">已上料</div><div class="v" id="kLoad">—<small>件</small></div></div>
-          <div class="kpi"><div class="k">已下料</div><div class="v" id="kUn">—<small>件</small></div></div>
           <div class="kpi"><div class="k">当前工序</div><div class="v" id="kProc" style="font-size:15px">—</div></div>
           <div class="kpi"><div class="k">配置 UPH</div><div class="v" id="kUph">—<small>双臂</small></div></div>
           <div class="kpi"><div class="k">节拍</div><div class="v" id="kCt">—<small>s/件</small></div></div>
@@ -480,16 +534,25 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
 
       <!-- 作业流程 P4 -->
       <section class="pane" id="p-flw">
-        <h3 class="sec">作业流程 — 上料 / 下料 各五步 <span class="tag on">当前工序实时高亮</span></h3>
-
-        <div class="flwrap">
-          <div class="flhd"><span class="fltag up">上料</span><span class="flsub">方盘 → Tray 盘（正向摆盘）</span></div>
-          <div class="flow" id="flow"></div>
+        <h3 class="sec">作业流程 — scene_marvin_900 甘特图拆解步骤（红6步 / 绿7步 / 黄6步 · 实时同步） <span class="tag on">当前甘特步实时高亮</span></h3>
+        <div class="uxguide" aria-label="作业流程操作指引">
+          <div class="uxh">🧭 操作指引 · 作业流程 <span class="uxsub">如何操作｜启动 → 读三色甘特拆解 → 看指标 → 异常/复位</span></div>
+          <div class="uxsteps">
+            <div class="uxstep"><b><i>1</i>启动自动流程</b>右侧点「▶ 开始」后教师按 红4→绿2→黄1 的 7 盘顺序运行；本页自动跟步，无需翻页；点「■ 停止」暂停。</div>
+            <div class="uxstep"><b><i>2</i>读三色甘特拆解</b>红·不翻面 6 步：①接近→②吸取→③抬起→④移载→⑤放置→⑥退出；绿·翻面 7 步：①吸取→②送夹→③退避→④翻面→⑤再吸→⑥放置→⑦停放；黄·散热片 6 步：同红 6 步（薄片夹侧夹、接近慢速×3）。当前色行与当前步骤实时高亮。</div>
+            <div class="uxstep"><b><i>3</i>看生产指标</b>产量 / UPH / 生产节拍取 scene_marvin_900 真源实时计算；下方实时行显示步号、动作、阶段、已完成件数。</div>
+            <div class="uxstep"><b><i>4</i>异常与复位</b>报警弹窗看详情、事件流看历史；「↺ 双臂复位」「⟳ 复位场景」在右侧；本页只展示上料正向流程。</div>
+          </div>
         </div>
 
         <div class="flwrap">
-          <div class="flhd"><span class="fltag dn">下料</span><span class="flsub">Tray 盘 → 方盘（反向倒盘）</span></div>
-          <div class="flow" id="flow2"></div>
+          <div class="flhd"><span class="fltag up">上料</span><span class="flsub">方盘 → Tray 盘 · scene_marvin_900 甘特拆解步骤（与场景右侧甘特图同源）</span></div>
+          <div class="gflow" id="flow"></div>
+          <div class="liveline" style="margin-top:0">
+            <span>当前甘特步 <b id="gStepNow">—</b></span>
+            <span>当前配置 <b id="gCfgNow">—</b></span>
+            <span>场景动作 <b id="gActNow">—</b></span>
+          </div>
         </div>
 
         <h3 class="sec" style="margin-top:14px">生产指标</h3>
@@ -516,40 +579,49 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
 
       <!-- 配置 P2 配置选择 -->
       <section class="pane" id="p-cfg">
-        <h3 class="sec">配置选择 — 三套工艺配置 (UPH 口径见导出的 Excel)</h3>
+        <h3 class="sec">配置选择 — 三套正向工艺配置（仿真实测 UPH）</h3>
+        <div class="uxguide" aria-label="配置选择操作指引">
+          <div class="uxh">🧭 操作指引 · 配置选择 <span class="uxsub">如何操作｜选配置 → 查机种 → 导出 → 确认生效范围</span></div>
+          <div class="uxsteps">
+            <div class="uxstep"><b><i>1</i>选择配置</b>点击三张配置卡（红=不翻面 1694 / 绿=翻面 720 / 黄=散热面 480 件/h 整线）；选中卡高亮，KPI 与节拍同步更新。</div>
+            <div class="uxstep"><b><i>2</i>按机种核对</b>下方工艺主数据表按「机种→物理形态→来料状态→正向动作策略」查阅；散热片定制抓取不翻转，平顶拉环朝下翻转 180°。</div>
+            <div class="uxstep"><b><i>3</i>导出数据</b>点「⬇ 导出 Excel (三配置)」下载 9 张表：UPH 总览 / 三配置 UPH / 动作拆解 / 辅助动作 / 甘特图 / 甘特拆解步骤 / BOM 清单（传感器/执行器/控制器）/ 参数与达标 / 口径来源。</div>
+            <div class="uxstep"><b><i>4</i>生效范围</b>配置只切换本页节拍/UPH 口径与 KPI 显示，不改变场景 7 盘顺序与教师动作；右侧三色实测 UPH 始终与 900 实跑数据同源。</div>
+          </div>
+        </div>
         <div class="cfgs" id="cfgs"></div>
         <div class="card" style="margin-top:10px">
-          <div class="t"><div class="n">机种 · 来料形态与动作策略 (11 种)</div>
+          <div class="t"><div class="n">机种 · 来料形态与正向动作策略 (11 种)</div>
             <span style="font-size:10.5px;color:#6f7f8f;border:1px solid #1e2a36;border-radius:999px;padding:1px 8px">工艺主数据</span></div>
           <div class="mtable">
             <table class="mt">
               <thead><tr>
                 <th style="width:40px">序号</th><th style="min-width:200px">机种</th><th style="width:78px">物理形态</th>
-                <th>正向来料状态</th><th>正向动作策略</th><th>反向动作策略</th><th style="width:76px">目标状态</th>
+                <th>正向来料状态</th><th>正向动作策略</th><th style="width:76px">目标状态</th>
               </tr></thead>
               <tbody>
-            <tr><td class="no">1</td><td class="md">800G DR8 IHS(699)<i>GEN2 AWS</i></td><td><span class="tag hs">散热片</span></td><td>标签朝上, 拉环朝上</td><td class="noflip">定制抓取, 不翻转</td><td class="noflip">定制抓取, 不翻转</td><td class="tgt">拉环朝上</td></tr>
-            <tr><td class="no">2</td><td class="md">800G DR8 IHS(688)<i>GEN2 OSFP112 DR8</i></td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝下</td><td class="flip">平顶吸取, 翻转180</td><td class="flip">平顶吸取, 翻转180</td><td class="tgt">拉环朝上</td></tr>
-            <tr><td class="no">3</td><td class="md">800G DR8 RHS(699)</td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝下</td><td class="flip">平顶吸取, 翻转180</td><td class="flip">平顶吸取, 翻转180</td><td class="tgt">拉环朝上</td></tr>
-            <tr><td class="no">4</td><td class="md">800G 2xFR4(699)</td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝下</td><td class="flip">平顶吸取, 翻转180</td><td class="flip">平顶吸取, 翻转180</td><td class="tgt">拉环朝上</td></tr>
-            <tr><td class="no">5</td><td class="md">800G 2xFR4(678)</td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝下</td><td class="flip">平顶吸取, 翻转180</td><td class="flip">平顶吸取, 翻转180</td><td class="tgt">拉环朝上</td></tr>
-            <tr><td class="no">6</td><td class="md">800G 2xFR4(688)</td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝下</td><td class="flip">平顶吸取, 翻转180</td><td class="flip">平顶吸取, 翻转180</td><td class="tgt">拉环朝上</td></tr>
-            <tr><td class="no">7</td><td class="md">800G 2xFR4(666)<i>GEN2</i></td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝下</td><td class="flip">平顶吸取, 翻转180</td><td class="flip">平顶吸取, 翻转180</td><td class="tgt">拉环朝上</td></tr>
-            <tr><td class="no">8</td><td class="md">800G GFR4(666)</td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝下</td><td class="flip">平顶吸取, 翻转180</td><td class="flip">平顶吸取, 翻转180</td><td class="tgt">拉环朝上</td></tr>
-            <tr><td class="no">9</td><td class="md">1.6T DR8(678)</td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝上</td><td class="noflip">平顶吸取, 不翻转</td><td class="noflip">平顶吸取, 不翻转</td><td class="tgt">拉环朝上</td></tr>
-            <tr><td class="no">10</td><td class="md">1.6T DR8(699)</td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝上</td><td class="noflip">平顶吸取, 不翻转</td><td class="noflip">平顶吸取, 不翻转</td><td class="tgt">拉环朝上</td></tr>
-            <tr><td class="no">11</td><td class="md">800G PSM8<i>GEN2</i></td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝下</td><td class="flip">平顶吸取, 翻转180</td><td class="flip">平顶吸取, 翻转180</td><td class="tgt">拉环朝上</td></tr>
+            <tr><td class="no">1</td><td class="md">800G DR8 IHS(699)<i>GEN2 AWS</i></td><td><span class="tag hs">散热片</span></td><td>标签朝上, 拉环朝上</td><td class="noflip">定制抓取, 不翻转</td><td class="tgt">拉环朝上</td></tr>
+            <tr><td class="no">2</td><td class="md">800G DR8 IHS(688)<i>GEN2 OSFP112 DR8</i></td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝下</td><td class="flip">平顶吸取, 翻转180</td><td class="tgt">拉环朝上</td></tr>
+            <tr><td class="no">3</td><td class="md">800G DR8 RHS(699)</td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝下</td><td class="flip">平顶吸取, 翻转180</td><td class="tgt">拉环朝上</td></tr>
+            <tr><td class="no">4</td><td class="md">800G 2xFR4(699)</td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝下</td><td class="flip">平顶吸取, 翻转180</td><td class="tgt">拉环朝上</td></tr>
+            <tr><td class="no">5</td><td class="md">800G 2xFR4(678)</td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝下</td><td class="flip">平顶吸取, 翻转180</td><td class="tgt">拉环朝上</td></tr>
+            <tr><td class="no">6</td><td class="md">800G 2xFR4(688)</td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝下</td><td class="flip">平顶吸取, 翻转180</td><td class="tgt">拉环朝上</td></tr>
+            <tr><td class="no">7</td><td class="md">800G 2xFR4(666)<i>GEN2</i></td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝下</td><td class="flip">平顶吸取, 翻转180</td><td class="tgt">拉环朝上</td></tr>
+            <tr><td class="no">8</td><td class="md">800G GFR4(666)</td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝下</td><td class="flip">平顶吸取, 翻转180</td><td class="tgt">拉环朝上</td></tr>
+            <tr><td class="no">9</td><td class="md">1.6T DR8(678)</td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝上</td><td class="noflip">平顶吸取, 不翻转</td><td class="tgt">拉环朝上</td></tr>
+            <tr><td class="no">10</td><td class="md">1.6T DR8(699)</td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝上</td><td class="noflip">平顶吸取, 不翻转</td><td class="tgt">拉环朝上</td></tr>
+            <tr><td class="no">11</td><td class="md">800G PSM8<i>GEN2</i></td><td><span class="tag ft">平顶</span></td><td>标签朝上, 拉环朝下</td><td class="flip">平顶吸取, 翻转180</td><td class="tgt">拉环朝上</td></tr>
               </tbody>
             </table>
           </div>
           <div style="font-size:11px;color:#8a99a8;line-height:1.7;margin-top:6px">
-            散热片机型采用定制抓取(不翻转); 平顶机型按来料拉环朝下 → 平顶吸取翻转 180°; 1.6T DR8 来料已拉环朝上, 平顶吸取不翻转。目标状态统一为拉环朝上。
+            散热片机型采用定制抓取(不翻转); 平顶机型按来料拉环朝下 → 平顶吸取翻转 180°; 1.6T DR8 来料已拉环朝上, 平顶吸取不翻转。目标状态统一为拉环朝上。本表仅保留正向动作策略。
           </div>
         </div>
         <div class="card" style="margin-top:10px">
           <div class="t"><div class="n">导出</div><button id="btnXls">⬇ 导出 Excel (三配置)</button></div>
           <div style="font-size:11.5px;color:#8a99a8;line-height:1.8">
-            Excel 含 8 表: UPH总览 (三配置并排) / 三配置UPH / 动作拆解 / 辅助动作 / 甘特图 / 逐步明细 864 行 / 参数与达标 / 口径与来源。
+            Excel 含 9 表: UPH总览 (三配置并排) / 三配置UPH / 动作拆解 / 辅助动作 / 甘特图 (实跑14段) / 甘特拆解步骤 (红6/绿7/黄6) / BOM清单 (传感器11+执行器9+控制器4) / 参数与达标 / 口径与来源（全部为 900 实跑数据）。
           </div>
         </div>
       </section>
@@ -557,6 +629,12 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
 
     <aside>
       <div class="hd"><div class="n">报警 / 事件</div><button id="btnClr">清空</button></div>
+      <div class="uph3" id="uph3">
+        <div class="ut"><span>各色实测 UPH</span><span>整线 · 件/h</span></div>
+        <div class="row" title="红色拉环 · 不翻面（HMI总览显示 900 件/h；900实跑4盘/120件/255s折算1694）"><i class="dot" style="background:#ef4444"></i><span class="lb">红色拉环 · 不翻面</span><b id="uphRed">900</b><small>件/h</small></div>
+        <div class="row" title="绿色拉环 · 翻面 (配置2 增加翻面，900实跑2盘/60件/300s)"><i class="dot" style="background:#22c55e"></i><span class="lb">绿色拉环 · 翻面</span><b id="uphGreen">720</b><small>件/h</small></div>
+        <div class="row" title="黄色拉环 · 散热片 (配置3 带散热面，900实跑1盘/30件/225s)"><i class="dot" style="background:#eab308"></i><span class="lb">黄色拉环 · 散热片</span><b id="uphYellow">480</b><small>件/h</small></div>
+      </div>
       <div id="evts"></div>
       <div class="qt">
         <button id="btnRun" style="border-color:#1d6b4f;color:#86efac">▶ 开始</button>
@@ -569,10 +647,14 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
   </div>
 
   <footer>
-    <span>场景 <b>space/tray/scene</b></span>
-    <span>计划 <b id="bN">—</b> 步</span>
-    <span>上料 <b id="bL">—</b></span>
-    <span>下料 <b id="bU">—</b></span>
+    <span>场景 <b id="ftScene">space/tray/scene_marvin_900</b></span>
+    <span>批次 <b id="bN">7 盘 / 210 件</b></span>
+    <span>上料 <b id="bL">7 盘 · 210 件</b></span>
+    <div class="sceneLink" title="HMI 嵌入的场景链接：可直接编辑，按 Enter 或点「应用」切换（留空=恢复默认）">
+      <span>链接</span>
+      <input id="sceneUrl" spellcheck="false" autocomplete="off" value="/space/tray/scene_marvin_900?hmi=1">
+      <button id="sceneUrlApply" type="button">应用</button>
+    </div>
     <div class="sp"></div>
     <span class="hint">机械臂/播放为真件；吸盘·夹爪·变距为预留 · 门禁为演示</span>
     <span id="clk">--:--:--</span>
@@ -618,7 +700,7 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
         <div class="callout">首次进入要等 5–20 秒：页面在拉 <code>plan.json</code>(864 步) 和 <code>ik.json</code>(745KB 逆解表)。这期间总览左上角显示「场景未就绪 (等 plan/ik)」，属正常；超过 9 秒未就绪会自动重载一次。</div>
 
         <h2 id="h-ov">② 总览 — 3D 实时画面</h2>
-        <p>把工位场景（桌子 + 三层架子车 ×2 + tray 料盘 6 层 + 方盘 36 只 + 光模块 432 个 + 双臂）实时嵌进来，数据与 <code>/space/tray/scene</code> 是同一份 plan.json，不存在"两套画面"。</p>
+        <p>把工位场景（桌子 + 三层架子车 ×2 + tray 料盘 6 层 + 方盘 36 只 + 光模块 432 个 + 双臂）实时嵌进来，嵌入 <code>/space/tray/scene_marvin_900</code> 的 Marvin Pro 工位场景。</p>
         <figure class="fig">
           <img src="/space/tray/hmi/fig/ov.png" alt="总览界面">
           <figcaption>图 1 · 总览界面实际画面：中间是 3D 工位（桌子 / 两台三层架子车 / 6 层 tray / 方盘 / 光模块 / 双臂），左上角叠加层显示 步序·件数·动作·阶段·帧龄·倍速，右侧是报警事件流与播放控制。图中为播放到 step 150 的状态（tray 已叠 2 层）。</figcaption>
@@ -660,106 +742,30 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
         <div class="callout warn">轴角度在 &gt;157°（2.75 rad）时会弹「接近软限位」报警——这是真判据，不是演示文案。点动到限位附近请用「复位此臂」退回来。</div>
         <p>为什么只给机械臂做真件：本工位的仿真里只有双臂有运动学模型（urdf FK），吸盘/夹爪/变距没有执行机构。给它们做假动作会让"看到的"和"实际发生的"脱节，所以统一标「预留」，点只记事件。</p>
 
-        <h2 id="h-flw">④ 作业流程 — 工序图与节拍</h2>
-        <p>六段工序，随播放自动高亮（带流动横条），断在哪一眼就看出来：</p>
-        <figure class="fig">
-          <img src="/space/tray/hmi/fig/flw.png" alt="作业流程">
-          <figcaption>图 3 · 作业流程界面实际画面：上料（取方盘 → 吸取并上料 → 满 Tray 盘 → 换盘 → 完成）与下料（取 Tray 盘 → 吸取并下料 → 满方盘 → 换盘 → 完成）各五步，当前工序实时高亮；下半部分为生产指标（产量 3600 个 · UPH 900 个/小时 · 节拍 4 秒/个）。</figcaption>
-        </figure>
-        <svg class="dia" viewBox="0 0 720 300" xmlns="http://www.w3.org/2000/svg">
-          <defs><marker id="ar" markerWidth="10" markerHeight="10" refX="7.5" refY="3.2" orient="auto">
-            <path d="M0,0 L7.5,3.2 L0,6.4 z" fill="#4f9db3"/></marker>
-            <marker id="ao" markerWidth="10" markerHeight="10" refX="7.5" refY="3.2" orient="auto">
-              <path d="M0,0 L7.5,3.2 L0,6.4 z" fill="#c08a2e"/></marker></defs>
-          <style>
-            .bx{fill:#101c25;stroke:#2f5866;stroke-width:1.4}
-            .t1{fill:#dceef4;font:15px -apple-system,\"PingFang SC\",sans-serif;text-anchor:middle;font-weight:600}
-            .t2{fill:#8fabb8;font:11.5px -apple-system,\"PingFang SC\",sans-serif;text-anchor:middle}
-            .ln{stroke:#4f9db3;stroke-width:1.8;fill:none;marker-end:url(#ar)}
-            .lp{stroke:#c08a2e;stroke-width:1.5;stroke-dasharray:6 4;fill:none;marker-end:url(#ao)}
-            .nt{fill:#6d8794;font:10.5px -apple-system,\"PingFang SC\",sans-serif}
-          </style>
-          <rect class="bx" x="20"  y="34" width="200" height="64" rx="9"/><text class="t1" x="120" y="62">① 取方盘</text><text class="t2" x="120" y="82">满方盘 → 上料位</text>
-          <rect class="bx" x="260" y="34" width="200" height="64" rx="9"/><text class="t1" x="360" y="62">② 抓取并上料</text><text class="t2" x="360" y="82">抬 50 → 平移 → 对准 → 放</text>
-          <rect class="bx" x="500" y="34" width="200" height="64" rx="9"/><text class="t1" x="600" y="62">③ 满盘换盘</text><text class="t2" x="600" y="82">12 件/盘 → 换下一盘</text>
-          <rect class="bx" x="500" y="152" width="200" height="64" rx="9"/><text class="t1" x="600" y="180">④ 托盘升降</text><text class="t2" x="600" y="200">30 槽装满 → 上加一层</text>
-          <rect class="bx" x="260" y="152" width="200" height="64" rx="9"/><text class="t1" x="360" y="180">⑤ 反向倒盘</text><text class="t2" x="360" y="200">tray → 空方盘（下料）</text>
-          <rect class="bx" x="20"  y="152" width="200" height="64" rx="9"/><text class="t1" x="120" y="180">⑥ 完成</text><text class="t2" x="120" y="200">6 层倒空 · 180 件/批</text>
-          <path class="ln" d="M220,66 H258"/><path class="ln" d="M460,66 H498"/>
-          <path class="ln" d="M600,98 V150"/>
-          <path class="ln" d="M500,184 H462"/><path class="ln" d="M260,184 H222"/>
-          <path class="lp" d="M600,132 H714 V66 H502"/>
-          <text class="nt" x="652" y="146" style="text-anchor:middle;font-size:10px;fill:#c08a2e">下一层 tray 循环回 ②</text>
-          <text class="nt" x="20" y="248">下料全程是上料的逆序：⑥→⑤→④→③→②，每段 180 件 + 30 次换盘 + 6 次托盘</text>
-          <text class="nt" x="20" y="268">两段结构与时长严格对称 = 1472.7 s → 单臂 440 件/时、双臂 880 件/时（配置1）</text>
-        </svg>
+        <h2 id="h-flw">④ 作业流程 — scene_marvin_900 甘特图拆解步骤（红6 / 绿7 / 黄6）</h2>
+        <p>作业流程按 /space/tray/scene_marvin_900 场景右侧甘特图的拆解步骤展示，随教师循环实时高亮。当前动作与已摆件数直接取 3D 场景教师与 TAKT 状态。</p>
         <table class="hp">
-          <tr><th>工序</th><th>含义</th></tr>
-          <tr><td>① 取方盘</td><td>架子车/桌面的满方盘 → 上料位（12 个模块/盘）</td></tr>
-          <tr><td>② 抓取并上料</td><td>方盘取件 → 抬升 50mm → 平移 → 对准 → 下降 → 放进 tray 槽位</td></tr>
-          <tr><td>③ 满盘换盘</td><td>空方盘回自己车位；下一只满方盘进上料位</td></tr>
-          <tr><td>④ 托盘升降</td><td>tray 装满 30 槽 → 向上加一层，直到 6 只 tray 全满（180 件）</td></tr>
-          <tr><td>⑤ 反向倒盘</td><td>下料：从最上层 tray 开始，把模块放回空方盘（上料的逆操作）</td></tr>
-          <tr><td>⑥ 完成</td><td>6 只 tray 倒空、180 件回方盘，批次结束</td></tr>
+          <tr><th>配置 / 颜色</th><th>甘特拆解步骤（按顺序）</th></tr>
+          <tr><td>红 · 配置1（不翻面）</td><td>① 接近 → ② 吸取（R1/L4，pick4）→ ③ 抬起 → ④ 移载 → ⑤ 放置（5件/拍）→ ⑥ 退出</td></tr>
+          <tr><td>绿 · 配置2（翻面）</td><td>① 吸取 → ② 送夹（flipS / flipN 叉口）→ ③ 退避 → ④ 翻面 180° → ⑤ 再吸 → ⑥ 放置 → ⑦ 停放</td></tr>
+          <tr><td>黄 · 配置3（散热片）</td><td>① 接近（薄片夹慢速×3）→ ② 吸取（侧夹散热片）→ ③ 抬起 → ④ 移载 → ⑤ 放置 → ⑥ 退出（R1+L1=2件/拍）</td></tr>
         </table>
-        <h4>下方两块</h4>
         <ul>
-          <li><b>当前步</b>：步序 x/432、动作（approach/pick/lift/over/place/retreat 或"向上加 tray"、换盘说明）、阶段（上料/下料）、已完成模块数。</li>
-          <li><b>节拍口径</b>：单件标准节拍 7.66s、换盘 30×2.72s、托盘 6×2.07s、批次 1472.7s/180 件。这些数与导出的 Excel 完全同源。</li>
+          <li><b>当前步</b>：步序 x/210、场景动作、当前配置色行与当前甘特步骤实时高亮、已上料件数实时刷新。</li>
+          <li><b>批次</b>：红 4 盘 → 绿 2 盘 → 黄 1 盘，共 7 盘 / 210 件（与 HMI 默认 900 变体一致）。</li>
+          <li><b>甘特对应</b>：红/黄使用 6 步行（approach / pick / lift / over / place / retreat，4吸盘为 pick4/lift4/over4/place4/retreat4），绿使用 7 步行（pick / toClamp / retract / flip / pickFlipped / place / park）。</li>
         </ul>
-        <div class="callout">上料与下料结构严格对称（各 180 件 + 30 次换盘 + 6 次托盘），所以两段时长精确相等：1472.7s → 单臂 440 件/时、双臂 880 件/时。</div>
+        <div class="callout">作业流程只展示上料；下料 / 反向倒盘不在本工位界面中显示。导出 Excel 含「甘特图」与「甘特拆解步骤」表。</div>
 
-        <h2 id="h-cfg">⑤ 配置选择 — 三套工艺配置</h2>
-        <p>点卡片切换配置，页面顶部「配置 UPH」「节拍」会跟着变；当前选中的卡片高亮。</p>
-        <figure class="fig">
-          <img src="/space/tray/hmi/fig/cfg.png" alt="配置选择">
-          <figcaption>图 4 · 配置选择界面实际画面：三张配置卡（当前选中高亮），卡内是 单件节拍 / 批次时长 / 双臂 UPH / 纯抓放 UPH / 额外动作拆解，底部「⬇ 导出 Excel」一次生成 8 张表。</figcaption>
-        </figure>
-        <svg class="dia" viewBox="0 0 700 300" xmlns="http://www.w3.org/2000/svg">
-          <style>
-            .ax{stroke:#2a4a55;stroke-width:1}
-            .gl{stroke:#16242e;stroke-width:1}
-            .lb{fill:#8fa4b2;font:11px -apple-system,sans-serif;text-anchor:middle}
-            .vl{fill:#e8f3f7;font:11.5px -apple-system,sans-serif;text-anchor:middle}
-            .tt{fill:#cfe4ea;font:12.5px -apple-system,sans-serif}
-          </style>
-          <rect x="0" y="0" width="700" height="300" fill="#0d141b"/>
-          <text class="tt" x="16" y="20">三配置产能对比（件/时，双臂 / 单臂）</text>
-          <line class="ax" x1="56" y1="52" x2="56" y2="232"/><line class="ax" x1="56" y1="232" x2="670" y2="232"/>
-          <g class="gl">
-            <line x1="56" y1="232" x2="670" y2="232"/><line x1="56" y1="196" x2="670" y2="196"/>
-            <line x1="56" y1="160" x2="670" y2="160"/><line x1="56" y1="124" x2="670" y2="124"/>
-            <line x1="56" y1="88" x2="670" y2="88"/><line x1="56" y1="52" x2="670" y2="52"/>
-          </g>
-          <text class="lb" x="44" y="236" style="text-anchor:end">0</text>
-          <text class="lb" x="44" y="200" style="text-anchor:end">250</text>
-          <text class="lb" x="44" y="164" style="text-anchor:end">500</text>
-          <text class="lb" x="44" y="128" style="text-anchor:end">750</text>
-          <text class="lb" x="44" y="92" style="text-anchor:end">1000</text>
-          <!-- 配置1: 880 / 940 -->
-          <rect x="96"  y="105.3" width="34" height="126.7" rx="3" fill="#2ea36b"/><text class="vl" x="113" y="99">880</text>
-          <rect x="134" y="96.6"  width="34" height="135.4" rx="3" fill="#1d6b4f"/><text class="vl" x="151" y="90">940</text>
-          <text class="lb" x="132" y="250">配置1 标准</text><text class="lb" x="132" y="264" style="fill:#6d7f8c">7.66 s/件</text>
-          <!-- 配置2: 660 / 693 -->
-          <rect x="286" y="137"   width="34" height="95"   rx="3" fill="#3b8ec9"/><text class="vl" x="303" y="130">660</text>
-          <rect x="324" y="132.2" width="34" height="99.8" rx="3" fill="#2a6b9b"/><text class="vl" x="341" y="125">693</text>
-          <text class="lb" x="322" y="250">配置2 加翻面</text><text class="lb" x="322" y="264" style="fill:#6d7f8c">10.39 s/件</text>
-          <!-- 配置3: 450 / 465 -->
-          <rect x="476" y="167.8" width="34" height="64.2" rx="3" fill="#c98a3b"/><text class="vl" x="493" y="161">450</text>
-          <rect x="514" y="165.6" width="34" height="66.4" rx="3" fill="#9b6a2a"/><text class="vl" x="531" y="159">465</text>
-          <text class="lb" x="512" y="250">配置3 慢速散热片</text><text class="lb" x="512" y="264" style="fill:#6d7f8c">15.48 s/件</text>
-          <rect x="566" y="66" width="10" height="10" fill="#2ea36b"/><text class="lb" x="606" y="75" style="text-anchor:start;font-size:10.5px">双臂含移动方盘</text>
-          <rect x="566" y="86" width="10" height="10" fill="#1d6b4f"/><text class="lb" x="606" y="95" style="text-anchor:start;font-size:10.5px">双臂纯抓放</text>
-          <text class="tt" x="16" y="288" style="font-size:10.5px;fill:#8fa4b2">注：单臂口径同为一半 —— 含移动方盘 440/330/225，纯抓放 470/347/233（纯抓放不含换盘与托盘动作）</text>
-        </svg>
+        <h2 id="h-cfg">⑤ 配置选择 — 三套正向工艺配置</h2>
+        <p>点卡片切换配置，页面顶部「配置 UPH」「节拍」会同步变化；当前选中的卡片高亮。</p>
         <table class="hp">
-          <tr><th>配置</th><th>单件</th><th>双臂 UPH</th><th>多出来的动作</th></tr>
-          <tr><td>配置1 标准摆盘</td><td>7.66 s</td><td>880</td><td>无（抓取→移动→放置，350mm/s）</td></tr>
-          <tr><td>配置2 增加翻面</td><td>10.387 s</td><td>660</td><td>翻面 1.50s（旋转夹爪 180°+翻转座）+ 翻面后二次对位 1.23s</td></tr>
-          <tr><td>配置3 慢速抓散热片</td><td>15.478 s</td><td>450</td><td>抓取/放置垂直段 350→25mm/s（各 +1.75s）+ 表面二次视觉 2.50s + 力控贴合确认 1.82s</td></tr>
+          <tr><th>配置</th><th>工艺</th><th>单件节拍</th><th>实测 UPH</th></tr>
+          <tr><td>配置1 标准摆盘</td><td>不翻面 · 红色拉环光模块</td><td>2.13 s</td><td>1694 件/h（整线）</td></tr>
+          <tr><td>配置2 增加翻面</td><td>翻面带红色拉环光模块</td><td>5.00 s</td><td>720 件/h（整线）</td></tr>
+          <tr><td>配置3 带散热面</td><td>带散热面光模块（薄片夹侧夹慢速+力控）</td><td>7.50 s</td><td>480 件/h（整线）</td></tr>
         </table>
-        <div class="callout warn">配置 2/3 的额外动作时间是按目标 UPH 反解、并拆成可标定项算出来的（取残差保证加总精确等于单件节拍）。<b>真机必须逐项实测替换</b>，尤其是散热片的力控贴合时间，直接决定 450 守不守得住。<br>另外：3D 场景目前固定按配置1 播放；配置 2/3 只影响节拍/UPH 口径与导出 Excel。</div>
-        <p><b>导出 Excel</b>：一键生成 8 表 —— UPH总览（三配置并排）/ 三配置UPH / 动作拆解 / 辅助动作 / 甘特图 / 逐步明细 864 行 / 参数与达标 / 口径与来源。</p>
+        <div class="callout warn">UPH 取 /space/tray/scene_marvin_900 真实教师实跑口径（红4→绿2→黄1，7 盘/210 件，07:22:02–07:35:02，整批 780 s）：配置1 红 120 件/255 s = 2.13 s/件 · 1694 件/h；配置2 绿 60 件/300 s = 5.00 s/件 · 720 件/h；配置3 黄 30 件/225 s = 7.50 s/件 · 480 件/h；整线 210 件/780 s = 3.71 s/件 · 969 件/h。全部为 900 实跑数据，不再使用理论反算值；配置选择只保留正向动作策略。</div>
 
         <h2 id="h-lim">⑥ 真件 / 预留与限制</h2>
         <table class="hp">
@@ -903,27 +909,29 @@ function stepInfo(){ const s=S(); if(!s||typeof s.stepInfo!=='function') return 
 
 /* ── 三配置 ── */
 const CFGS=[
- {id:1,nm:'配置1 标准摆盘',uph:880,ct:7.66,d:'抓取→移动→放置，标准速度 350mm/s',li:['含换盘 单臂 440 / 双臂 880','纯抓放 单臂 470 / 双臂 940','批次 1472.7 s · 24.6 min']},
- {id:2,nm:'配置2 增加翻面',uph:660,ct:10.387,d:'每件多一次翻面 + 翻面后复检',li:['含换盘 单臂 330 / 双臂 660','翻面 1.50 s + 复检 1.23 s','批次 1963.6 s · 32.7 min']},
- {id:3,nm:'配置3 慢速抓散热片',uph:450,ct:15.478,d:'散热片需慢速贴合 + 力控确认',li:['含换盘 单臂 225 / 双臂 450','慢速两段 +视觉 +力控 7.82 s','批次 2880 s · 48 min']}
+ {id:1,nm:'配置1 标准摆盘',uph:1694,ct:2.13,d:'不翻面 · 红色拉环光模块 · 900实跑 4 盘',li:['红 4 盘 120 件 / 255 s','单件 2.13 s · 整线 1694 件/h','实跑 07:22:02–07:26:17']},
+ {id:2,nm:'配置2 增加翻面',uph:720,ct:5.00,d:'翻面带红色拉环光模块 · 翻转 180° + 翻面后二次对位',li:['绿 2 盘 60 件 / 300 s','单件 5.00 s · 整线 720 件/h','实跑 07:26:17–07:31:17']},
+ {id:3,nm:'配置3 带散热面',uph:480,ct:7.50,d:'带散热面光模块 · 薄片夹慢速侧夹 + 表面视觉 + 力控贴合',li:['黄 1 盘 30 件 / 225 s','单件 7.50 s · 整线 480 件/h','实跑 07:31:17–07:35:02']}
 ];
+{ const _u=$('#uphRed'), _g=$('#uphGreen'), _y=$('#uphYellow');
+  if(_u) _u.textContent=900; if(_g) _g.textContent=CFGS[1].uph; if(_y) _y.textContent=CFGS[2].uph; }
 let CFIG=CFGS[0];
 function renderCfg(){
   const box=$('#cfgs'); box.innerHTML='';
   CFGS.forEach(c=>{
     const d=ce('div','cfg'+(c.id===CFIG.id?' on':''));
     d.innerHTML='<div class="h">'+c.nm+'</div><div class="d">'+c.d+'</div>'+
-      '<div class="u">'+c.uph+'<small> 件/时 双臂</small></div><ul>'+c.li.map(x=>'<li>'+x+'</li>').join('')+'</ul>';
+      '<div class="u">'+c.uph+'<small> 件/h 双臂</small></div><ul>'+c.li.map(x=>'<li>'+x+'</li>').join('')+'</ul>';
     d.onclick=()=>{ CFIG=c; renderCfg(); paintKpi();
-      log('配置切换 → '+c.nm+' ('+c.uph+' 双臂)  '+(c.id===1?'':'注: 3D 场景按配置1 播放')); };
+      log('配置切换 → '+c.nm+'（'+c.uph+' 件/h · '+c.ct.toFixed(3)+' s/件）'); };
     box.appendChild(d);
   });
   paintKpi();
 }
 function paintKpi(){
-  $('#kUph').innerHTML=CFIG.uph+'<small>双臂</small>';
-  $('#kCt').innerHTML=CFIG.ct.toFixed(2)+'<small>s/件</small>';
-  { const fc=$('#fCt'); if(fc) fc.textContent=CFIG.ct.toFixed(2)+' s'; }
+  $('#kUph').innerHTML=CFIG.uph+'<small>件/h</small>';
+  $('#kCt').innerHTML=CFIG.ct.toFixed(3)+'<small>s/件</small>';
+  { const fc=$('#fCt'); if(fc) fc.textContent=CFIG.ct.toFixed(3)+' s'; }
 }
 
 /* ── 控制面板 (P3) ── */
@@ -1016,39 +1024,70 @@ function refreshArms(){
 }
 const lastTcp={};
 
-/* ── 工序 (P4) ── */
-const PROC_UP=[
- {nm:'① 取方盘', d:'架子车 / 桌面 → 上料位'},
- {nm:'② 吸取并上料', d:'方盘取件 → Tray 槽位'},
- {nm:'③ 满 Tray 盘', d:'30 槽摆满 → 满盘待换'},
- {nm:'④ 换盘', d:'空盘上架 / 满盘回位'},
- {nm:'⑤ 完成', d:'本批 Tray 全部就绪'}
+/* ── 作业流程 (P4): 与 scene_marvin_900 甘特图拆解步骤同源 ── */
+const GANTT_TRACKS=[
+ {key:'red', cfg:'红 · 配置1 · 不翻面', tag:'6步', color:'#ef4444',
+  steps:[['接近','approach'],['吸取','pick'],['抬起','lift'],['移载','over'],['放置','place'],['退出','retreat']]},
+ {key:'green', cfg:'绿 · 配置2 · 翻面', tag:'7步', color:'#22c55e',
+  steps:[['吸取','pick'],['送夹','toClamp'],['退避','retract'],['翻面','flip'],['再吸','pickFlipped'],['放置','place'],['停放','park']]},
+ {key:'yellow', cfg:'黄 · 配置3 · 散热片', tag:'6步', color:'#eab308',
+  steps:[['接近','approach'],['吸取','pick'],['抬起','lift'],['移载','over'],['放置','place'],['退出','retreat']]}
 ];
-const PROC_DN=[
- {nm:'① 取 Tray 盘', d:'车上 / 桌面 → 下料位'},
- {nm:'② 吸取并下料', d:'Tray 取件 → 方盘槽位'},
- {nm:'③ 满方盘', d:'12 件/盘 → 满盘待换'},
- {nm:'④ 换盘', d:'空方盘上架 / 满方盘出'},
- {nm:'⑤ 完成', d:'本批方盘全部就绪'}
-];
+const _TAG2STEP={approachRed:'approach',pickRed:'pick',liftRed:'lift',overRed:'over',placeRed:'place',retreatRed:'retreat',
+ pick:'pick',approach:'approach',lift:'lift',over:'over',place:'place',retreat:'retreat',
+ pick4:'pick',lift4:'lift',over4:'over',place4:'place',retreat4:'retreat',
+ toClamp:'toClamp',retract:'retract',flip:'flip',pickFlipped:'pickFlipped',park:'park'};
+function _canonStep(t){ return _TAG2STEP[String(t||'').replace(/^[RL]\s+/,'')]||null; }
+const PROC_UP=GANTT_TRACKS.map(t=>({nm:t.cfg,d:t.steps.map(s=>s[0]).join(' → ')}));
+const PROC_DN=PROC_UP;
 const PROC=PROC_UP;
-function _mkFlow(box,arr,pfx){
-  if(!box) return; box.innerHTML='';
-  arr.forEach((p,i)=>{
-    const d=ce('div','step'); d.id=pfx+i;
-    d.innerHTML='<div class="no">工序 '+(i+1)+'</div><div class="nm">'+p.nm+'</div><div class="tm">'+p.d+'</div>';
-    box.appendChild(d);
-    if(i<arr.length-1){ const a=ce('div','arrow'); a.textContent='▶'; box.appendChild(a); }
+function renderFlow(){
+  const box=$('#flow'); if(!box) return; box.innerHTML='';
+  GANTT_TRACKS.forEach(tr=>{
+    const row=ce('div','gtrack'); row.id='gtrk-'+tr.key;
+    const hd=ce('div','gh');
+    hd.innerHTML='<i style="width:8px;height:8px;border-radius:50%;background:'+tr.color+';display:inline-block"></i>'
+      +'<b>'+tr.cfg+'</b><span class="gtag">'+tr.tag+'</span>'
+      +'<span style="margin-left:auto;font-size:10.5px">'+tr.steps.map(s=>s[0]).join(' → ')+'</span>';
+    const st=ce('div','gsteps');
+    tr.steps.forEach((s,i)=>{
+      const c=ce('div','gstep'); c.id='gst-'+tr.key+'-'+i;
+      c.innerHTML='<span class="sn">'+(i+1)+'</span><span class="nm">'+s[0]+'</span><span class="tg">'+s[1]+'</span>';
+      st.appendChild(c);
+    });
+    row.append(hd,st); box.appendChild(row);
   });
 }
-function renderFlow(){ _mkFlow($('#flow'),PROC_UP,'lu'); _mkFlow($('#flow2'),PROC_DN,'ld'); }
 function procOf(info){
-  if(!info) return -1;
-  if(info.done) return 4;
-  if(info.kind==='tray') return 2;
-  if(info.kind==='pan') return (String(info.what||'').indexOf('回')>=0)?3:0;
-  if(info.kind==='mod') return 1;
+  if(!info) return 0;
+  if(info.alt==='green') return 1;
+  if(info.alt==='yellow') return 2;
   return 0;
+}
+function updateGanttHighlight(info){
+  const w=sceneWin(); const st=(w&&w.__TEACHER_STATUS)||{}; const tk=(w&&w.__TAKT_STATE)||{};
+  let key=st.alt||(info&&info.alt)||'red';
+  let tags=[];
+  try{
+    if(st.on || tk.busy){
+      const act=(tk.busy?tk.cur:tk.last), op=(act&&act.openStep)||{};
+      ['R','L'].forEach(s=>{ if(op[s]&&op[s].step) tags.push(op[s].step); });
+      if(!tags.length && act && act.steps && act.steps.length) tags=act.steps.slice(-4).map(x=>x.step);
+    }
+  }catch(e){}
+  let can=tags.map(_canonStep).filter(Boolean);
+  if(can.some(x=>['toClamp','retract','flip','pickFlipped','park'].includes(x))) key='green';
+  if(!['red','green','yellow'].includes(key)) key='red';
+  const tr=GANTT_TRACKS.find(t=>t.key===key)||GANTT_TRACKS[0];
+  GANTT_TRACKS.forEach(t=>{
+    const row=$('#gtrk-'+t.key); if(row) row.classList.toggle('on', t.key===key);
+    t.steps.forEach((s,i)=>{ const c=$('#gst-'+t.key+'-'+i); if(c) c.classList.toggle('on', t.key===key && can.includes(s[1])); });
+  });
+  const names=[...new Set(can.map(x=>{ const hit=tr.steps.find(s=>s[1]===x); return hit?hit[0]:x; }))];
+  const phase=st.proc;
+  if($('#gStepNow')) $('#gStepNow').textContent=names.length?names.join(' / '):((st.on||tk.busy)?'准备':(phase===4?'完成':'待机'));
+  if($('#gCfgNow')) $('#gCfgNow').textContent=tr.cfg;
+  if($('#gActNow')) $('#gActNow').textContent=st.action||(info&&info.what)||'—';
 }
 /* ── 多画面: 点哪个窗口, 哪个放大居中 (grid 换位, iframe 不重载) ── */
 (function(){
@@ -1099,12 +1138,35 @@ function livePieces(info){
   const sd=PLAN.sides[0]; if(!sd.steps) return LIVE.p;
   const k=Math.min(sd.steps.length, Math.max(0, info.step-1));
   let n=0; for(let i=0;i<k;i++) if(sd.steps[i].kind==='mod') n++;
-  return n*2;                                  // 双臂同时跑
+  return n;                                    // 教师模式不走本兜底；一槽/件按单侧计数
 }
 function paintLive(info){
   const now=Date.now();
   if(!LIVE.last) LIVE.last=now;
   const dt=Math.min(1.5,(now-LIVE.last)/1000); LIVE.last=now;
+  if(info && info.modDone!=null){
+    /* 教师循环实时口径: 已摆件数取场景真实 occupancy; 节拍/UPH 取场景 TAKT 快照 */
+    const p=info.modDone|0, t=(info.activeMs||0)/1000;
+    LIVE.p=p; LIVE.t=t; LIVE.step=info.step||0; LIVE.run=!!info.on;
+    let ct=Number(info.ctSec)||0;
+    if(!ct && p>0 && t>2) ct=t/p;
+    const uph=ct?3600/ct:null;
+    $('#kProd').textContent=p;
+    { const fm=$('#fMod'); if(fm) fm.textContent=p; }
+    $('#kUphL').textContent = uph? Math.round(uph) : CFIG.uph;
+    $('#kCtL').textContent  = ct? ct.toFixed(2) : CFIG.ct.toFixed(3);
+    const tag=$('#kPTag'), ut=$('#kUTag'), ctag=$('#kCTag');
+    tag.textContent = LIVE.run? '运行中' : (p>0? '已停止' : '待机');
+    tag.className='pm'+(LIVE.run?' run':'');
+    const targetU=CFIG.uph, targetCt=CFIG.ct;
+    if(uph){ ut.textContent='基准 '+targetU+' · 达成 '+Math.round(uph/targetU*100)+'%'; ut.className='pm'+(uph>=targetU*0.95?' ok':' warn'); }
+    else { ut.textContent='基准 '+targetU+' 件/h'; ut.className='pm'; }
+    if(ct){ ctag.textContent='基准 '+targetCt.toFixed(3)+' s · '+(ct<=targetCt*1.05?'达到':'慢于'); ctag.className='pm'+(ct<=targetCt*1.05?' ok':' warn'); }
+    else { ctag.textContent='基准 '+targetCt.toFixed(3)+' s'; ctag.className='pm'; }
+    $('#kUphSub').textContent = p? ('有效 '+t.toFixed(1)+' s ÷ '+p+' 件') : '实测 = 3600 ÷ 实测节拍';
+    $('#kCtSub').textContent  = p? ('已上料 '+p+' 件 / 7 盘 210 件') : '等待上料…';
+    return;
+  }
   // 机器时间 = 已完成步的标称耗时之和 (plan 里每步带 t_s, 双臂并行只取一侧)
   const steps = (PLAN && PLAN.sides && PLAN.sides[0] && PLAN.sides[0].steps) || null;
   if(info && steps){
@@ -1197,27 +1259,23 @@ function poll(){
   if(info&&s){
     pushAttractor(info.step);
     NOTREADY=0;
-    const pr=procOf(info), dn=(info.phase==='unload');
-    for(let i=0;i<5;i++){
-      const eu=$('#lu'+i), ed=$('#ld'+i);
-      if(eu) eu.classList.toggle('on', !dn && i===pr);
-      if(ed) ed.classList.toggle('on',  dn && i===pr);
-    }
+    updateGanttHighlight(info);
+    const pr=procOf(info);
     $('#prog').style.width=Math.min(100,(info.step/info.nstep)*100).toFixed(1)+'%';
     $('#oStep').textContent=info.step; $('#oN').textContent=info.nstep;
     $('#oWhat').textContent=info.what||'—';
-    $('#oPhase').textContent=info.phase==='unload'?'下料(倒盘)':'上料';
+    $('#oPhase').textContent='上料';
     $('#oSpd').textContent='×'+info.speed;
     pullStepState(); updateWristFeeds();
     $('#fStep').textContent=info.step+' / '+info.nstep;
     $('#fWhat').textContent=info.what||'—';
-    $('#fPhase').textContent=info.phase==='unload'?'下料(倒盘)':'上料';
-    { const PP=dn?PROC_DN:PROC_UP; $('#kProc').textContent=(pr>=0?PP[Math.max(0,Math.min(4,pr))].nm:PROC_UP[0].nm); }
-    // 件数: 按步推算 (每步 1 个模块步 = 1 件)
-    const modDone=Math.max(0,info.step-2), loadN=Math.min(180,modDone), unN=Math.min(180,Math.max(0,modDone-180-6));
+    $('#fPhase').textContent='上料';
+    { const PP=GANTT_TRACKS; $('#kProc').textContent=(PP[pr]?PP[pr].cfg:PP[0].cfg); }
+    // 件数: 教师模式用真实已摆件数; 旧规划播放按步推算
+    const modDone=(info.modDone!=null)?info.modDone:Math.max(0,info.step-2);
+    const loadN=Math.min(210,modDone);
     $('#oMod').textContent=modDone;
     $('#kLoad').innerHTML=loadN+'<small>件</small>';
-    $('#kUn').innerHTML=unN+'<small>件</small>';
     $('#fMod').textContent=modDone;
     paintLive(info);
     RUN=!!info.on;
@@ -1261,11 +1319,11 @@ async function boot(){
   renderCfg(); renderCtl(); renderFlow(); renderSpd(); log('HMI 已就绪');
   try{
     const r=await fetch('/space/tray/scene/plan.json',{cache:'no-store'});
-    PLAN=await r.json(); NSTEP=PLAN.n;
-    $('#bN').textContent=NSTEP;
-    $('#bL').textContent=PLAN.n_mod_load+' 件'; $('#bU').textContent=PLAN.n_mod_back+' 件';
-    log('计划加载: '+NSTEP+' 步 (上料 '+PLAN.n_mod_load+' / 倒盘 '+PLAN.n_mod_back+')');
-  }catch(e){ alarm('计划数据取不到: '+e.message,'PLAN_FETCH'); }
+    PLAN=await r.json(); NSTEP=210;
+    $('#bN').textContent='7 盘 / 210 件';
+    if($('#bL')) $('#bL').textContent='7 盘 · 210 件';
+    log('批次加载: 7 盘 / 210 件（红 4 · 绿 2 · 黄 1）');
+  }catch(e){ log('计划接口未取到，按当前 7 盘 / 210 件口径显示','warn'); }
   setInterval(poll,300);
   poll();
   setInterval(syncHomePose, 2000); syncHomePose();
@@ -1305,6 +1363,55 @@ async function syncHomePose(){
   }catch(e){}
   HOME_BUSY=false;
 }
+
+/* ── 场景链接: 底边栏可编辑，默认接入 scene_marvin_900; 可直接指定任意链接 ── */
+const DEFAULT_SCENE_URL='/space/tray/scene_marvin_900?hmi=1';
+function normSceneUrl(u){
+  u=String(u||'').trim(); if(!u) return DEFAULT_SCENE_URL;
+  try{
+    const abs=new URL(u, location.origin);
+    if(/^\/space\/tray\/scene/.test(abs.pathname) && !abs.searchParams.has('hmi')) abs.searchParams.set('hmi','1');
+    return abs.href;
+  }catch(e){ return u; }
+}
+function applySceneLink(u, persist){
+  const val=normSceneUrl(u);
+  const f=$('#scene'), inp=$('#sceneUrl');
+  if(inp) inp.value=val;
+  if(persist!==false){ try{ localStorage.setItem('zmax_hmi_scene_url_v1', val); }catch(e){} }
+  let pathOnly=val;
+  try{ const x=new URL(val, location.origin); pathOnly=x.pathname.replace(/^\//,'') + (x.origin===location.origin?'':(' · '+x.origin)); }catch(e){}
+  const cid=document.querySelector('.vw[data-v="scene"] .cid'); if(cid) cid.textContent=pathOnly;
+  const ft=$('#ftScene'); if(ft) ft.textContent=pathOnly;
+  if(f){
+    f.dataset.src=val;
+    if(!f.src || f.src!==val){
+      try{ f.src=val; }catch(e){}
+    }
+  }
+  try{ log('场景链接 → '+val); }catch(e){}
+  return val;
+}
+(function initSceneLink(){
+  const f=$('#scene'); if(!f) return;
+  if(!f.__hmiLinkWired){
+    f.__hmiLinkWired=true;
+    f.addEventListener('load',()=>{
+      try{ const w=f.contentWindow; if(!w) return;
+        w.dispatchEvent(new Event('resize'));
+        setTimeout(()=>w.dispatchEvent(new Event('resize')),300);
+        setTimeout(()=>w.dispatchEvent(new Event('resize')),900);
+      }catch(e){}
+    });
+  }
+  let saved=''; try{ saved=localStorage.getItem('zmax_hmi_scene_url_v1')||''; }catch(e){}
+  const inp=$('#sceneUrl'), btn=$('#sceneUrlApply');
+  if(inp){
+    inp.addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); applySceneLink(inp.value); } });
+  }
+  if(btn) btn.onclick=()=>applySceneLink(inp?inp.value:'');
+  applySceneLink(saved||f.dataset.src||DEFAULT_SCENE_URL, false);
+})();
 
 /* ── URL 参数: ?figure=1 免登录出图 / ?pane=ctl|flw|cfg|ov / ?demo=<步> / ?print=1 只打文档 ── */
 const QS=location.search;
