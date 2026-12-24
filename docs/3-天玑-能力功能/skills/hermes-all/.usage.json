@@ -3837,15 +3837,15 @@
     "created_by": "agent",
     "first_seen_at": null,
     "last_patched_at": "2026-12-23T10:20:30.903814+00:00",
-    "last_reused_patch_generation": 560,
-    "last_used_at": "2026-12-23T10:18:54.145314+00:00",
-    "last_viewed_at": "2026-12-23T10:18:54.127032+00:00",
+    "last_reused_patch_generation": 562,
+    "last_used_at": "2026-12-24T12:46:21.597947+00:00",
+    "last_viewed_at": "2026-12-24T12:46:21.573084+00:00",
     "patch_count": 562,
     "patch_generation": 562,
     "pinned": false,
     "state": "active",
-    "use_count": 377,
-    "view_count": 377
+    "use_count": 378,
+    "view_count": 378
   },
   "spike": {
     "archived_at": null,
@@ -3946,14 +3946,14 @@
     "first_seen_at": null,
     "last_patched_at": "2026-10-01T09:31:03.680352+00:00",
     "last_reused_patch_generation": 1,
-    "last_used_at": "2026-12-22T05:35:46.722161+00:00",
-    "last_viewed_at": "2026-12-22T05:35:46.673625+00:00",
+    "last_used_at": "2026-12-24T12:46:21.585973+00:00",
+    "last_viewed_at": "2026-12-24T12:46:21.553163+00:00",
     "patch_count": 1,
     "patch_generation": 1,
     "pinned": false,
     "state": "active",
-    "use_count": 13,
-    "view_count": 13
+    "use_count": 15,
+    "view_count": 15
   },
   "strategic-decision-document": {
     "archived_at": "2026-12-11T20:55:36.867823+00:00",
@@ -4665,6 +4665,22 @@
     "use_count": 50,
     "view_count": 50
   },
+  "zmax-feature-taxonomy": {
+    "archived_at": null,
+    "created_at": "2026-12-24T12:46:38.916251+00:00",
+    "created_by": "agent",
+    "first_seen_at": null,
+    "last_patched_at": "2026-12-24T12:59:18.739393+00:00",
+    "last_reused_patch_generation": 4,
+    "last_used_at": "2026-12-24T12:59:19.825292+00:00",
+    "last_viewed_at": "2026-12-24T12:59:19.817493+00:00",
+    "patch_count": 4,
+    "patch_generation": 4,
+    "pinned": false,
+    "state": "active",
+    "use_count": 2,
+    "view_count": 2
+  },
   "zmax-full-system-loop": {
     "archived_at": null,
     "created_at": "2026-09-22T04:40:50.060607+00:00",
@@ -5013,14 +5029,14 @@
     "first_seen_at": null,
     "last_patched_at": "2026-12-24T07:24:37.616223+00:00",
     "last_reused_patch_generation": 5,
-    "last_used_at": "2026-12-24T09:33:11.650495+00:00",
-    "last_viewed_at": "2026-12-24T09:33:11.634805+00:00",
+    "last_used_at": "2026-12-24T12:48:43.289484+00:00",
+    "last_viewed_at": "2026-12-24T12:48:43.280106+00:00",
     "patch_count": 5,
     "patch_generation": 5,
     "pinned": false,
     "state": "active",
-    "use_count": 2,
-    "view_count": 2
+    "use_count": 4,
+    "view_count": 4
   },
   "zmax-scene-rigid-collision": {
     "archived_at": null,
@@ -5045,14 +5061,14 @@
     "first_seen_at": null,
     "last_patched_at": null,
     "last_reused_patch_generation": 0,
-    "last_used_at": "2026-12-24T06:28:38.469623+00:00",
-    "last_viewed_at": "2026-12-24T06:28:38.462465+00:00",
+    "last_used_at": "2026-12-24T12:45:57.728404+00:00",
+    "last_viewed_at": "2026-12-24T12:45:57.690348+00:00",
     "patch_count": 0,
     "patch_generation": 0,
     "pinned": false,
     "state": "active",
-    "use_count": 16,
-    "view_count": 16
+    "use_count": 18,
+    "view_count": 18
   },
   "zmax-service-framework": {
     "archived_at": null,
