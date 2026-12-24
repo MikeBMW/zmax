@@ -113,7 +113,7 @@ runpy.run_path(os.path.join(WORK, "cam_finger_10082_work_v4.py"), run_name="__ma
 open(WRAP, "w", encoding="utf-8").write(wrapper)
 
 env = dict(os.environ)
-env["PYTHONPATH"] = "/home/ubuntu/zmax/venvs/lerobot-venv/lib/python3.12/site-packages"
+env["PYTHONPATH"] = "/home/ubuntu/zmax/gui-venv311/lib/python3.12/site-packages"
 env["AOI_PORT"] = str(TESTPORT)
 p = subprocess.Popen(["/tmp/v4env/bin/python", WRAP], env=env,
                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)

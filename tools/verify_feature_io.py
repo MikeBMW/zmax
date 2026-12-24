@@ -17,7 +17,7 @@
     否则 ❌ 无发布端 (如实写, 不当"通过")。
 
 用法:
-  venvs/dds-venv/bin/python tools/verify_feature_io.py [--seconds 6] [--json-only]
+  gui-venv311/bin/python tools/verify_feature_io.py [--seconds 6] [--json-only]
 产物:
   reports/feature_io_test.json          (机器可读: 逐功能 + 逐 typed 话题 + 汇总)
   docs/1-天枢-产品边界/功能topic_输入输出测试报告_<ver>.md
@@ -324,7 +324,7 @@ def render_md(snap):
     A("## 复核")
     A("")
     A("```bash")
-    A("venvs/dds-venv/bin/python tools/verify_feature_io.py --seconds 6")
+    A("gui-venv311/bin/python tools/verify_feature_io.py --seconds 6")
     A("```")
     with open(out, "w", encoding="utf-8") as f:
         f.write("\n".join(L) + "\n")

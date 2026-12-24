@@ -24,7 +24,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PY = "/home/ubuntu/zmax/venvs/lerobot-venv/bin/python"
+PY = "/home/ubuntu/zmax/gui-venv311/bin/python"
 PROBE = os.path.join(ROOT, "tools", "probe_l4_callchain.py")
 
 

@@ -30,7 +30,7 @@ export ZMAX_LORA_TARGETS=q_proj,k_proj,v_proj,o_proj,action_model,le_world_model
 export ZMAX_LORA_OUT=/home/ubuntu/zmax/reports/l3_b2_$TS/lora_l3_init.pt
 mkdir -p /home/ubuntu/zmax/reports/l3_b2_$TS
 
-/home/ubuntu/zmax/venvs/lerobot-venv/bin/python -m lerobot.scripts.lerobot_train \
+/home/ubuntu/zmax/gui-venv311/bin/python -m lerobot.scripts.lerobot_train \
     --config_path="$CFG" >> "$LOG" 2>&1
 RC=$?
 echo "=== ③ 结果 rc=$RC · 产物 $OUT · 日志 $LOG ===" | tee -a "$LOG"

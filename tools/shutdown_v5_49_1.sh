@@ -9,7 +9,7 @@ rm -rf "$SNAP" "$ARC"; mkdir -p "$SNAP" "$ARC"
 
 echo "═══ ① 快照 ═══"
 cp -f data/database/zmax/zmax_engineering.db "$SNAP/"
-./venvs/lerobot-venv/bin/python tools/engineering_db.py check > "$SNAP/engineering_db_check.txt" 2>&1
+./gui-venv311/bin/python tools/engineering_db.py check > "$SNAP/engineering_db_check.txt" 2>&1
 echo "  工程库 $(du -h "$SNAP/zmax_engineering.db" | cut -f1) · $(tail -1 "$SNAP/engineering_db_check.txt")"
 [ -f data/database/zmax/param_events.jsonl ] && tail -300 data/database/zmax/param_events.jsonl > "$SNAP/param_events_tail.jsonl"
 cp -f src/lerobot/engineering/flows/state_space_obs.json "$SNAP/canvas_state_space_obs.json"
@@ -78,4 +78,4 @@ git push origin main 2>&1 | tail -2
 git push origin v5.49.1 2>&1 | tail -2
 echo "═══ ④ 回读核验 ═══"
 echo "  HEAD $(git rev-parse --short HEAD) · $(git describe --tags --abbrev=0) · 未提交 $(git status --porcelain | wc -l) 项"
-./venvs/lerobot-venv/bin/python tools/ci/integrity_check.py 2>&1 | tail -2
+./gui-venv311/bin/python tools/ci/integrity_check.py 2>&1 | tail -2

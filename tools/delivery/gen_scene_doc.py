@@ -321,7 +321,7 @@ def render(d):
     A("")
     A("```bash")
     A("python3 tools/ss_task_runner.py --task %s --no-video" % task)
-    A("venvs/dds-venv/bin/python tools/verify_feature_io.py --seconds 10")
+    A("gui-venv311/bin/python tools/verify_feature_io.py --seconds 10")
     A("gui-venv311/bin/python tools/delivery/gen_scene_doc.py --task %s --ver %s" % (task, ver))
     A("```")
     return "\n".join(L) + "\n"

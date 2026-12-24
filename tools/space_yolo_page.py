@@ -7,7 +7,7 @@
 PAGE = r"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>模型服务 · YOLO (L2)</title>
+<title>YOLO 模型服务</title>
 <style>
 :root{--bg:#0f1113;--fg:#e8ecef;--dim:#8b959d;--line:#242a2f;--ok:#37c07a;--bad:#e2574c;--warn:#d7a13a}
 *{box-sizing:border-box}
@@ -38,8 +38,8 @@ pre{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;backgr
 </style></head><body><div class="w">
 
 <div style="font-size:12.5px;margin-bottom:8px"><a href="/space/model" style="color:#7fa8d0;text-decoration:none">‹ 模型总览</a></div>
-<h1><span id="dot" class="dot"></span>YOLO 统一场景 3D 检测服务 (L2)</h1>
-<div class="sub">8888 同进程单例 (inproc_model_host 线程) · 唯一 YOLO = 场景 YOLO3D (YOLO11n-Pose 4 角点 + PnP/平面约束) · /space/model/yolo 与 /space/tray/scene/yolo_vision 共用同一权重 · <span id="clock">—</span></div>
+<h1><span id="dot" class="dot"></span>YOLO 模型服务</h1>
+<div class="sub">本页 <span class="mono">/space/model/yolo</span> · <span id="clock">—</span></div>
 
 <div class="grid">
   <div class="card"><div class="k">权重</div><div class="v" id="mState">—</div><div class="k" id="mStateWhy"></div></div>

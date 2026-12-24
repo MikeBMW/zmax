@@ -13,9 +13,9 @@ if [ ! -x "$S/bin/nvcc" ]; then
   echo "⛔ CUDA shim 不在位: $S (先跑 /home/ubuntu/zmax/zmax_data/rebuild_cuda_shim.sh)"; exit 3
 fi
 export CUDA_HOME="$S"
-export PATH="$S/bin:/home/ubuntu/zmax/venvs/gs-venv/bin:$PATH"
+export PATH="$S/bin:/home/ubuntu/zmax/gui-venv311/bin:$PATH"
 export TORCH_CUDA_ARCH_LIST="${TORCH_CUDA_ARCH_LIST:-8.9}"
 export CC="$S/bin/gcc"
 export CXX="$S/bin/g++"
 export CUDAHOSTCXX="$S/bin/g++"
-exec /home/ubuntu/zmax/venvs/gs-venv/bin/python "$(dirname "$0")/gs_train.py" "$@"
+exec /home/ubuntu/zmax/gui-venv311/bin/python "$(dirname "$0")/gs_train.py" "$@"

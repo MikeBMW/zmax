@@ -24,11 +24,11 @@ ROOT = os.path.dirname(HERE)
 
 # (key, 层, 名称, 类型, 权重路径(相对仓库), 服务/加载方式, 详情页, 备注)
 MODELS = [
-    ("intact", "L4", "INTACT 论文策略 · 零搜索", "dir",
+    ("intact", "L4", "INTACT 模型服务", "dir",
      ["zmax_data/stable-wm-cache/checkpoints/recovery_delta_full_cube_s3072"],
      "独立进程 + unix socket（已服务化）", "/space/model/intact",
      "JEPA + recovery_delta · action_dim=25 · 6~7s 预热 · 4 份任务权重"),
-    ("smolvla_lew", "L3", "SmolVLA + LeWorldModel", "dir",
+    ("smolvla_lew", "L3", "SmolVLA 模型服务", "dir",
      ["outputs/train/smolvla_lew_v10_1h/checkpoints/004000/pretrained_model"],
      "独立进程 + unix socket（已服务化）", "/space/model/smolvla",
      "625.2M 参数 · 24~28s 预热 · 显存 1262MB/峰值 1682MB · VLM 826ms + head 9ms"),
@@ -39,7 +39,7 @@ MODELS = [
      ["models/l4_mani_predictor_v5.pt", "models/l4_yaw_head_grasp_dz_v2.pt"],
      "127.0.0.1:8790（ss_local_infer_server）", "",
      "6 维动作 + yaw · 实测 96.7ms/次"),
-    ("yolo_peg", "L2", "YOLO 场景 3D 检测器（唯一 YOLO）", "file",
+    ("yolo_peg", "L2", "YOLO 模型服务", "file",
      ["models/yolo_tray_mod3d_pose.pt"],
      "8888 同进程单例 (inproc_model_host)", "/space/model/yolo",
      "YOLO11n-Pose · 2类 module_pan/module_tray · 4顶面角点+PnP → 3D box · 2D peg 已退役"),
@@ -124,7 +124,7 @@ def summary(rs: list[dict]) -> dict:
 PAGE = r"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>模型 · 总览</title>
+<title>模型总览</title>
 <style>
 :root{--bg:#0f1113;--fg:#e8ecef;--dim:#8b959d;--line:#242a2f;--ok:#37c07a;--bad:#e2574c;--warn:#d7a13a}
 *{box-sizing:border-box}
@@ -153,7 +153,7 @@ tr.click:hover td{background:#151a1e}
 @media(max-width:760px){.hidesm{display:none}}
 </style></head><body><div class="w">
 
-<h1>模型 · 总览</h1>
+<h1>模型总览</h1>
 <div class="sub">全系统模型真源台账 · 数字来自实际探测（存在/大小/mtime）· <span id="ts">—</span></div>
 
 <div class="sum">

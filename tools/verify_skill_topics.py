@@ -58,7 +58,7 @@ def chk(cond, msg, detail=""):
 def main() -> int:
     from lerobot.dataspace import topics as T
     # ⚠️ 这里**不能** `from lerobot.policies...` : lerobot.policies → lerobot.utils 会去 import
-    #    huggingface_hub, 而 DDS 边车 venv(venvs/dds-venv) 里没有它 ⇒ 判据脚本直接起不来。
+    #    huggingface_hub, 而 DDS 边车 venv(gui-venv311) 里没有它 ⇒ 判据脚本直接起不来。
     #    物理闸是纯 numpy 单文件, 按文件路径加载即可 (同口径, 不做第二份拷贝)。
     import importlib.util as _iu
     _p = os.path.join(ROOT, "src", "lerobot", "policies", "left_right", "state_space", "physics_constraints.py")

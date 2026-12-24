@@ -26,7 +26,7 @@ MAP = [
     ("/home/intel/zmax_550c", "/home/ubuntu/zmax"),
     ("/home/intel/zmax_map", "/home/ubuntu/zmax"),
     ("/home/intel/gsxpu-venv", "/home/ubuntu/zmax/gui-venv311"),
-    ("/home/intel/train_venv", "/home/ubuntu/zmax/venvs/lerobot-venv"),
+    ("/home/intel/train_venv", "/home/ubuntu/zmax/gui-venv311"),
     ("/home/intel/aoi_evo/.venv", "/home/ubuntu/zmax/gui-venv311"),
     ("/home/intel/openvino_2026.1_env", "/home/ubuntu/zmax/gui-venv311"),
     ("/home/intel/zmax_550a", "/home/ubuntu/zmax"),

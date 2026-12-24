@@ -3,7 +3,7 @@
 """流形引擎输出 topic 收不到样本时的**链路分段取证** (不猜):
   ① tap 目录/文件 (守护读的那个)  ② 守护的 read_torque 返回什么
   ③ 用守护同一套类型/URI 起一个订阅, 看有没有样本 + matched pubs
-用法: venvs/dds-venv/bin/python tools/probe_ss_torque_chain.py [秒]
+用法: gui-venv311/bin/python tools/probe_ss_torque_chain.py [秒]
 """
 import os
 import sys

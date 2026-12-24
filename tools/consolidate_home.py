@@ -42,14 +42,14 @@ PLAN = [
     # (stage, 老路径, 新路径, 类型, 说明)
     ("A", "INTACT-JEPA",          "external/INTACT-JEPA",          "repo",  "第三方仓库(git main, 11G)"),
     ("A", "lerobot-smolvla-lew",  "external/lerobot-smolvla-lew",  "repo",  "fork 工作树(git mac-hw, 70G)"),
-    ("A", "gs-venv",              "venvs/gs-venv",                 "venv",  "3DGS 训练环境(6.9G)"),
+    ("A", "gs-venv",              "gui-venv311",                 "venv",  "3DGS 训练环境(6.9G)"),
     ("A", "colmap-venv",          "venvs/colmap-venv",             "venv",  "colmap 环境(216M)"),
     ("A", "cuda-nvcc-env",        "venvs/cuda-nvcc-env",           "conda", "conda 环境(nvcc, 1.2G)"),
     ("A", "cuda-shim",            "toolchains/cuda-shim",          "dir",   "CUDA shim(792K)"),
     ("A", "hermes-install",       "hermes/install",                "dir",   "Hermes 安装包(8K)"),
     ("B", "zmax_data",            "zmax_data",                     "dir",   "★数据/模型根(180G) —— 在跑服务全指着它"),
-    ("B", "lerobot-venv",         "venvs/lerobot-venv",            "venv",  "lerobot 环境(7.9G, 4 个单元在用)"),
-    ("B", "dds-venv",             "venvs/dds-venv",                "venv",  "DDS 环境(62M, 4 个单元在用)"),
+    ("B", "lerobot-venv",         "gui-venv311",            "venv",  "lerobot 环境(7.9G, 4 个单元在用)"),
+    ("B", "dds-venv",             "gui-venv311",                "venv",  "DDS 环境(62M, 4 个单元在用)"),
 ]
 
 # ~/bin 里属于 zmax 的两个脚本(~/bin 本身是标准用户目录, 保留)
@@ -68,9 +68,9 @@ SED_SCRIPTS = [os.path.join(HOME, ".hermes/scripts")]
 PLAN_MAP = [("/home/ubuntu/zmax/zmax_data", "/home/ubuntu/zmax/zmax_data"),
             ("/home/ubuntu/zmax/external/lerobot-smolvla-lew", "/home/ubuntu/zmax/external/lerobot-smolvla-lew"),
             ("/home/ubuntu/zmax/external/INTACT-JEPA", "/home/ubuntu/zmax/external/INTACT-JEPA"),
-            ("/home/ubuntu/zmax/venvs/gs-venv", "/home/ubuntu/zmax/venvs/gs-venv"),
-            ("/home/ubuntu/zmax/venvs/lerobot-venv", "/home/ubuntu/zmax/venvs/lerobot-venv"),
-            ("/home/ubuntu/zmax/venvs/dds-venv", "/home/ubuntu/zmax/venvs/dds-venv"),
+            ("/home/ubuntu/zmax/gui-venv311", "/home/ubuntu/zmax/gui-venv311"),
+            ("/home/ubuntu/zmax/gui-venv311", "/home/ubuntu/zmax/gui-venv311"),
+            ("/home/ubuntu/zmax/gui-venv311", "/home/ubuntu/zmax/gui-venv311"),
             ("/home/ubuntu/zmax/venvs/colmap-venv", "/home/ubuntu/zmax/venvs/colmap-venv"),
             ("/home/ubuntu/zmax/venvs/cuda-nvcc-env", "/home/ubuntu/zmax/venvs/cuda-nvcc-env"),
             ("/home/ubuntu/zmax/toolchains/cuda-shim", "/home/ubuntu/zmax/toolchains/cuda-shim"),

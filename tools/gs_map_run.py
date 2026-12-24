@@ -44,7 +44,7 @@ import time
 import urllib.request
 
 REPO = "/home/ubuntu/zmax"
-PY = "/home/ubuntu/zmax/venvs/gs-venv/bin/python"
+PY = "/home/ubuntu/zmax/gui-venv311/bin/python"
 # 🚚 建图移动速度(L2 speed 相对量, ≈0.1mm/s 每单位; 技能 speed_max=200 收口): 默认 120 ≈ 11mm/s。
 #    为什么不是默认的 8: 那只有 0.75mm/s, 空间点之间 400~470mm 的转移要 10 分钟/次。
 # ⬆ 2026-10-08: 默认 120(≈1.1mm/s) ⇒ 1000(≈5.8mm/s, 受腿上限 60 收口)。一轮 2~3m 从 40+ 分钟降到 ~8 分钟;

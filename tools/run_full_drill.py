@@ -59,7 +59,7 @@ DB = "data/database/zmax/zmax_engineering.db"
 OUT = "reports/drill"
 NODE_TIMEOUT_S = 45          # 单节点执行墙钟上限 (秒); 超时记 timeout, 不让整个演练挂死
 PY = os.path.join(ROOT, "gui-venv311/bin/python")
-DDS_PY = os.path.join(ROOT, "venvs/dds-venv/bin/python")
+DDS_PY = os.path.join(ROOT, "gui-venv311/bin/python")
 
 
 def _j(p, d=None):

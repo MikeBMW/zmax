@@ -13,7 +13,7 @@
   ⚠️ 图像按 t_state 之前最近一帧绑定; 滞后超过 --max-age-ms 的行丢弃(默认 120ms), 并记账
 
 用法:
-  /home/ubuntu/zmax/venvs/lerobot-venv/bin/python tools/build_lerobot_from_rec.py \
+  /home/ubuntu/zmax/gui-venv311/bin/python tools/build_lerobot_from_rec.py \
       --jsonl zmax_data/rokae_sdk/rec/rec_manual_20261122_233509.jsonl \
       --name live_sync_15s --task "插入光模块"
 """

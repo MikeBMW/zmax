@@ -8,10 +8,10 @@
   ③ **现在有没有真实数据** → listen: 按注册表允许话题订阅窗口, 统计条数 + 发布者配对
 
 用法 (必须用 dds-venv):
-  venvs/dds-venv/bin/python tools/dds_verify_real.py selftest
-  venvs/dds-venv/bin/python tools/dds_verify_real.py pair          # 需另开一个进程跑 pair-sub
-  venvs/dds-venv/bin/python tools/dds_verify_real.py pair-sub
-  venvs/dds-venv/bin/python tools/dds_verify_real.py listen [秒] [话题...]
+  gui-venv311/bin/python tools/dds_verify_real.py selftest
+  gui-venv311/bin/python tools/dds_verify_real.py pair          # 需另开一个进程跑 pair-sub
+  gui-venv311/bin/python tools/dds_verify_real.py pair-sub
+  gui-venv311/bin/python tools/dds_verify_real.py listen [秒] [话题...]
 
 判据 (不夸大):
   · ① 成立 = DDS 机制真 (不是假总线)     · ② 成立 = 进程间真能互通

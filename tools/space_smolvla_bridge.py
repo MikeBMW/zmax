@@ -25,8 +25,22 @@ LAST_JSON = os.path.join(REPORT_DIR, "smolvla_scene_last.json")
 MM_PER_UNIT = float(os.environ.get("SMOLVLA_MM_PER_ACTION", "180"))
 MAX_STEP_MM = float(os.environ.get("SMOLVLA_MAX_STEP_MM", "45"))
 MAX_NORM = float(os.environ.get("SMOLVLA_MAX_NORM", "0.25"))
-SCENE_HEAD_STATS = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints",
-                                "smolvla_scene_head_vit_left", "state_stats.json")
+def _scene_head_stats_path():
+    cands = []
+    env = os.environ.get("ZMAX_SMOLVLA_SCENE_STATS")
+    if env:
+        cands.append(env)
+    cands += [
+        os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints",
+                     "smolvla_scene_head_vit_left", "state_stats.json"),
+        "/home/intel/zmax_models/zmax_data/stable-wm-cache/checkpoints/"
+        "smolvla_scene_head_vit_left/state_stats.json",
+    ]
+    for p in cands:
+        if p and os.path.isfile(p):
+            return p
+    return cands[0]
+SCENE_HEAD_STATS = _scene_head_stats_path()
 _META_CACHE = {}
 _GOAL_CACHE = {}
 _EMB_CACHE = {}
@@ -212,7 +226,10 @@ def _get_smolvla():
     except Exception:                                        # noqa: BLE001
         mod = None
     if mod is None:
-        import smolvla_model_service as mod                  # noqa: PLC0415
+        try:
+            import smolvla_model_service as mod                  # noqa: PLC0415
+        except Exception:                                       # noqa: BLE001
+            return None                                         # 无本地 torch/inproc → 走模型服务 socket
     if not mod._ST.get("loaded"):
         # 服务刚重启时 inproc 后台线程可能正在 warmup (loading=True); 等它完成, 不并发重复加载
         t0 = time.time()
@@ -224,6 +241,108 @@ def _get_smolvla():
                 break
             time.sleep(0.5)
     return mod
+
+
+def _smolvla_model_sock():
+    cands = []
+    d = os.environ.get("ZMAX_MODEL_SOCK_DIR")
+    if d:
+        cands.append(os.path.join(d, "smolvla_model.sock"))
+    cands += [os.path.join(ROOT, "zmax_data", "run", "smolvla_model.sock"),
+              "/home/intel/zmax_models/zmax_data/run/smolvla_model.sock"]
+    for p in cands:
+        if p and os.path.exists(p):
+            return p
+    return None
+
+
+def _unix_model_post(sock, path, payload, timeout=180):
+    import http.client                                      # noqa: PLC0415
+    import socket                                           # noqa: PLC0415
+
+    class _U(http.client.HTTPConnection):
+        def __init__(self):
+            super().__init__("localhost", timeout=timeout)
+            self._sp = sock
+
+        def connect(self):
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(timeout)
+            s.connect(self._sp)
+            self.sock = s
+
+    c = _U()
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    c.request("POST", path, data, {"Content-Type": "application/json"})
+    r = c.getresponse()
+    raw = r.read()
+    c.close()
+    try:
+        return int(r.status), json.loads(raw.decode("utf-8", "replace"))
+    except Exception:                                       # noqa: BLE001
+        return int(r.status), {"ok": False, "err": raw[:200].decode("utf-8", "replace")}
+
+
+def _pool_tokens(e, n=16):
+    """[B,N,D] → [B,n,D] adaptive average pool (与 torch.adaptive_avg_pool1d 同分箱)."""
+    import numpy as np                                      # noqa: PLC0415
+    e = np.asarray(e, dtype=np.float32)
+    if e.ndim == 2:
+        e = e[None, ...]
+    b, L, d = e.shape
+    if L == n:
+        return e
+    out = np.zeros((b, n, d), dtype=np.float32)
+    for i in range(n):
+        s = int(np.floor(i * L / n)); t = int(np.ceil((i + 1) * L / n))
+        out[:, i, :] = e[:, s:max(s + 1, t), :].mean(axis=1)
+    return out
+
+
+def _remote_scene_forward(img, st, instr, stats):
+    """space_server 无 torch 时 (550C 独立模型服务) 经 unix socket 调 encode→policy 真实前向."""
+    import numpy as np                                      # noqa: PLC0415
+    sock = _smolvla_model_sock()
+    if not sock:
+        return {"ok": False, "reason": "SmolVLA 未加载且找不到 smolvla_model.sock"}
+    tmp = "/dev/shm/smolvla_scene_in_%d_%d.npz" % (os.getpid(), int(time.time() * 1000))
+    try:
+        np.savez(tmp, image=np.asarray(img, dtype=np.float32))
+        code, enc = _unix_model_post(sock, "/stage/encode",
+                                     {"bag": tmp, "instruction": instr}, timeout=180)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    if code != 200 or not enc.get("ok"):
+        return {"ok": False, "reason": "SmolVLA encode 失败: %s" % str(enc)[:300]}
+    try:
+        emb = np.load(enc["out_npz"])["embeds"]
+    except Exception as e:                                  # noqa: BLE001
+        return {"ok": False, "reason": "SmolVLA embeds 读取失败: %s" % e}
+    stv = np.asarray(st, dtype="float32").reshape(1, -1)
+    tp = int((stats or {}).get("token_pool") or 16)
+    emb_pool = _pool_tokens(emb, tp)
+    tensors = {"embeds": emb_pool.tolist(),
+               "state": stv.tolist()}
+    if (stats or {}).get("l4_state"):
+        tensors["l4_cond"] = stv.tolist()
+    code, pol = _unix_model_post(sock, "/stage/policy", {"tensors": tensors}, timeout=180)
+    if code != 200 or not pol.get("ok"):
+        return {"ok": False, "reason": "SmolVLA policy 失败: %s" % str(pol)[:300]}
+    try:
+        acts = np.load(pol["out_npz"])["actions"]
+        arr = np.asarray(acts, dtype="float32").reshape(-1, int(np.asarray(acts).shape[-1]))
+    except Exception as e:                                  # noqa: BLE001
+        return {"ok": False, "reason": "SmolVLA actions 读取失败: %s" % e}
+    return {"ok": True, "action": [float(v) for v in arr[0].tolist()],
+            "out_npz": pol.get("out_npz"), "encode_ms": enc.get("ms"), "head_ms": pol.get("ms"),
+            "embeds_shape": list(emb_pool.shape),
+            "chunk_shape": list(np.asarray(acts).shape),
+            "chunk_first4": [[round(float(v), 5) for v in r] for r in arr[:4].tolist()],
+            "instruction": instr, "used_queue": False,
+            "src": "unix encode→policy (每次重算, 不走动作队列)"}
 
 
 def smolvla_scene_action(body: dict) -> dict:
@@ -264,57 +383,69 @@ def smolvla_scene_action(body: dict) -> dict:
         sc = _scene_stats()
         if sc is not None:
             st = ((st - sc["mean"]) / sc["std"]).astype("float32")
-    mod = _get_smolvla()
-    if not mod._ST.get("loaded"):
-        return {"ok": False, "reason": "SmolVLA 未加载: %s" % (mod._ST.get("reason") or "未知")}
+    instr = str(body.get("instruction") or "put the optical module into the tray slot")
+    mod = None
+    try:
+        mod = _get_smolvla()
+    except Exception:                                       # noqa: BLE001
+        mod = None
+    _hit = False
+    _c = None
+    _now = time.time()
     t0 = time.time()
     try:
-        # 不走 /infer 动作队列: 每次都用场景图重新跑 VLM 编码 + 动作头, 保证 ViT 看到的就是这一帧
-        instr = str(body.get("instruction") or "put the optical module into the tray slot")
-        _side_k = str(body.get("side") or "R").upper()
-        _ttl = float(os.environ.get("SMOLVLA_EMB_TTL_S", "0"))
-        _now = time.time()
-        _c = _EMB_CACHE.get(_side_k)
-        _hit = bool((not body.get("no_cache")) and _c and (_now - _c["t"] <= _ttl))
-        if hasattr(mod, "_LOCK"):
-            with mod._LOCK:
+        if mod is None or not getattr(mod, "_ST", {}).get("loaded"):
+            # 550C: space_server 系统 python 无 torch → 经 unix socket 调模型服务真前向
+            out = _remote_scene_forward(img, st, instr, _scene_stats())
+            if not out.get("ok"):
+                return {"ok": False, "reason": out.get("reason") or "SmolVLA 推理失败",
+                        "upstream": out}
+        else:
+            # 不走 /infer 动作队列: 每次都用场景图重新跑 VLM 编码 + 动作头, 保证 ViT 看到的就是这一帧
+            _side_k = str(body.get("side") or "R").upper()
+            _ttl = float(os.environ.get("SMOLVLA_EMB_TTL_S", "0"))
+            _now = time.time()
+            _c = _EMB_CACHE.get(_side_k)
+            _hit = bool((not body.get("no_cache")) and _c and (_now - _c["t"] <= _ttl))
+            if hasattr(mod, "_LOCK"):
+                with mod._LOCK:
+                    if _hit:
+                        emb = _c["emb"]; enc = {"ms": None, "cached": True}
+                    else:
+                        enc = mod._stage_encode({"tensors": {"image": img}, "instruction": instr})
+                        if not enc.get("ok"):
+                            return {"ok": False, "reason": "SmolVLA encode 失败: %s"
+                                    % (enc.get("reason") or enc)}
+                        emb = np.load(enc["out_npz"])["embeds"]
+                        _EMB_CACHE[_side_k] = {"t": _now, "emb": emb}
+                    _pt = {"embeds": emb, "state": st}
+                    if (_scene_stats() or {}).get("l4_state"):
+                        _pt["l4_cond"] = st
+                    pol = mod._stage_policy({"tensors": _pt})
+            else:
                 if _hit:
                     emb = _c["emb"]; enc = {"ms": None, "cached": True}
                 else:
                     enc = mod._stage_encode({"tensors": {"image": img}, "instruction": instr})
-                    if not enc.get("ok"):
-                        return {"ok": False, "reason": "SmolVLA encode 失败: %s"
-                                % (enc.get("reason") or enc)}
                     emb = np.load(enc["out_npz"])["embeds"]
                     _EMB_CACHE[_side_k] = {"t": _now, "emb": emb}
                 _pt = {"embeds": emb, "state": st}
                 if (_scene_stats() or {}).get("l4_state"):
                     _pt["l4_cond"] = st
                 pol = mod._stage_policy({"tensors": _pt})
-        else:
-            if _hit:
-                emb = _c["emb"]; enc = {"ms": None, "cached": True}
-            else:
-                enc = mod._stage_encode({"tensors": {"image": img}, "instruction": instr})
-                emb = np.load(enc["out_npz"])["embeds"]
-                _EMB_CACHE[_side_k] = {"t": _now, "emb": emb}
-            _pt = {"embeds": emb, "state": st}
-            if (_scene_stats() or {}).get("l4_state"):
-                _pt["l4_cond"] = st
-            pol = mod._stage_policy({"tensors": _pt})
-        if not pol.get("ok"):
-            return {"ok": False, "reason": "SmolVLA policy 失败: %s"
-                    % (pol.get("reason") or pol)}
-        acts = np.load(pol["out_npz"])["actions"]
-        arr = np.asarray(acts, dtype="float32").reshape(-1, int(np.asarray(acts).shape[-1]))
-        act = [float(v) for v in arr[0].tolist()]
-        out = {"ok": True, "action": act, "out_npz": pol.get("out_npz"),
-               "encode_ms": enc.get("ms"), "head_ms": pol.get("ms"),
-               "embeds_shape": list(np.asarray(emb).shape),
-               "chunk_shape": list(np.asarray(acts).shape),
-               "chunk_first4": [[round(float(v), 5) for v in r] for r in arr[:4].tolist()],
-               "instruction": instr, "used_queue": False,
-               "src": "encode→policy (每次重算, 不走动作队列)"}
+            if not pol.get("ok"):
+                return {"ok": False, "reason": "SmolVLA policy 失败: %s"
+                        % (pol.get("reason") or pol)}
+            acts = np.load(pol["out_npz"])["actions"]
+            arr = np.asarray(acts, dtype="float32").reshape(-1, int(np.asarray(acts).shape[-1]))
+            act = [float(v) for v in arr[0].tolist()]
+            out = {"ok": True, "action": act, "out_npz": pol.get("out_npz"),
+                   "encode_ms": enc.get("ms"), "head_ms": pol.get("ms"),
+                   "embeds_shape": list(np.asarray(emb).shape),
+                   "chunk_shape": list(np.asarray(acts).shape),
+                   "chunk_first4": [[round(float(v), 5) for v in r] for r in arr[:4].tolist()],
+                   "instruction": instr, "used_queue": False,
+                   "src": "encode→policy (每次重算, 不走动作队列)"}
     except Exception as e:                                  # noqa: BLE001
         return {"ok": False, "reason": "SmolVLA 场景推理失败: %s: %s" % (type(e).__name__, e),
                 "trace": traceback.format_exc()[-1200:]}

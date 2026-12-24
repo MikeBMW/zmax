@@ -12,8 +12,8 @@
   src                唯一依据 sha 摘要 (可复核)
 
 用法:
-  venvs/dds-venv/bin/python tools/dds_sub_meta_task.py --seconds 14
-  venvs/dds-venv/bin/python tools/dds_sub_meta_task.py --json --n 2
+  gui-venv311/bin/python tools/dds_sub_meta_task.py --seconds 14
+  gui-venv311/bin/python tools/dds_sub_meta_task.py --json --n 2
 """
 from __future__ import annotations
 

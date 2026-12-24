@@ -20,7 +20,7 @@
   → 关键: λ_act 项对 z_pred 的梯度会经动作头回传到 JEPA 的 predictor/encoder = 真联合
 
 用法:
-  /home/ubuntu/zmax/venvs/lerobot-venv/bin/python tools/joint_train_real.py --steps 50 --device cuda
+  /home/ubuntu/zmax/gui-venv311/bin/python tools/joint_train_real.py --steps 50 --device cuda
 """
 from __future__ import annotations
 

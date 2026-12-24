@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """订阅 zmax/ss_torque, 打印**标识信息** (任务/场景/产品质数/主参数) —— 给"输出 topic 看到"取证。
 
-用法: venvs/dds-venv/bin/python tools/dds_sub_torque_identity.py [--n 3] [--raw]
+用法: gui-venv311/bin/python tools/dds_sub_torque_identity.py [--n 3] [--raw]
 """
 import argparse
 import json

@@ -14,8 +14,8 @@
   · M/inertia      ⇒ 主参数 M 与是否二阶(有惯性)演化 (唯一依据 config/calib/zmax_manifold.json)
 
 用法:
-  venvs/dds-venv/bin/python tools/dds_sub_ss_engine.py --seconds 6      # 看 ~50 帧 + 实测周期
-  venvs/dds-venv/bin/python tools/dds_sub_ss_engine.py --json --n 5     # 判据用 (机器可读)
+  gui-venv311/bin/python tools/dds_sub_ss_engine.py --seconds 6      # 看 ~50 帧 + 实测周期
+  gui-venv311/bin/python tools/dds_sub_ss_engine.py --json --n 5     # 判据用 (机器可读)
 """
 from __future__ import annotations
 

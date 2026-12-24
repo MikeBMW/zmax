@@ -7614,7 +7614,7 @@ class Handler(BaseHTTPRequestHandler):
                     os.makedirs(os.path.dirname(_log), exist_ok=True)
                     _flags = ("--manual --incremental --inc-steps 3000" if _manual else "")
                     subprocess.Popen(["bash", "-lc",
-                                      "cd %s && nohup /home/ubuntu/zmax/venvs/gs-venv/bin/python tools/gs_map_run.py %s >> %s 2>&1 &"
+                                      "cd %s && nohup /home/ubuntu/zmax/gui-venv311/bin/python tools/gs_map_run.py %s >> %s 2>&1 &"
                                       % (_REPO_ROOT, _flags, _log)],
                                      start_new_session=True)
                     return self._send(200, "application/json", json.dumps(

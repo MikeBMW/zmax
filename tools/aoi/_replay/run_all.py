@@ -2,7 +2,7 @@
 """对指定模块文件, 逐序列复放并报 constancy。每个序列独立子进程(lock 不跨序列污染)。"""
 import sys, os, glob, subprocess
 
-PY = "/home/ubuntu/zmax/venvs/lerobot-venv/bin/python"
+PY = "/home/ubuntu/zmax/gui-venv311/bin/python"
 REPLAY = "/home/ubuntu/zmax/tools/aoi/_replay/pt2_replay.py"
 MOD = sys.argv[1]
 

@@ -12,7 +12,7 @@
 PAGE = r"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>模型服务 · INTACT (L4)</title>
+<title>INTACT 模型服务</title>
 <style>
 :root{--bg:#0f1113;--fg:#e8ecef;--dim:#8b959d;--line:#242a2f;--ok:#37c07a;--bad:#e2574c;--warn:#d7a13a}
 *{box-sizing:border-box}
@@ -44,8 +44,8 @@ pre{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;backgr
 </style></head><body><div class="w">
 
 <div style="font-size:12.5px;margin-bottom:8px"><a href="/space/model" style="color:#7fa8d0;text-decoration:none">‹ 模型总览</a></div>
-<h1><span id="dot" class="dot"></span>INTACT 模型服务 (L4)</h1>
-<div class="sub">独立进程 · 内部 unix socket（不占端口） · 本页 <span class="mono">/space/model/intact</span> · <span id="clock">—</span></div>
+<h1><span id="dot" class="dot"></span>INTACT 模型服务</h1>
+<div class="sub">本页 <span class="mono">/space/model/intact</span> · <span id="clock">—</span></div>
 
 <div class="grid">
   <div class="card"><div class="k">权重</div><div class="v" id="mState">—</div><div class="k" id="mStateWhy"></div></div>

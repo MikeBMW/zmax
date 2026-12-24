@@ -10,8 +10,8 @@
   source    名称的唯一依据位置 · note 说明
 
 用法:
-  venvs/dds-venv/bin/python tools/dds_sub_cfg_names.py --seconds 14   # 收 2~3 条 (5s 一条)
-  venvs/dds-venv/bin/python tools/dds_sub_cfg_names.py --json --n 2   # 判据用 (机器可读)
+  gui-venv311/bin/python tools/dds_sub_cfg_names.py --seconds 14   # 收 2~3 条 (5s 一条)
+  gui-venv311/bin/python tools/dds_sub_cfg_names.py --json --n 2   # 判据用 (机器可读)
 """
 from __future__ import annotations
 

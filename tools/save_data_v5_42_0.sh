@@ -12,7 +12,7 @@ echo "═══ ① 快照目录: ${SNAP#$REPO/} ═══"
 # ── 工程库 (单一唯一依据) + 判据 ──
 if [ -f data/database/zmax/zmax_engineering.db ]; then
   cp -f data/database/zmax/zmax_engineering.db "$SNAP/zmax_engineering.db"
-  ./venvs/lerobot-venv/bin/python tools/engineering_db.py check > "$SNAP/engineering_db_check.txt" 2>&1
+  ./gui-venv311/bin/python tools/engineering_db.py check > "$SNAP/engineering_db_check.txt" 2>&1
   echo "  工程库: $(du -h "$SNAP/zmax_engineering.db" | cut -f1) · check: $(tail -1 "$SNAP/engineering_db_check.txt" | cut -c1-90)"
 fi
 # ── 改数留痕 ──
@@ -36,12 +36,12 @@ curl -s -m 15 "https://datadrive.world/zmax_status.json" -o "$SNAP/zmax_status_p
 echo "  叠加验证: $(grep -c 'HTTP 200' "$SNAP/overlay_channel_verify.txt") 条公网 200 · live.json $(wc -c < "$SNAP/overlay_live_public.json")B · status $(wc -c < "$SNAP/zmax_status_public.json")B"
 # ── 发布状态 (GitHub CI) ──
 curl -s -m 20 "https://api.github.com/repos/MikeBMW/zmax/actions/runs?per_page=3" \
- | ./venvs/lerobot-venv/bin/python -c "
+ | ./gui-venv311/bin/python -c "
 import json,sys
 d=json.load(sys.stdin); out={'runs':[{'branch':r['head_branch'],'status':r['status'],'conclusion':r['conclusion'],'url':r['html_url']} for r in d['workflow_runs'][:3]]}
 json.dump(out, open('/tmp/_ci.json','w'), ensure_ascii=False, indent=1)
 " && cp -f /tmp/_ci.json "$SNAP/release_status.json"
-echo "  CI: $(./venvs/lerobot-venv/bin/python -c "import json;d=json.load(open('$SNAP/release_status.json'));print(', '.join(f\"{r['branch']}={r['status']}/{r['conclusion']}\" for r in d['runs']))")"
+echo "  CI: $(./gui-venv311/bin/python -c "import json;d=json.load(open('$SNAP/release_status.json'));print(', '.join(f\"{r['branch']}={r['status']}/{r['conclusion']}\" for r in d['runs']))")"
 # ── git 唯一依据点 ──
 { echo "commit: $(git rev-parse --short HEAD)"; echo "tag: $(git describe --tags --abbrev=0 2>/dev/null)"; echo "branch: $(git rev-parse --abbrev-ref HEAD)"; } > "$SNAP/git_ref.txt"
 cat "$SNAP/git_ref.txt" | sed 's/^/  /'

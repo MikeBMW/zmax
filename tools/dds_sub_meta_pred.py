@@ -12,8 +12,8 @@
   trained/frozen     是否已训练头 / 是否恒定输入降级 (如实标注, 不假装有预测力)
 
 用法:
-  venvs/dds-venv/bin/python tools/dds_sub_meta_pred.py --seconds 20
-  venvs/dds-venv/bin/python tools/dds_sub_meta_pred.py --json --n 1
+  gui-venv311/bin/python tools/dds_sub_meta_pred.py --seconds 20
+  gui-venv311/bin/python tools/dds_sub_meta_pred.py --json --n 1
 """
 from __future__ import annotations
 

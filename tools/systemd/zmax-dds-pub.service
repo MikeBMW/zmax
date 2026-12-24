@@ -16,7 +16,7 @@ Environment=PYTHONUNBUFFERED=1
 #   + 常驻 IP 变化时会静默失效(探针持续往 172.18.0.1/239.255.0.1 发, retcode -1, 全黑灯)。
 #   现统一走单播: dds/cyclonedds_unicast.xml 由 tools/dds/gen_unicast_cfg.py 生成。
 Environment=CYCLONEDDS_URI=file:///home/ubuntu/zmax/dds/cyclonedds_unicast.xml
-ExecStart=/home/ubuntu/zmax/venvs/dds-venv/bin/python /home/ubuntu/zmax/tools/dds/publisher.py --interval 3
+ExecStart=/home/ubuntu/zmax/gui-venv311/bin/python /home/ubuntu/zmax/tools/dds/publisher.py --interval 3
 Restart=always
 RestartSec=5
 StandardOutput=append:/var/log/zmax-dds-pub.log

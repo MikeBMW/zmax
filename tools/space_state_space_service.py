@@ -43,9 +43,31 @@ ACTIVE_FLOW_EDGES = [
     ("VEH.5.501", "VEH.5.347", "场景帧 → VLM 视觉编码"),
     ("VEH.5.347", "VEH.5.427", "VLM 潜空间 z → 潜空-流形"),
     ("VEH.5.347", "VEH.5.436", "VLM 潜空间 z → 意图解码"),
+    ("VEH.5.347", "VEH.5.438", "VLM 潜空间 z → 流形专家预测"),
+    ("VEH.5.347", "VEH.5.348", "VLM 潜空间 z → DiT 动作头"),
     ("VEH.5.427", "VEH.5.436", "潜空间 latent → 意图解码"),
     ("VEH.5.427", "VEH.5.437", "潜空间 latent → LoRA 条件"),
+    ("VEH.5.427", "VEH.5.435", "潜空间 latent → 流形引擎"),
+    ("VEH.5.427", "VEH.5.348", "潜空间 latent → DiT 动作头"),
     ("VEH.5.437", "VEH.5.438", "LoRA 条件 u_lora → 流形专家预测"),
+    ("VEH.5.437", "VEH.5.348", "LoRA 条件 u_lora → DiT 动作头"),
+    ("VEH.5.438", "VEH.5.348", "流形专家预测 → DiT 动作头"),
+    ("VEH.5.435", "VEH.5.436", "流形梯度 Δz → 意图解码"),
+    ("VEH.5.435", "VEH.5.438", "流形坐标 p + 测地线 γ → 流形专家"),
+    ("VEH.5.436", "VEH.5.437", "意图 m_int → LoRA 条件"),
+    ("VEH.5.501", "VEH.5.257", "场景帧/状态 → SU(2) 统一状态空间"),
+    ("VEH.5.257", "VEH.5.261", "SU(2) 统一状态 → 测地线规划"),
+    ("VEH.5.257", "VEH.5.435", "SU(2) 统一状态 → 流形引擎群约束"),
+    ("VEH.5.501", "VEH.5.436", "数据源真帧 → 意图解码输入"),
+    ("VEH.5.267", "VEH.5.271", "段表 → 动作执行器"),
+    ("VEH.5.268", "VEH.5.267", "翻转序列 → 运动规划"),
+    ("VEH.5.270", "VEH.5.267", "放置技能轨迹 → 运动规划"),
+    ("VEH.5.348", "VEH.5.267", "DiT 动作 → 运动规划"),
+    ("VEH.5.252", "VEH.5.522", "L2 目标检测 → 总调度"),
+    ("VEH.5.436", "VEH.5.522", "L4 意图 → 总调度"),
+    ("VEH.5.501", "VEH.5.422", "场景帧/状态 → 物理世界导航"),
+    ("VEH.5.422", "VEH.5.522", "导航状态 → 总调度"),
+    ("VEH.5.522", "VEH.5.271", "总调度仲裁 → 动作执行器"),
 ]
 STATE_DIR = os.path.join(ROOT, "zmax_data", "state_space")
 FRAMES_PATH = os.path.join(STATE_DIR, "scene_vision_frames.json")
@@ -1371,7 +1393,7 @@ def run_hooked(payload=None):
 PAGE = r"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>状态空间服务 · 整体工程</title>
+<title>状态空间工程服务</title>
 <style>
 :root{--bg:#f8fafc;--tx:#0f172a;--dim:#64748b;--line:#e2e8f0;--cy:#0b7f8b;--ok:#15803d;--warn:#b45309}
 *{box-sizing:border-box}
@@ -1434,8 +1456,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
 </style></head>
 <body>
 <header>
-  <h1>状态空间服务</h1>
-  <div class="sub">整体工程服务 · flows/state_space_obs.json</div>
+  <h1>状态空间工程服务</h1>
   <div class="chips">
     <span class="chip" id="cTotal">节点 —</span>
     <span class="chip" id="cSusp">挂起 —</span>
@@ -1454,6 +1475,8 @@ svg{width:100%;height:100%;display:block;user-select:none}
   <button id="bRunFlip" title="按已启用 hook 节点只跑 ⑦ 上料翻面: YOLO(252)→规划引导(261)→运动规划/IK(267)→自动翻转 SK13(268)→放置(270)">⑦ 上料翻面</button>
   <button id="bRunNav" title="VEH.5.422 物理世界导航: 经 hook 服务 /space/tray/scene/nav 查场景导航状态 (红/蓝车位置、tray 归属); 场景页 ④⑤⑥ 与 /space/nav 的 move/swap/load_blue/unload_red 也全部走这个服务">▶ 422 物理导航</button>
   <button id="bRunBus" title="按画布 links 拓扑序跑全部已启用 hook (服务/功能/数据库), 上游输入从进程内记忆总线取">▶ 跑已启用(总线)</button>
+  <button id="bTeacher" class="primary" title="教师: 无限循环 ①视觉引导 → ②上料 → 刷新 → ①视觉引导 → ⑦上料翻面 → 刷新">教师</button>
+  <button id="bStudent" title="学生: 停止教师循环">学生</button>
   <button id="bBus" title="看进程内记忆总线 (每个 hook 节点最新一条记忆)">记忆总线</button>
   <span id="msg"></span>
 </div>
@@ -1902,6 +1925,84 @@ svg{width:100%;height:100%;display:block;user-select:none}
       msg(j.ok ? '已启用节点全部跑通 (记忆总线)' : '有节点失败: ' + (j.err || ''), 6000);
     } catch (e) { out.textContent = '失败: ' + e.message; msg('run_hooked 失败: ' + e.message, 8000); }
     finally { btn.disabled = false; }
+  };
+
+  let TEACHER_ON = false, TEACHER_STOP = false;
+  const teacherSleep = (ms) => new Promise(r => setTimeout(r, ms));
+  async function teacherStep(stage, label, round, lines, out) {
+    const tag = '教师 第' + round + '轮 · ' + label;
+    msg(tag + ' …');
+    lines.push('▶ ' + tag);
+    out.textContent = lines.slice(-40).join('\n');
+    try {
+      const j = await postJSON('/space/state-space/run', {stage});
+      const ns = j.nodes || [];
+      const nOk = ns.filter(n => n && n.ok).length;
+      lines.push((j.ok ? '✓' : '✗') + ' ' + label + ' · ' + (j.ms != null ? j.ms : '—') + ' ms · 节点 ' + nOk + '/' + ns.length + (j.err ? ' · ' + j.err : ''));
+      out.textContent = lines.slice(-40).join('\n');
+      msg(j.ok ? tag + ' 完成' : tag + ' 失败: ' + (j.err || ''), 4000);
+      return !!j.ok;
+    } catch (e) {
+      lines.push('✗ ' + label + ' · ' + e.message);
+      out.textContent = lines.slice(-40).join('\n');
+      msg(tag + ' 失败: ' + e.message, 6000);
+      return false;
+    }
+  }
+  $('bTeacher').onclick = async () => {
+    if (TEACHER_ON) return;
+    TEACHER_ON = true; TEACHER_STOP = false;
+    const bT = $('bTeacher'), bS = $('bStudent'), out = $('runOut');
+    bT.disabled = true;
+    if (bS) bS.disabled = false;
+    const lines = ['教师模式启动：无限循环 ①视觉引导 → ②上料 → 刷新 → ①视觉引导 → ⑦上料翻面 → 刷新'];
+    out.textContent = lines[0];
+    let round = 0;
+    try {
+      while (!TEACHER_STOP) {
+        round++;
+        await teacherStep('vision', '视觉引导', round, lines, out);
+        if (TEACHER_STOP) break;
+        await teacherSleep(150);
+        await teacherStep('load', '上料', round, lines, out);
+        if (TEACHER_STOP) break;
+        await teacherSleep(150);
+        if (TEACHER_STOP) break;
+        await load();
+        lines.push('↻ 第' + round + '轮 刷新完成');
+        out.textContent = lines.slice(-40).join('\n');
+        msg('教师 第' + round + '轮 · 已刷新', 2000);
+        if (TEACHER_STOP) break;
+        await teacherSleep(200);
+        await teacherStep('vision', '视觉引导', round, lines, out);
+        if (TEACHER_STOP) break;
+        await teacherSleep(150);
+        await teacherStep('flip', '上料翻面', round, lines, out);
+        if (TEACHER_STOP) break;
+        await teacherSleep(150);
+        if (TEACHER_STOP) break;
+        await load();
+        lines.push('↻ 第' + round + '轮 刷新完成');
+        out.textContent = lines.slice(-40).join('\n');
+        msg('教师 第' + round + '轮 · 已刷新', 2000);
+        if (TEACHER_STOP) break;
+        await teacherSleep(300);
+      }
+    } finally {
+      TEACHER_ON = false; TEACHER_STOP = false;
+      bT.disabled = false;
+      if (bS) bS.disabled = false;
+      msg('教师循环已停止', 3000);
+    }
+  };
+  $('bStudent').onclick = () => {
+    if (TEACHER_ON) {
+      TEACHER_STOP = true;
+      msg('学生：停止教师循环…', 3000);
+      $('bStudent').disabled = true;
+    } else {
+      msg('学生：当前未运行教师循环', 3000);
+    }
   };
 
   async function loadServices() {

@@ -29,8 +29,11 @@ SPEC = {
     "variants": {
         "green": {"ring_h_mm": 3.0, "align": "bottom: 底边与模块底边齐平/平行, 顶面低于本体 7.0mm"},
         "red":   {"ring_h_mm": 3.0, "align": "top flush: 顶面与本体上表面平齐 (z 7.0–10.0), 底边与模块底边平行"},
+        "yellow": {"ring_h_mm": 3.0, "align": "top flush + heatsink: 黄拉环顶面与本体上表面平齐; 金属壳上表面加散热片 64×18×8 (基板2 + 7翅片×1.4×6, 槽1.37)"},
     },
-    "note": "与 /space/tray 30 槽同一份几何; 拉环 28% 为 2026-11-16 老倪定的可辨识口径; 红拉环为同尺寸顶面平齐变体 (2026-12-17 增加)",
+    "heatsink_mm": {"L": 64.0, "W": 18.0, "base_t": 2.0, "fin_h": 6.0, "n_fin": 7, "fin_t": 1.4, "fin_gap": 1.3667, "total_h": 8.0,
+                    "x_range": [-68.0, -4.0], "z_range": [10.0, 18.0], "material": "6061-T6 黑色阳极氧化"},
+    "note": "与 /space/tray 30 槽同一份几何; 拉环 28% 为 2026-11-16 老倪定的可辨识口径; 红拉环为同尺寸顶面平齐变体 (2026-12-17 增加); 黄拉环为同尺寸顶面平齐 + 金属壳上表面散热片 64×18×8 变体 (2026-12-23 增加, modred 页显示红/黄)",
 }
 
 
@@ -52,42 +55,51 @@ MOD_HTML = r"""<!DOCTYPE html>
  .btn:hover{background:#f2f6f8}
  .wrap{display:grid;grid-template-columns:1fr 1fr 1fr;grid-template-rows:1.25fr 1fr;gap:10px;padding:10px;height:calc(50vh - 26px);min-height:380px}
  .sec{padding:8px 15px 2px;font-size:13px;font-weight:600;color:#8f1d22;border-top:1px solid var(--ln);margin-top:4px}
- body.redonly .wrap{height:calc(100vh - 74px);min-height:520px}
- body.redonly .sec{display:none}
+ .sec.ysec{color:#8a6d05;display:none}
+ .wrap.ywrap{display:none}
+ body.redonly .gwrap{display:none}
+ body.redonly .wrap{height:calc(50vh - 46px);min-height:420px}
+ body.redonly .ysec{display:block}
+ body.redonly .wrap.ywrap{display:grid}
  .p{background:var(--pn);border:1px solid var(--ln);border-radius:8px;position:relative;overflow:hidden;
     box-shadow:0 1px 2px rgba(16,24,40,.04)}
  .p h2{position:absolute;left:10px;top:8px;margin:0;font-size:12px;color:var(--dim);font-weight:500;z-index:2}
- #pFr,#rpFr{grid-column:1 / span 3}
+ #pFr,#rpFr,#ypFr{grid-column:1 / span 3}
  canvas{display:block;width:100%;height:100%}
  .shot{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none;cursor:context-menu}
 </style></head><body>
 <header>
   <h1>space/mod · <span id="nm">光模块 (绿拉环 / 红拉环)</span></h1>
   <span class="tag">MOD30 <span class="val" id="vL"></span>×<span class="val" id="vW"></span>×<span class="val" id="vH"></span>
-    ‖ 金属 <span class="val" id="vM"></span> / 塑料 <span class="val" id="vP"></span> / 绿拉环 <span class="val" id="vR"></span> (高 <span class="val" id="vRH"></span>) · 红拉环同尺寸 (顶面与上表面平齐)
-    ‖ 拉环孔 <span class="val" id="vHL"></span>×<span class="val" id="vHW"></span> ‖ 与 /space/tray 30 槽同源</span>
+    ‖ 金属 <span class="val" id="vM"></span> / 塑料 <span class="val" id="vP"></span> / 拉环 <span class="val" id="vR"></span> (高 <span class="val" id="vRH"></span>) · 红/黄拉环顶面平齐
+    ‖ 黄拉环顶面散热片 64×18×8 ‖ 拉环孔 <span class="val" id="vHL"></span>×<span class="val" id="vHW"></span> ‖ 与 /space/tray 30 槽同源</span>
   <button class="btn" id="bCopy" title="右键任意视图 → 复制图片; 点这里复制整张四联图">📋 复制整图</button>
 </header>
-<div class="wrap">
+<div class="wrap gwrap">
   <div class="p" id="pFr"><h2>主视图 (FRONT, 沿 −Y 看) · X–Z · 长度分段</h2><canvas id="cFr"></canvas><img id="iFr" class="shot" alt="主视图"></div>
   <div class="p"><h2>俯视图 (TOP) · X–Y · 三段与拉环孔</h2><canvas id="cTp"></canvas><img id="iTp" class="shot" alt="俯视图"></div>
   <div class="p" id="pSd"><h2>左视图 (SIDE, 沿 +X 看) · Y–Z</h2><canvas id="cSd"></canvas><img id="iSd" class="shot" alt="左视图"></div>
   <div class="p" id="pIs"><h2>轴测图 (ISO 30°)</h2><canvas id="cIs"></canvas><img id="iIs" class="shot" alt="轴测图"></div>
 </div>
-<div class="sec">红色拉环光模块 · 拉环高 3.0mm · 顶面与本体上表面平齐 (z 7.0–10.0, 底边与模块底边平行) · MOD30 149.7×22.58×10</div>
-<div class="wrap">
+<div class="sec rsec">红色拉环光模块 · 拉环高 3.0mm · 顶面与本体上表面平齐 (z 7.0–10.0, 底边与模块底边平行) · MOD30 149.7×22.58×10</div>
+<div class="wrap rwrap">
   <div class="p" id="rpFr"><h2>红色拉环 · 主视图 (FRONT, 沿 −Y 看) · X–Z</h2><canvas id="rFr"></canvas></div>
   <div class="p" id="rpTp"><h2>红色拉环 · 俯视图 (TOP) · X–Y</h2><canvas id="rTp"></canvas></div>
   <div class="p" id="rpSd"><h2>红色拉环 · 左视图 (SIDE, 沿 +X 看) · Y–Z</h2><canvas id="rSd"></canvas></div>
   <div class="p" id="rpIs"><h2>红色拉环 · 轴测图 (ISO 30°)</h2><canvas id="rIs"></canvas></div>
 </div>
+<div class="sec ysec">黄色拉环光模块 · 拉环高 3.0mm 顶面与本体上表面平齐 · 金属壳上表面增加散热片 64×18×8 (基板 2 + 7 翅片 × 1.4 × 6, 槽 1.37)</div>
+<div class="wrap ywrap">
+  <div class="p" id="ypFr"><h2>黄色拉环 + 散热片 · 主视图 (FRONT, 沿 −Y 看) · X–Z · 总高 18</h2><canvas id="yFr"></canvas></div>
+  <div class="p" id="ypTp"><h2>黄色拉环 + 散热片 · 俯视图 (TOP) · X–Y · 7 翅片沿 X</h2><canvas id="yTp"></canvas></div>
+  <div class="p" id="ypSd"><h2>黄色拉环 + 散热片 · 左视图 (SIDE, 沿 +X 看) · Y–Z · 散热片 18×8</h2><canvas id="ySd"></canvas></div>
+  <div class="p" id="ypIs"><h2>黄色拉环 + 散热片 · 轴测图 (ISO 30°)</h2><canvas id="yIs"></canvas></div>
+</div>
 <script>
 const Q=new URLSearchParams(location.search);
 const ONLY_RED = /modred/.test(location.pathname) || Q.get('ring')==='red' || Q.get('only')==='red';
-if(ONLY_RED){ document.title='space/modred · 光模块 MOD30 (红拉环) 三视图'; document.body.classList.add('redonly');
-  const _h=document.querySelector('h1'); if(_h) _h.innerHTML='space/modred · <span id="nm">光模块 (红拉环)</span>';
-  const _w0=document.querySelector('.wrap'); if(_w0) _w0.style.display='none';
-  const _sec=document.querySelector('.sec'); if(_sec) _sec.style.display='none'; }
+if(ONLY_RED){ document.title='space/modred · 光模块 MOD30 (红拉环 / 黄拉环+散热片) 三视图'; document.body.classList.add('redonly');
+  const _h=document.querySelector('h1'); if(_h) _h.innerHTML='space/modred · <span id="nm">光模块 (红拉环 / 黄拉环+散热片)</span>'; }
 /* ===== 光模块 MOD30 (8797 tcp-ar.html 同源) ===== */
 const S={L:149.7,W:22.58,H:10.0,fM:0.52,fP:0.72,ringH:3.0,holeLip:0.03,holeW:0.48};
 [['L','l'],['W','w'],['H','h'],['ringH','rh']].forEach(([k,q])=>{
@@ -99,6 +111,10 @@ const RH=S.ringH;                                // 3.0    拉环高 (底边在 
 const SEGM=XM+LX, SEGP=XP-XM, SEGR=LX-XP;        // 77.8 / 30.0 / 41.9
 const HY0=XP+S.L*S.holeLip, HY1=LX-S.L*S.holeLip;// 拉环孔沿长边
 const HW=S.W*S.holeW;                            // 孔宽 10.84
+/* 黄色拉环变体 · 金属壳上表面散热片 (64×18×8: 基板2 + 7翅片×1.4×6, 槽1.37) */
+const HS={x0:-68.0,x1:-4.0,L:64.0,W:18.0,base:2.0,finH:6.0,n:7,finT:1.4,gap:(18.0-7*1.4)/6,z0:S.H,z1:S.H+8.0};
+const HSCX=(HS.x0+HS.x1)/2;
+const hsFinYs=()=>Array.from({length:HS.n},(_,k)=>-HS.W/2+HS.finT/2+k*(HS.finT+HS.gap));
 document.getElementById('vL').textContent=S.L.toFixed(1);
 document.getElementById('vW').textContent=S.W.toFixed(2);
 document.getElementById('vH').textContent=S.H.toFixed(1);
@@ -178,36 +194,58 @@ const VAR={
   green:{key:'green', label:'绿拉环', ring:CRG, ringTop:CRGT, hole:CHO, edge:'#1d7a3a',
          z0:0, z1:RH, holeFill:'rgba(13,47,22,.16)'},
   red:{key:'red', label:'红拉环', ring:'#e5484d', ringTop:'#f0666b', hole:'#4a0d0d', edge:'#8f1d22',
-       z0:S.H-RH, z1:S.H, holeFill:'rgba(74,13,13,.16)'}
+       z0:S.H-RH, z1:S.H, holeFill:'rgba(74,13,13,.16)'},
+  yellow:{key:'yellow', label:'黄拉环', ring:'#f2c31a', ringTop:'#ffd84d', hole:'#4a3a0a', edge:'#9a7408',
+       z0:S.H-RH, z1:S.H, holeFill:'rgba(74,58,10,.16)', heatsink:true}
 };
 function partsOf(v){
-  return [
+  const out=[
     {pts:boxC((-LX+XM)/2,0,SEGM,S.W,0,S.H), col:CMT,  top:CMP },   // 金属壳
     {pts:boxC((XM+XP)/2 ,0,SEGP,S.W,0,S.H), col:CPT,  top:CPP },   // 塑料尾
     {pts:boxC((XP+LX)/2 ,0,SEGR,S.W,v.z0,v.z1), col:v.ring, top:v.ringTop }  // 拉环 (厚 3mm)
   ];
+  if(v.heatsink){
+    out.push({pts:boxC(HSCX,0,HS.L,HS.W,S.H,S.H+HS.base), col:'#252b31', top:'#333a42'});          // 散热片基板 64×18×2
+    hsFinYs().forEach(yc=>{
+      out.push({pts:boxC(HSCX,yc,HS.L,HS.finT,S.H+HS.base,HS.z1), col:'#343c45', top:'#56616d'});    // 7 翅片 64×1.4×6
+    });
+  }
+  return out;
 }
-Object.values(VAR).forEach(v=>{ v.parts=partsOf(v); v.all=v.parts.flatMap(p=>p.pts); });
-const IDS={green:{fr:'cFr',tp:'cTp',sd:'cSd',is:'cIs'}, red:{fr:'rFr',tp:'rTp',sd:'rSd',is:'rIs'}};
+Object.values(VAR).forEach(v=>{ v.topZ=v.heatsink?HS.z1:S.H; v.parts=partsOf(v); v.all=v.parts.flatMap(p=>p.pts); });
+const IDS={green:{fr:'cFr',tp:'cTp',sd:'cSd',is:'cIs'}, red:{fr:'rFr',tp:'rTp',sd:'rSd',is:'rIs'},
+           yellow:{fr:'yFr',tp:'yTp',sd:'ySd',is:'yIs'}};
 /* ---------- 主视 X–Z: 三段 + 高度台阶 ---------- */
 function drawFront(v,ids){
   const {g,w,h}=setup(ids.fr);
-  const pad={l:96,r:104,t:52,b:104};
+  const pad={l:96,r:104,t:56,b:104};
   const F=mkFit(V.Fr,v.all,w,h,pad);
   const A=(x,z)=>F.P([x,0,z]);
   const zOf=z=>A(0,z)[1];
   // 金属 / 塑料尾
   poly(g,[A(-LX,0),A(XM,0),A(XM,S.H),A(-LX,S.H)],CMT,CE,1.4);
   poly(g,[A(XM,0),A(XP,0),A(XP,S.H),A(XM,S.H)],CPT,CE,1.4);
-  // 拉环 (高 3mm; 绿=底边齐平 / 红=顶面平齐)
+  // 拉环 (高 3mm; 绿=底边齐平 / 红·黄=顶面平齐)
   poly(g,[A(XP,v.z0),A(LX,v.z0),A(LX,v.z1),A(XP,v.z1)],v.ring,v.edge,1.4);
   poly(g,[A(HY0,v.z0),A(HY1,v.z0),A(HY1,v.z1),A(HY0,v.z1)],v.holeFill,v.hole,1,[5,4]);
+  // 黄色变体: 金属壳上表面散热片 (前视轮廓 64×8)
+  if(v.heatsink){
+    poly(g,[A(HS.x0,S.H),A(HS.x1,S.H),A(HS.x1,S.H+HS.base),A(HS.x0,S.H+HS.base)],'#252b31','#0f1419',1.2);
+    poly(g,[A(HS.x0,S.H+HS.base),A(HS.x1,S.H+HS.base),A(HS.x1,HS.z1),A(HS.x0,HS.z1)],'#343c45','#0f1419',1.2);
+    // 翅片端部刻画 (7 片沿 X 延伸, 前视看到整体)
+    g.strokeStyle='rgba(148,163,184,.35)';g.lineWidth=.9;
+    for(let k=1;k<7;k++){const x=HS.x0+HS.L*k/7;const p0=A(x,S.H+HS.base),p1=A(x,HS.z1);g.beginPath();g.moveTo(p0[0],p0[1]);g.lineTo(p1[0],p1[1]);g.stroke();}
+    const pT=A(HSCX,HS.z1);
+    leader(g,pT[0],pT[1],pT[0],pT[1]-16);
+    lbl(g,pT[0],pT[1]-18,'散热片 64×18×8 (7 翅片)','#8a6d05','center');
+  }
   // 分界缝
   g.strokeStyle=CSEAM;g.lineWidth=1.4;
   [[XM],[XP]].forEach(([x])=>{const p0=A(x,0),p1=A(x,S.H);g.beginPath();g.moveTo(p0[0],p0[1]);g.lineTo(p1[0],p1[1]);g.stroke();});
   // 段标签
-  const topY=A(0,S.H)[1];
-  lbl(g,A((-LX+XM)/2,S.H)[0],topY-9,'金属壳 '+SEGM.toFixed(1),'#41505f','center');
+  const topY=A(0,S.H)[1], topAll=A(0,v.topZ)[1];
+  if(v.heatsink) lbl(g,A((-LX+XM)/2,S.H)[0],topAll-34,'金属壳 '+SEGM.toFixed(1),'#41505f','center');
+  else lbl(g,A((-LX+XM)/2,S.H)[0],topY-9,'金属壳 '+SEGM.toFixed(1),'#41505f','center');
   lbl(g,A((XM+XP)/2 ,S.H)[0],topY-9,'塑料尾 '+SEGP.toFixed(1),'#41505f','center');
   lbl(g,A((XP+LX)/2 ,S.H)[0],topY-9,v.label+' '+SEGR.toFixed(1),v.edge,'center');
   // 尺寸
@@ -216,7 +254,12 @@ function drawFront(v,ids){
   dimH(g,A(XM,0)[0], A(XP,0)[0],by+20,SEGP.toFixed(1));
   dimH(g,A(XP,0)[0], A(LX,0)[0],by+20,SEGR.toFixed(1));
   dimH(g,A(-LX,0)[0],A(LX,0)[0],by+44,S.L.toFixed(1)+' (总长)');
-  dimV(g,zOf(0),zOf(S.H),A(-LX,0)[0]-26,S.H.toFixed(1),-1);
+  if(v.heatsink){
+    dimV(g,zOf(0),zOf(HS.z1),A(-LX,0)[0]-26,HS.z1.toFixed(1)+' 总高',-1);
+    dimV(g,zOf(S.H),zOf(HS.z1),A(HS.x0,0)[0]-16,'+8',-1);
+  } else {
+    dimV(g,zOf(0),zOf(S.H),A(-LX,0)[0]-26,S.H.toFixed(1),-1);
+  }
   dimV(g,zOf(v.z0),zOf(v.z1),A(LX,0)[0]+24,RH.toFixed(1),1);
   const rest=(S.H-RH).toFixed(1);
   if(v.key==='green') dimV(g,zOf(v.z1),zOf(S.H),A(LX,0)[0]+50,rest+' 低','1');
@@ -224,9 +267,11 @@ function drawFront(v,ids){
   // 注记
   const rn = v.key==='green'
     ? '拉环高 '+RH.toFixed(1)+' mm, 底边与模块底边平行/齐平, 顶面低于本体 '+rest+' mm'
-    : '红拉环高 '+RH.toFixed(1)+' mm, 顶面与本体上表面平齐 (z '+ (S.H-RH).toFixed(1)+'–'+S.H.toFixed(1)+'), 底边与模块底边平行';
+    : (v.key==='yellow'
+      ? '黄拉环高 '+RH.toFixed(1)+' mm 顶面平齐; 金属壳上表面散热片 64×18×8 (基板 2 + 7 翅片×1.4×6, 槽 '+HS.gap.toFixed(2)+', 6061-T6 黑阳极)'
+      : '红拉环高 '+RH.toFixed(1)+' mm, 顶面与本体上表面平齐 (z '+ (S.H-RH).toFixed(1)+'–'+S.H.toFixed(1)+'), 底边与模块底边平行');
   note(g,14,h-40,'分段取 8797 MOD30: 金属 0–52% · 塑料 52–72% · 拉环 72–100% ('+rn+')');
-  note(g,14,h-23,'真源: tools/web/tcp-ar.html MOD30 (L 149.7 · W 22.58 · H 10); 原 ring_h 13.2 是顶面口径, 拉环厚度 3.0mm; 红拉环为同尺寸件顶面平齐变体');
+  note(g,14,h-23,'真源: tools/web/tcp-ar.html MOD30 (L 149.7 · W 22.58 · H 10); 原 ring_h 13.2 是顶面口径, 拉环厚度 3.0mm; 红/黄拉环顶面平齐, 黄拉环增顶面散热片');
 }
 
 /* ---------- 俯视 X–Y: 三段 + 拉环孔 ---------- */
@@ -239,17 +284,32 @@ function drawTop(v,ids){
   poly(g,[A(XM,-S.W/2),A(XP,-S.W/2),A(XP,S.W/2),A(XM,S.W/2)],CPT,CE,1.3);
   poly(g,[A(XP,-S.W/2),A(LX,-S.W/2),A(LX,S.W/2),A(XP,S.W/2)],v.ring,v.edge,1.3);
   poly(g,[A(HY0,-HW/2),A(HY1,-HW/2),A(HY1,HW/2),A(HY0,HW/2)],v.hole,v.hole,1);
-  lbl(g,A((-LX+XM)/2,0)[0],A(0,0)[1]+4,'金属','#41505f','center');
+  if(v.heatsink){
+    poly(g,[A(HS.x0,-HS.W/2),A(HS.x1,-HS.W/2),A(HS.x1,HS.W/2),A(HS.x0,HS.W/2)],'#252b31','#0f1419',1.3);
+    hsFinYs().forEach((yc,k)=>{
+      poly(g,[A(HS.x0,yc-HS.finT/2),A(HS.x1,yc-HS.finT/2),A(HS.x1,yc+HS.finT/2),A(HS.x0,yc+HS.finT/2)],
+           k%2?'#414b56':'#3a434d','#10151a',.8);
+    });
+    lbl(g,A(HSCX,0)[0],A(0,0)[1]+4,'散热片 64×18×8','#f8fafc','center');
+  } else {
+    lbl(g,A((-LX+XM)/2,0)[0],A(0,0)[1]+4,'金属','#41505f','center');
+  }
   lbl(g,A((XM+XP)/2 ,0)[0],A(0,0)[1]+4,'塑料','#dfe6ee','center');
-  lbl(g,A((XP+LX)/2 ,0)[0],A(0,0)[1]+4,'拉环',v.key==='green'?'#0b4a22':'#fff','center');
+  lbl(g,A((XP+LX)/2 ,0)[0],A(0,0)[1]+4,'拉环',v.key==='green'?'#0b4a22':(v.key==='yellow'?'#3a2b00':'#fff'),'center');
   const yTop=A(0,S.W/2)[1], yBot=A(0,-S.W/2)[1];
   const yUp=yTop-26;
   leader(g,A(HY0,HW/2)[0],yTop,A(HY0,HW/2)[0],yUp);
   leader(g,A(HY1,HW/2)[0],yTop,A(HY1,HW/2)[0],yUp);
   dimH(g,A(HY0,0)[0],A(HY1,0)[0],yUp,'孔 '+(HY1-HY0).toFixed(1)+' × '+HW.toFixed(1));
+  if(v.heatsink){
+    leader(g,A(HS.x0,HS.W/2)[0],yTop,A(HS.x0,HS.W/2)[0],yUp);
+    leader(g,A(HS.x1,HS.W/2)[0],yTop,A(HS.x1,HS.W/2)[0],yUp);
+    dimH(g,A(HS.x0,0)[0],A(HS.x1,0)[0],yUp,'散热片 '+HS.L.toFixed(0)+'×'+HS.W.toFixed(0));
+  }
   dimH(g,A(-LX,0)[0],A(LX,0)[0],yBot+22,S.L.toFixed(1)+' (总长)');
   dimV(g,yBot,yTop,A(-LX,0)[0]-22,S.W.toFixed(2),-1);
-  note(g,12,h-22,'拉环孔 '+((HY1-HY0)).toFixed(1)+'×'+HW.toFixed(1)+' · 两端各留 '+(S.L*S.holeLip).toFixed(1)+' · 通孔 · '+v.label+'高 '+RH.toFixed(1)+' ('+(v.key==='green'?'底边齐平':'顶面平齐')+')');
+  note(g,12,h-22,'拉环孔 '+((HY1-HY0)).toFixed(1)+'×'+HW.toFixed(1)+' · 两端各留 '+(S.L*S.holeLip).toFixed(1)+' · 通孔 · '+v.label+'高 '+RH.toFixed(1)+' ('+(v.key==='green'?'底边齐平':'顶面平齐')+')'
+       +(v.heatsink?' · 顶面散热片 64×18×8: 7 翅片×1.4, 槽 '+HS.gap.toFixed(2)+' (沿 X 长条)':''));
 }
 
 /* ---------- 左视 Y–Z ---------- */
@@ -259,13 +319,24 @@ function drawSide(v,ids){
   const F=mkFit(V.Sd,v.all,w,h,pad);
   const A=(y,z)=>F.P([0,y,z]);
   poly(g,[A(-S.W/2,0),A(S.W/2,0),A(S.W/2,S.H),A(-S.W/2,S.H)],CMT,CE,1.4);
-  // 远端拉环: 高 3mm; 绿=底部 / 红=顶部平齐 (虚线表示在后面)
-  poly(g,[A(-S.W/2,v.z0),A(S.W/2,v.z0),A(S.W/2,v.z1),A(-S.W/2,v.z1)],
-       v.key==='green'?'rgba(46,224,95,.55)':'rgba(229,72,77,.60)',v.edge,1.2,[6,4]);
-  lbl(g,A(0,S.H)[0],A(0,S.H)[1]-10,'远端'+v.label+' (高 '+RH.toFixed(1)+', '+(v.key==='green'?'底边平行':'顶面平齐')+')',v.edge,'center');
+  // 远端拉环: 高 3mm; 绿=底部 / 红·黄=顶部平齐 (虚线表示在后面)
+  const ringCol=v.key==='green'?'rgba(46,224,95,.55)':(v.key==='yellow'?'rgba(242,195,26,.60)':'rgba(229,72,77,.60)');
+  poly(g,[A(-S.W/2,v.z0),A(S.W/2,v.z0),A(S.W/2,v.z1),A(-S.W/2,v.z1)],ringCol,v.edge,1.2,[6,4]);
+  // 黄色变体: 顶面散热片侧剖 18 宽 × 8 高 (基板 2 + 7 翅片 6)
+  if(v.heatsink){
+    poly(g,[A(-HS.W/2,S.H),A(HS.W/2,S.H),A(HS.W/2,S.H+HS.base),A(-HS.W/2,S.H+HS.base)],'#252b31','#0f1419',1.2);
+    hsFinYs().forEach((yc,k)=>{
+      poly(g,[A(yc-HS.finT/2,S.H+HS.base),A(yc+HS.finT/2,S.H+HS.base),A(yc+HS.finT/2,HS.z1),A(yc-HS.finT/2,HS.z1)],
+           k%2?'#3d4752':'#343c45','#0f1419',.9);
+    });
+    dimV(g,A(0,S.H)[1],A(0,HS.z1)[1],A(S.W/2,0)[0]+24,'8',1);
+  }
+  lbl(g,A(0,v.topZ)[0],A(0,v.topZ)[1]-10,'远端'+v.label+' (高 '+RH.toFixed(1)+', '+(v.key==='green'?'底边平行':'顶面平齐')+')',v.edge,'center');
   dimV(g,A(0,v.z0)[1],A(0,v.z1)[1],A(-S.W/2,0)[0]-26,RH.toFixed(1),-1);
   dimH(g,A(-S.W/2,0)[0],A(S.W/2,0)[0],A(0,0)[1]+22,S.W.toFixed(2));
-  note(g,12,h-24,'本体 '+S.W.toFixed(2)+' × '+S.H.toFixed(1)+' · '+v.label+'高 '+RH.toFixed(1)+' ('+(v.key==='green'?'底边齐平':'顶面平齐, 底边平行')+')');
+  note(g,12,h-24, v.heatsink
+       ? '本体 22.58×10 · 黄拉环高 3.0 · 顶面散热片 18×8 (7 翅片)'
+       : '本体 '+S.W.toFixed(2)+' × '+S.H.toFixed(1)+' · '+v.label+'高 '+RH.toFixed(1)+' ('+(v.key==='green'?'底边齐平':'顶面平齐, 底边平行')+')');
 }
 
 /* ---------- 轴测 ---------- */
@@ -289,11 +360,14 @@ function drawIso(v,ids){
   });
   const hp=[[HY0,-HW/2],[HY1,-HW/2],[HY1,HW/2],[HY0,HW/2]].map(q=>F.P([q[0],q[1],v.z1+0.05]));
   poly(g,hp,v.hole,v.hole,1);
-  lbl(g,w/2,h-12,'金属壳 → 塑料尾 → '+v.label+' (高 '+RH.toFixed(1)+' mm, '+(v.key==='green'?'底边与本体底边平行':'顶面与本体上表面平齐')+')','#5c6672','center');
+  lbl(g,w/2,h-12, v.heatsink
+       ? '黄拉环 3.0 + 顶面散热片 64×18×8 (7 翅片)'
+       : '金属壳 → 塑料尾 → '+v.label+' (高 '+RH.toFixed(1)+' mm, '+(v.key==='green'?'底边与本体底边平行':'顶面与本体上表面平齐')+')','#5c6672','center');
 }
 function drawAll(){
   drawFront(VAR.green,IDS.green); drawTop(VAR.green,IDS.green); drawSide(VAR.green,IDS.green); drawIso(VAR.green,IDS.green);
   drawFront(VAR.red,IDS.red);     drawTop(VAR.red,IDS.red);     drawSide(VAR.red,IDS.red);     drawIso(VAR.red,IDS.red);
+  drawFront(VAR.yellow,IDS.yellow); drawTop(VAR.yellow,IDS.yellow); drawSide(VAR.yellow,IDS.yellow); drawIso(VAR.yellow,IDS.yellow);
 }
 window.addEventListener('resize',()=>{clearTimeout(window.__t);window.__t=setTimeout(drawAll,120);});
 drawAll();
@@ -307,7 +381,7 @@ Object.entries(CANV).forEach(([img,id])=>{
   });
 });
 document.getElementById('bCopy').onclick=()=>{
-  const rows=(ONLY_RED?[['rFr','rSd','rTp','rIs']]:[['cFr','cSd','cTp','cIs'],['rFr','rSd','rTp','rIs']]).map(r=>r.map(i=>document.getElementById(i)));
+  const rows=(ONLY_RED?[['rFr','rSd','rTp','rIs'],['yFr','ySd','yTp','yIs']]:[['cFr','cSd','cTp','cIs'],['rFr','rSd','rTp','rIs']]).map(r=>r.map(i=>document.getElementById(i)));
   const W=Math.max(...rows.map(r=>r.reduce((a,c)=>a+c.width,0))), H=rows.reduce((a,r)=>a+Math.max(...r.map(c=>c.height)),0);
   const o=document.createElement('canvas'); o.width=W; o.height=H;
   const g=o.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,W,H);
@@ -320,6 +394,26 @@ document.getElementById('bCopy').onclick=()=>{
 };
 </script></body></html>
 """
+
+
+# ── 黄色拉环光模块 + 顶面散热片 单独三视图页 (/space/modyellow) ──
+_YELLOW_CSS = """
+ body.yellowonly .wrap.gwrap, body.yellowonly .wrap.rwrap, body.yellowonly .sec.rsec{display:none}
+ body.yellowonly .sec.ysec{display:block}
+ body.yellowonly .wrap.ywrap{display:grid;height:calc(100vh - 110px);min-height:520px}
+"""
+YELLOW_HTML = (MOD_HTML
+    .replace('<title>space/mod · 光模块 MOD30 149.7×22.58×10 (金属 / 塑料尾 / 绿/红拉环)</title>',
+             '<title>space/modyellow · 黄色拉环光模块 + 顶面散热片 三视图</title>')
+    .replace('</style>', _YELLOW_CSS + '</style>')
+    .replace('<h1>space/mod · <span id="nm">光模块 (绿拉环 / 红拉环)</span></h1>',
+             '<h1>space/modyellow · <span id="nm">黄色拉环光模块 + 顶面散热片</span></h1>')
+    .replace('红/黄拉环顶面平齐', '黄拉环顶面与本体上表面平齐')
+    .replace("const ONLY_RED = /modred/.test(location.pathname) || Q.get('ring')==='red' || Q.get('only')==='red';",
+             "const ONLY_RED = /modred/.test(location.pathname) || Q.get('ring')==='red' || Q.get('only')==='red';\nconst ONLY_YELLOW = /modyellow/.test(location.pathname) || Q.get('only')==='yellow';\nif(ONLY_YELLOW){ document.body.classList.add('yellowonly'); }")
+    .replace("const rows=(ONLY_RED?[['rFr','rSd','rTp','rIs'],['yFr','ySd','yTp','yIs']]:[['cFr','cSd','cTp','cIs'],['rFr','rSd','rTp','rIs']]).map",
+             "const rows=(ONLY_YELLOW?[['yFr','ySd','yTp','yIs']]:(ONLY_RED?[['rFr','rSd','rTp','rIs'],['yFr','ySd','yTp','yIs']]:[['cFr','cSd','cTp','cIs'],['rFr','rSd','rTp','rIs']])).map")
+)
 
 
 def render(qs=None):

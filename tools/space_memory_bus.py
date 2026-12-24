@@ -30,8 +30,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SPACE_BASE = os.environ.get("ZMAX_SPACE_BASE", "http://127.0.0.1:8888")
 DEFAULT_DB = os.path.join(ROOT, "data", "database", "zmax", "zmax_engineering.db")
 
+import space_unified_bus as _UB   # 🌐 统一数据空间单表: 记忆总线行与指令队列行同一张表
+
 _LOCK = threading.RLock()
-_BUS = {}                 # node_id -> entry
 _SEQ = {"put": 0, "calls": 0, "errors": 0}
 
 _SQL_READ_OK = ("select", "with", "pragma", "explain")
@@ -69,7 +70,13 @@ def put(node_id, value, *, kind="service", target="", endpoint=None, transport="
     ts = time.time()
     with _LOCK:
         _SEQ["put"] += 1
-        old = _BUS.get(nid) or {}
+        old = {}
+        try:
+            _rec = _UB.get_state(nid, raw=True)
+            if _rec and isinstance(_rec.get("value"), dict):
+                old = _rec["value"]
+        except Exception:                                          # noqa: BLE001
+            old = {}
         entry = {
             "node_id": nid,
             "value": value,
@@ -88,7 +95,7 @@ def put(node_id, value, *, kind="service", target="", endpoint=None, transport="
             "meta": meta or {},
             "value_bytes": _size_of(value),
         }
-        _BUS[nid] = entry
+        _UB.publish_state(nid, entry, source="memory_bus", ts=ts)
         if not entry["ok"]:
             _SEQ["errors"] += 1
         return _view(entry, with_value=False)
@@ -128,8 +135,9 @@ def _view(entry, with_value=True, max_chars=2000):
 def get(key, max_age_s=None, with_value=True, max_chars=2000):
     """按 node_id 读记忆; max_age_s 给定时过期返回 None (新鲜度判据)。"""
     with _LOCK:
-        e = _BUS.get(str(key))
-        if e is None:
+        _rec = _UB.get_state(str(key), raw=True)
+        e = _rec.get("value") if isinstance(_rec, dict) else None
+        if not isinstance(e, dict):
             return None
         if max_age_s is not None and (time.time() - float(e.get("ts") or 0.0)) > float(max_age_s):
             return None
@@ -138,14 +146,18 @@ def get(key, max_age_s=None, with_value=True, max_chars=2000):
 
 def value(key, default=None):
     with _LOCK:
-        e = _BUS.get(str(key))
-        return copy.deepcopy(e.get("value")) if e else default
+        _rec = _UB.get_state(str(key), raw=True)
+        e = _rec.get("value") if isinstance(_rec, dict) else None
+        return copy.deepcopy(e.get("value")) if isinstance(e, dict) else default
 
 
 def snapshot(with_value=False, max_age_s=None, max_value_chars=2000, prefix=None):
     with _LOCK:
         entries = {}
-        for k, e in sorted(_BUS.items()):
+        for k, _r in sorted(_UB.state_records(source="memory_bus")):
+            e = _r.get("value") if isinstance(_r, dict) else None
+            if not isinstance(e, dict):
+                continue
             if prefix and not k.startswith(prefix):
                 continue
             if max_age_s is not None and (time.time() - float(e.get("ts") or 0.0)) > float(max_age_s):
@@ -168,11 +180,12 @@ def snapshot(with_value=False, max_age_s=None, max_value_chars=2000, prefix=None
 def clear(node_id=None):
     with _LOCK:
         if node_id is None:
-            n = len(_BUS)
-            _BUS.clear()
-            return {"ok": True, "cleared": n}
-        had = _BUS.pop(str(node_id), None) is not None
-        return {"ok": True, "cleared": 1 if had else 0, "node_id": str(node_id)}
+            recs = _UB.state_records(source="memory_bus")
+            for topic, _r in recs:
+                _UB.drop_state(topic, source="memory_bus")
+            return {"ok": True, "cleared": len(recs)}
+        had = _UB.drop_state(str(node_id), source="memory_bus")
+        return {"ok": True, "cleared": int(had), "node_id": str(node_id)}
 
 
 def upstream_values(links, node_id):

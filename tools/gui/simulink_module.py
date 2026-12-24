@@ -12610,10 +12610,10 @@ class SimulinkModule(QWidget):
             elif policy == "state_space":
                 # 🧮 2026-08-20 静静: 状态空间蒸馏 — 本地 CPU 直训 (lerobot-venv)
                 #   GUI 原流程强制 docker (zmax-std:1.0) — 本容器无 docker/GPU → 15s 假完成
-                #   改: 直接调 ~/zmax/venvs/lerobot-venv 的 lerobot_train (与 CLI 闭环一致, 3000步≈1分钟)
-                py = os.path.expanduser("~/zmax/venvs/lerobot-venv/bin/python")
+                #   改: 直接调 ~/zmax/gui-venv311 的 lerobot_train (与 CLI 闭环一致, 3000步≈1分钟)
+                py = os.path.expanduser("~/zmax/gui-venv311/bin/python")
                 if not os.path.exists(py):
-                    self.log_signal.emit("❌ 本地 CPU 训练环境缺失 (~/zmax/venvs/lerobot-venv) — 参考 zmax-state-space-training 技能重建")
+                    self.log_signal.emit("❌ 本地 CPU 训练环境缺失 (~/zmax/gui-venv311) — 参考 zmax-state-space-training 技能重建")
                     rc = 1
                 else:
                     self.log_signal.emit("🧮 state_space 本地 CPU 直训 (lerobot-venv · 无 docker/GPU 依赖 · 3000步≈1分钟)")
@@ -12677,7 +12677,7 @@ class SimulinkModule(QWidget):
         """YOLO 训练解释器: ①gui-venv311(带 ultralytics, 与视频流窗口「🚀训练YOLO」同源) ②lerobot-venv。
         都没有 → (None, 原因), 显式报错不静默失败。"""
         cands = [os.path.join(root, "gui-venv311", "bin", "python"),
-                 os.path.expanduser("~/zmax/venvs/lerobot-venv/bin/python")]
+                 os.path.expanduser("~/zmax/gui-venv311/bin/python")]
         tried = []
         for py in cands:
             if not os.path.exists(py):
@@ -15374,13 +15374,13 @@ class SimulinkModule(QWidget):
             import subprocess as _sp
             root = self._repo_root()
             # 🐛 2026-08-30 老倪\"缺少 .venv/bin/python\": 项目无 .venv (GUI 用 gui-venv311,
-            # 推理/训练环境在 ~/zmax/venvs/lerobot-venv, torch 2.7.1+cu128 CUDA 可用) → 多候选探测
+            # 推理/训练环境在 ~/zmax/gui-venv311, torch 2.7.1+cu128 CUDA 可用) → 多候选探测
             py = next((c for c in (os.path.join(root, ".venv", "bin", "python"),
-                                   os.path.expanduser("~/zmax/venvs/lerobot-venv/bin/python"),
+                                   os.path.expanduser("~/zmax/gui-venv311/bin/python"),
                                    os.path.join(root, "gui-venv311", "bin", "python"))
                        if os.path.exists(c)), None)
             if not py:
-                return False, "缺少推理 python 环境 (需 .venv 或 ~/zmax/venvs/lerobot-venv, 含 torch+CUDA)"
+                return False, "缺少推理 python 环境 (需 .venv 或 ~/zmax/gui-venv311, 含 torch+CUDA)"
             r = _sp.run([py, os.path.join(root, "tools", "gen_insert_video.py")],
                         capture_output=True, text=True, timeout=600, cwd=root)
             out = (r.stdout or "").strip().splitlines()
@@ -15410,11 +15410,11 @@ class SimulinkModule(QWidget):
             root = self._repo_root()
             # 🐛 2026-08-30: 与 on_infer_rollout 对齐 — 多候选探测推理/评估 python
             py = next((c for c in (os.path.join(root, ".venv", "bin", "python"),
-                                   os.path.expanduser("~/zmax/venvs/lerobot-venv/bin/python"),
+                                   os.path.expanduser("~/zmax/gui-venv311/bin/python"),
                                    os.path.join(root, "gui-venv311", "bin", "python"))
                        if os.path.exists(c)), None)
             if not py:
-                return False, "缺少评估 python 环境 (需 .venv 或 ~/zmax/venvs/lerobot-venv, 含 torch+CUDA)"
+                return False, "缺少评估 python 环境 (需 .venv 或 ~/zmax/gui-venv311, 含 torch+CUDA)"
             r = _sp.run([py, os.path.join(root, "tools", "eval_state_space.py"), "0", "1", "2", "3"],
                         capture_output=True, text=True, timeout=600, cwd=root)
             out = (r.stdout or "").strip().splitlines()

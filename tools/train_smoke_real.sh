@@ -16,7 +16,7 @@ nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader | sed 's/^
 t0=$(date +%s)
 PYTHONPATH=src HF_HUB_OFFLINE=1 WANDB_MODE=disabled \
   PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
-  ./venvs/lerobot-venv/bin/python -m lerobot.scripts.lerobot_train --config_path="$CFG" 2>&1 | tee "$LOG" | grep -E "step:|loss|Error|error|Traceback|CUDA|OOM" | tail -40
+  ./gui-venv311/bin/python -m lerobot.scripts.lerobot_train --config_path="$CFG" 2>&1 | tee "$LOG" | grep -E "step:|loss|Error|error|Traceback|CUDA|OOM" | tail -40
 rc=${PIPESTATUS[0]}
 t1=$(date +%s)
 echo "=== 训练结束 rc=$rc 用时 $((t1-t0))s · 日志 $LOG"
