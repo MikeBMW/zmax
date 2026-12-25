@@ -12,6 +12,11 @@
 4. 校验（不依赖页面渲染）：读 `/space/state-space.json`，要求 `missing_links==0`；对 `active_flow.links` 建图，BFS 从 `VEH.5.501` 可达所有 enabled 节点，反向 BFS 从 `VEH.5.271` 可被所有 enabled 节点到达。
 5. 同步 4060 与 550C：`tools/space_state_space_service.py` + `data/database/zmax/sources/canvas/state_space_obs.json` 均 rsync；分别重启 8888 / 550C 8817；两侧各验一次 `global_check`。
 
+## 页面渲染约定 (透传不断链)
+- 未启用节点 = 灰色 `.dim-node` + 徽标「透传」、meta「挂起·透传」；不要用 opacity .22 淡到看不见。灰色虚线 `.dim-link` 是透传连线（要可见、不能断）；启用节点/真实链路青色高亮。
+- 顶部 chip「真实连线 N」必须没有「缺 M」；补完 links 后 `missing_links==0`，再用 BFS 验证 `501 → 所有 enabled` 且 `所有 enabled → 271`。
+- 自然源/汇节点（数据源/记忆/3D 视图/视频等）缺输入或输出是正常的，不要为了凑度数硬接装饰边。
+
 ## 坑
 - 只加画布 links 不改 `ACTIVE_FLOW_EDGES`，新增边不会被当作 active；只改 `ACTIVE_FLOW_EDGES` 不加画布 links，只会增加 `missing`。
 - 给既有 link 补 id 要避开已有 id；改完立即核 `missing_links` 与可达性，别只看页面截图。

@@ -12,7 +12,10 @@ metadata:
 
 # 状态空间画布工程 (改节点/连线/拓扑的安全做法)
 
-> references/: canvas-ppt-reconciliation · canvas-node-context-menu · canvas-log-noise · canvas-node-add-checklist · canvas-wire-run-observability · cross-machine-canvas-union · canvas-node-code-coverage · canvas-cross-machine-node-sync · canvas-console-paint-perf · node-numbering-and-exec-order
+> references/: 见 references/（节点挂载/排序/摆盘结构子路径/合并节点/场景依赖审计见 node-mount-submenu.md）
+
+## 节点挂载与排序硬规则
+- 节点列表：已挂载节点置顶（组内按编号数字升序）；每个已挂载节点行内显示挂载功能名，搜索可搜挂载功能 ID/名称（不能只显示「挂载 N」）；挂载只 `add`，不覆盖/不清用户已挂；摆盘结构子路径 `/space/structure/tray`。
 
 ## 🔴 「打开总工程」没反应/加载失败 = 画布文件是 Linux 软链 (Windows 每次新版复现)
 
