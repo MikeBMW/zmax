@@ -1,0 +1,87 @@
+---
+name: zmax-space-feature-registry
+description: Use when 改 /space 功能清单·只读页·场景功能审计或接感知执行.
+version: 1.0.0
+author: Hermes Agent
+license: MIT
+metadata:
+  hermes:
+    tags: [zmax, space, feature-list, service-registry, perception, orchestration]
+    related_skills: [zmax-scene-marvin-900-system, zmax-tray-scene-simulation, zmax-service-architecture]
+---
+
+# Z-MAX /space 三层功能清单与场景感知/执行服务
+
+## When to Use
+- 要增删/重命名 `http://127.0.0.1:8888/space/structure` 或 `/space/features` 里的功能、服务、类别。
+- 要把页面动作（上料/翻转/换盘/换夹）封装成后端服务，或接进 `FN-SYS1-PLAN-ORCH-01` 调度。
+- 要给场景页加真实视觉对象识别（桌子/翻转电机/治具），或核对“真服务/真视觉”口径。
+- 要在 8888 `/space` 下新增/修改只读清单页（如 `/space/label`），或按场景页实际控件审计功能清单完备性。
+
+## 三层模型与真源
+- 第一层工艺：`FLOW-S900-*`；第二层功能：平台 DB 87 条 + 场景功能 md；第三层服务：`SERVICES` 常量。
+- 场景功能 md：`docs/3-天玑-能力功能/scene_marvin_900_feature_list.md` §2；`tools/space_feature_service.py::_load_scene_md()` 只认以 `| FN-SYS` 开头且 ≥7 列的表格行：`ID | 名称 | System | 输入 | 输出 | 判据 | 状态`。
+- 服务真源：`tools/space_feature_service.py::SERVICES`，必须有 `svc_id/name/svc_type/svc_type_label/endpoint/source/used_by/status/note`。
+- `/space/structure`：`tools/space_structure_page.py::structure_payload()` 只放 scene funcs + 全部 services；`fcat()` 按 `fn_id` 子串分组。
+- `/space/features` 页面自己渲染全量 platform+scene+services；其 `SVC_CATS/ALL_KEYS/svcRows()` 没覆盖的类型会不显示。
+
+## 编号与分层规则
+- 功能：`FN-<System>-<能力类>-<对象>-<序号>`；能力类缩写 `PERC/PLAN/EXEC/SAFE/INTERACT`；对象段用具体物体 `PAN/TRAY/TRAYSLOT/SRC/TABLE/FLIP/TOOLCH/TASK/MOTION/ORCH/CORRIDOR/HMI/GRASP/FINEPOS/FINEORI/DUALARM/MULTI/MES`。
+- 服务：`SVC-<类型>-<对象>-<序号>`；类型：`ALG/POLICY/LEARN/DATA/API`（没有 `EXEC` 服务类型）。
+- 策略/学习归第三层：`SVC-POLICY-*` / `SVC-LEARN-*`，第二层不出现 policy/learn 功能。
+- **执行动作是第二层执行类功能，不是第三层服务**：上料/上料翻面、翻转、换盘、换夹分别是 `FN-SYS0-EXEC-PLACE-01`、`FN-SYS0-EXEC-FLIP-01`、`FN-SYS0-EXEC-CHANGE-01`、`FN-SYS0-EXEC-TOOLCH-01`；满载物流/满 tray 换盘也归第二层 `FN-SYS0-EXEC-CART-01` / `FN-SYS0-EXEC-TRAYSWAP-01`。真实后端入口 `/space/skill/exec` 只是这些功能的实现通道，不要在 `SERVICES` 里列 `SVC-EXEC-*`。`FN-SYS1-PLAN-ORCH-01` 编排这些执行功能。
+- **第三层不得出现 `exec` / “执行服务”类**：所有执行类进第二层；`/space/features` 的 `SVC_CATS`/`ALL_KEYS`、`/space/structure` 的 `types`/step3/ lhead 标题都不能有 `exec`。若用户质疑“怎么又多出来执行服务”，直接删 `SVC-EXEC-*`、恢复第二层 `FN-SYS0-EXEC-*` 并在同一轮同步页面分组与计数。
+- **复用或重命名已有 ID 先全仓替换再插入**：先把旧 ID 在 md §2/§2.1/flow 行、服务 `used_by`（md 与 `SERVICES` 两处）全部 grep 替换（如旧 `TRAY-01` → `TRAYSLOT-01`），再插入新 `TRAY-01` 行；顺序反了会把刚加的新行也替掉。
+- 容器识别与槽位占用分开编号：容器 `FN-SYS0-PERC-PAN-01`（方盘识别）、`FN-SYS0-PERC-TRAY-01`（Tray盘识别）；槽位占用 `FN-SYS0-PERC-TRAYSLOT-01`；`SRC-01` 是组合源件检测；不要把 `TRAY` 同时用于容器和槽位，否则增量编号冲突。
+- 自动调度/技能编排与 `FN-SYS1-PLAN-ORCH-01` 是同一功能：只保留功能条目（名称可写“自动调度 / 流程编排（技能编排）”），不再单列 `SVC-ALG-ORCH-01`。出现“服务名就是功能名”的重复项，先合并成一个条目再维护计数。
+- 交互类：`FN-SYS2-INTERACT-HMI-01`（HMI `/space/tray/hmi`）+ 第三层 `SVC-API-HMI-01`；第二层类目新增时同步 `fcat()`、CSS 徽章（如 `.b-interact`）和 `order` 数组。
+- 真实服务口径：页面按钮本地 JS 仿真不算第三层服务；执行动作归第二层功能，经 `/space/skill/exec` 或 `/space/skill/orchestrate` 下发并回读结果。场景几何端点写 `/space/tray/scene/scene.json`，不要写 `/space/tray/scene_marvin_900/scene.json`（可能返回 int/报错）。
+- **md 表格单元格不能出现裸 `|`**：功能行的输入/输出/判据列写 `action:'load_red' / 'load_green'`，不要写 `action:'load_red|load_green'`；`_load_scene_md()` 按 `|` 切列，会错位导致字段截断/状态显示成半句。
+
+## 改清单的固定顺序
+1. 改 md §2（新增/改名/删行）+ `SERVICES` 常量；合并重复项时先决定保留第二层还是第三层，只留一处。
+2. 同步 `space_structure_page.py` 的 `fcat()`/徽章/`order`/第三层类型顺序；如新增服务类型，同步 `/space/features` 的 `SVC_CATS` 与 `svcRows()` badge。
+3. 重算并在 `space_index_page.py` 更新列表文案：`total_all = platform + scene + flows + services`；不要沿用旧数字。新增页面时 `space_index_page.py::ITEMS` 也加一行（否则首页 `/space` 看不到入口），但不改变三层计数。
+4. `cd /home/ubuntu/zmax/tools && ../gui-venv311/bin/python -m py_compile ...` 全改过的 py。
+5. `sudo -n systemctl restart --no-block zmax-space-8888`，轮询 `systemctl is-active`。
+6. `curl /space/features.json` 读回 `summary` 与 services 列表；浏览器打开 `/space/structure` 核对分组条数、新卡片和旧条目消失。
+
+## 场景功能完备性审计（页面控件 → 第二层功能/第三层服务）
+1. 先枚举页面真实控件：`grep -o '<button[^>]*>[^<]*</button>' tools/space_tray_scene_page.py | sed 's/<[^>]*>//g'`，再补 grep 内部按钮/JS handler（`上车|换车|下车|录制|导出视频|上报画面|教师|学生|引力坑|保存默认` 等）。
+2. 逐个映射，不只验证已有 md 行；常见漏项：满 tray 自动换盘 `EXEC-TRAYSWAP-01`、物流 4/5/6 `EXEC-CART-01`、引力坑 `PLAN-FIELD-01`、视图/手动调试 `INTERACT-VIEW-01`、录制/截图/导出/上报 `INTERACT-REC-01`、示教/学生控制 `INTERACT-LEARN-01`；策略按钮（SmolVLA/INTACT）归 `SVC-POLICY-*` 并 `used_by` 到 `EXEC-MOTION-01`，不新造第二层 policy 功能。
+3. 漏项补到第二层 md §2 + 依赖表，更新受影响服务的 `used_by`（md 与 `SERVICES` 同步），再按固定顺序做计数与回读。回答“完备么”时先给出“之前不完备/现已按页面控件补齐”，列新增条目与结果计数。
+
+## 新增 /space 只读清单页（Label 清单类）
+1. 建 `tools/space_<name>_page.py`：`DATA` 列表（每条 `id/name/desc`）+ `payload()`（含 `ok/count/groups/items/links/generated_at`）+ `page_html()` + `page_json()`；数据原文入表，不改用户给的大小写/描述（例 `sOBJ-02-04` 不是 `SOBJ`）。
+2. 在 `space_server.py` 的 features 路由后加 HTML 与 `.json` 两条 `if p in (...)` 路由；别名给出 `/<name>.html`、复数形式；一律并入 8888 `/space`，禁止新端口。
+3. 在 `space_index_page.py::ITEMS` 增加入口（key/名称/条数或关键尺寸/说明/时间）。
+4. 页面按现有 space 页面极简深色风格：`#0d1117` 背景、搜索框、按前缀筛选 chips（全部 + 各组计数）、每条 `📋 复制`、`复制全部`、`JSON` 链接、移动端自适应；只读清单不放假按钮/假动作。
+5. 编译（`space_<name>_page.py space_server.py space_index_page.py`）→ `systemctl restart --no-block zmax-space-8888` → `curl /space/<name>` 200、`/space/<name>.json` 核对 `count/items/groups`；浏览器 `browser_console` 检查 `document.querySelectorAll('.item').length` 与 `.chip` 数量。
+
+## 场景对象视觉感知（类级要点）
+- `POST /space/tray/scene/object_vision`，实现 `tools/scene_object_perception.py`；输入 `{img|image|frame:dataURL/base64}`；输出 `tables[] / flip_motors[] / toolchangers[] / pans[] / trays[] / counts / stats / image_size`。
+- 页面 `space_tray_scene_page.py` 的 `_VCAM` 加 `topall`；`camPresetPose('topall')` 用 `position(250,250,3000), up(0,1,0), lookAt(250,250,0), fov=45`；按钮 `bObjVis` 调 `viewFrame('topall',800,450)` 再 POST。
+- 完整坑与参数见 `references/object-vision-and-exec-ops.md`：**黑底渲染要把 topall 临时清屏成浅色、输入先归一化到高 1062、桌面要多块米色合并、暗背景去边框连通、治具聚类 gap=30**。
+- **方盘/Tray盘/治具必须互相排斥**：黄桌凸包内暗色 box 中，方盘是 2×6 视觉网格（归一化宽 82–125/高 105–165/面积 5k–15k，映射 `L_tab1/R_tab1`）；Tray盘是大暗色网格（宽≥170/高 100–260/面积≥18k，`tray_1…`）；治具聚类前必须排除这两类 box，否则治具 bbox 会把旁边方盘吞进去。
+
+## Label 清单与第二层功能卡片 label 绑定
+- Label 真源：`tools/space_label_page.py::LABELS`（10 条，分组 `sOBJ/MANI/COM/SAF`）；页面 `/space/label`、JSON `/space/label.json`。
+- `/space/structure` 第二层卡片的添加入口：`funcCard()` 用 `<div class="cardtop"><div class="cid">…</div>labelSelect(f)</div>`，`.lblsel` 固定在 78px 宽、靠卡片右上角与编号同行，不单独占一行；按钮文案用 `＋ label`。
+- 绑定关系落盘 `zmax_data/space_function_labels.json`（`{assignments:{fn_id:[label_id...]}}`）；`structure_payload()` 注入 `labels` 与 `function_labels`；`POST /space/structure/labels {fn_id,label_id,op:'add'|'remove'}` 返回 `assignments` 后前端立刻 `render()`，`GET /space/structure/labels` 回读；`render()` 末尾必须调用 `bindLabelEvents()`，已绑定选项在下拉里 disabled。
+- **添加后必须立即显示 label 本身**：`labelChips(f)` 紧跟 `.cardtop`，整块 `.lblchips` 用青色底/边框 + 左侧 4px 竖线（`#0c2a30` / `#56d4dd`），主文字 `ID · 名称` 用 15px 加粗（ID 白色 `#ffffff`），定义 `.lbldesc` 用 13px；每条右侧是「移除」按钮。不要只显示小号 ID 或只落盘不回显。
+- 用户明确要求：`label` 字体要大、明显突出；下拉框放卡片右上角，不要占用整行空间；卡片里不要显示“已添加 label”这类标题文字，只显示 label 内容。
+- **Label 必须自动保存，刷新不丢**：每次 add/remove 立即 POST，前端乐观更新并 `render()`；顶栏放 `#autosave` 状态（`✓ 自动保存` / `自动保存中…` / `✓ 已自动保存` / `自动保存失败`），成功后同步 `localStorage` 键 `zmax_structure_labels_v1`；仅在服务端 `assignments` 为空时从本机恢复草稿。`_lblBusy` 串行化写入，失败要回滚上一份 `DATA.function_labels`。
+- **绑定自动保存的验收方式**：先备份/快照当前 `assignments`，在页面给一个未绑定功能加临时 label → 查 `GET /space/structure/labels` 确认落盘 → 刷新页面确认 label 仍显示 → 移除临时 label → 对比恢复后的 `assignments` 与快照一致；不要为了测试整表覆盖用户已设置的绑定。
+- **Label 与第二层功能必须语义对应**：label 是能力级标签，若没有对应功能，补/改第二层功能条目（名称带 label 语义 + 状态写真实实现边界），不要把 label 硬塞到不相关功能。完整对应表与判定口径见 `references/label-mapping-and-autosave.md`；三条硬规则：每个 label 至少绑定一个功能、同 label 可绑多个功能、未实现/部分实现必须在状态里明说。
+- **功能 → 服务映射要按页面真实调用链审计**：场景页按钮可能经 JS 调另一个真实接口而不是本地动作；例如 CART 的 `4 上车 / 5 换车 / 6 下车` 走 `navServiceCall → /space/nav`，应列 `SVC-API-NAV-01` 并 `used_by` 到 CART/MULTI；`FINEPOS/FINEORI` 实际走 `/space/skill/precision`，应列 `SVC-ALG-PRECISION-01` 并 `used_by` 到这两条。新增真实服务后同步 `SERVICES`、md §4、受影响功能依赖表、`space_index_page.py` 计数并 probe 端点。
+
+## 执行服务接线（类级要点）
+- 统一入口 `POST /space/skill/exec {op:'action', action:'load_red|load_green|flip|handover|toolchange', theta?, sides?, target_type?, limit?, wait:true}`；`space_exec_service.py` 提交 scene cmd，由场景页 `_execSceneCmd` 消费。
+- 调度 `POST /space/skill/orchestrate` 支持 `flip/handover/toolchange`，参数 `theta/sides/target_type` 经 `orchestrate_api → _run_task(params) → exec body` 透传；stage 结果白名单要包含 `theta/units/skipped/detail/state`。
+- **flip 别名冲突**：`space_exec_service.py` 和 `space_orchestrator_service.py` 的 `load_green` 别名里不能留 `"flip"`，否则 flip 会被路由成上料翻面。
+- 页面动作返回合同：`flip` 返回 `{theta, units}`；`handover` 必须 return `{ok, skipped, moved_empty, moved_full, note}`（空盘不存在时 skipped:true，不能 undefined）；`toolchange` 目标与当前工具相同直接返回当前类型。
+- 执行服务默认都是场景仿真：响应 `real_send:false`；真机 `real_motion:true` 仍须 403。测试前页面须开在 `/space/tray/scene_marvin_900` 并轮询 cmd。
+
+## 验收
+- 对象感知稳定帧：topall 800×450 返回 `tables=2, flip_motors=2, toolchangers=2, pans=2, trays=1`；耗时约 30–60ms；`pans` 为 `L_tab1/R_tab1`，`trays` 为 `tray_1`；`bays` 是竖向三等分估算，不能对外说成独立工位检测。
+- 执行回读：`flip theta=90` 返回 `units[{id:'flipN',theta:90},...]`；`orchestrate {task:'flip',theta:0}` 回 0；`handover` 无空盘 skipped；`toolchange` 同工具 no-op；全部 `real_send:false`。执行动作按第二层 `FN-SYS0-EXEC-*` 验，不在服务表找 `SVC-EXEC-*`。
