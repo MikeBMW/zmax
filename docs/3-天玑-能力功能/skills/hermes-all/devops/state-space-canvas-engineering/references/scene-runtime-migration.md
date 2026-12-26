@@ -18,7 +18,7 @@
 - ⚠️ `space_scene_cmd.submit(kind, ...)` 第一个形参名就是 `kind`，动作参数不能再用 `kind=`，改 `piece_kind=`；场景页用 `c.piece_kind||c.kind||c.ring`。
 
 ## 多场景页/旧页粘性坑
-- 场景页 heartbeat 带 `rt_version:3`；`space_unified_bus.set_page_state` 只允许更高 rt_version 接管，低版本页永远不能抢回。
+- 场景页 heartbeat 带 `rt_version:4`；`space_unified_bus.set_page_state` 只允许更高/同版本接管，旧页 (rt_version 3) 永远不能抢回。
 - 同版本粘性窗口 `STICKY_S=30.0`（原 3s 会在仿真同步计算 >3s 时被旧页偷走指令，wait 报 `stale: scene page client changed/reloaded`）。
 - 多标签执行权：页面 `visibilitychange`/`pagehide` 会发 `visible:false` 心跳，服务端把当前执行页标为 hidden（不再算 connected），当前可见的另一个 scene 页可立即接手；被动页收到 `ignored` 响应后顶部红条“副场景页只读”并禁用教师/学生按钮；trigger 带 `client`，与当前 active client 不一致直接拒绝。切换标签页期间若正好有 running 动作，active client 变更仍会把该 cmd 标 `stale: scene page client changed/reloaded` ⇒ **流程运行中不要切场景页标签**。
 - 场景页崩溃/切走时心跳 age >10s，runtime 直接报“场景页未连接”，避免等到硬超时。
@@ -29,7 +29,7 @@
 ## 验证步骤
 1. `cd tools && ../gui-venv311/bin/python -m py_compile space_scene_runtime.py space_state_space_service.py space_exec_service.py space_tray_scene_page.py space_unified_bus.py`
 2. 提取 `<script>` `node --check`；重启 `zmax-space-8888`。
-3. 浏览器打开 `/space/tray/scene_marvin_900?rt=N` 等 5s，`GET /runtime` 确认 `scene_connected:true`、`page.rt_version:2`、`page_age_s<1`。
+3. 浏览器打开 `/space/tray/scene_marvin_900?rt=N` 等 5s，`GET /runtime` 确认 `scene_connected:true`、`page.rt_version:4`、`page_age_s<1`。
 4. `POST /run {"stage":"scene_state"}` 读 tray 0/30、tools。
 5. `POST /runtime/flow {"dry_run":true}` 验盘序；`POST /runtime/flow {"max_steps":1,"max_trays":1}` 实跑一拍（约 25s：vision+alt_piece，tray_busy 5/30，job phase done ok true，error=max_steps reached）；结束后 `POST /run {"stage":"reset"}` 复位。
 6. 证据文件：`zmax_data/state_space/scene_runtime.json`。
@@ -63,6 +63,36 @@
 - **页面 7盘摆盘按钮**：`#bState` 从「自动调度」改名为「7盘摆盘」，点击复位场景 → POST `/runtime/flow {max_trays:7, model_pairs:true, model_tray_limit:1, model_timeout:900, record:false, lane:"teacher", max_steps:400}` → 1s 轮询 `/runtime` 更新按钮；完成判定 `teacher_job.ok && trays_done==7`；二次点击 `/runtime/stop`；仅教师页可启动。端到端实测 `ok:true, trays_done:7, steps=159, model_pieces=1`（tray1 red placed2），耗时约 10m51s（含左 SmolVLA 单拍约 4.3min）。
 - 取证：`/runtime` 的 `teacher_job.model_pieces` 保留左右模型 placed/步数/端点误差；最终 `scene_state` 应有 `tray_busy:30, tray_full:true`；用 CDP 截当前可见场景图 + 写 `reports/` evidence JSON。
 
+## 融合调度后端化（scene_marvin_900_state，全部由状态空间执行）
+- 页面 `fusion` 面板不再本地编排：`融合 1 拍` / `融合 7 盘` / `bState` 只 POST `/space/state-space/runtime/flow`，payload `{fusion:true, fusion_mode:fusion|policy|rule, gate:{left_mm,right_mm,min_placed,timeout_s}, model_per_tray, max_trays, max_steps, session}`；`max_steps` 7 盘必须显式给 420（默认 fusion 420、旧 flow 160；否则 210 件/多盘循环会在 160 步被截断）。
+- 后端 `_flow_worker` 负责全部决策：vision → `model_piece`(左 SmolVLA + 右 INTACT) → `_fusion_gate_eval`(左右误差/落槽数/超时/换盘后 ring) → `policy+rule`(门限 PASS 规则补满) / `rule_fallback`(门限 FAIL 规则兜底整拍) / `policy`(纯策略，FAIL 直接 job error) / `rule`(纯规则)；`tray_swap/handover/prepare_yellow` 仍由同一 flow 编排。页面只做 Three.js 执行与模型请求转发（`_execSceneCmd` model_piece 调既有 8888 模型服务）。
+- 门限默认 `timeout_s=900`：实测单拍左 101 步 0.4mm + 右 36 步 7.5mm 共 278.8s（含模型/场景负载可到 558s）；450s 会把成功拍误判成 rule_fallback。
+- 融合记录只认后端：`_fusion_record` 写 `zmax_data/state_space_fusion.jsonl` 且带 `source:"space-state-space-runtime"`；`/fusion_log` GET 过滤、POST 拒绝非该 source 的记录（旧页/本地调试记录不再污染口径）；runtime job 同带 `fusion_stats/fusion_records/fusion_last`。
+- 旧页抢通道坑：用户浏览器旧标签页同样在跑本地融合/心跳，rt_version=3 且 visible 会 sticky 抢走 teacher lane 导致后端命令报 `scene busy`。把场景页 heartbeat `rt_version` 升到 4（旧页永远抢不回来）；发现旧页还在本地跑时，优先让旧页刷新到新版（或临时把旧页导走），不要以为后端已断开。
+- 实测口径：rule 1 拍 job ok (decision=rule, 12.2s)；fusion 1 拍 PASS (policy+rule, policy L1/0.4mm/101步 R1/7.5mm/36步, gate PASS, elapsed 278.8s, rule 补到 7/30, total 289.7s)；门限失败路径实测 `rule_fallback`（policy 2 件但 558s>450s → 规则兜底整拍）。
+- 完整 7 盘纯规则后端实测：`ok=true, trays_done=7, steps=72`，融合记录 51 条全 ok，686.6s (~11.4min)，第 7 盘 yellow 30/30；默认 fusion 每盘模型 1 拍的全轮未跑完（预计 30-40min）。
+- **场景页默认档 = 仅规则算法（YOLO视觉 + 规划/固定轨迹上料）**：`FUSION.mode='rule'`、`model_per_tray=0`，默认流程不调用 SmolVLA/INTACT；策略模型只在面板「调试」选项启用。改默认档必须同时做四件事：① `FUSION` 初始值改 `mode:'rule'`/`model_per_tray:0`；② `_fusReadPrefs`/`_fusSavePrefs` 的 localStorage key 升版（v1→v2），否则用户浏览器旧 fusion prefs 覆盖新默认；③ 后端 `fusion_mode` 缺省回退 `rule`；④ rule 模式下模型状态文案显示「不调用 SmolVLA/INTACT」且不轮询模型服务。部署后用户页必须 Ctrl+R 刷新才会拿到新默认。
+- 场景页链接口径：`/space/tray/scene_marvin_900_state` 不带 `?role=teacher`；页面 `IS_STATE_PAGE` 无 role 参数时默认 `ROLE='teacher'`，`/space/state-space` 右上角 chip href 必须同步为无 query 版本。
+
+## 单页交付与「副场景页」
+- 用户只开一个场景页时点击「融合7盘」必须能直接执行：看到「本页是副场景页」先 `GET /space/state-space/runtime` 看 `pages.teacher.client`，与用户页 `window.__SCENE_CLIENT`/window 对照；几乎都是测试用自动化浏览器窗口仍占着同一个 teacher lane。
+- 处理顺序：先 `POST /space/state-space/runtime/stop {abort_scene:true}` 停掉当前 job（否则动作会继续跑在旧页），再把自动化场景页导航走或关闭（`location.href='/space/state-space'` 或 CDP `/json/close/<id>`），旧页 `pagehide` 发 `visible:false` 后用户页下一次可见心跳立即接手；页面收到 active 响应后自动隐藏副页警告，不需要改 UI。验证 `pages.teacher.client` 已变成用户页且 `teacher_scene_connected:true`、`teacher_running:false`。
+- 测试/取证完成后不要留着自动化场景页窗口：同角色两个可见页的 sticky 抢通道会让用户看到副场景页/点击不执行；交付前确认只剩用户这一页。
+- 语义别混淆：「融合7盘」=`task=fusion_state` 只有摆盘执行（模型推理+规则+换盘），**不训练**、不写 `record_start`、不更新权重；`student_running=false`。要训练走页面「学生」按钮/状态空间学生入口；要录教师轨迹走教师任务。
+- 教师按钮文案联动：`ssApplyRuntimeUI` 把 `tOn=runtime.teacher_running` 映射成「停止教师」；任何 teacher lane 任务（包括 `task=fusion_state` 的 7盘摆盘）运行期间都显示「停止教师」，点击=停止当前流程，跑完自动变回「教师」；不代表启动训练。用户问起先答“当前流程在跑，不是训练”。
+
+## 改页面/改 UI 时的重启红线
+- 改 `space_tray_scene_page.py` / `space_state_space_service.py` / `space_dataspace_service.py` 后必须重启 `zmax-space-8888` 才生效，但**重启会直接打断正在跑的后端 flow**（场景页连接断开/任务丢失），用户会看到场景页停在上一动作文字、像“卡住”。
+- 重启前先 `GET /space/state-space/runtime` 确认 `running=false` 且 `teacher_running=false`、`student_running=false`；若正在跑，**只改文件不要重启**，等跑完或先明确告知用户再重启。
+- 重启后场景页若还残留旧动作/旧场景状态，必须让用户 Ctrl+R 整页刷新（整页刷新才复位场景；单靠后端 reset 不能回滚已搬运的满托盘/垛层），再点「融合 7 盘」。
+
 ## 当前边界
-- 已后端化：7 盘自动循环编排、盘序/颜色锁/换盘触发、换盘/换夹/上料动作下发、视觉引导触发、教师轨迹记录自动开/关+写盘、学生训练循环自动触发/预热/轮询/停止/自动下一轮、状态/日志/证据。
+- 已后端化：7 盘自动循环编排、盘序/颜色锁/换盘触发、换盘/换夹/上料动作下发、视觉引导触发、策略×规则融合门限/兜底/决策、融合日志、教师轨迹记录自动开/关+写盘、学生训练循环自动触发/预热/轮询/停止/自动下一轮、状态/日志/证据。
 - 场景页保留单步执行器与旧本地函数；页面刷新后以状态空间 runtime 为准（`bootTeacher` 不再自动本地续跑）。
+
+## 统一数据空间 `/space/dataspace` 页面改造要点
+- 名称已统一为「统一数据空间」：`space_index_page.py` 菜单项、`space_dataspace_service.py` 的 `<title>`/`<h1>`/名称字段一起改；改完需重启 8888。
+- 顶部加「数据源」链接输入：默认 `http://127.0.0.1:8888/space/tray/scene_marvin_900_state`；`localStorage` 记忆编辑值，`打开↗` 和右上角「场景页」href 跟随该值，回车新标签打开。「场景页未连接 — 请打开 …」错误文案里的 URL 必须是可点击 `<a>` 而非纯文本。
+- **拖动/选中不好使**：500ms 自动刷新若整块 `innerHTML=...` 替换会清掉浏览器选区；按块缓存上次 HTML（`setHTML(id,html)` 仅在变化时写入），并在 `mousedown` 时置 HOLD、`mouseup`/`selectionchange` 依据选区恢复，避免拖动选择时被重绘打断。
+- **规划结果放第一个卡片**，顶部高亮条显示「当前正在运行的动作」（动作文本 + 目标点 + 侧别）；当前运行侧排前面；若能匹配静态计划步骤（`step_target.step_i` 或与 waypoint xyz 距离≤20mm）则把该步置顶并绿色高亮；`mode=live` 的实时目标常不在静态计划里，需构造一条 `实时执行目标` 活动项放在该侧列表第一条，否则不会出现高亮。
+- 夜间训练/重启纪律见 `references/overnight-rule-training.md`。
