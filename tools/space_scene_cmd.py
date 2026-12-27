@@ -22,8 +22,8 @@ def submit(kind, replace=None, **kw):
     return UB.submit_cmd(kind, replace=replace, **kw)
 
 
-def poll(since=0, client=None):
-    return UB.poll_cmd(since=since, client=client)
+def poll(since=0, client=None, role=None):
+    return UB.poll_cmd(since=since, client=client, role=role)
 
 
 def get(cid):
@@ -42,8 +42,8 @@ def set_page_state(payload):
     return UB.set_page_state(payload)
 
 
-def snapshot(include_history=10):
-    return UB.scene_snapshot(include_history=include_history)
+def snapshot(include_history=10, role=None):
+    return UB.scene_snapshot(include_history=include_history, role=role)
 
 
 def reset():

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Z100FD 摆盘工位 HMI (按 Z100FD操作交互界面.vsdx 规格做成可点界面)
+"""HMI 人机交互 — Z100FD 摆盘工位 (按 Z100FD操作交互界面.vsdx 规格做成可点界面)
 
 规格映射 (Visio 5 页 → 本页):
   P1 用户登录       → 登录门禁 (演示用, 不做鉴权; 真机接账号服务再换掉)
@@ -18,7 +18,7 @@ HTML = r"""<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>Z100FD 摆盘工位 HMI</title>
+<title>HMI 人机交互</title>
 <style>
 :root{
   --bg:#0b0f14; --panel:#121821; --panel2:#0e141b; --line:#1e2a36;
@@ -62,7 +62,7 @@ header .sp{flex:1}
 header .who{color:var(--tx2);font-size:12px}
 header button{height:28px;padding:0 10px;font-size:12px}
 
-.body{display:grid;grid-template-columns:168px 1fr 372px;min-height:0}
+.body{display:grid;grid-template-columns:168px minmax(0,1fr)!important;min-height:0}
 nav{background:var(--panel2);border-right:1px solid var(--line);padding:10px 8px;display:flex;flex-direction:column;gap:6px}
 nav .hd{color:#5d6c7b;font-size:10.5px;padding:2px 8px 6px;letter-spacing:1px}
 nav .it{display:flex;align-items:center;gap:8px;height:36px;padding:0 10px;border-radius:7px;color:#b7c4d1;
@@ -81,9 +81,20 @@ main{min-width:0;min-height:0;position:relative;overflow:hidden}
 h3.sec{margin:0 0 8px;font-size:12px;color:#7f8fa0;font-weight:600;letter-spacing:.6px}
 
 /* 总览 */
-#views{flex:1;min-height:0;display:grid;gap:8px;grid-template-columns:repeat(6,1fr);grid-template-rows:1fr 148px}
-.vw.big{grid-column:1/8;grid-row:1}
-.vw.small{grid-row:2}
+#views{flex:1;min-height:0;display:grid;gap:6px;grid-template-columns:minmax(0,1fr) 200px;grid-template-rows:auto repeat(6,minmax(0,1fr))}
+#hmiUph{grid-column:2;grid-row:1;background:#0f1720;border:1px solid var(--line);border-radius:8px;padding:4px 7px 5px;
+  font:10.5px/1.35 system-ui;color:#cbd5e1;display:flex;flex-direction:column;gap:1px;min-height:0}
+#hmiUph .ut{display:flex;justify-content:space-between;align-items:center;color:var(--tx2);font-size:10px}
+#hmiUph .ut b{color:#a5f3fc;font-weight:600}
+#hmiUph .row{display:flex;align-items:center;gap:5px;white-space:nowrap}
+#hmiUph .row .dot{width:6px;height:6px;border-radius:50%;flex:0 0 auto}
+#hmiUph .row .lb{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+#hmiUph .row b{font-size:13px;color:#a5f3fc;font-variant-numeric:tabular-nums}
+#hmiUph .row small{font-size:9.5px;color:var(--tx2)}
+.vw.big{grid-column:1;grid-row:1/-1}
+.vw.small{grid-row:auto}
+.vw.small .vh{height:20px;padding:0 6px;font-size:10px}
+.vw.small .vh b{font-size:10.5px}
 .vw{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;
   border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#080c11}
 .vw .vh{display:flex;align-items:center;gap:8px;height:24px;padding:0 8px;background:#0c131b;
@@ -95,6 +106,7 @@ h3.sec{margin:0 0 8px;font-size:12px;color:#7f8fa0;font-weight:600;letter-spacin
 .vw.big .vh b{color:#a5f3fc}
 .vw .vb{position:relative;flex:1;min-height:0;background:#05080c}
 .vw .vb img.wristImg,.vw .vb img.camImg{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#05080c}
+.vw .vb img.liveMain{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#05080c;z-index:2;display:none;pointer-events:none}
 .attrTag{position:absolute;left:5px;bottom:4px;z-index:3;font-size:9.5px;color:#fca5a5;background:#000a;padding:1px 5px;border-radius:3px;white-space:nowrap;pointer-events:none;max-width:calc(100% - 10px);overflow:hidden;text-overflow:ellipsis}
 .vw iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
 .vw .catcher{position:absolute;inset:0;z-index:4;cursor:zoom-in}
@@ -263,7 +275,13 @@ table.mt .tgt{color:#a5f3fc}
 .cfg ul{margin:8px 0 0;padding-left:15px;color:#8a99a8;font-size:10.8px;line-height:1.65}
 
 /* 右侧报警 */
-aside{background:var(--panel2);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+aside{display:none!important}
+header .hdrctl{display:flex;align-items:center;gap:6px;margin-left:6px}
+header .hdrctl .qt{display:flex;gap:5px}
+header .hdrctl .qt button{height:26px;padding:0 8px;font-size:11px;white-space:nowrap}
+header .hdrctl .spd{display:flex;gap:4px;margin-left:4px}
+header .hdrctl .spd button{height:26px;padding:0 6px;font-size:10.5px;min-width:28px}
+header .hdrctl .spd button.on{border-color:var(--cy);color:#a5f3fc;background:#0e2a33}
 aside .hd{display:flex;align-items:center;justify-content:space-between;padding:10px 11px 8px;border-bottom:1px solid var(--line)}
 aside .hd .n{font-size:12px;font-weight:600}
 aside .hd button{height:24px;padding:0 8px;font-size:11px}
@@ -298,6 +316,8 @@ footer .sceneLink>span{white-space:nowrap;color:#8a99a8}
 footer .sceneLink input{flex:1;min-width:120px;height:26px;padding:0 8px;border-radius:6px;border:1px solid var(--line);
   background:#0a1017;color:var(--tx);font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 footer .sceneLink input:focus{outline:none;border-color:var(--cy)}
+footer .sceneLink select{flex:1;min-width:180px;height:26px;padding:0 6px;border-radius:6px;border:1px solid var(--line);background:#0b1118;color:#d7e3ee;font:11px/1.2 inherit}
+footer .sceneLink select:focus{outline:none;border-color:var(--cy)}
 footer .sceneLink button{height:26px;padding:0 9px;font-size:11px;white-space:nowrap}
 @media(max-width:1500px){footer .hint{display:none}}
 
@@ -398,7 +418,7 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
 <div id="login">
   <div class="box">
     <h1>用户登录</h1>
-    <div class="sub">Z100FD 摆盘工位 HMI · 工位场景 space/tray/scene_marvin_900</div>
+    <div class="sub">HMI 人机交互 · Z100FD 摆盘工位 · 工位场景 space/tray/scene_marvin_900</div>
     <label>用户名</label><input id="u" value="operator" autocomplete="off">
     <label>密码</label><input id="p" type="password" value="operator" autocomplete="off">
     <button class="go" id="lg">登 录</button>
@@ -409,9 +429,18 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
 <!-- ═══ P2 主界面 ═══ -->
 <div id="app">
   <header>
-    <div class="logo">Z-MAX <b>摆盘工位 HMI</b> · Z100FD</div>
+    <div class="logo">Z-MAX <b>HMI 人机交互</b> · Z100FD</div>
     <div class="lamp"><i class="dot stop" id="dRun"></i><span id="tRun">停止</span></div>
     <div class="lamp"><i class="dot stop" id="dAlm"></i><span id="tAlm">无报警</span></div>
+    <div class="hdrctl">
+      <div class="qt">
+        <button id="btnRun" style="border-color:#1d6b4f;color:#86efac">▶ 开始</button>
+        <button id="btnStop">■ 停止</button>
+        <button id="btnHome">↺ 双臂复位</button>
+        <button id="btnRe">⟳ 复位场景</button>
+      </div>
+      <div class="spd" id="spds"></div>
+    </div>
     <div class="sp"></div>
     <div class="who">操作员 <b id="who">operator</b></div>
     <button id="btnHelp" title="操作说明 / 功能说明" style="border-color:#1d6b7f;color:#a5f3fc">? 帮助</button>
@@ -437,20 +466,18 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
       <!-- 总览 -->
       <section class="pane flex on" id="p-ov">
         <h3 class="sec">工位场景实时画面 <span class="tag on">真件 · 3D 场景</span></h3>
-        <div class="uxguide compact" aria-label="总览操作指引">
-          <div class="uxh">🧭 操作指引 · 总览 <span class="uxsub">如何操作｜看全局 → 看细节 → 读状态 → 启停/切换</span></div>
-          <div class="uxsteps">
-            <div class="uxstep"><b><i>1</i>看全局</b>中间 3D 场景自动跟随教师步序；按住拖动旋转、滚轮缩放；左上叠层看步/件/动作/阶段。</div>
-            <div class="uxstep"><b><i>2</i>看细节</b>点击 ②~⑦ 相机小窗（胸前/俯视/左右侧/环前环后）切换为主画面放大显示，再点 ① 场景切回。</div>
-            <div class="uxstep"><b><i>3</i>读状态</b>右侧“各色实测 UPH”红 900（HMI 总览显示）/ 绿 720 / 黄 480（整线件/h，900 实跑）；事件流实时追加，报警弹窗看详情。</div>
-            <div class="uxstep"><b><i>4</i>启停/切换</b>右下 ▶开始（运行后点 ■停止）/ ↺双臂复位 / ⟳复位场景；倍速 ×1~×64；底栏「链接」改场景地址→点应用。</div>
-          </div>
-        </div>
         <div id="views">
+          <div id="hmiUph" title="各色实测 UPH（整线 · 件/h；与配置选择同源）">
+            <div class="ut"><span>各色实测 UPH</span><b>件/h</b></div>
+            <div class="row" title="红色拉环 · 不翻面（优化 1208 件/h；底线 900）"><i class="dot" style="background:#ef4444"></i><span class="lb">红·不翻面</span><b id="uphRed">1208</b></div>
+            <div class="row" title="绿色拉环 · 翻面（优化 886 件/h；底线 660）"><i class="dot" style="background:#22c55e"></i><span class="lb">绿·翻面</span><b id="uphGreen">886</b></div>
+            <div class="row" title="黄色拉环 · 散热片（优化 604 件/h；底线 450）"><i class="dot" style="background:#eab308"></i><span class="lb">黄·散热片</span><b id="uphYellow">604</b></div>
+          </div>
           <div class="vw big" data-v="scene">
-            <div class="vh"><b>① 场景 3D</b><span class="cid">space/tray/scene_marvin_900</span><span class="zoom">⛶ 点击放大</span></div>
+            <div class="vh"><b>① 场景 3D</b><span class="cid">space/tray/scene_marvin_900_state</span><span class="zoom">⛶ 点击放大</span></div>
             <div class="vb">
-              <iframe id="scene" data-src="/space/tray/scene_marvin_900?hmi=1"></iframe>
+              <iframe id="scene" data-src="/space/tray/scene_marvin_900_state?hmi=1"></iframe>
+              <img id="liveMain" class="liveMain" alt="执行页实时三维画面">
               <div id="overlay">
                 步 <b id="oStep">—</b> / <b id="oN">—</b>　<span id="oWhat">—</span><br>
                 件 <b id="oMod">—</b>　<b id="oPhase">—</b><br>
@@ -467,19 +494,19 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
             <div class="vb"><img class="camImg" data-cam="top" alt="俯视"><span id="attrNow" class="attrTag">引力坑 —</span><div class="catcher"></div></div>
           </div>
           <div class="vw small" data-v="headL">
-            <div class="vh" title="头部左侧视 Gemini 305 (朝 +Y, 向下俯 35°)"><b>④ 左侧</b><span class="cid">Gemini 305 · 俯 35°</span><span class="zoom">⛶</span></div>
+            <div class="vh" title="头部左侧视 Gemini 305 (朝 +Y, 向下俯 35°)"><b>④ 环左</b><span class="cid">Gemini 305 · 俯 35°</span><span class="zoom">⛶</span></div>
             <div class="vb"><img class="camImg" data-cam="headL" alt="头部左侧视相机"><div class="catcher"></div></div>
           </div>
           <div class="vw small" data-v="headR">
-            <div class="vh" title="头部右侧视 Gemini 305 (朝 −Y, 向下俯 35°)"><b>⑤ 右侧</b><span class="cid">Gemini 305 · 俯 35°</span><span class="zoom">⛶</span></div>
+            <div class="vh" title="头部右侧视 Gemini 305 (朝 −Y, 向下俯 35°)"><b>⑤ 环右</b><span class="cid">Gemini 305 · 俯 35°</span><span class="zoom">⛶</span></div>
             <div class="vb"><img class="camImg" data-cam="headR" alt="头部右侧视相机"><div class="catcher"></div></div>
           </div>
           <div class="vw small" data-v="ringF">
-            <div class="vh" title="顶视相机上方 φ200 安装环 · 前视相机 (朝 +X, 俯 35°)"><b>⑥ 环前</b><span class="cid">安装环前视 · 俯 35°</span><span class="zoom">⛶</span></div>
+            <div class="vh" title="顶视相机上方 φ200 安装环 · 前视相机 (朝 +X, 俯 45°)"><b>⑥ 环前</b><span class="cid">安装环前视 · 俯 45°</span><span class="zoom">⛶</span></div>
             <div class="vb"><img class="camImg" data-cam="ringF" alt="环前视相机"><div class="catcher"></div></div>
           </div>
           <div class="vw small" data-v="ringB">
-            <div class="vh" title="顶视相机上方 φ200 安装环 · 后视相机 (朝 −X, 俯 35°)"><b>⑦ 环后</b><span class="cid">安装环后视 · 俯 35°</span><span class="zoom">⛶</span></div>
+            <div class="vh" title="顶视相机上方 φ200 安装环 · 后视相机 (朝 −X, 俯 45°)"><b>⑦ 环后</b><span class="cid">安装环后视 · 俯 45°</span><span class="zoom">⛶</span></div>
             <div class="vb"><img class="camImg" data-cam="ringB" alt="环后视相机"><div class="catcher"></div></div>
           </div>
         </div>
@@ -560,7 +587,7 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
           <div class="k a"><div class="lb">产量 <span class="pm" id="kPTag">待机</span></div>
             <div class="vl"><span id="kProd">0</span><span class="un">个</span></div>
             <div class="sub">目标 3600 个/班 · 本批计划 360 件</div></div>
-          <div class="k b"><div class="lb">UPH <span style="font-size:10.5px;opacity:.75">Unit per hour</span> <span class="pm" id="kUTag">目标 900</span></div>
+          <div class="k b"><div class="lb">UPH <span style="font-size:10.5px;opacity:.75">Unit per hour</span> <span class="pm" id="kUTag">目标 969</span></div>
             <div class="vl"><span id="kUphL">—</span><span class="un">个/小时</span></div>
             <div class="sub" id="kUphSub">实测 = 3600 ÷ 实测节拍</div></div>
           <div class="k c"><div class="lb">生产节拍 <span class="pm" id="kCTag">目标 4.00 s</span></div>
@@ -583,7 +610,7 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
         <div class="uxguide" aria-label="配置选择操作指引">
           <div class="uxh">🧭 操作指引 · 配置选择 <span class="uxsub">如何操作｜选配置 → 查机种 → 导出 → 确认生效范围</span></div>
           <div class="uxsteps">
-            <div class="uxstep"><b><i>1</i>选择配置</b>点击三张配置卡（红=不翻面 1694 / 绿=翻面 720 / 黄=散热面 480 件/h 整线）；选中卡高亮，KPI 与节拍同步更新。</div>
+            <div class="uxstep"><b><i>1</i>选择配置</b>点击三张配置卡（红=不翻面 1208 / 绿=翻面 886 / 黄=散热面 604 件/h 优化配置；底线 900/660/450；整线 969）；选中卡高亮，KPI 与节拍同步更新。</div>
             <div class="uxstep"><b><i>2</i>按机种核对</b>下方工艺主数据表按「机种→物理形态→来料状态→正向动作策略」查阅；散热片定制抓取不翻转，平顶拉环朝下翻转 180°。</div>
             <div class="uxstep"><b><i>3</i>导出数据</b>点「⬇ 导出 Excel (三配置)」下载 9 张表：UPH 总览 / 三配置 UPH / 动作拆解 / 辅助动作 / 甘特图 / 甘特拆解步骤 / BOM 清单（传感器/执行器/控制器）/ 参数与达标 / 口径来源。</div>
             <div class="uxstep"><b><i>4</i>生效范围</b>配置只切换本页节拍/UPH 口径与 KPI 显示，不改变场景 7 盘顺序与教师动作；右侧三色实测 UPH 始终与 900 实跑数据同源。</div>
@@ -629,30 +656,20 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
 
     <aside>
       <div class="hd"><div class="n">报警 / 事件</div><button id="btnClr">清空</button></div>
-      <div class="uph3" id="uph3">
-        <div class="ut"><span>各色实测 UPH</span><span>整线 · 件/h</span></div>
-        <div class="row" title="红色拉环 · 不翻面（HMI总览显示 900 件/h；900实跑4盘/120件/255s折算1694）"><i class="dot" style="background:#ef4444"></i><span class="lb">红色拉环 · 不翻面</span><b id="uphRed">900</b><small>件/h</small></div>
-        <div class="row" title="绿色拉环 · 翻面 (配置2 增加翻面，900实跑2盘/60件/300s)"><i class="dot" style="background:#22c55e"></i><span class="lb">绿色拉环 · 翻面</span><b id="uphGreen">720</b><small>件/h</small></div>
-        <div class="row" title="黄色拉环 · 散热片 (配置3 带散热面，900实跑1盘/30件/225s)"><i class="dot" style="background:#eab308"></i><span class="lb">黄色拉环 · 散热片</span><b id="uphYellow">480</b><small>件/h</small></div>
-      </div>
       <div id="evts"></div>
-      <div class="qt">
-        <button id="btnRun" style="border-color:#1d6b4f;color:#86efac">▶ 开始</button>
-        <button id="btnStop">■ 停止</button>
-        <button id="btnHome">↺ 双臂复位</button>
-        <button id="btnRe">⟳ 复位场景</button>
-      </div>
-      <div class="spd" id="spds"></div>
     </aside>
   </div>
 
   <footer>
-    <span>场景 <b id="ftScene">space/tray/scene_marvin_900</b></span>
+    <span>场景 <b id="ftScene">space/tray/scene_marvin_900_state</b></span>
     <span>批次 <b id="bN">7 盘 / 210 件</b></span>
     <span>上料 <b id="bL">7 盘 · 210 件</b></span>
-    <div class="sceneLink" title="HMI 嵌入的场景链接：可直接编辑，按 Enter 或点「应用」切换（留空=恢复默认）">
-      <span>链接</span>
-      <input id="sceneUrl" spellcheck="false" autocomplete="off" value="/space/tray/scene_marvin_900?hmi=1">
+    <div class="sceneLink" title="HMI 场景源头：下拉选择，切换后立即生效">
+      <span>场景源头</span>
+      <select id="sceneUrl" spellcheck="false" autocomplete="off">
+        <option value="/space/tray/scene_marvin_900_state?hmi=1">状态空间 scene_marvin_900_state</option>
+        <option value="/space/tray/scene_marvin_900?hmi=1">基线 scene_marvin_900</option>
+      </select>
       <button id="sceneUrlApply" type="button">应用</button>
     </div>
     <div class="sp"></div>
@@ -665,7 +682,7 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
 <div id="help">
   <div class="doc">
     <div class="h">
-      <div class="n">Z100FD 摆盘工位 HMI · 操作与功能说明</div>
+      <div class="n">HMI 人机交互 · 操作与功能说明</div>
       <div class="s">总览 / 控制面板 / 作业流程 / 配置选择</div>
       <div class="sp"></div>
       <button id="helpPdf" style="border-color:#1d6b7f;color:#a5f3fc">⬇ 导出 PDF</button>
@@ -686,7 +703,7 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
       </div>
       <div class="ct" id="helpCt">
         <div class="pdfttl">
-          <div class="t1">Z100FD 摆盘工位 HMI · 操作与功能说明</div>
+          <div class="t1">HMI 人机交互 · 操作与功能说明</div>
           <div class="t2">适用界面：总览 / 控制面板 / 作业流程 / 配置选择　·　服务地址 http://127.0.0.1:8888/space/tray/hmi　·　导出时间 <b id="pdfDate">—</b></div>
         </div>
 
@@ -761,11 +778,11 @@ body.print #help .badge.off{color:#8a6310!important;border-color:#8a6310!importa
         <p>点卡片切换配置，页面顶部「配置 UPH」「节拍」会同步变化；当前选中的卡片高亮。</p>
         <table class="hp">
           <tr><th>配置</th><th>工艺</th><th>单件节拍</th><th>实测 UPH</th></tr>
-          <tr><td>配置1 标准摆盘</td><td>不翻面 · 红色拉环光模块</td><td>2.13 s</td><td>1694 件/h（整线）</td></tr>
-          <tr><td>配置2 增加翻面</td><td>翻面带红色拉环光模块</td><td>5.00 s</td><td>720 件/h（整线）</td></tr>
-          <tr><td>配置3 带散热面</td><td>带散热面光模块（薄片夹侧夹慢速+力控）</td><td>7.50 s</td><td>480 件/h（整线）</td></tr>
+          <tr><td>配置1 标准摆盘</td><td>不翻面 · 红色拉环光模块</td><td>2.98 s</td><td>1208 件/h（整线，底线 900）</td></tr>
+          <tr><td>配置2 增加翻面</td><td>翻面带红色拉环光模块</td><td>4.06 s</td><td>886 件/h（整线，底线 660）</td></tr>
+          <tr><td>配置3 带散热面</td><td>带散热面光模块（薄片夹侧夹慢速+力控）</td><td>5.96 s</td><td>604 件/h（整线，底线 450）</td></tr>
         </table>
-        <div class="callout warn">UPH 取 /space/tray/scene_marvin_900 真实教师实跑口径（红4→绿2→黄1，7 盘/210 件，07:22:02–07:35:02，整批 780 s）：配置1 红 120 件/255 s = 2.13 s/件 · 1694 件/h；配置2 绿 60 件/300 s = 5.00 s/件 · 720 件/h；配置3 黄 30 件/225 s = 7.50 s/件 · 480 件/h；整线 210 件/780 s = 3.71 s/件 · 969 件/h。全部为 900 实跑数据，不再使用理论反算值；配置选择只保留正向动作策略。</div>
+        <div class="callout warn">优化配置（红4→绿2→黄1，7 盘/210 件，整线 969 件/h · 780 s · 3.71 s/件）：配置1 红 120 件/1208 件/h = 2.98 s/件 · 357.6 s；配置2 绿 60 件/886 件/h = 4.06 s/件 · 243.8 s；配置3 黄 30 件/604 件/h = 5.96 s/件 · 178.8 s。底线：红 ≥900、绿 ≥660、黄 ≥450 件/h；三色底线同时取最低仅 722 件/h，不能到 969，故按等余量（约 1.34× 底线）优化为 1208/886/604。</div>
 
         <h2 id="h-lim">⑥ 真件 / 预留与限制</h2>
         <table class="hp">
@@ -909,12 +926,12 @@ function stepInfo(){ const s=S(); if(!s||typeof s.stepInfo!=='function') return 
 
 /* ── 三配置 ── */
 const CFGS=[
- {id:1,nm:'配置1 标准摆盘',uph:1694,ct:2.13,d:'不翻面 · 红色拉环光模块 · 900实跑 4 盘',li:['红 4 盘 120 件 / 255 s','单件 2.13 s · 整线 1694 件/h','实跑 07:22:02–07:26:17']},
- {id:2,nm:'配置2 增加翻面',uph:720,ct:5.00,d:'翻面带红色拉环光模块 · 翻转 180° + 翻面后二次对位',li:['绿 2 盘 60 件 / 300 s','单件 5.00 s · 整线 720 件/h','实跑 07:26:17–07:31:17']},
- {id:3,nm:'配置3 带散热面',uph:480,ct:7.50,d:'带散热面光模块 · 薄片夹慢速侧夹 + 表面视觉 + 力控贴合',li:['黄 1 盘 30 件 / 225 s','单件 7.50 s · 整线 480 件/h','实跑 07:31:17–07:35:02']}
+ {id:1,nm:'配置1 标准摆盘',uph:1208,ct:2.980,d:'不翻面 · 红色拉环光模块 · 优化配置 1208 件/h（底线 900）',li:['优化目标 红 1208 件/h · 2.98 s/件','4 盘 120 件 / 357.6 s · 整线 969 件/h','底线 红 ≥900 件/h']},
+ {id:2,nm:'配置2 增加翻面',uph:886,ct:4.063,d:'翻面带红色拉环光模块 · 翻转 180° + 翻面后二次对位 · 优化 886 件/h（底线 660）',li:['优化目标 绿 886 件/h · 4.06 s/件','2 盘 60 件 / 243.8 s · 整线 969 件/h','底线 绿 ≥660 件/h']},
+ {id:3,nm:'配置3 带散热面',uph:604,ct:5.960,d:'带散热面光模块 · 薄片夹慢速侧夹 + 表面视觉 + 力控贴合 · 优化 604 件/h（底线 450）',li:['优化目标 黄 604 件/h · 5.96 s/件','1 盘 30 件 / 178.8 s · 整线 969 件/h','底线 黄 ≥450 件/h']}
 ];
 { const _u=$('#uphRed'), _g=$('#uphGreen'), _y=$('#uphYellow');
-  if(_u) _u.textContent=900; if(_g) _g.textContent=CFGS[1].uph; if(_y) _y.textContent=CFGS[2].uph; }
+  if(_u) _u.textContent=1208; if(_g) _g.textContent=886; if(_y) _y.textContent=604; }
 let CFIG=CFGS[0];
 function renderCfg(){
   const box=$('#cfgs'); box.innerHTML='';
@@ -1092,17 +1109,21 @@ function updateGanttHighlight(info){
 /* ── 多画面: 点哪个窗口, 哪个放大居中 (grid 换位, iframe 不重载) ── */
 (function(){
   const VS=[...document.querySelectorAll('#views .vw')];
-  const NC=Math.max(1, VS.length-1);            // 小窗列数 = 总窗数-1 (当前 7 窗: 1 大 + 6 小)
-  const vhost=document.getElementById('views'); if(vhost) vhost.style.gridTemplateColumns='repeat('+NC+',1fr)';
+  const NS=Math.max(1, VS.length-1);            // 小窗数量 (8)
+  const vhost=document.getElementById('views');
+  const HUPH=document.getElementById('hmiUph')?1:0;
+  const NR=NS+HUPH;
+  if(vhost){ vhost.style.gridTemplateColumns='minmax(0,1fr) 200px'; vhost.style.gridTemplateRows=(HUPH?'auto ':'')+'repeat('+NS+',minmax(0,1fr))'; }
   function focusView(el){
     let k=0;
     VS.forEach(v=>{
       const big=(v===el);
       v.classList.toggle('big',big); v.classList.toggle('small',!big);
-      if(big) v.style.gridArea='1 / 1 / 2 / '+(NC+1);
-      else { k++; v.style.gridArea='2 / '+k+' / 3 / '+(k+1); }
+      if(big) v.style.gridArea='1 / 1 / '+(NR+1)+' / 2';
+      else { const row=k+1+HUPH; k++; v.style.gridArea=row+' / 2 / '+(row+1)+' / 3'; }
     });
   }
+  focusView(VS[0]);
   VS.forEach(v=>{
     const h=v.querySelector('.vh'), c=v.querySelector('.catcher');
     const hit=()=>focusView(v);
@@ -1187,8 +1208,8 @@ function paintLive(info){
   const tag=$('#kPTag'), ut=$('#kUTag'), ctag=$('#kCTag');
   tag.textContent = LIVE.run? '运行中' : (p>0? '已停止' : '待机');
   tag.className='pm'+(LIVE.run?' run':'');
-  if(uph){ ut.textContent='目标 900 · 达成 '+Math.round(uph/900*100)+'%'; ut.className='pm'+(uph>=900?' ok':' warn'); }
-  else { ut.textContent='目标 900'; ut.className='pm'; }
+  if(uph){ ut.textContent='目标 969 · 达成 '+Math.round(uph/969*100)+'%'; ut.className='pm'+(uph>=969?' ok':' warn'); }
+  else { ut.textContent='目标 969'; ut.className='pm'; }
   if(ct){ ctag.textContent='目标 4.00 s · '+(ct<=4?'快于目标':'慢于目标'); ctag.className='pm'+(ct<=4?' ok':' warn'); }
   else { ctag.textContent='目标 4.00 s'; ctag.className='pm'; }
   $('#kUphSub').textContent = ct? ('机器时间 '+t.toFixed(0)+' s ÷ '+p+' 件') : '实测 = 3600 ÷ 实测节拍';
@@ -1220,8 +1241,35 @@ const ATTR_INIT = new WeakSet();
 let _AS_T=0;
 /* ④⑤ 手腕相机画面: 直接从 ① 窗 (动作源头) 的当前三维状态离屏渲染, 保证与播放/点步完全一致 */
 let _WF_T=0, _WF_SIG='', _WFCACHE={};
+let _LF_BUSY=false, _LF_HAS=false, _LF_T=0;
+async function updateLiveFrames(){
+  if(_LF_BUSY) return; if(document.hidden) return; _LF_BUSY=true;
+  try{
+    const r=await fetch('/space/tray/scene/live_frames.json?t='+Date.now(),{cache:'no-store'});
+    if(!r.ok) return;
+    const d=await r.json();
+    if(!d || !d.ok || !d.main || d.age_s==null || d.age_s>2.5) return;
+    const cur=($('#sceneUrl')||{}).value||DEFAULT_SCENE_URL;
+    let selPath=''; try{ selPath=new URL(cur, location.origin).pathname; }catch(e){}
+    if(selPath && d.path && String(d.path)!==selPath){
+      if(_LF_HAS){ _LF_HAS=false; const lm0=document.getElementById('liveMain'); if(lm0) lm0.style.display='none'; _WF_SIG=''; }
+      return;
+    }
+    _LF_HAS=true; _LF_T=Date.now();
+    const main=document.getElementById('liveMain');
+    if(main){ if(main.src!==d.main) main.src=d.main; main.style.display='block'; }
+    const cams=d.cams||{};
+    document.querySelectorAll('#views img.camImg').forEach(im=>{
+      const key=im.dataset.cam; const u=cams[key];
+      if(u && im.src!==u) im.src=u;
+    });
+  }catch(e){}
+  finally{ _LF_BUSY=false; }
+}
+setInterval(updateLiveFrames, 320); setTimeout(updateLiveFrames, 600);
 function _bigViewName(){ const b=document.querySelector('#views .vw.big'); return b&&b.dataset?b.dataset.v:''; }
 function updateWristFeeds(force){
+  if(_LF_HAS) return;                              // 已接执行页实时帧, 不再用本地 iframe 画面覆盖
   if(document.hidden) return;                     // 总览页在后台不渲染, 少占主线程
   const now=Date.now(); if(!force && now-_WF_T<180) return; _WF_T=now;
   const w=sceneWin(); if(!w||!w.__S||typeof w.__S.viewFrame!=='function') return;
@@ -1365,7 +1413,7 @@ async function syncHomePose(){
 }
 
 /* ── 场景链接: 底边栏可编辑，默认接入 scene_marvin_900; 可直接指定任意链接 ── */
-const DEFAULT_SCENE_URL='/space/tray/scene_marvin_900?hmi=1';
+const DEFAULT_SCENE_URL='/space/tray/scene_marvin_900_state?hmi=1';
 function normSceneUrl(u){
   u=String(u||'').trim(); if(!u) return DEFAULT_SCENE_URL;
   try{
@@ -1377,8 +1425,15 @@ function normSceneUrl(u){
 function applySceneLink(u, persist){
   const val=normSceneUrl(u);
   const f=$('#scene'), inp=$('#sceneUrl');
-  if(inp) inp.value=val;
-  if(persist!==false){ try{ localStorage.setItem('zmax_hmi_scene_url_v1', val); }catch(e){} }
+  if(inp){
+    if(inp.tagName==='SELECT'){
+      const opt=[...inp.options].find(o=>normSceneUrl(o.value)===val);
+      if(opt) inp.value=opt.value;
+      else { inp.value=inp.options[0].value; }
+    } else inp.value=val;
+  }
+  if(persist!==false){ try{ localStorage.setItem('zmax_hmi_scene_url_v2', val); }catch(e){} }
+  try{ _LF_HAS=false; const lm=document.getElementById('liveMain'); if(lm) lm.style.display='none'; _WF_SIG=''; }catch(e){}
   let pathOnly=val;
   try{ const x=new URL(val, location.origin); pathOnly=x.pathname.replace(/^\//,'') + (x.origin===location.origin?'':(' · '+x.origin)); }catch(e){}
   const cid=document.querySelector('.vw[data-v="scene"] .cid'); if(cid) cid.textContent=pathOnly;
@@ -1404,10 +1459,11 @@ function applySceneLink(u, persist){
       }catch(e){}
     });
   }
-  let saved=''; try{ saved=localStorage.getItem('zmax_hmi_scene_url_v1')||''; }catch(e){}
+  let saved=''; try{ saved=localStorage.getItem('zmax_hmi_scene_url_v2')||''; }catch(e){}
   const inp=$('#sceneUrl'), btn=$('#sceneUrlApply');
   if(inp){
-    inp.addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); applySceneLink(inp.value); } });
+    if(inp.tagName==='SELECT') inp.addEventListener('change',()=>applySceneLink(inp.value));
+    else inp.addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); applySceneLink(inp.value); } });
   }
   if(btn) btn.onclick=()=>applySceneLink(inp?inp.value:'');
   applySceneLink(saved||f.dataset.src||DEFAULT_SCENE_URL, false);

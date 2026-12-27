@@ -71,9 +71,11 @@ def main():
     args = ap.parse_args()
     from ultralytics import YOLO
     model = YOLO(args.weights)
+    _single_cls = len(getattr(model, "names", {}) or {}) <= 1
     metas = sorted(glob.glob(os.path.join(args.data, "meta", args.split, "*.json")))
     n_gt = n_det = n_tp = 0
     errs, xyerrs, zerrs, yawerrs, kperr, cls_ok, cls_n = [], [], [], [], [], 0, 0
+    bycam = {}
     vis_saved = 0
     for mf in metas:
         meta = json.load(open(mf))
@@ -86,12 +88,17 @@ def main():
             confs = res.boxes.conf.cpu().numpy()
             clss = res.boxes.cls.cpu().numpy().astype(int)
             kxy = res.keypoints.xy.cpu().numpy()
+            _ztop_cam = 36.0 if str(meta.get("camera")) == "ringB" else 10.0
             for i in range(len(bxy)):
-                out = lift_3d_box(kxy[i], clss[i], K, Rwc, twc)
+                out = lift_3d_box(kxy[i], clss[i], K, Rwc, twc,
+                                  plane_override=(_ztop_cam if _single_cls else None))
                 dets.append({"bbox": bxy[i].tolist(), "conf": float(confs[i]), "cls": int(clss[i]),
                              "kps": kxy[i].tolist(), **out})
         gts = meta["items"]
         n_gt += len(gts); n_det += len(dets)
+        _cam = str(meta.get("camera") or "?")
+        _bc = bycam.setdefault(_cam, {"gt": 0, "det": 0, "tp": 0, "errs": []})
+        _bc["gt"] += len(gts); _bc["det"] += len(dets)
         vis = im.copy() if (args.vis and vis_saved < 3) else None
         if vis is not None:
             for d in dets:
@@ -124,18 +131,24 @@ def main():
                 n_tp += 1
                 ce = d["center"] - np.array(g["center_world"])
                 errs.append(float(np.linalg.norm(ce)))
+                _bc["tp"] += 1; _bc["errs"].append(float(np.linalg.norm(ce)))
                 xyerrs.append(float(np.hypot(ce[0], ce[1])))
                 zerrs.append(float(abs(ce[2])))
                 yawerrs.append(yaw_err_deg(d["yaw"], g["yaw"]))
                 kperr.append(float(np.mean(np.linalg.norm(np.array(d["kps"]) - np.array(g["kps"]), axis=1))))
                 cls_n += 1
-                cls_ok += int((g["kind"] == "pan" and d["cls"] == 0) or (g["kind"] == "tray" and d["cls"] == 1))
+                if _single_cls:
+                    # 单类: 类别由相机视野几何决定 (ringB 后灰桌方盘 / ringF 前 tray), 不是模型输出
+                    _dk = "pan" if _ztop_cam > 20 else "tray"
+                    cls_ok += int(g["kind"] == _dk)
+                else:
+                    cls_ok += int((g["kind"] == "pan" and d["cls"] == 0) or (g["kind"] == "tray" and d["cls"] == 1))
         if vis is not None:
             cv2.imwrite(args.vis + "_%02d.jpg" % vis_saved, vis); vis_saved += 1
     P = n_tp / max(n_det, 1); R = n_tp / max(n_gt, 1)
     out = {
         "weights": os.path.relpath(args.weights, ROOT), "split": args.split, "images": len(metas),
-        "classes": {"0": "module_pan", "1": "module_tray"},
+        "classes": {str(k): v for k, v in (getattr(model, "names", {}) or {}).items()},
         "gt": n_gt, "det": n_det, "tp": n_tp,
         "precision": round(P, 4), "recall": round(R, 4),
         "f1": round(2 * P * R / max(P + R, 1e-9), 4),
@@ -147,6 +160,11 @@ def main():
         "z_err_mm": {"mean": round(float(np.mean(zerrs)), 2), "p90": round(float(np.percentile(zerrs, 90)), 2)},
         "yaw_err_deg": {"mean": round(float(np.mean(yawerrs)), 2), "p90": round(float(np.percentile(yawerrs, 90)), 2)},
         "kp_2d_err_px": {"mean": round(float(np.mean(kperr)), 2), "p90": round(float(np.percentile(kperr, 90)), 2)},
+        "by_camera": {k: {"gt": v["gt"], "det": v["det"], "tp": v["tp"],
+                          "recall": round(v["tp"] / max(v["gt"], 1), 4),
+                          "precision": round(v["tp"] / max(v["det"], 1), 4),
+                          "center_err_mm_mean": round(float(np.mean(v["errs"])), 2) if v["errs"] else None}
+                      for k, v in sorted(bycam.items())},
     }
     print(json.dumps(out, ensure_ascii=False, indent=2))
     outp = args.out or os.path.join(args.data, "eval_%s.json" % args.split)

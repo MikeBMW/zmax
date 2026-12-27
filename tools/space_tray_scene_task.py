@@ -48,12 +48,18 @@ def _attach_wp_pose(wps, yaw_deg=0.0):
     return wps
 
 
+def _source_pans(d):
+    """当前源方盘: 有后灰桌中间两盘(table_gray)只用它们; 旧标准场景退回黄桌 table"""
+    sp = (d.get("pan", {}).get("stack_pos") or [])
+    gray = [s for s in sp if s.get("on") == "table_gray"]
+    return gray if gray else [s for s in sp if s.get("on") == "table"]
+
+
 def _table_pan_ids(d):
-    """桌面方盘的真 id (tab0..tab3) ← 按坐标匹配, 供页面按盘的实时位姿摆模块"""
+    """源方盘的真 id ← 按坐标匹配, 供页面按盘的实时位姿摆模块"""
     m = {}
-    for s in (d.get("pan", {}).get("stack_pos") or []):
-        if s.get("on") == "table":
-            m[tuple(round(float(v), 1) for v in s["xyz"])] = s["id"]
+    for s in _source_pans(d):
+        m[tuple(round(float(v), 1) for v in s["xyz"])] = s["id"]
     return m
 
 
@@ -93,9 +99,7 @@ def task_plan(n=None, occ=None):
 
     # 编号口径: 先按「侧」再按 x 排, D1..D4 (右臂侧两个先编), T1/T2 同理
     pans = []
-    for st in (d.get("pan", {}).get("stack_pos") or []):
-        if st.get("on") != "table":
-            continue
+    for st in _source_pans(d):
         pans.append({"id": st["id"], "xyz": st["xyz"],
                      "side": "R" if st["xyz"][1] < d["table"]["pos_mm"][1] else "L"})
     pans.sort(key=lambda o: (0 if o["side"] == "R" else 1, o["xyz"][0]))
@@ -302,9 +306,7 @@ def task_plan2(occ="", n="", src="", limit=0, plabel="摆盘"):
     ts, ps = d["tray"]["spec"], d["pan"]["spec"]
     tbl_y = d["table"]["pos_mm"][1]
     pans = []
-    for stt in (d["pan"].get("stack_pos") or []):
-        if stt.get("on") != "table":
-            continue
+    for stt in _source_pans(d):
         pans.append({"id": stt["id"], "xyz": stt["xyz"],
                      "side": "R" if stt["xyz"][1] < tbl_y else "L"})
     pans.sort(key=lambda q: (0 if q["side"] == "R" else 1, q["xyz"][0]))
@@ -430,6 +432,213 @@ def task_plan2(occ="", n="", src="", limit=0, plabel="摆盘"):
                      "每件 吸住→抬 50 →移→降→摆, 水平位移只在槽面 +50 安全层"),
             "safe_all": all(st_["safe_ok"] for sp in sides for st_ in sp["steps"]),
             "src": "scene_payload() 的 tray 槽位 + 桌面方盘 12 槽位 (与页面 panSlotWorld/traySlotWorld 同式)"}
+
+
+def _alt_pick_row_window(pool, side, n):
+    """从空槽 pool 里挑同一排连续 n 槽 (与页面 _pickRowWindow 同口径)."""
+    rows = {}
+    for s in pool:
+        rows.setdefault(s["rc"][0], []).append(s)
+    best = None
+    for r in sorted(rows):
+        arr = sorted(rows[r], key=lambda s: s["rc"][1])
+        for j in range(0, len(arr) - n + 1):
+            w = arr[j:j + n]
+            if any(w[k]["rc"][1] != w[0]["rc"][1] + k for k in range(1, n)):
+                continue
+            score = w[0]["xyz"][1] + w[-1]["xyz"][1]
+            if best is None or (score < best[0] if side == "R" else score > best[0]):
+                best = (score, w)
+    return best[1] if best else None
+
+
+def _alt_alloc_single_tray(free_slots, srcR, srcL, r4, l4):
+    pool = [dict(s) for s in free_slots]
+    R, L = [], []
+    def take(w):
+        for s in w or []:
+            for i, p in enumerate(pool):
+                if p["rc"][0] == s["rc"][0] and p["rc"][1] == s["rc"][1]:
+                    pool.pop(i)
+                    break
+    needR = len(srcR) >= (4 if r4 else 1)
+    needL = len(srcL) >= (4 if l4 else 1)
+    if r4 and needR:
+        w = _alt_pick_row_window(pool, "R", 4)
+        if w:
+            R.extend(w); take(w)
+    if l4 and needL:
+        w = _alt_pick_row_window(pool, "L", 4)
+        if w:
+            L.extend(w); take(w)
+    if (not r4) and needR and pool:
+        pool.sort(key=lambda s: (s["xyz"][1], s["rc"][0], s["rc"][1]))
+        R.append(pool[0]); take([pool[0]])
+    if (not l4) and needL and pool:
+        pool.sort(key=lambda s: (-s["xyz"][1], -s["rc"][0], -s["rc"][1]))
+        L.append(pool[0]); take([pool[0]])
+    return R, L
+
+
+def _alt_red4_batches(src, slots):
+    """服务端复刻页面 _red4Batches: 源盘连续 4 件 + tray 同排连续 4 空槽."""
+    PMIN, PMAX = 24.0, 40.0
+    rem = sorted([dict(x) for x in src], key=lambda a: a["xyz"][1])
+    used, out = set(), []
+    while len(rem) >= 4:
+        wi, wp = -1, 0.0
+        for i in range(0, len(rem) - 3):
+            ys = [rem[i + k]["xyz"][1] for k in range(4)]
+            gp = [ys[k + 1] - ys[k] for k in range(3)]
+            p = sum(gp) / 3.0
+            if p < PMIN - 0.2 or p > PMAX + 0.2:
+                continue
+            if all(abs(v - p) <= 1.0 for v in gp):
+                wi, wp = i, p
+                break
+        if wi < 0:
+            break
+        best = None
+        rows = {}
+        for s in slots:
+            key = (s["rc"][0], s["rc"][1])
+            if key in used:
+                continue
+            rows.setdefault(s["rc"][0], []).append(s)
+        for r in sorted(rows):
+            arr = sorted(rows[r], key=lambda s: s["rc"][1])
+            for j in range(0, len(arr) - 3):
+                cols = arr[j:j + 4]
+                if any(cols[k]["rc"][1] != cols[0]["rc"][1] + k for k in range(1, 4)):
+                    continue
+                sy = [c["xyz"][1] for c in cols]
+                gp = [sy[k + 1] - sy[k] for k in range(3)]
+                pp = sum(gp) / 3.0
+                if pp < PMIN - 0.2 or pp > PMAX + 0.2:
+                    continue
+                if not all(abs(v - pp) <= 1.0 for v in gp):
+                    continue
+                score = sy[0] + sy[3]
+                if best is None or score > best[2]:
+                    best = (cols, pp, score)
+        if not best:
+            break
+        items = rem[wi:wi + 4]
+        out.append({"items": items, "slots": best[0], "pitch_src": round(wp, 3),
+                    "pitch_dst": round(best[1], 3)})
+        for it in items:
+            for k, r in enumerate(rem):
+                if r is it:
+                    rem.pop(k); break
+        for s in best[0]:
+            used.add((s["rc"][0], s["rc"][1]))
+    return out
+
+
+def alt_plan(payload):
+    """7盘上料每拍的服务端规划 (模式 mode='alt_piece').
+
+    输入来自页面 YOLO 映射后的源件/空槽 (观测), 这里完成:
+      · 单 tray 左右臂槽位分配
+      · ee4 连续 4 件/4 空槽分批, 航点抬升/绕行高度
+      · 单吸盘/薄片夹爪单件取放航点
+    输出给页面执行器直接消费, 页面不再自己 _red4Batches / _allocAltRedSlots。
+    """
+    payload = payload if isinstance(payload, dict) else {}
+    kind = str(payload.get("kind") or "red").lower()
+    single_tray = bool(payload.get("single_tray"))
+    sides_in = payload.get("sides") or {}
+    free_slots = payload.get("free_slots") or []
+    cup_in = payload.get("cup") or {}
+    LIFT = float(payload.get("lift_mm") or 50.0)
+    HOP4 = float(payload.get("hop4_z") or 380.0)
+
+    def norm_slots(arr):
+        out = []
+        for s in (arr or []):
+            try:
+                out.append({"rc": [int(s["rc"][0]), int(s["rc"][1])],
+                            "xyz": [float(s["xyz"][0]), float(s["xyz"][1]), float(s["xyz"][2])],
+                            "id": s.get("id") or "R_tray1"})
+            except Exception:
+                continue
+        return out
+
+    def norm_src(arr):
+        out = []
+        for s in (arr or []):
+            try:
+                out.append({"mid": s.get("mid"), "pan_id": s.get("pan_id"), "k": s.get("k"),
+                            "xyz": [float(s["xyz"][0]), float(s["xyz"][1]), float(s["xyz"][2])]})
+            except Exception:
+                continue
+        out.sort(key=lambda a: a["xyz"][1])
+        return out
+
+    sides_n = {sd: {"src": norm_src((sides_in.get(sd) or {}).get("src")),
+                    "slots": norm_slots((sides_in.get(sd) or {}).get("slots")),
+                    "tool": (sides_in.get(sd) or {}).get("tool") or "single"} for sd in ("R", "L")}
+    if single_tray:
+        sR, sL = _alt_alloc_single_tray(norm_slots(free_slots), sides_n["R"]["src"], sides_n["L"]["src"],
+                                        sides_n["R"]["tool"] == "ee4", sides_n["L"]["tool"] == "ee4")
+        sides_n["R"]["slots"] = norm_slots(sR)
+        sides_n["L"]["slots"] = norm_slots(sL)
+
+    out_sides = []
+    for sd in ("R", "L"):
+        sin = sides_n[sd]
+        tool = sin["tool"]
+        src, slots = sin["src"], sin["slots"]
+        cup = float(cup_in.get(sd) or (100.6 if tool == "ee4" else 86.6))
+        batches, pieces = [], []
+        if tool == "ee4":
+            bs = _alt_red4_batches(src, slots)[:1]       # 每拍一批 4 件 (与页面 limit=4 同口径)
+            for b in bs:
+                its = sorted(b["items"], key=lambda a: a["xyz"][1])
+                sls = sorted(b["slots"], key=lambda a: a["xyz"][1])
+                cx = sum(x["xyz"][0] for x in its) / 4.0
+                cy = sum(x["xyz"][1] for x in its) / 4.0
+                cz = sum(x["xyz"][2] for x in its) / 4.0
+                dx = sum(x["xyz"][0] for x in sls) / 4.0
+                dy = sum(x["xyz"][1] for x in sls) / 4.0
+                dz = sum(x["xyz"][2] for x in sls) / 4.0
+                zP, zL, zS = cz + cup, cz + cup + LIFT, dz + cup
+                zO = zS + LIFT
+                batches.append({
+                    "items": its, "slots": sls,
+                    "pitch_src": b["pitch_src"], "pitch_dst": b["pitch_dst"],
+                    "waypoints": {
+                        "pick4": [round(cx, 3), round(cy, 3), round(zP, 3)],
+                        "lift4": [round(cx, 3), round(cy, 3), round(zL, 3)],
+                        "over4": [round(dx, 3), round(dy, 3), round(zO, 3)],
+                        "place4": [round(dx, 3), round(dy, 3), round(zS, 3)],
+                        "retreat4": [round(dx, 3), round(dy, 3), round(zO, 3)],
+                        "hop_z": round(max(zL, HOP4), 3),
+                    },
+                    "cup_mm": cup,
+                })
+        else:
+            n = 1 if (kind in ("red", "yellow", "green")) else min(len(src), len(slots))
+            for i in range(min(n, len(src), len(slots))):
+                p, s = src[i]["xyz"], slots[i]["xyz"]
+                zP, zL, zS = p[2] + cup, p[2] + cup + LIFT, s[2] + cup
+                zO = zS + LIFT
+                pieces.append({
+                    "item": src[i], "slot": slots[i], "cup_mm": cup,
+                    "waypoints": {
+                        "approach": [p[0], p[1], zL], "pick": [p[0], p[1], zP],
+                        "lift": [p[0], p[1], zL], "over": [s[0], s[1], zO],
+                        "place": [s[0], s[1], zS], "retreat": [s[0], s[1], zO],
+                    },
+                })
+        n_piece = len(batches) * 4 + len(pieces)
+        out_sides.append({"side": sd, "arm": sd, "tool": tool, "cup_mm": cup,
+                          "n": n_piece, "batches": batches, "pieces": pieces,
+                          "src_n": len(src), "slot_n": len(slots)})
+    return {"ok": True, "mode": "alt_piece", "kind": kind, "single_tray": single_tray,
+            "service": "task_plan", "service_path": "/space/plan/task_plan",
+            "n_mod": sum(s["n"] for s in out_sides), "sides": out_sides,
+            "note": "服务端规划: 源件/空槽来自页面 YOLO 观测; 分批/槽位分配/取放航点均由服务端算出, 页面直接执行"}
 
 
 def plan_bytes(occ="", n="", src=""):

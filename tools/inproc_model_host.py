@@ -45,7 +45,11 @@ def warm_all(sync=False):
     def _run():
         _HOST["warming"] = True
         cwd0 = os.getcwd()
+        _only = [x.strip() for x in (os.environ.get("ZMAX_INPROC_WARM_ONLY") or "").split(",") if x.strip()]
         for name in ("yolo", "smolvla", "intact"):
+            if _only and name not in _only:
+                _log("warmup skip", name, "(ZMAX_INPROC_WARM_ONLY=%s)" % ",".join(_only))
+                continue
             mod = _HOST["mods"].get(name)
             if mod is None:
                 continue

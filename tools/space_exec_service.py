@@ -52,7 +52,7 @@ def status_payload():
             "status": "GET /space/skill/exec",
             "joint": "POST /space/skill/exec {op:joint,side,q|q_deg,dur_ms}",
             "tcp": "POST /space/skill/exec {op:tcp,side,xyz,dur_ms}",
-            "action": "POST /space/skill/exec {op:action,action,limit,wait}",
+            "action": "POST /space/skill/exec {op:action,action:vision|load_red|load_green|flip|handover|toolchange|stop|reset,theta,sides,target_type,limit,wait}",
         },
     }
 
@@ -100,17 +100,52 @@ def exec_api(body):
             action = str(body.get("action") or "").lower()
             if action in ("load", "red", "上料"):
                 action = "load_red"
-            elif action in ("flip", "green", "flip_load", "上料翻面"):
+            elif action in ("green", "flip_load", "上料翻面"):
                 action = "load_green"
             elif action in ("vis", "视觉引导"):
                 action = "vision"
             elif action in ("model", "model_load", "model_place", "模型摆盘", "模型动作摆盘"):
                 action = "load_model"
-            if action not in ("vision", "load_red", "load_green", "load_model", "load_intact", "stop", "reset"):
-                raise ValueError("action must be vision|load_red|load_green|load_model|load_intact|stop|reset")
+            elif action in ("flip", "flip_motor", "set_flip", "翻转电机"):
+                action = "flip"
+            elif action in ("handover", "swap_pan", "change_pan", "换盘"):
+                action = "handover"
+            elif action in ("toolchange", "change_tool", "tool_change", "换夹", "换吸盘"):
+                action = "toolchange"
+            elif action in ("tray_swap", "tray_swap_run", "swaptray", "换tray"):
+                action = "tray_swap"
+            elif action in ("prepare_yellow", "yellow_prep", "黄盘准备"):
+                action = "prepare_yellow"
+            elif action in ("alt_piece", "alt", "双拍"):
+                action = "alt_piece"
+            elif action in ("model_piece", "model_alt_piece", "模型单拍"):
+                action = "model_piece"
+            elif action in ("scene_state", "runtime_state", "状态"):
+                action = "scene_state"
+            elif action in ("record_start", "teacher_rec_start", "开启记录"):
+                action = "record_start"
+            elif action in ("record_stop", "teacher_rec_stop", "停止记录"):
+                action = "record_stop"
+            elif action in ("student_cycle", "学生闭环"):
+                action = "student_cycle"
+            if action not in ("vision", "load_red", "load_green", "load_model", "load_intact",
+                              "flip", "handover", "toolchange", "tray_swap", "prepare_yellow",
+                              "alt_piece", "model_piece", "scene_state", "record_start", "record_stop",
+                              "student_cycle", "teacher_start", "teacher_stop",
+                              "student_start", "student_stop", "stop", "reset"):
+                raise ValueError("action must be vision|load_red|load_green|load_model|load_intact|flip|handover|toolchange|tray_swap|prepare_yellow|alt_piece|scene_state|record_start|record_stop|student_cycle|teacher_start|teacher_stop|student_start|student_stop|stop|reset")
             kw = {"action": action, "source": "VEH.5.271"}
+            _lane = str(body.get("lane") or "").strip().lower()
+            if _lane in ("teacher", "student"):
+                kw["lane"] = _lane
+            elif action == "student_cycle":
+                kw["lane"] = "student"
             if body.get("limit") is not None:
                 kw["limit"] = max(0, int(body.get("limit") or 0))
+            for _k in ("theta", "deg", "side", "sides", "target_type", "target", "kind", "ring", "op", "no_plan"):
+                if body.get(_k) is not None:
+                    _kk = "piece_kind" if _k == "kind" else _k   # submit(kind=...) 保留参数名冲突
+                    kw[_kk] = body.get(_k)
             c = CMD.submit("action", **kw)
         else:
             raise ValueError("unknown op: %r (use joint|tcp|action)" % op)

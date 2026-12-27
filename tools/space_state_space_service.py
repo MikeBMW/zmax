@@ -29,6 +29,11 @@ except Exception:                                                  # noqa: BLE00
 ROOT = os.path.dirname(_HERE)
 FLOW_PATH = os.path.join(ROOT, "data", "database", "zmax", "sources", "canvas", "state_space_obs.json")
 HOOK_PATH = os.path.join(ROOT, "zmax_data", "state_space_hooks.json")
+# 节点挂载: 把 /space/structure 的三层结构条目(工艺/功能/服务)映射到画布节点。
+# 独立文件, 不改 hook 状态/画布 JSON; 挂载不自动启用 hook。
+MOUNT_PATH = os.path.join(ROOT, "zmax_data", "state_space_node_mounts.json")
+_CATALOG_CACHE = {"t": 0.0, "data": None}
+_CATALOG_TTL = 5.0
 # 当前启用节点的真实数据流依赖边 (来源: _run_vision/_run_load/_run_flip 的 MB.put inputs_from
 # + INTACT 链 _bus_upstream 真实传参; 页面高亮与 nodes.json active_flow 都以此为准)
 ACTIVE_FLOW_EDGES = [
@@ -70,6 +75,7 @@ ACTIVE_FLOW_EDGES = [
     ("VEH.5.522", "VEH.5.271", "总调度仲裁 → 动作执行器"),
 ]
 STATE_DIR = os.path.join(ROOT, "zmax_data", "state_space")
+FUSION_LOG_PATH = os.path.join(ROOT, "zmax_data", "state_space_fusion.jsonl")
 FRAMES_PATH = os.path.join(STATE_DIR, "scene_vision_frames.json")
 RUN_PATH = os.path.join(STATE_DIR, "last_run.json")
 EXEC_PATH = os.path.join(STATE_DIR, "executor_last.json")
@@ -187,6 +193,248 @@ def _save_registry(reg):
     })
 
 
+def _fn_category(fn_id):
+    s = str(fn_id or "")
+    for token, name in (("-PERC-", "感知类"), ("-PLAN-", "规划类"), ("-EXEC-", "执行类"),
+                        ("-INTERACT-", "交互类"), ("-SAFE-", "安全类")):
+        if token in s:
+            return name
+    return "其他"
+
+
+def _mount_catalog(force=False):
+    """从 /space/structure 读三层结构, 生成节点挂载目录 (带缓存)。"""
+    now = time.time()
+    if not force and _CATALOG_CACHE.get("data") is not None \
+            and now - float(_CATALOG_CACHE.get("t") or 0) < _CATALOG_TTL:
+        return _CATALOG_CACHE["data"]
+    import space_structure_page as SP
+    p = SP.structure_payload()
+    label_defs = p.get("labels") or []
+    label_by = {str(x.get("id")): x for x in label_defs if x.get("id")}
+    fn_labels = p.get("function_labels") or {}
+    items = []
+
+    def add_item(kind, kid, name, group_key, group_title, kind_label, labels=None,
+                 status="", desc="", meta=""):
+        items.append({
+            "key": kind + ":" + str(kid), "kind": kind, "kind_label": kind_label,
+            "id": str(kid), "name": str(name or kid),
+            "group_key": group_key, "group_title": group_title,
+            "labels": labels or [], "status": str(status or ""),
+            "desc": str(desc or "")[:800], "meta": str(meta or ""),
+        })
+
+    # 第一层 工艺 / 流程
+    for f in (p.get("flows") or []):
+        fid = f.get("flow_id") or ""
+        if not fid:
+            continue
+        desc = "组成: %s | 说明: %s" % (f.get("composition") or "", f.get("note") or "")
+        add_item("flow", fid, f.get("name") or fid, "flow", "工艺 · 第一层", "工艺",
+                 status=f.get("scope_label") or "场景流程", desc=desc)
+    # 第二层 功能 (场景功能; label 作为能力标签跟着显示)
+    flow_funcs = p.get("functions") or []
+    for f in sorted(flow_funcs, key=lambda x: (["感知类", "规划类", "执行类", "交互类", "安全类", "其他"].index(
+            _fn_category(x.get("fn_id"))) if _fn_category(x.get("fn_id")) in
+            ["感知类", "规划类", "执行类", "交互类", "安全类", "其他"] else 6,
+            str(x.get("fn_id") or ""))):
+        fid = f.get("fn_id") or ""
+        if not fid:
+            continue
+        cat = _fn_category(fid)
+        lids = [str(x) for x in (fn_labels.get(fid) or []) if str(x) in label_by]
+        labels = [{"id": x, "name": label_by[x].get("name") or x} for x in lids]
+        desc = "输入: %s | 输出: %s | 判据: %s | 状态: %s" % (
+            f.get("input") or "", f.get("output") or "", f.get("criteria") or "",
+            f.get("status") or f.get("note_state") or "")
+        add_item("function", fid, f.get("name") or fid, "function:" + cat,
+                 "功能 · " + cat, "功能", labels=labels,
+                 status=f.get("status") or f.get("note_state") or "", desc=desc,
+                 meta=f.get("system_name") or f.get("system") or "")
+    # 第三层 服务
+    svc_order = {"算法服务": 0, "策略服务": 1, "学习服务": 2, "数据服务": 3, "接口服务": 4}
+    for s in sorted((p.get("services") or []), key=lambda x: (
+            svc_order.get(x.get("svc_type_label") or "", 9), str(x.get("svc_id") or ""))):
+        sid = s.get("svc_id") or ""
+        if not sid:
+            continue
+        tl = s.get("svc_type_label") or s.get("svc_type") or "服务"
+        desc = "接口: %s | 来源: %s | 状态: %s" % (
+            s.get("endpoint") or "", s.get("source") or "", s.get("status") or "")
+        add_item("service", sid, s.get("name") or sid, "service:" + str(tl),
+                 "服务 · " + str(tl), "服务", status=s.get("status") or "", desc=desc,
+                 meta=s.get("svc_type") or "")
+
+    # 分组按场景顺序排 (工艺 → 功能感知/规划/执行/交互/安全 → 服务算法/策略/学习/数据/接口)
+    gorder = {"flow": 0, "function:感知类": 1, "function:规划类": 2, "function:执行类": 3,
+              "function:交互类": 4, "function:安全类": 5, "function:其他": 6,
+              "service:算法服务": 7, "service:策略服务": 8, "service:学习服务": 9,
+              "service:数据服务": 10, "service:接口服务": 11}
+    group_map = {}
+    for it in items:
+        gk = it["group_key"]
+        if gk not in group_map:
+            group_map[gk] = {"key": gk, "title": it["group_title"], "kind_label": it["kind_label"], "items": []}
+        group_map[gk]["items"].append(it)
+    groups = sorted(group_map.values(), key=lambda g: (gorder.get(g["key"], 99), g["title"]))
+    for gi, g in enumerate(groups):
+        g["title"] = g["title"] + " (" + str(len(g["items"])) + ")"
+        g["order"] = gi
+    catalog = {
+        "ok": True,
+        "source": "/space/structure",
+        "generated_at": _now_iso(),
+        "labels": [{"id": x.get("id"), "name": x.get("name") or "", "desc": x.get("desc") or ""}
+                   for x in label_defs],
+        "function_labels": fn_labels,
+        "groups": groups,
+        "items": items,
+        "n": len(items),
+        "counts": {"flow": sum(1 for x in items if x["kind"] == "flow"),
+                   "function": sum(1 for x in items if x["kind"] == "function"),
+                   "service": sum(1 for x in items if x["kind"] == "service")},
+        "note": "挂载 = 把 /space/structure 的工艺/功能/服务映射到节点, 独立持久化, 不自动启用 hook",
+    }
+    _CATALOG_CACHE["t"] = now
+    _CATALOG_CACHE["data"] = catalog
+    return catalog
+
+
+def _read_mounts():
+    if not os.path.isfile(MOUNT_PATH):
+        return {}
+    try:
+        with open(MOUNT_PATH, encoding="utf-8") as f:
+            j = json.load(f)
+        nodes = j.get("nodes") if isinstance(j, dict) else {}
+        if not isinstance(nodes, dict):
+            return {}
+        out = {}
+        for nid, keys in nodes.items():
+            if isinstance(keys, list):
+                out[str(nid)] = [str(k) for k in keys if isinstance(k, str) and k]
+        return out
+    except Exception:                                             # noqa: BLE001
+        return {}
+
+
+def _ensure_mounts(flow_nodes=None):
+    """保证每个画布节点有个挂载列表 (可能为空); 清理孤儿节点。"""
+    with LOCK:
+        if flow_nodes is None:
+            _, flow_nodes, _ = _load_flow()
+        mounts = _read_mounts()
+        live = {str(n["id"]) for n in flow_nodes}
+        changed = False
+        for nid in list(mounts.keys()):
+            if nid not in live:
+                mounts.pop(nid, None)
+                changed = True
+        for nid in live:
+            if nid not in mounts:
+                mounts[nid] = []
+        if changed:
+            _save_mounts(mounts)
+        return mounts
+
+
+def _save_mounts(mounts):
+    clean = {str(nid): [str(k) for k in (keys or []) if isinstance(k, str) and k]
+             for nid, keys in (mounts or {}).items() if keys}
+    _atomic_write(MOUNT_PATH, {
+        "version": 1,
+        "service": "/space/state-space",
+        "source": "/space/structure",
+        "updated_at": _now_iso(),
+        "nodes": clean,
+    })
+
+
+def _mount_view(keys, by_key):
+    out = []
+    for key in keys or []:
+        it = by_key.get(key)
+        if it:
+            out.append({"key": key, "kind": it.get("kind"), "kind_label": it.get("kind_label"),
+                        "id": it.get("id"), "name": it.get("name"),
+                        "labels": it.get("labels") or [], "group_title": it.get("group_title"),
+                        "status": it.get("status") or ""})
+        else:
+            out.append({"key": key, "kind": "unknown", "kind_label": "未知",
+                        "id": key, "name": key, "labels": [], "group_title": "", "status": ""})
+    return out
+
+
+def mounts_payload():
+    with LOCK:
+        _, flow_nodes, _ = _load_flow()
+        mounts = _ensure_mounts(flow_nodes)
+        cat = _mount_catalog()
+        by_key = {it["key"]: it for it in cat.get("items", [])}
+        nodes, total = {}, 0
+        for n in flow_nodes:
+            nid = str(n["id"])
+            keys = mounts.get(nid) or []
+            if keys:
+                vs = _mount_view(keys, by_key)
+                nodes[nid] = vs
+                total += len(vs)
+        return {
+            "ok": True,
+            "service": "/space/state-space",
+            "source": "/space/structure",
+            "registry": os.path.relpath(MOUNT_PATH, ROOT),
+            "n": total,
+            "n_nodes_mounted": len(nodes),
+            "nodes": nodes,
+            "catalog_n": cat.get("n"),
+            "updated_at": _now_iso(),
+        }
+
+
+def mount_node(node_id, key=None, op="toggle"):
+    """挂载/取消挂载: node_id + structure item key (flow:ID / function:FN-... / service:SVC-...)."""
+    with LOCK:
+        _, flow_nodes, _ = _load_flow()
+        live = {str(n["id"]) for n in flow_nodes}
+        nid = str(node_id or "").strip()
+        if nid not in live:
+            raise KeyError("节点不存在: %r" % node_id)
+        k = str(key or "").strip()
+        cat = _mount_catalog()
+        by_key = {it["key"]: it for it in cat.get("items", [])}
+        if k not in by_key:
+            raise ValueError("结构条目不存在: %r" % key)
+        mounts = _ensure_mounts(flow_nodes)
+        cur = list(mounts.get(nid) or [])
+        act = str(op or "toggle").strip().lower()
+        if act in ("remove", "unmount", "del", "delete"):
+            if k in cur:
+                cur.remove(k)
+        elif act in ("add", "mount"):
+            if k not in cur:
+                cur.append(k)
+        elif act == "toggle":
+            if k in cur:
+                cur.remove(k)
+            else:
+                cur.append(k)
+        else:
+            raise ValueError("op 只能是 toggle/add/remove")
+        mounts[nid] = cur
+        _save_mounts(mounts)
+        return {
+            "ok": True, "node_id": nid, "op": act, "key": k,
+            "item": by_key[k],
+            "mounted": _mount_view(cur, by_key),
+            "mounted_keys": cur,
+            "count": len(cur),
+            "registry": os.path.relpath(MOUNT_PATH, ROOT),
+            "updated_at": _now_iso(),
+        }
+
+
 def _norm_service(service):
     if not isinstance(service, str):
         raise ValueError("service 必须是 /space/... 路径")
@@ -228,7 +476,7 @@ def _hook_view(entry):
     }
 
 
-def _node_payload(n, entry):
+def _node_payload(n, entry, mounts=None):
     p = n.get("params") if isinstance(n.get("params"), dict) else {}
     desc = str(p.get("desc") or p.get("role") or "")
     if len(desc) > 360:
@@ -256,6 +504,8 @@ def _node_payload(n, entry):
         "source": str(p.get("source") or ""),
         "source_symbol": str(p.get("source_symbol") or ""),
         "hook": _hook_view(entry),
+        "mounts": mounts or [],
+        "mount_count": len(mounts or []),
     }
 
 
@@ -353,6 +603,7 @@ def status_payload():
     with LOCK:
         j, flow_nodes, links = _load_flow()
         reg = _ensure_registry(flow_nodes)
+        mounts = _ensure_mounts(flow_nodes)
         c = _counts(reg)
         sha = hashlib.sha256(open(FLOW_PATH, "rb").read()).hexdigest()[:16]
         return {
@@ -373,6 +624,12 @@ def status_payload():
                 "registry": os.path.relpath(HOOK_PATH, ROOT),
                 **c,
             },
+            "mounts": {
+                "registry": os.path.relpath(MOUNT_PATH, ROOT),
+                "source": "/space/structure",
+                "total": sum(len(v or []) for v in mounts.values()),
+                "nodes_mounted": sum(1 for v in mounts.values() if v),
+            },
             "updated_at": _now_iso(),
             "endpoints": {
                 "page": "/space/state-space",
@@ -380,6 +637,9 @@ def status_payload():
                 "nodes": "/space/state-space/nodes.json",
                 "hooks": "/space/state-space/hooks.json",
                 "services": "/space/state-space/services.json",
+                "mount_catalog": "/space/state-space/mount_catalog.json",
+                "mounts": "/space/state-space/mounts.json",
+                "mount": "POST /space/state-space/mount {node_id,key,op:toggle|add|remove}",
                 "hook": "POST /space/state-space/hook",
                 "unhook": "POST /space/state-space/unhook",
                 "suspend_all": "POST /space/state-space/suspend_all",
@@ -387,8 +647,13 @@ def status_payload():
                 "layout_reset": "POST /space/state-space/layout/reset",
                 "vision_frames": "POST /space/state-space/vision_frames",
                 "frames": "GET /space/state-space/frames.json",
-                "run": "POST /space/state-space/run {stage: vision|load|flip|all}",
+                "run": "POST /space/state-space/run {stage: vision|load|flip|nav|all|scene_state|tray_swap|handover|toolchange|prepare_yellow|alt_piece|dual_arm|teacher|teacher_loop|student|student_learn|action|flow_all|reset}",
                 "run_last": "GET /space/state-space/run/last.json",
+                "runtime": "GET /space/state-space/runtime",
+                "runtime_trigger": "POST /space/state-space/runtime/trigger {mode: teacher|student, op: toggle|start|stop} 场景页教师/学生按钮自动触发",
+                "runtime_action": "POST /space/state-space/runtime/action {action,...}",
+                "runtime_flow": "POST /space/state-space/runtime/flow {dry_run?, max_trays?, max_steps?, fusion?, fusion_mode?=fusion|policy|rule, gate?{left_mm,right_mm,min_placed,timeout_s}, model_per_tray?, session?} (融合调度/门限/兜底/规则算法全在后端 runtime)",
+                "runtime_stop": "POST /space/state-space/runtime/stop {}",
                 "run_hooked": "POST /space/state-space/run_hooked {按 links 拓扑跑全部已启用 hook}",
                 "bus": "GET /space/state-space/bus.json?values=1",
                 "bus_call": "POST /space/state-space/bus/call {node_id}",
@@ -403,8 +668,15 @@ def nodes_payload():
     with LOCK:
         j, flow_nodes, links = _load_flow()
         reg = _ensure_registry(flow_nodes)
+        mounts = _ensure_mounts(flow_nodes)
+        cat = _mount_catalog()
+        by_key = {it["key"]: it for it in cat.get("items", [])}
         c = _counts(reg)
-        nodes = [_node_payload(n, reg[str(n["id"])]) for n in flow_nodes]
+        nodes = [_node_payload(n, reg[str(n["id"])],
+                               _mount_view(mounts.get(str(n["id"])), by_key)
+                               if mounts.get(str(n["id"])) else [])
+                 for n in flow_nodes]
+        total_mounts = sum(len(x.get("mounts") or []) for x in nodes)
         return {
             "ok": True,
             "service": "/space/state-space",
@@ -412,6 +684,9 @@ def nodes_payload():
             "n_nodes": len(nodes),
             "n_links": len(links),
             "hooks": {"default_state": "suspended", **c},
+            "mounts": {"total": total_mounts,
+                       "nodes_mounted": sum(1 for x in nodes if x.get("mounts")),
+                       "catalog_n": cat.get("n"), "registry": os.path.relpath(MOUNT_PATH, ROOT)},
             "sim": j.get("sim") or {},
             "nodes": nodes,
             "links": [{"id": l.get("id"), "f": l.get("f"), "t": l.get("t"),
@@ -451,6 +726,15 @@ def services_payload():
         "note": "可 hook 任意 /space 路径；页面下拉仅列清单项，也可手动输入接口路径",
         "n": len(items),
         "services": items,
+        "scene900": {
+            "perception": {"node": "VEH.5.252", "path": "/space/model/yolo/scene900/state"},
+            "plan": {"node": "VEH.5.261", "path": "/space/plan/scene900/state"},
+            "dispatch": {"node": "VEH.5.522", "path": "/space/skill/orchestrate/scene900"},
+            "control": {"node": "VEH.5.267", "path": "/space/plan/ik/scene900/state"},
+            "unified": "/space/state-space/scene900",
+        },
+        "features": {"page": "/space/features", "json": "/space/features.json",
+                     "note": "平台能力(工程库) + 摆盘场景功能(scene_marvin_900)"},
     }
 
 
@@ -677,11 +961,16 @@ def _need_hook(reg, key):
 def _vision_map(raw, frames):
     """复刻场景页 visionFromYolo(): YOLO 3D boxes → src / occ / dets (只做检测结果到槽位的 14mm 对齐)."""
     import space_tray_scene_page as SP
-    d = SP.scene_payload()
+    # 与 scene_marvin_900_state 页面同一份场景几何 (single_tray=True, marvin_robot=True):
+    # 否则灰桌 x=-660/黄桌方盘等标准场景坐标会和页面实际渲染的 x=-370 对不上 → 全部 unmapped。
+    d = SP.scene_payload(single_tray=True, marvin_robot=True)
     ps = d["pan"]["spec"]
     N = 12
     pt = float(ps["modW"]) + 2.0
-    pans = [st for st in (d["pan"].get("stack_pos") or []) if st.get("on") == "table"]
+    _allp = d["pan"].get("stack_pos") or []
+    _gray = [st for st in _allp if st.get("on") == "table_gray"]
+    # 与场景页 sourcePanStacks() 同口径: 后灰桌中间两盘优先, 旧场景才退回黄桌 table
+    pans = _gray if _gray else [st for st in _allp if st.get("on") == "table"]
     pslots = []
     for st in pans:
         x0, y0, z0 = st["xyz"]
@@ -723,50 +1012,52 @@ def _vision_map(raw, frames):
             n_box += 1
             conf_sum += float(b.get("conf") or 0.0)
             c = b.get("center_mm") or [0, 0, 0]
-            if b.get("class_id") == 0:
-                best, bd = None, 1e18
-                for q in pslots:
-                    dd = (c[0] - q["x"]) ** 2 + (c[1] - q["y"]) ** 2
-                    if dd < bd:
-                        best, bd = q, dd
-                if best and bd <= 196 and abs(c[2] - best["z"]) <= 8:
-                    n_pan += 1
-                    key = "%s:%d" % (best["id"], best["k"])
-                    if key not in seen_pan:
-                        seen_pan[key] = 1
-                        sid = "y_%s_%d_%d" % (str(best["id"]).replace("-", "_"), best["k"], len(dets))
-                        src[best["side"]].append("%s@%s:%d@%s" % (
-                            sid, best["id"], best["k"],
-                            ",".join(str(round(float(v) * 10) / 10.0) for v in c)))
-                        dets.append({"side": best["side"], "kind": "pan", "slot": key,
-                                     "xyz": c, "yaw": b.get("yaw_deg"), "conf": b.get("conf"),
-                                     "cls": b.get("class_name"), "frame": fside})
-                        per_side[best["side"]] += 1
-                else:
-                    n_unmapped += 1
+            # 单类 module 模型: 不再按 class_id 区分 pan/tray; 按 3D 位置就近归到
+            # 源方盘槽(±14mm,z±8) 或 tray 槽(±14mm,z±7), 与场景页 visionFromYolo() 同口径
+            cand = []
+            for q in pslots:
+                dd = (c[0] - q["x"]) ** 2 + (c[1] - q["y"]) ** 2
+                if dd <= 196 and abs(c[2] - q["z"]) <= 8:
+                    cand.append({"kind": "pan", "dd": dd, "q": q})
+            for q in tslots:
+                dd = (c[0] - q["x"]) ** 2 + (c[1] - q["y"]) ** 2
+                if dd <= 196 and abs(c[2] - q["z"]) <= 7:
+                    cand.append({"kind": "tray", "dd": dd, "q": q})
+            cand.sort(key=lambda x: x["dd"])
+            hit = cand[0] if cand else None
+            if not hit:
+                n_unmapped += 1
+                continue
+            if hit["kind"] == "pan":
+                best = hit["q"]
+                n_pan += 1
+                key = "%s:%d" % (best["id"], best["k"])
+                if key not in seen_pan:
+                    seen_pan[key] = 1
+                    sid = "y_%s_%d_%d" % (str(best["id"]).replace("-", "_"), best["k"], len(dets))
+                    src[best["side"]].append("%s@%s:%d@%s" % (
+                        sid, best["id"], best["k"],
+                        ",".join(str(round(float(v) * 10) / 10.0) for v in c)))
+                    dets.append({"side": best["side"], "kind": "pan", "slot": key,
+                                 "xyz": c, "yaw": b.get("yaw_deg"), "conf": b.get("conf"),
+                                 "cls": b.get("class_name"), "frame": fside})
+                    per_side[best["side"]] += 1
             else:
-                best, bd = None, 1e18
-                for q in tslots:
-                    dd = (c[0] - q["x"]) ** 2 + (c[1] - q["y"]) ** 2
-                    if dd < bd:
-                        best, bd = q, dd
-                if best and bd <= 196 and abs(c[2] - best["z"]) <= 7:
-                    n_tray += 1
-                    key = "%s:%d:%d" % (best["tid"], best["r"], best["c"])
-                    if key not in seen_tray:
-                        seen_tray[key] = 1
-                        sd = side_of_tid.get(best["tid"], "R" if str(best["tid"]).startswith("R") else "L")
-                        o = occ[sd]
-                        if not (o["mask"] & best["bit"]):
-                            o["mask"] |= best["bit"]
-                            o["busy"] += 1
-                            o["free"] = nX * nY - o["busy"]
-                        dets.append({"side": sd, "kind": "tray", "slot": key,
-                                     "xyz": c, "yaw": b.get("yaw_deg"), "conf": b.get("conf"),
-                                     "cls": b.get("class_name"), "frame": fside})
-                        per_side[sd] += 1
-                else:
-                    n_unmapped += 1
+                best = hit["q"]
+                n_tray += 1
+                key = "%s:%d:%d" % (best["tid"], best["r"], best["c"])
+                if key not in seen_tray:
+                    seen_tray[key] = 1
+                    sd = side_of_tid.get(best["tid"], "R" if str(best["tid"]).startswith("R") else "L")
+                    o = occ[sd]
+                    if not (o["mask"] & best["bit"]):
+                        o["mask"] |= best["bit"]
+                        o["busy"] += 1
+                        o["free"] = nX * nY - o["busy"]
+                    dets.append({"side": sd, "kind": "tray", "slot": key,
+                                 "xyz": c, "yaw": b.get("yaw_deg"), "conf": b.get("conf"),
+                                 "cls": b.get("class_name"), "frame": fside})
+                    per_side[sd] += 1
     stats = {"nBox": n_box, "nPan": n_pan, "nTray": n_tray, "nUnmapped": n_unmapped,
              "conf": round(conf_sum / n_box, 4) if n_box else 0.0,
              "perSide": per_side, "ms": raw.get("ms"), "server_ms": raw.get("server_ms"),
@@ -1127,11 +1418,51 @@ def _run_nav(payload, reg):
 
 
 def run_pipeline(payload):
-    """POST /space/state-space/run {stage: vision|load|flip|nav|all} — 真正按 hook 调服务跑数据流。"""
+    """POST /space/state-space/run — 按 hook 调服务跑数据流, 或走后端场景运行时执行动作/7盘流程."""
     payload = payload if isinstance(payload, dict) else {}
     stage = str(payload.get("stage") or "all").lower()
+    runtime_stages = ("scene_state", "tray_swap", "handover", "toolchange", "tool_change",
+                      "prepare_yellow", "alt_piece", "dual_arm", "teacher", "teacher_loop",
+                      "student", "student_learn", "action", "flow_all", "reset")
+    if stage in runtime_stages:
+        import space_scene_runtime as RT
+        t0 = time.time()
+        if stage in ("flow_all", "teacher_loop"):
+            p = dict(payload)
+            if stage == "teacher_loop":
+                p.setdefault("task", "teacher")
+                p.setdefault("record", True)
+            res = RT.start_flow(p)
+            nid, name, ep = "VEH.5.522", "总调度 · 后端 7 盘流程", "POST /space/state-space/runtime/flow"
+        elif stage in ("teacher", "student", "student_learn"):
+            res = RT.trigger({"mode": "teacher" if stage.startswith("teacher") else "student",
+                              "op": payload.get("op") or "start", **payload})
+            nid, name, ep = "VEH.5.522", "总调度 · 训练接管", "POST /space/state-space/runtime/trigger"
+        else:
+            res = RT.run_action(stage, payload)
+            nid, name = "VEH.5.271", "动作执行器 · 场景运行时"
+            ep = "POST /space/state-space/runtime/action"
+        ok = bool(res.get("ok"))
+        ms = round((time.time() - t0) * 1000, 1)
+        if MB is not None:
+            MB.put(nid, res, kind="runtime", target=ep, endpoint=ep,
+                   transport="inproc-runtime", ok=ok, ms=ms, inputs_from=[])
+        out = {"ok": ok, "service": "/space/state-space/run", "stage": stage,
+               "ran_at": _now_iso(), "nodes": [{
+                   "node_id": nid, "name": name, "hook_service": ep,
+                   "endpoint": ep, "transport": "inproc-runtime", "ok": ok, "ms": ms,
+                   "summary": {"action": res.get("action"), "cmd_id": res.get("cmd_id"),
+                               "job_id": res.get("job_id"), "running": res.get("running"),
+                               "trays_done": (res.get("job") or {}).get("trays_done")},
+                   "err": None if ok else res.get("err")}],
+               "outputs": {"runtime": res}, "ms": ms}
+        if not ok:
+            out["err"] = res.get("err")
+        _atomic_write(RUN_PATH, out)
+        return out
     if stage not in ("vision", "load", "flip", "nav", "all"):
-        raise ValueError("stage 只能是 vision / load / flip / nav / all")
+        raise ValueError("stage 只能是 vision / load / flip / nav / all / %s" %
+                         " / ".join(runtime_stages))
     with LOCK:
         _, flow_nodes, _ = _load_flow()
         reg = _ensure_registry(flow_nodes)
@@ -1404,6 +1735,8 @@ h1{font-size:16px;margin:0;font-weight:600;white-space:nowrap}
 .sub{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chips{display:flex;gap:6px;margin-left:auto;flex-wrap:nowrap}
 .chip{font-size:12px;padding:3px 8px;border:1px solid var(--line);border-radius:999px;background:#f8fafc;white-space:nowrap}
+a.chip{color:#0b7f8b;border-color:#bae6fd;background:#f0f9ff;text-decoration:none}
+a.chip:hover{background:#e0f2fe}
 .chip.ok{color:var(--ok);border-color:#bbf7d0;background:#f0fdf4}
 #toolbar{display:flex;align-items:center;gap:6px;padding:7px 14px;border-bottom:1px solid var(--line);background:#fff;flex:0 0 auto}
 button{font:inherit;font-size:12px;padding:5px 9px;border:1px solid var(--line);background:#fff;border-radius:5px;cursor:pointer;color:var(--tx);white-space:nowrap}
@@ -1417,13 +1750,18 @@ button:disabled{opacity:.45;cursor:default}
 #view.grabbing{cursor:grabbing}
 svg{width:100%;height:100%;display:block;user-select:none}
 .bgbox{fill:rgba(148,163,184,.07);stroke:rgba(148,163,184,.28);stroke-width:2;pointer-events:none}
-.link{fill:none;stroke:#94a3b8;stroke-opacity:.14;stroke-width:2.5}
-.link.dim-link{stroke:#94a3b8;stroke-opacity:.09;stroke-width:2}
+.link{fill:none;stroke:#94a3b8;stroke-opacity:.30;stroke-width:2.4}
+.link.dim-link{stroke:#94a3b8;stroke-opacity:.34;stroke-width:2.6;stroke-dasharray:8 6}
 .link.active-link{stroke:#0b7f8b;stroke-opacity:1;stroke-width:7;filter:drop-shadow(0 0 5px rgba(11,127,139,.55))}
 .node{cursor:pointer}
-.node.dim-node{opacity:.22}
+.node.dim-node{opacity:.68}
 .node.dim-node:hover,.node.dim-node.sel{opacity:1}
 .node rect.box{fill:#fff;stroke:#94a3b8;stroke-width:2.5}
+.node.dim-node rect.box{fill:#f1f5f9;stroke:#94a3b8;stroke-width:3;stroke-dasharray:12 7}
+.node.dim-node text.name{fill:#64748b}
+.node.dim-node text.meta{fill:#64748b}
+.node.dim-node .badge-bg{fill:#e2e8f0}
+.node.dim-node .badge-tx{fill:#475569}
 .node.hooked{opacity:1}
 .node.hooked rect.box{fill:#ecfdf5;stroke:#0b7f8b;stroke-width:5}
 .node.hooked text.name{fill:#065f46}
@@ -1439,8 +1777,51 @@ svg{width:100%;height:100%;display:block;user-select:none}
 #panel{width:320px;flex:0 0 320px;border-left:1px solid var(--line);background:#fff;overflow:auto;padding:12px}
 .panel-h{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.04em;margin:12px 0 5px}
 .panel-h:first-child{margin-top:0}
-#q,#nodeSel,#inpSvc,#selKind,#selMethod,#inpNote,#inpTarget,#inpEp,#inpSql{width:100%;font:inherit;font-size:12px;padding:6px 7px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--tx)}
-#nodeSel{margin-top:6px}
+#q,#inpSvc,#selKind,#selMethod,#inpNote,#inpTarget,#inpEp,#inpSql{width:100%;font:inherit;font-size:12px;padding:6px 7px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--tx)}
+#nodeList{margin-top:6px;border:1px solid var(--line);border-radius:6px;background:#fff;max-height:300px;overflow:auto;padding:3px}
+.nrow{display:flex;align-items:stretch;gap:2px;border-radius:5px}
+.nrow:hover{background:#f1f5f9}
+.nrow.sel{background:#e0f2fe;box-shadow:inset 0 0 0 1px #7dd3fc}
+.nmain{flex:1;min-width:0;text-align:left;border:0;background:transparent;padding:5px 5px 5px 7px;font:inherit;font-size:11.5px;color:var(--tx);cursor:pointer;display:block;white-space:normal}
+.nmain:hover{color:var(--cy)}
+.nmain1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nmountline{font-size:10.5px;color:#0e7490;line-height:1.35;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;white-space:normal;overflow-wrap:anywhere}
+.nsub{flex:0 0 auto;margin:2px 2px 2px 0;padding:2px 5px;font-size:10.5px;border:1px solid var(--line);border-radius:4px;background:#f8fafc;color:#0b7f8b;cursor:pointer;white-space:nowrap}
+.nsub:hover,.nsub.on{border-color:var(--cy);background:#ecfeff}
+.nsub.has{border-color:#86efac;background:#f0fdf4;color:#15803d}
+.nsubwrap{margin:2px 2px 6px 8px;border:1px solid #bae6fd;border-radius:6px;background:#f8fdff;padding:5px}
+.msearch{width:100%;font:inherit;font-size:11px;padding:4px 6px;border:1px solid var(--line);border-radius:4px;background:#fff;color:var(--tx)}
+.mlist{max-height:300px;overflow:auto;margin-top:4px}
+.mgroup{font-size:10px;color:var(--dim);font-weight:700;margin:6px 2px 2px;letter-spacing:.02em}
+.mitem{display:flex;align-items:flex-start;gap:4px;padding:3px 4px;border-radius:4px;cursor:pointer;line-height:1.35}
+.mitem:hover{background:#e0f2fe}
+.mitem.on{background:#ecfdf5}
+.mchk{flex:0 0 auto;font-size:12px;line-height:1.35;color:#64748b}
+.mitem.on .mchk{color:#15803d}
+.mbody{flex:1;min-width:0}
+.mid{font-family:ui-monospace,monospace;font-size:10px;color:#0369a1;word-break:break-all}
+.mname{font-size:11.5px;color:var(--tx);word-break:break-word}
+.mlbl{display:inline-block;font-size:9.5px;line-height:1.4;color:#0e7490;background:#cffafe;border:1px solid #a5f3fc;border-radius:8px;padding:0 4px;margin:2px 3px 0 0;white-space:nowrap}
+.mmeta{font-size:10px;color:var(--dim);margin-top:1px;word-break:break-word}
+.mempty{font-size:11px;color:var(--dim);padding:6px}
+#mountChips{display:flex;flex-direction:column;gap:4px;margin-top:4px}
+.mchip{display:flex;align-items:flex-start;gap:4px;font-size:11px;line-height:1.4;border:1px solid #a5f3fc;background:#ecfeff;border-radius:5px;padding:3px 5px;word-break:break-word}
+.mchip b{font-family:ui-monospace,monospace;font-weight:700;color:#0369a1;font-size:10px}
+.mrm{flex:0 0 auto;border:0;background:transparent;color:#64748b;cursor:pointer;font-size:12px;line-height:1;padding:0 2px}
+.mrm:hover{color:#dc2626}
+.mpop{position:fixed;z-index:9999;width:min(370px,calc(100vw - 24px));max-height:min(62vh,540px);overflow:auto;background:#fff;border:1px solid #a5f3fc;border-radius:10px;box-shadow:0 12px 32px rgba(15,23,42,.18);padding:10px 11px;font-size:12px;color:#334155}
+.mpop-h{display:flex;align-items:flex-start;gap:8px;margin-bottom:4px}
+.mpop-t{flex:1;min-width:0}
+.mpop-title{font-size:13px;font-weight:700;color:#0f172a;line-height:1.35;word-break:break-word}
+.mpop-sub{font-size:10.5px;color:#64748b;margin-top:2px}
+.mpop-x{flex:0 0 auto;border:0;background:transparent;color:#64748b;cursor:pointer;font-size:16px;line-height:1;padding:0 2px}
+.mpop-x:hover{color:#dc2626}
+.mpop-list{display:flex;flex-direction:column;gap:5px;margin-top:4px}
+.mpop-item{border:1px solid #a5f3fc;background:#f0fdff;border-radius:6px;padding:5px 7px;line-height:1.45;word-break:break-word}
+.mpop-item .k{color:#64748b;font-size:10px;margin-right:2px}
+.mpop-item b{font-family:ui-monospace,monospace;font-weight:700;color:#0369a1;font-size:10.5px}
+.mpop-empty{color:#64748b;padding:8px 2px;line-height:1.5}
+.mpop-foot{font-size:10.5px;color:#64748b;margin-top:7px;border-top:1px solid #e2e8f0;padding-top:6px}
 #nodeInfo{font-size:12px;line-height:1.55;color:#334155;word-break:break-word}
 #nodeInfo .k{color:var(--dim)}
 #nodeInfo .nm{font-size:14px;font-weight:600;color:var(--tx);margin-bottom:4px}
@@ -1450,8 +1831,6 @@ svg{width:100%;height:100%;display:block;user-select:none}
 .row button{flex:1}
 .hint{font-size:11px;color:var(--dim);margin-top:6px;line-height:1.45}
 .hidden{display:none}
-#runOut{margin-top:10px;font:11px/1.5 ui-monospace,monospace;color:#334155;white-space:pre-wrap;word-break:break-word;max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:7px 8px;background:#f8fafc}
-#runOut:empty{display:none}
 @media (max-width:860px){#panel{width:270px;flex-basis:270px}.sub{display:none}}
 </style></head>
 <body>
@@ -1461,8 +1840,9 @@ svg{width:100%;height:100%;display:block;user-select:none}
     <span class="chip" id="cTotal">节点 —</span>
     <span class="chip" id="cSusp">挂起 —</span>
     <span class="chip ok" id="cHook">启用 —</span>
+    <span class="chip" id="cMount">挂载 —</span>
     <span class="chip ok" id="cFlow" title="当前启用节点在代码中真实传递数据的连线 (来自 inputs_from / 链式传参)">真实连线 —</span>
-    <span class="chip" id="cBus">总线 —</span>
+    <a class="chip" href="/space/tray/scene_marvin_900_state" target="_blank" title="打开对应场景页: 调试策略模型与规则算法模型融合">融合调试场景</a>
   </div>
 </header>
 <div id="toolbar">
@@ -1470,14 +1850,6 @@ svg{width:100%;height:100%;display:block;user-select:none}
   <button id="bResetLayout">重置布局</button>
   <button id="bSuspendAll">全部挂起</button>
   <button id="bRefresh">刷新</button>
-  <button class="primary" id="bAuto" title="总调度 VEH.5.522: 自动 ①视觉引导(YOLO) → 全模型(INTACT+DiT+SmolVLA) → ②上料 → ⑦上料翻面, 经 VEH.5.271 驱动 Three.js 场景">▶ 自动调度</button>
-  <button id="bRunFlow" title="按已启用 hook 节点真调服务: ① 视觉引导 → ② 上料 → ⑦ 上料翻面">▶ 跑 ①→⑦ 数据流</button>
-  <button id="bRunFlip" title="按已启用 hook 节点只跑 ⑦ 上料翻面: YOLO(252)→规划引导(261)→运动规划/IK(267)→自动翻转 SK13(268)→放置(270)">⑦ 上料翻面</button>
-  <button id="bRunNav" title="VEH.5.422 物理世界导航: 经 hook 服务 /space/tray/scene/nav 查场景导航状态 (红/蓝车位置、tray 归属); 场景页 ④⑤⑥ 与 /space/nav 的 move/swap/load_blue/unload_red 也全部走这个服务">▶ 422 物理导航</button>
-  <button id="bRunBus" title="按画布 links 拓扑序跑全部已启用 hook (服务/功能/数据库), 上游输入从进程内记忆总线取">▶ 跑已启用(总线)</button>
-  <button id="bTeacher" class="primary" title="教师: 无限循环 ①视觉引导 → ②上料 → 刷新 → ①视觉引导 → ⑦上料翻面 → 刷新">教师</button>
-  <button id="bStudent" title="学生: 停止教师循环">学生</button>
-  <button id="bBus" title="看进程内记忆总线 (每个 hook 节点最新一条记忆)">记忆总线</button>
   <span id="msg"></span>
 </div>
 <div id="main">
@@ -1492,8 +1864,9 @@ svg{width:100%;height:100%;display:block;user-select:none}
   </div>
   <aside id="panel">
     <div class="panel-h">节点</div>
-    <input id="q" placeholder="搜索节点名 / id">
-    <select id="nodeSel" size="10" aria-label="节点列表"></select>
+    <input id="q" placeholder="搜索节点 / 挂载功能 ID / 名称">
+    <div id="nodeList" role="listbox" aria-label="节点列表"><div class="hint" style="padding:6px">加载中…</div></div>
+    <div class="hint">已挂载节点置顶并显示挂载功能；搜索可搜功能 ID/名称；点右侧「挂载」打开子菜单。</div>
     <div class="panel-h">当前节点</div>
     <div id="nodeInfo"><span class="hint">在画布上点节点，或从列表选一个。</span></div>
     <div class="panel-h">Hook 点 (服务 / 功能 / 数据库)</div>
@@ -1513,8 +1886,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
       <button id="bUnhook">挂起</button>
     </div>
     <input id="inpNote" placeholder="备注 (可选)" style="margin-top:6px">
-    <div class="hint">节点默认挂起。hook 点三种: 服务 /space、功能 module:func、数据库只读 SQL。服务返回与功能/查询结果都写进<b>进程内记忆总线</b> (按 node_id 存, 带 ts/age/transport), 下游节点按画布 links 从总线取上游值。点「跑已启用(总线)」按链路拓扑真跑。</div>
-    <div id="runOut"></div>
+    <div class="hint">未启用节点=灰色「透传」节点，灰色虚线为透传连线（信号直通不断链）。hook 点三种: 服务 /space、功能 module:func、数据库只读 SQL。服务返回与功能/查询结果都写进<b>进程内记忆总线</b> (按 node_id 存, 带 ts/age/transport), 下游节点按画布 links 从总线取上游值。</div>
   </aside>
 </div>
 <script>
@@ -1524,6 +1896,8 @@ svg{width:100%;height:100%;display:block;user-select:none}
   let DATA = {nodes: [], links: [], active_flow: {links: [], edges: []}}, BY = {}, SEL = null, viewState = {tx: 0, ty: 0, scale: 1};
   let drag = null, pan = null, moved = false, nodeEls = {};
   let svcList = [];
+  let CAT = {groups: [], items: [], labels: []}, CAT_BY = {}, MOUNT_MAP = {};
+  let MENU_OPEN = null, MENU_FILTER = '';
 
   function msg(s, t) { const el = $('msg'); el.textContent = s || ''; if (t) setTimeout(() => { if (el.textContent === s) el.textContent = ''; }, t); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -1601,7 +1975,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
       if (n.type === 'row_bg') continue;
       const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       const isHooked = !!(n.hook && (n.hook.state === 'enabled' || n.hook.state === 'hooked'));
-      g.setAttribute('class', 'node' + (n.id === SEL ? ' sel' : '') + (isHooked ? ' hooked' : ' dim-node'));
+      g.setAttribute('class', 'node' + (n.id === SEL ? ' sel' : '') + (isHooked ? ' hooked' : ' dim-node pass-node'));
       g.setAttribute('transform', `translate(${n.x},${n.y})`);
       g.dataset.id = n.id;
       const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
@@ -1616,7 +1990,8 @@ svg{width:100%;height:100%;display:block;user-select:none}
       g.appendChild(t);
       const meta = document.createElementNS('http://www.w3.org/2000/svg', 'text');
       meta.setAttribute('class', 'meta'); meta.setAttribute('x', 16); meta.setAttribute('y', 74);
-      meta.textContent = n.id + ' · ' + (n.hook && (n.hook.state === 'enabled' || n.hook.state === 'hooked') ? '启用' : '挂起');
+      meta.textContent = n.id + ' · ' + (isHooked ? '启用' : '挂起·透传')
+        + ((n.mounts && n.mounts.length) ? ' · 挂载' + n.mounts.length : '');
       g.appendChild(meta);
       // badge
       const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
@@ -1625,7 +2000,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
       g.appendChild(bg);
       const bt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
       bt.setAttribute('class', 'badge-tx'); bt.setAttribute('x', w - 75); bt.setAttribute('y', 30);
-      bt.textContent = n.hook && (n.hook.state === 'enabled' || n.hook.state === 'hooked') ? '启用' : '挂起';
+      bt.textContent = isHooked ? '启用' : '透传';
       g.appendChild(bt);
       gNodes.appendChild(g);
       nodeEls[n.id] = g;
@@ -1638,27 +2013,171 @@ svg{width:100%;height:100%;display:block;user-select:none}
     $('cTotal').textContent = `节点 ${ns.length}`;
     $('cSusp').textContent = `挂起 ${ns.length - hooked}`;
     $('cHook').textContent = `启用 ${hooked}`;
+    const nmount = ns.reduce((a, n) => a + ((n.mounts && n.mounts.length) || 0), 0);
+    const nmounted = ns.filter(n => n.mounts && n.mounts.length).length;
+    $('cMount').textContent = `挂载 ${nmount}` + (nmounted ? ` · ${nmounted}节点` : '');
     const af = DATA.active_flow || {};
     const nAl = ((af.links) || []).length;
     $('cFlow').textContent = `真实连线 ${nAl}` + ((af.missing && af.missing.length) ? ` · 缺 ${af.missing.length}` : '');
   }
 
+  function cssEsc(s) {
+    if (window.CSS && CSS.escape) return CSS.escape(String(s));
+    return String(s).replace(/(["\\])/g, '\\$1');
+  }
+  function nodeOrder(id) {
+    const m = String(id || '').match(/(\d+)(?!.*\d)/);
+    return m ? parseInt(m[1], 10) : 999999;
+  }
+  function nodeMounted(n) { return (n && n.mounts) ? n.mounts : []; }
+  function nodeCmp(a, b) {
+    const ma = nodeMounted(a).length ? 0 : 1;
+    const mb = nodeMounted(b).length ? 0 : 1;
+    if (ma !== mb) return ma - mb;
+    return nodeOrder(a.id) - nodeOrder(b.id) || String(a.id).localeCompare(String(b.id), 'zh-CN');
+  }
+  function nodeMountText(n) {
+    return nodeMounted(n).map(m => [m.id, m.name, (m.labels || []).map(l => l.id + ' ' + l.name).join(' ')].join(' ')).join(' ');
+  }
+  function nodeSearchText(n) {
+    return (n.id + ' ' + n.name + ' ' + (n.layer || '') + ' ' + nodeMountText(n)).toLowerCase();
+  }
   function renderList() {
     const q = ($('q').value || '').trim().toLowerCase();
-    const sel = $('nodeSel');
-    const cur = SEL;
+    const box = $('nodeList');
+    if (!box) return;
     const rows = DATA.nodes.filter(n => n.type !== 'row_bg').filter(n => {
       if (!q) return true;
-      return (n.id + ' ' + n.name + ' ' + (n.layer || '')).toLowerCase().includes(q);
-    });
-    sel.innerHTML = '';
-    for (const n of rows) {
-      const o = document.createElement('option');
-      o.value = n.id;
-      o.textContent = (n.hook && (n.hook.state === 'enabled' || n.hook.state === 'hooked') ? '● ' : '○ ') + n.id + ' · ' + n.name;
-      if (n.id === cur) o.selected = true;
-      sel.appendChild(o);
+      return nodeSearchText(n).includes(q);
+    }).sort(nodeCmp);
+    if (MENU_OPEN && !rows.some(n => n.id === MENU_OPEN)) MENU_OPEN = null;
+    box.innerHTML = '';
+    if (!rows.length) {
+      box.innerHTML = '<div class="hint" style="padding:6px">无匹配节点</div>';
+      return;
     }
+    for (const n of rows) {
+      const isOn = n.hook && (n.hook.state === 'enabled' || n.hook.state === 'hooked');
+      const mcount = nodeMounted(n).length;
+      const ms = nodeMounted(n);
+      const row = document.createElement('div');
+      row.className = 'nrow' + (n.id === SEL ? ' sel' : '');
+      row.dataset.id = n.id;
+      const main = document.createElement('button');
+      main.type = 'button'; main.className = 'nmain';
+      const line1 = document.createElement('div');
+      line1.className = 'nmain1';
+      line1.textContent = (isOn ? '● ' : '○ ') + n.id + ' · ' + n.name;
+      main.appendChild(line1);
+      if (ms.length) {
+        const ml = document.createElement('div');
+        ml.className = 'nmountline';
+        ml.textContent = '↳ 挂载: ' + ms.map(m => m.name || m.id).join(' · ');
+        main.appendChild(ml);
+      }
+      main.title = n.id + ' · ' + n.name
+        + (ms.length ? '\n挂载: ' + ms.map(m => m.id + ' ' + m.name).join('\n') : '');
+      main.onclick = () => selectNode(n.id, true);
+      row.appendChild(main);
+      const sb = document.createElement('button');
+      sb.type = 'button';
+      sb.className = 'nsub' + (MENU_OPEN === n.id ? ' on' : '') + (mcount ? ' has' : '');
+      sb.textContent = (MENU_OPEN === n.id ? '收起' : ('挂载' + (mcount ? ' ' + mcount : ''))) + ' ▾';
+      sb.title = '打开该节点的结构功能挂载子菜单';
+      sb.onclick = (ev) => { ev.stopPropagation(); toggleSubmenu(n.id); };
+      row.appendChild(sb);
+      box.appendChild(row);
+      if (MENU_OPEN === n.id) box.appendChild(buildSubmenu(n.id));
+    }
+  }
+  function toggleSubmenu(id) {
+    if (MENU_OPEN === id) {
+      MENU_OPEN = null;
+    } else {
+      MENU_OPEN = id;
+      MENU_FILTER = '';
+      if (SEL !== id && BY[id]) selectNode(id, false);
+    }
+    renderList();
+    const box = $('nodeList');
+    const wrap = box && box.querySelector('.nsubwrap');
+    if (wrap) wrap.scrollIntoView({block: 'nearest'});
+    const inp = box && box.querySelector('.msearch');
+    if (inp) inp.focus();
+  }
+  function buildSubmenu(nid) {
+    const n = BY[nid] || {};
+    const wrap = document.createElement('div');
+    wrap.className = 'nsubwrap';
+    const inp = document.createElement('input');
+    inp.className = 'msearch';
+    inp.placeholder = '筛选 ID / 名称 / label / 状态…';
+    inp.value = MENU_FILTER || '';
+    const list = document.createElement('div');
+    list.className = 'mlist';
+    function draw() {
+      const f = (MENU_FILTER || '').trim().toLowerCase();
+      const mounted = new Set(nodeMounted(n).map(x => x && x.key).filter(Boolean));
+      list.innerHTML = '';
+      let shown = 0;
+      for (const g of (CAT.groups || [])) {
+        const its = (g.items || []).filter(it => {
+          if (!f) return true;
+          const hay = [it.id, it.name, it.kind_label, it.status,
+            (it.labels || []).map(x => x.id + ' ' + x.name).join(' '), it.desc].join(' ').toLowerCase();
+          return hay.includes(f);
+        });
+        if (!its.length) continue;
+        const gh = document.createElement('div');
+        gh.className = 'mgroup';
+        gh.textContent = g.title;
+        list.appendChild(gh);
+        for (const it of its) {
+          shown++;
+          const on = mounted.has(it.key);
+          const row = document.createElement('div');
+          row.className = 'mitem' + (on ? ' on' : '');
+          row.dataset.key = it.key;
+          row.title = it.desc || it.name;
+          const labels = (it.labels || []).map(l => '<span class="mlbl">' + esc(l.id) + ' ' + esc(l.name) + '</span>').join('');
+          row.innerHTML = '<span class="mchk">' + (on ? '☑' : '☐') + '</span>'
+            + '<div class="mbody"><div class="mid">' + esc(it.id) + '</div>'
+            + '<div class="mname">' + esc(it.name) + '</div>'
+            + labels
+            + (it.status ? '<div class="mmeta">' + esc(it.status) + '</div>' : '')
+            + '</div>';
+          row.onclick = () => toggleMount(nid, it.key);
+          list.appendChild(row);
+        }
+      }
+      if (!shown) list.innerHTML = '<div class="mempty">没有匹配的结构条目</div>';
+    }
+    inp.oninput = () => { MENU_FILTER = inp.value; draw(); };
+    wrap.appendChild(inp);
+    wrap.appendChild(list);
+    const foot = document.createElement('div');
+    foot.className = 'hint'; foot.style.marginTop = '4px';
+    foot.textContent = '勾选即保存；再点取消。挂载不改 hook 启用状态。';
+    wrap.appendChild(foot);
+    draw();
+    return wrap;
+  }
+  async function toggleMount(nid, key) {
+    if (!nid || !key) return;
+    try {
+      const r = await postJSON('/space/state-space/mount', {node_id: nid, key: key, op: 'toggle'});
+      const n = BY[nid];
+      if (n) {
+        n.mounts = r.mounted || [];
+        n.mount_count = n.mounts.length;
+      }
+      renderList();
+      renderScene();
+      if (SEL === nid) renderPanel();
+      const wrap = document.querySelector('#nodeList .nsubwrap');
+      if (wrap) wrap.scrollIntoView({block: 'nearest'});
+      msg((n && n.mount_count ? '已挂载 ' : '已取消挂载 ') + key + ' @ ' + nid, 1800);
+    } catch (e) { msg('挂载失败: ' + e.message, 5000); }
   }
   function renderPanel() {
     const box = $('nodeInfo');
@@ -1669,9 +2188,13 @@ svg{width:100%;height:100%;display:block;user-select:none}
     }
     const n = BY[SEL], hk = n.hook || {};
     const on = (hk.state === 'enabled' || hk.state === 'hooked');
+    const mounts = n.mounts || [];
+    const mountRows = mounts.map(m => '<div class="mchip"><span><span class="k">' + esc(m.kind_label || '') + '</span> <b>' + esc(m.id) + '</b> ' + esc(m.name || '')
+      + (m.labels || []).map(l => '<span class="mlbl">' + esc(l.id) + ' ' + esc(l.name) + '</span>').join('')
+      + '</span><button type="button" class="mrm" data-key="' + esc(m.key) + '" title="取消挂载">×</button></div>').join('');
     box.innerHTML = `
       <div class="nm">${esc((n.icon && !String(n.name).includes(n.icon)) ? n.icon + ' ' + n.name : n.name)}</div>
-      <span class="badge ${on ? 'hooked' : ''}">${on ? '启用' : '挂起'}</span>
+      <span class="badge ${on ? 'hooked' : ''}">${on ? '启用' : '挂起 → 透传'}</span>
       <div><span class="k">ID</span> ${esc(n.id)}</div>
       <div><span class="k">类型</span> ${esc(n.type)}${n.layer ? ' · <span class="k">层</span> ' + esc(n.layer) : ''}</div>
       ${on ? '<div><span class="k">实现</span> hook · ' + esc(hk.hook_kind || 'service') + '</div>' : ''}
@@ -1680,7 +2203,10 @@ svg{width:100%;height:100%;display:block;user-select:none}
               ${hk.target ? `<div><span class="k">目标</span> ${esc(hk.target)}</div>` : ''}
               ${hk.endpoint ? `<div><span class="k">接口</span> ${esc(hk.endpoint)}</div>` : ''}
               <div><span class="k">挂钩时间</span> ${esc(hk.hooked_at || '')}</div>
-              ${hk.note ? `<div><span class="k">备注</span> ${esc(hk.note)}</div>` : ''}` : ''}`;
+              ${hk.note ? `<div><span class="k">备注</span> ${esc(hk.note)}</div>` : ''}` : ''}
+      <div class="panel-h" style="margin-top:10px">结构挂载 (${mounts.length})</div>
+      ${mounts.length ? `<div id="mountChips">${mountRows}</div>`
+        : '<div class="hint">未挂载；点上方节点列表条目右侧「挂载 ▾」打开该条目的子菜单。</div>'}`;
     $('inpSvc').value = on ? (hk.service || '') : ($('inpSvc').value || '');
     $('selKind').value = on ? (hk.hook_kind || 'service') : 'service';
     $('inpEp').value = on ? (hk.endpoint || '') : '';
@@ -1694,7 +2220,12 @@ svg{width:100%;height:100%;display:block;user-select:none}
   function selectNode(id, focus) {
     if (!BY[id]) return;
     SEL = id;
-    $('nodeSel').value = id;
+    document.querySelectorAll('#nodeList .nrow.sel').forEach(el => el.classList.remove('sel'));
+    const nr = document.querySelector('#nodeList .nrow[data-id="' + cssEsc(id) + '"]');
+    if (nr) {
+      nr.classList.add('sel');
+      if (focus) nr.scrollIntoView({block: 'nearest'});
+    }
     document.querySelectorAll('.node.sel').forEach(el => el.classList.remove('sel'));
     if (nodeEls[id]) nodeEls[id].classList.add('sel');
     renderPanel();
@@ -1706,6 +2237,54 @@ svg{width:100%;height:100%;display:block;user-select:none}
     const r = svg.getBoundingClientRect();
     return {x: ev.clientX - r.left, y: ev.clientY - r.top};
   }
+  function isActiveNode(n) {
+    return !!(n && n.hook && (n.hook.state === 'enabled' || n.hook.state === 'hooked'));
+  }
+  let mountPop = null;
+  function closeMountPopup() {
+    if (mountPop) { mountPop.remove(); mountPop = null; }
+    const old = document.getElementById('mountPop');
+    if (old) old.remove();
+  }
+  function openMountPopup(nid, ev) {
+    closeMountPopup();
+    const n = BY[nid];
+    if (!n || !isActiveNode(n)) return;
+    const ms = n.mounts || [];
+    const pop = document.createElement('div');
+    pop.id = 'mountPop';
+    pop.className = 'mpop';
+    const title = (n.icon && !String(n.name).includes(n.icon) ? n.icon + ' ' : '') + n.name;
+    const rows = ms.length ? ms.map(m => {
+      const lbls = (m.labels || []).map(l => '<span class="mlbl">' + esc(l.id) + ' ' + esc(l.name) + '</span>').join('');
+      return '<div class="mpop-item"><div><span class="k">' + esc(m.kind_label || m.kind || '') + '</span> <b>' + esc(m.id) + '</b> ' + esc(m.name || '')
+        + '</div>' + (lbls ? '<div>' + lbls + '</div>' : '') + '</div>';
+    }).join('') : '<div class="mpop-empty">该节点尚未挂载功能 / 服务</div>';
+    pop.innerHTML = '<div class="mpop-h"><div class="mpop-t"><div class="mpop-title">' + esc(title) + '</div>'
+      + '<div class="mpop-sub">' + esc(n.id) + ' · 已挂载 ' + ms.length + ' 项</div></div>'
+      + '<button type="button" class="mpop-x" title="关闭">×</button></div>'
+      + '<div class="mpop-list">' + rows + '</div>'
+      + '<div class="mpop-foot">点击节点右侧「挂载」可修改；Esc 关闭</div>';
+    pop.addEventListener('pointerdown', e => e.stopPropagation());
+    pop.addEventListener('click', e => e.stopPropagation());
+    pop.querySelector('.mpop-x').onclick = e => { e.stopPropagation(); closeMountPopup(); };
+    document.body.appendChild(pop);
+    mountPop = pop;
+    const pad = 10;
+    const r = pop.getBoundingClientRect();
+    let x = (ev ? ev.clientX : window.innerWidth / 2) + 16;
+    let y = (ev ? ev.clientY : window.innerHeight / 2) + 16;
+    if (x + r.width > window.innerWidth - pad) x = Math.max(pad, window.innerWidth - r.width - pad);
+    if (y + r.height > window.innerHeight - pad) y = Math.max(pad, window.innerHeight - r.height - pad);
+    pop.style.left = x + 'px';
+    pop.style.top = y + 'px';
+  }
+  document.addEventListener('pointerdown', ev => {
+    if (mountPop && !mountPop.contains(ev.target)) closeMountPopup();
+  }, true);
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape') closeMountPopup();
+  });
   svg.addEventListener('pointerdown', ev => {
     if (ev.target.closest && ev.target.closest('.node')) return;
     const p = pt(ev);
@@ -1743,6 +2322,7 @@ svg{width:100%;height:100%;display:block;user-select:none}
         selectNode(d.id, false);
       } else {
         selectNode(d.id, false);
+        if (d.btn === 0) openMountPopup(d.id, ev);
       }
       moved = false;
     }
@@ -1752,10 +2332,11 @@ svg{width:100%;height:100%;display:block;user-select:none}
     const g = ev.target.closest && ev.target.closest('.node');
     if (!g) return;
     ev.stopPropagation();
+    if (ev.button !== 0) return;
     const id = g.dataset.id, n = BY[id];
     if (!n) return;
     const p = pt(ev);
-    drag = {id, sx: p.x, sy: p.y, nx: n.x, ny: n.y, cx: n.x, cy: n.y};
+    drag = {id, btn: ev.button, sx: p.x, sy: p.y, nx: n.x, ny: n.y, cx: n.x, cy: n.y};
     moved = false;
     selectNode(id, false);
     svg.setPointerCapture && svg.setPointerCapture(ev.pointerId);
@@ -1774,7 +2355,11 @@ svg{width:100%;height:100%;display:block;user-select:none}
   }, {passive: false});
 
   $('q').addEventListener('input', renderList);
-  $('nodeSel').addEventListener('change', () => { if ($('nodeSel').value) selectNode($('nodeSel').value, true); });
+  $('nodeInfo').addEventListener('click', ev => {
+    const b = ev.target.closest && ev.target.closest('.mrm');
+    if (!b || !SEL) return;
+    toggleMount(SEL, b.dataset.key);
+  });
   $('bFit').onclick = fit;
   $('bResetLayout').onclick = async () => {
     try { await postJSON('/space/state-space/layout/reset', {}); await load(); msg('布局已重置为画布真源', 2500); }
@@ -1823,188 +2408,6 @@ svg{width:100%;height:100%;display:block;user-select:none}
     } catch (e) { msg('挂起失败: ' + e.message, 5000); }
   };
 
-  async function runStageFlow(stage) {
-    const btn = $('bRunFlow'), bflip = $('bRunFlip'), bnav = $('bRunNav'), out = $('runOut');
-    const label = stage === 'flip' ? '⑦ 上料翻面' : (stage === 'nav' ? '⑧ VEH.5.422 物理世界导航(状态)'
-      : '① 视觉引导 → ② 上料 → ⑦ 上料翻面');
-    btn.disabled = true; if (bflip) bflip.disabled = true; if (bnav) bnav.disabled = true;
-    out.textContent = '运行中: ' + label + ' …'; msg('状态空间数据流运行中 (' + stage + ')…');
-    try {
-      const j = await postJSON('/space/state-space/run', Object.assign({stage}, stage === 'nav' ? {action:'status'} : {}));
-      const lines = [];
-      lines.push((j.ok ? '✓' : '✗') + ' 数据流 ' + j.stage + ' · ' + j.ms + ' ms' + (j.err ? ' · ' + j.err : ''));
-      for (const n of (j.nodes || [])) {
-        lines.push((n.ok ? '✓' : '✗') + ' ' + n.node_id + ' ' + (n.name || '') + ' · ' + n.ms + ' ms → ' + n.endpoint);
-        const s = n.summary || {};
-        if (s.nBox != null) lines.push('   YOLO: boxes=' + s.nBox + ' pan=' + s.nPan + ' tray=' + s.nTray + ' perSide=' + JSON.stringify(s.perSide) + ' occ=' + s.occ + ' n=' + s.n);
-        if (s.n_mod != null) lines.push('   规划: n_mod=' + s.n_mod + ' safe_all=' + s.safe_all + ' sides=' + JSON.stringify(s.sides));
-        if (s.kf_total != null) lines.push('   IK: kf=' + s.kf_total + ' errMax=' + s.errMax + ' mm');
-        if (s.corridor_id) lines.push('   安全通道: ' + s.corridor_id + ' length=' + s.length_mm + 'mm clearance=' + s.min_clearance_mm + 'mm pass=' + s.pass + ' warn=' + s.correct_warning);
-        if (s.converged != null && s.ticks != null) lines.push('   精准放置: converged=' + s.converged + ' ticks=' + s.ticks + ' target=' + JSON.stringify(s.target_xyz) + (s.sides ? ' sides=' + JSON.stringify(s.sides.map(x => ({side: x.side, converged: x.converged}))) : ''));
-        if (s.skill === 'SK13') lines.push('   自动翻转: ' + s.skill + ' θ=' + JSON.stringify(s.theta) + ' ' + s.flip_ms + 'ms parallel=' + s.parallel + ' sides=' + JSON.stringify(s.sides));
-        if (s.action != null && (s.station_cart !== undefined || s.route)) lines.push('   物理导航: action=' + s.action + ' cmd#' + s.cmd_id + ' station=' + JSON.stringify(s.station_cart) + ' blue=' + JSON.stringify(s.blue) + ' red=' + JSON.stringify(s.red) + (s.route ? ' route=' + JSON.stringify(s.route) : ''));
-      }
-      out.textContent = lines.join('\n');
-      msg(j.ok ? '数据流跑通 (' + stage + ')' : '数据流失败: ' + (j.err || ''), 6000);
-    } catch (e) { out.textContent = '失败: ' + e.message; msg('数据流失败: ' + e.message, 8000); }
-    finally { btn.disabled = false; if (bflip) bflip.disabled = false; if (bnav) bnav.disabled = false; }
-  }
-  $('bRunFlow').onclick = () => runStageFlow('all');
-  $('bRunFlip').onclick = () => runStageFlow('flip');
-  if ($('bRunNav')) $('bRunNav').onclick = () => runStageFlow('nav');
-  $('bAuto').onclick = async () => {
-    const btn = $('bAuto'), out = $('runOut');
-    if (btn.disabled) return;
-    btn.disabled = true; out.textContent = '总调度 VEH.5.522: 视觉引导(YOLO) → 全模型(INTACT+DiT+SmolVLA) → 上料 → 上料翻面 …';
-    try {
-      const r = await postJSON('/space/skill/orchestrate', {task:'auto', limit:1});
-      if (!r.ok) { out.textContent = '总调度失败: ' + (r.err || ''); return; }
-      msg('总调度已启动 run#' + r.run_id);
-      for (let i=0;i<200;i++) {
-        await new Promise(x=>setTimeout(x,1000));
-        const s = await getJSON('/space/skill/orchestrate');
-        if (!s.running) {
-          const run = s.run || {}, lines = [(run.ok?'✓':'✗') + ' 总调度 run#' + run.run_id + ' · ' + run.ms + ' ms' + (run.err?(' · '+run.err):'')];
-          for (const st of (run.stages || [])) {
-            let tail = '';
-            if (st.cmd_id != null) tail += ' · cmd#' + st.cmd_id;
-            if (st.done) tail += ' · done ' + JSON.stringify(st.done);
-            if (st.name === 'models' && st.result && st.result.models) {
-              const mm = st.result.models, nOk = Object.values(mm).filter(v => v && v.ok).length;
-              tail += ' · 模型 ' + nOk + '/' + Object.keys(mm).length + ' ok';
-            }
-            if (st.err) tail += ' · ' + st.err;
-            lines.push((st.ok?'✓':'✗') + ' ' + st.name + ' · ' + st.ms + ' ms' + tail);
-          }
-          out.textContent = lines.join('\n');
-          msg(run.ok?'总调度完成':'总调度失败: ' + (run.err||''), 5000);
-          break;
-        }
-        const cur = s.run || {};
-        out.textContent = '总调度运行中 run#' + (cur.run_id||'') + ' · ' + (cur.task||'') + ' · 已完成阶段 ' + ((cur.stages||[]).length);
-      }
-    } catch(e) { out.textContent = '总调度失败: ' + e.message; }
-    finally { btn.disabled = false; }
-  };
-
-  async function refreshBusChip() {
-    try {
-      const b = await getJSON('/space/state-space/bus.json');
-      $('cBus').textContent = '总线 ' + (b.n || 0) + ' 条';
-    } catch (e) { /* ignore */ }
-  }
-  $('bBus').onclick = async () => {
-    const out = $('runOut');
-    try {
-      const b = await getJSON('/space/state-space/bus.json');
-      const lines = ['记忆总线 · 进程内(8888) · ' + b.n + ' 条 · seq ' + b.seq + ' · ' + b.updated_at];
-      for (const [k, e] of Object.entries(b.entries || {})) {
-        lines.push((e.ok ? '✓' : '✗') + ' ' + k + ' [' + e.kind + '] ' + e.transport + ' · ' + e.ms + 'ms · age ' + e.age_s + 's → ' + (e.endpoint || e.target || '') + (e.err ? ' · ' + e.err : ''));
-      }
-      out.textContent = lines.join('\n');
-      refreshBusChip();
-    } catch (e) { out.textContent = '读总线失败: ' + e.message; }
-  };
-  $('bRunBus').onclick = async () => {
-    const btn = $('bRunBus'), out = $('runOut');
-    btn.disabled = true; out.textContent = '运行中: 按画布 links 拓扑跑已启用 hook (结果写进进程内记忆总线) …'; msg('run_hooked 运行中…');
-    try {
-      const j = await postJSON('/space/state-space/run_hooked', {});
-      const lines = [(j.ok ? '✓' : '✗') + ' run_hooked · ' + j.mode + ' · ' + j.ms + ' ms' + (j.err ? ' · ' + j.err : '')];
-      for (const n of (j.nodes || [])) {
-        if (n.endpoint) {
-          lines.push((n.ok ? '✓' : '✗') + ' ' + n.node_id + ' ' + (n.name || '') + ' · ' + n.ms + ' ms · ' + (n.transport || '') + ' → ' + n.endpoint);
-        } else {
-          lines.push((n.ok ? '✓' : '✗') + ' ' + n.node_id + ' ' + (n.name || '') + ' [' + (n.kind || '') + '] · ' + n.ms + ' ms · ' + (n.transport || '') + ' → ' + (n.target || ''));
-        }
-        if (n.err) lines.push('   ' + n.err);
-      }
-      if (j.bus) lines.push('记忆总线: n=' + j.bus.n + ' · transports=' + JSON.stringify(j.bus.transports));
-      out.textContent = lines.join('\n');
-      refreshBusChip();
-      msg(j.ok ? '已启用节点全部跑通 (记忆总线)' : '有节点失败: ' + (j.err || ''), 6000);
-    } catch (e) { out.textContent = '失败: ' + e.message; msg('run_hooked 失败: ' + e.message, 8000); }
-    finally { btn.disabled = false; }
-  };
-
-  let TEACHER_ON = false, TEACHER_STOP = false;
-  const teacherSleep = (ms) => new Promise(r => setTimeout(r, ms));
-  async function teacherStep(stage, label, round, lines, out) {
-    const tag = '教师 第' + round + '轮 · ' + label;
-    msg(tag + ' …');
-    lines.push('▶ ' + tag);
-    out.textContent = lines.slice(-40).join('\n');
-    try {
-      const j = await postJSON('/space/state-space/run', {stage});
-      const ns = j.nodes || [];
-      const nOk = ns.filter(n => n && n.ok).length;
-      lines.push((j.ok ? '✓' : '✗') + ' ' + label + ' · ' + (j.ms != null ? j.ms : '—') + ' ms · 节点 ' + nOk + '/' + ns.length + (j.err ? ' · ' + j.err : ''));
-      out.textContent = lines.slice(-40).join('\n');
-      msg(j.ok ? tag + ' 完成' : tag + ' 失败: ' + (j.err || ''), 4000);
-      return !!j.ok;
-    } catch (e) {
-      lines.push('✗ ' + label + ' · ' + e.message);
-      out.textContent = lines.slice(-40).join('\n');
-      msg(tag + ' 失败: ' + e.message, 6000);
-      return false;
-    }
-  }
-  $('bTeacher').onclick = async () => {
-    if (TEACHER_ON) return;
-    TEACHER_ON = true; TEACHER_STOP = false;
-    const bT = $('bTeacher'), bS = $('bStudent'), out = $('runOut');
-    bT.disabled = true;
-    if (bS) bS.disabled = false;
-    const lines = ['教师模式启动：无限循环 ①视觉引导 → ②上料 → 刷新 → ①视觉引导 → ⑦上料翻面 → 刷新'];
-    out.textContent = lines[0];
-    let round = 0;
-    try {
-      while (!TEACHER_STOP) {
-        round++;
-        await teacherStep('vision', '视觉引导', round, lines, out);
-        if (TEACHER_STOP) break;
-        await teacherSleep(150);
-        await teacherStep('load', '上料', round, lines, out);
-        if (TEACHER_STOP) break;
-        await teacherSleep(150);
-        if (TEACHER_STOP) break;
-        await load();
-        lines.push('↻ 第' + round + '轮 刷新完成');
-        out.textContent = lines.slice(-40).join('\n');
-        msg('教师 第' + round + '轮 · 已刷新', 2000);
-        if (TEACHER_STOP) break;
-        await teacherSleep(200);
-        await teacherStep('vision', '视觉引导', round, lines, out);
-        if (TEACHER_STOP) break;
-        await teacherSleep(150);
-        await teacherStep('flip', '上料翻面', round, lines, out);
-        if (TEACHER_STOP) break;
-        await teacherSleep(150);
-        if (TEACHER_STOP) break;
-        await load();
-        lines.push('↻ 第' + round + '轮 刷新完成');
-        out.textContent = lines.slice(-40).join('\n');
-        msg('教师 第' + round + '轮 · 已刷新', 2000);
-        if (TEACHER_STOP) break;
-        await teacherSleep(300);
-      }
-    } finally {
-      TEACHER_ON = false; TEACHER_STOP = false;
-      bT.disabled = false;
-      if (bS) bS.disabled = false;
-      msg('教师循环已停止', 3000);
-    }
-  };
-  $('bStudent').onclick = () => {
-    if (TEACHER_ON) {
-      TEACHER_STOP = true;
-      msg('学生：停止教师循环…', 3000);
-      $('bStudent').disabled = true;
-    } else {
-      msg('学生：当前未运行教师循环', 3000);
-    }
-  };
-
   async function loadServices() {
     try {
       const j = await getJSON('/space/state-space/services.json');
@@ -2018,15 +2421,26 @@ svg{width:100%;height:100%;display:block;user-select:none}
       }
     } catch (e) { msg('服务清单加载失败: ' + e.message, 5000); }
   }
+  async function loadCatalog() {
+    try {
+      const j = await getJSON('/space/state-space/mount_catalog.json');
+      CAT = j || {groups: [], items: []};
+      CAT_BY = {};
+      for (const it of (CAT.items || [])) CAT_BY[it.key] = it;
+      MOUNT_MAP = {};
+      for (const n of (DATA.nodes || [])) {
+        if (n.mounts && n.mounts.length) MOUNT_MAP[n.id] = n.mounts;
+      }
+    } catch (e) { msg('结构挂载目录加载失败: ' + e.message, 6000); }
+  }
   async function load() {
     const j = await getJSON('/space/state-space/nodes.json');
     DATA = {nodes: j.nodes || [], links: j.links || [], active_flow: j.active_flow || {links: [], edges: []}};
     const keepView = DATA.nodes.length && viewState.scale !== 1;
     renderScene(); renderList(); renderPanel();
     if (!keepView) fit();
-    refreshBusChip();
   }
-  loadServices().then(() => load()).catch(e => msg('加载失败: ' + e.message, 8000));
+  Promise.all([loadServices(), loadCatalog()]).then(() => load()).catch(e => msg('加载失败: ' + e.message, 8000));
   window.addEventListener('resize', () => { /* 保持当前视图 */ });
 })();
 </script>
@@ -2038,9 +2452,69 @@ def page_bytes():
     return PAGE.encode("utf-8")
 
 
+def fusion_log_payload(limit=50):
+    """读取 scene_marvin_900_state 页上报的策略+规则融合调试记录（jsonl 尾部）。"""
+    try:
+        lim = max(1, min(500, int(limit or 50)))
+    except Exception:
+        lim = 50
+    recs = []
+    if os.path.isfile(FUSION_LOG_PATH):
+        try:
+            with open(FUSION_LOG_PATH, encoding="utf-8") as fh:
+                lines = fh.readlines()
+            for ln in lines:
+                ln = ln.strip()
+                if not ln:
+                    continue
+                try:
+                    rec = json.loads(ln)
+                except Exception:
+                    rec = {"raw": ln}
+                # 只认状态空间后端 runtime 写出的记录；前端旧页/本地调试记录不进入正式口径
+                if isinstance(rec, dict) and rec.get("source") == "space-state-space-runtime":
+                    recs.append(rec)
+            recs = recs[-lim:]
+        except Exception as e:
+            return {"ok": False, "err": str(e), "records": [], "path": FUSION_LOG_PATH}
+    return {"ok": True, "path": FUSION_LOG_PATH, "count": len(recs), "records": recs}
+
+
+def append_fusion_log(body):
+    rec = dict(body) if isinstance(body, dict) else {"value": body}
+    if rec.get("source") != "space-state-space-runtime":
+        return {"ok": False, "rejected": "only space-state-space-runtime records are accepted"}
+    rec.setdefault("ts", int(time.time() * 1000))
+    rec.setdefault("iso", time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+    try:
+        os.makedirs(os.path.dirname(FUSION_LOG_PATH), exist_ok=True)
+        with open(FUSION_LOG_PATH, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        # 防止无限增长: 超过 4000 行时裁到最近 2000 行
+        try:
+            with open(FUSION_LOG_PATH, encoding="utf-8") as fh:
+                n = sum(1 for _ in fh)
+            if n > 4000:
+                with open(FUSION_LOG_PATH, encoding="utf-8") as fh:
+                    tail = fh.readlines()[-2000:]
+                tmp = FUSION_LOG_PATH + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    fh.writelines(tail)
+                os.replace(tmp, FUSION_LOG_PATH)
+        except Exception:
+            pass
+        return {"ok": True, "saved": True, "path": FUSION_LOG_PATH, "ts": rec.get("ts"),
+                "decision": rec.get("decision"), "session": rec.get("session")}
+    except Exception as e:
+        return {"ok": False, "err": str(e)}
+
+
 def dispatch_get(sub):
     """给 space_server 的 GET 分发。sub 形如 /status /nodes.json ..."""
     s = (sub or "").split("?")[0].rstrip("/").lower()
+    if s == "/scene900" or s.startswith("/scene900/"):
+        import scene900_merged_service as _S9
+        return _S9.dispatch_get(s[len("/scene900"):] or "/")
     if s in ("", "/", "/page", "/index.html"):
         return 200, page_bytes(), "text/html; charset=utf-8"
     if s in ("/status", "/status.json", "/health", "/api/status"):
@@ -2051,12 +2525,23 @@ def dispatch_get(sub):
         return 200, hooks_payload()
     if s in ("/services", "/services.json", "/api/services"):
         return 200, services_payload()
+    if s in ("/mount_catalog", "/mount_catalog.json", "/structure.json", "/api/mount_catalog"):
+        return 200, _mount_catalog(force=("fresh=1" in (sub or "")))
+    if s in ("/mounts", "/mounts.json", "/node_mounts", "/api/mounts"):
+        return 200, mounts_payload()
     if s in ("/frames", "/frames.json", "/api/frames"):
         return 200, frames_status()
     if s in ("/run/last", "/run/last.json", "/last_run.json"):
         if os.path.isfile(RUN_PATH):
             return 200, json.load(open(RUN_PATH, encoding="utf-8"))
         return 200, {"ok": True, "have_run": False}
+    if s in ("/runtime", "/runtime.json", "/runtime/status", "/scene-runtime", "/scene-runtime.json"):
+        import space_scene_runtime as RT
+        return 200, RT.status_payload()
+    if s in ("/fusion_log", "/fusion_log.json", "/fusion", "/api/fusion_log"):
+        qs = parse_qs(urlparse(sub or "").query)
+        lim = (qs.get("limit") or ["50"])[0]
+        return 200, fusion_log_payload(int(lim) if str(lim).isdigit() else 50)
     if s in ("/bus", "/bus.json", "/memory_bus", "/api/bus"):
         if MB is None:
             return 200, {"ok": False, "err": "space_memory_bus 不可用", "entries": {}}
@@ -2068,6 +2553,9 @@ def dispatch_post(sub, body):
     s = (sub or "").split("?")[0].rstrip("/").lower()
     if not isinstance(body, dict):
         body = {}
+    if s == "/scene900" or s.startswith("/scene900/"):
+        import scene900_merged_service as _S9
+        return _S9.dispatch_post(s[len("/scene900"):] or "/", body)
     if s in ("/hook", "/api/hook"):
         return 200, hook_node(body.get("node_id"), body.get("service"),
                               body.get("method") or "GET", body.get("body"), body.get("note") or "",
@@ -2075,6 +2563,14 @@ def dispatch_post(sub, body):
                               endpoint=body.get("endpoint"), db=body.get("db"), sql=body.get("sql"))
     if s in ("/unhook", "/api/unhook"):
         return 200, unhook_node(body.get("node_id"))
+    if s in ("/mount", "/node_mount", "/mounts", "/api/mount"):
+        return 200, mount_node(body.get("node_id"),
+                               body.get("key") or body.get("item_key") or body.get("id"),
+                               body.get("op") or "toggle")
+    if s in ("/unmount", "/node_unmount", "/api/unmount"):
+        return 200, mount_node(body.get("node_id"),
+                               body.get("key") or body.get("item_key") or body.get("id"),
+                               "remove")
     if s in ("/bus/call", "/api/bus/call", "/run_node"):
         return 200, call_node_hook(body.get("node_id"), body.get("inputs"))
     if s in ("/bus/clear", "/api/bus/clear"):
@@ -2099,6 +2595,26 @@ def dispatch_post(sub, body):
         return 200, save_frames(body)
     if s in ("/run", "/api/run"):
         return 200, run_pipeline(body)
+    if s in ("/fusion_log", "/fusion_log.json", "/fusion", "/api/fusion_log"):
+        return 200, append_fusion_log(body)
+    if s in ("/runtime/action", "/runtime/run_action", "/scene-runtime/action"):
+        import space_scene_runtime as RT
+        return 200, RT.run_action(body.get("action") or body.get("stage") or "scene_state", body)
+    if s in ("/runtime/flow", "/runtime/start", "/scene-runtime/flow"):
+        import space_scene_runtime as RT
+        return 200, RT.start_flow(body)
+    if s in ("/runtime/stop", "/scene-runtime/stop"):
+        import space_scene_runtime as RT
+        return 200, RT.stop_flow(body)
+    if s in ("/runtime/trigger", "/trigger", "/scene-runtime/trigger"):
+        import space_scene_runtime as RT
+        return 200, RT.trigger(body)
+    if s in ("/runtime/student/start", "/runtime/student/run"):
+        import space_scene_runtime as RT
+        return 200, RT.start_student(body)
+    if s in ("/runtime/student/stop",):
+        import space_scene_runtime as RT
+        return 200, RT.stop_student(body)
     return 404, {"ok": False, "err": "state-space: unknown POST %s" % sub}
 
 

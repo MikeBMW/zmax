@@ -46,6 +46,22 @@ class QuietThreadingHTTPServer(ThreadingHTTPServer):
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def _scene900_merged_sub(path):
+    """scene_marvin_900 三服务边界合并路由: 只挂 8888 /space 既有入口, 不开新端口。"""
+    p = (path or "").rstrip("/") or "/"
+    for prefix, base in (
+        ("/space/model/yolo/scene900", "/perception"),
+        ("/space/plan/ik/scene900", "/control"),
+        ("/space/plan/scene900", "/plan"),
+        ("/space/skill/orchestrate/scene900", "/orchestrate"),
+        ("/space/state-space/scene900", ""),
+    ):
+        if p == prefix or p.startswith(prefix + "/"):
+            sub = p[len(prefix):] or "/"
+            return (base + ("" if sub == "/" else sub)) if base else sub
+    return None
+
+
 SVC = {
     "intact": ("intact_model.sock", "sudo systemctl start zmax-intact-model", "zmax-intact-model"),
     "smolvla": ("smolvla_model.sock", "sudo systemctl start zmax-smolvla-model", "zmax-smolvla-model"),
@@ -485,6 +501,8 @@ _MARKS = []
 _STEP_STATE = {"step": None, "xyz": None, "t": 0.0, "src": ""}
 # 动画状态中继 (跨浏览器: 动作源头场景页 POST 当前 k/f, HMI/其它窗轮询镜像动作)
 _ANIM_STATE = {"psig": "", "on": False, "q": "", "sides": {}, "t": 0.0, "src": ""}
+_LIVE_FRAMES = {"ts": 0.0, "main": None, "cams": {}, "role": "", "client": "", "src": "", "path": ""}
+_HMI_WATCH_TS = 0.0
 
 # ----------------------------------------------------------------------------- 摆盘执行链: manifold /plan + /correct
 _EXEC_ST = {"t0": time.time(), "corridor_calls": 0, "correct_calls": 0,
@@ -599,6 +617,40 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path).path
         _uq = urlparse(self.path).query
         _uq = ("?" + _uq) if _uq else ""
+        _s900 = _scene900_merged_sub(u)
+        # 🏷 第二层功能卡片 label 绑定: POST /space/structure/labels
+        if u in ("/space/structure/labels", "/space/structure/labels.json", "/space/structure/labels_api"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 64 * 1024:
+                    return self._send(413, json.dumps({"ok": False, "err": "body too large"},
+                                                      ensure_ascii=False),
+                                      "application/json; charset=utf-8")
+                body = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+                import space_label_page as _LB
+                code, out = _LB.update_assignment(body)
+                return self._send(code, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "labels post: %s" % e},
+                                                  ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+        if _s900 is not None:
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 2 * 1024 * 1024:
+                    return self._send(413, json.dumps({"ok": False, "err": "body too large"},
+                                                      ensure_ascii=False),
+                                      "application/json; charset=utf-8")
+                body = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+                import scene900_merged_service as _S9
+                code, out = _S9.dispatch_post(_s900, body)
+                return self._send(code, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "scene900 merged post: %s" % e},
+                                                  ensure_ascii=False),
+                                  "application/json; charset=utf-8")
         if u == "/space/tray/scene/rec_mp4":
             # 场景录制导出: 浏览器 webm (VP9) → H.264 MP4 (手机飞书可直接播放)
             try:
@@ -870,8 +922,8 @@ class H(BaseHTTPRequestHandler):
                     return self._send(413, json.dumps({"ok": False, "err": "body size %d" % n}), "application/json")
                 body = json.loads(self.rfile.read(n).decode("utf-8"))
                 frames = body.get("frames") or []
-                if not frames or len(frames) > 4:
-                    return self._send(400, json.dumps({"ok": False, "err": "frames 1~4"}), "application/json")
+                if not frames or len(frames) > 8:
+                    return self._send(400, json.dumps({"ok": False, "err": "frames 1~8"}), "application/json")
                 _t0 = time.time()
                 _engine = "inproc-yolo3d"
                 import os as _osr
@@ -947,12 +999,74 @@ class H(BaseHTTPRequestHandler):
                         _os2.replace(_tmp2, _fp2)
                     except Exception:
                         pass
+                try:
+                    if isinstance(out, dict) and out.get("ok"):
+                        _fb = []
+                        for _fr in (out.get("frames") or []):
+                            for _b in (_fr.get("boxes_3d") or []):
+                                _fb.append({"side": _fr.get("side"), "class_id": _b.get("class_id"),
+                                            "class_name": _b.get("class_name"), "conf": _b.get("conf"),
+                                            "center_mm": _b.get("center_mm"), "yaw_deg": _b.get("yaw_deg"),
+                                            "top_z_mm": _b.get("top_z_mm"), "bbox_2d": _b.get("bbox_2d"),
+                                            "keypoints_2d": _b.get("keypoints_2d")})
+                        _fp = os.path.join(REPO, "zmax_data", "ss_live", "yolo_last_boxes.json")
+                        os.makedirs(os.path.dirname(_fp), exist_ok=True)
+                        _tmp = _fp + ".tmp"
+                        with open(_tmp, "w", encoding="utf-8") as _fy:
+                            json.dump({"ok": True, "ts": time.time(),
+                                       "ts_iso": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                       "weights": out.get("weights"), "engine": out.get("engine"),
+                                       "ms": out.get("ms"), "server_ms": out.get("server_ms"),
+                                       "frames": [{"side": _f.get("side"), "n": _f.get("n")}
+                                                  for _f in (out.get("frames") or [])],
+                                       "n": len(_fb), "boxes": _fb},
+                                      _fy, ensure_ascii=False)
+                        os.replace(_tmp, _fp)
+                except Exception:
+                    pass
+                # 让 /space/state-space 的 YOLO 节点 (VEH.5.252) 拿到同一条真实检测结果:
+                # 7盘 runtime 的 alt_piece 每拍都会重新走这里, 画布/记忆总线因此能看到真实检测 src/occ。
+                try:
+                    if isinstance(out, dict) and out.get("ok"):
+                        import space_state_space_service as _SSmb
+                        if getattr(_SSmb, "MB", None) is not None:
+                            _vmap = _SSmb._vision_map(out, frames)
+                            _msv = float(out.get("server_ms") or out.get("ms") or 0)
+                            _fr = [{"side": _f.get("side"), "n": _f.get("n")} for _f in frames]
+                            _SSmb.MB.put("VEH.5.501", {"frames": _fr, "source": "scene page offscreen ringF/ringB"},
+                                         kind="service", target="/space/tray/scene",
+                                         endpoint="POST /space/tray/scene/yolo_vision",
+                                         transport="inproc-yolo3d", ok=True, ms=_msv, inputs_from=[])
+                            _SSmb.MB.put("VEH.5.252", _vmap,
+                                         kind="service", target="/space/model/yolo",
+                                         endpoint="POST /space/tray/scene/yolo_vision",
+                                         transport="inproc-yolo3d", ok=True, ms=_msv,
+                                         inputs_from=["VEH.5.501"])
+                except Exception:
+                    pass
                 code = 200 if (isinstance(out, dict) and out.get("ok")) else 500
                 return self._send(code, json.dumps(out, ensure_ascii=False),
                                   "application/json; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": "yolo_vision: %s: %s" % (type(e).__name__, e)},
                                                   ensure_ascii=False), "application/json; charset=utf-8")
+        # 🔍 对象感知 (经典 CV, 非 scene.json 读取): 黄桌/灰桌 + flipN/flipS + 左右三工位更换治具
+        if u == "/space/tray/scene/object_vision":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n <= 0 or n > 8 * 1024 * 1024:
+                    return self._send(413, json.dumps({"ok": False, "err": "body size %d" % n}),
+                                      "application/json; charset=utf-8")
+                body = json.loads(self.rfile.read(n).decode("utf-8"))
+                import scene_object_perception as _OP
+                out = _OP.perceive_payload(body)
+                code = 200 if (isinstance(out, dict) and out.get("ok")) else 400
+                return self._send(code, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "object_vision: %s: %s"
+                                                  % (type(e).__name__, e)}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
         # 🧠 INTACT 参考周期候选 (按计划源件/目标槽在训练样本里找 reference cycle; 页面模型在环预检)
         if u == "/space/tray/scene/intact_candidates":
             try:
@@ -1018,6 +1132,21 @@ class H(BaseHTTPRequestHandler):
                 return self._send(500, json.dumps({"ok": False, "err": "smolvla_drive: %s: %s"
                                                   % (type(e).__name__, e)}, ensure_ascii=False),
                                   "application/json; charset=utf-8")
+        if u == "/space/tray/scene/live_frames":
+            try:
+                import time as _t
+                n = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(max(0, min(n, 6 * 1024 * 1024)))
+                j = json.loads(raw.decode("utf-8")) if raw else {}
+                cams = j.get("cams") if isinstance(j.get("cams"), dict) else {}
+                _LIVE_FRAMES.update({"ts": _t.time(), "main": j.get("main"),
+                                     "cams": cams, "role": str(j.get("role") or ""),
+                                     "client": str(j.get("client") or ""),
+                                     "path": str(j.get("path") or ""),
+                                     "src": str(j.get("src") or "")})
+            except Exception as e:                              # noqa: BLE001
+                return self._send(400, json.dumps({"ok": False, "err": str(e)}), "application/json")
+            return self._send(200, '{"ok":true}', "application/json")
         if u == "/space/tray/scene/step_state":
             try:
                 import time as _t
@@ -1069,6 +1198,8 @@ class H(BaseHTTPRequestHandler):
                                    ok=j.get("ok"), result=j.get("result"), err=j.get("err"))
                 else:
                     out = _CMD.set_page_state(j)
+                    import time as _t
+                    out["hmi_watching"] = (_t.time() - _HMI_WATCH_TS) < 3.0
                 return self._send(200, json.dumps(out, ensure_ascii=False),
                                   "application/json; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
@@ -1169,6 +1300,17 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         p = u.path.rstrip("/") or "/"
         qs = parse_qs(u.query)
+        _s900 = _scene900_merged_sub(p)
+        if _s900 is not None:
+            try:
+                import scene900_merged_service as _S9
+                code, out = _S9.dispatch_get(_s900)
+                return self._send(code, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "scene900 merged: %s" % e},
+                                                  ensure_ascii=False),
+                                  "application/json; charset=utf-8")
         if p.startswith("/space/tray/scene/rec/"):
             import os as _os, re as _re
             fn = _os.path.basename(p[len("/space/tray/scene/rec/"):])
@@ -1180,16 +1322,40 @@ class H(BaseHTTPRequestHandler):
                                   extra={"Content-Disposition": 'attachment; filename="%s"' % fn})
 
         # 页面心跳: 用户在真浏览器里"卡住"时, 用它把现场(状态栏/播放/报错/在飞请求)带回来
+        if p in ("/space/tray/scene/yolo_last", "/space/tray/scene/yolo_last.json"):
+            try:
+                import os as _os, time as _t
+                _fp = _os.path.join(REPO, "zmax_data", "ss_live", "yolo_last_boxes.json")
+                if not _os.path.isfile(_fp):
+                    return self._send(404, json.dumps({"ok": False, "err": "暂无 YOLO 检测结果"}, ensure_ascii=False),
+                                      "application/json; charset=utf-8")
+                with open(_fp, encoding="utf-8") as _fy:
+                    _out = json.load(_fy)
+                _out["age_s"] = round(_t.time() - float(_out.get("ts") or 0.0), 2)
+                return self._send(200, json.dumps(_out, ensure_ascii=False), "application/json; charset=utf-8")
+            except Exception as e:
+                return self._send(500, json.dumps({"ok": False, "err": "yolo_last: %s" % e}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
         if p in ("/space/tray/scene/student_status", "/space/tray/scene/student_status.json"):
             try:
                 import space_scene_student as _SST
-                out = _SST.learn_status()
+                qs = parse_qs(urlparse(self.path).query or "")
+                fast = str((qs.get("fast") or ["0"])[0]).lower() in ("1", "true", "yes")
+                out = _SST.learn_status(fast=fast)
                 return self._send(200, json.dumps(out, ensure_ascii=False),
                                   "application/json; charset=utf-8")
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": "student status: %s" % e},
                                                   ensure_ascii=False),
                                   "application/json; charset=utf-8")
+        if p in ("/space/tray/scene/live_frames.json", "/space/tray/scene/live_frames"):
+            import time as _t
+            global _HMI_WATCH_TS
+            _HMI_WATCH_TS = _t.time()
+            r = dict(_LIVE_FRAMES)
+            r["ok"] = True
+            r["age_s"] = round(_t.time() - float(r.get("ts") or 0.0), 3) if r.get("ts") else None
+            return self._send(200, json.dumps(r, ensure_ascii=False), "application/json; charset=utf-8")
         if p in ("/space/tray/scene/step_state.json", "/space/tray/scene/step_state"):
             import time as _t
             r = dict(_STEP_STATE)
@@ -1231,10 +1397,11 @@ class H(BaseHTTPRequestHandler):
                 else:
                     since = int(qs.get("since", ["0"])[0] or 0)
                     client = (qs.get("client") or [None])[0]
-                    snap = _CMD.snapshot(include_history=1)
-                    out = {"ok": True, "since": since, "client": client,
+                    role = (qs.get("role") or [None])[0]
+                    snap = _CMD.snapshot(include_history=1, role=role)
+                    out = {"ok": True, "since": since, "client": client, "role": role,
                            "seq": snap.get("seq"),
-                           "cmd": _CMD.poll(since, client=client),
+                           "cmd": _CMD.poll(since, client=client, role=role),
                            "page_connected": snap.get("page_connected")}
                 return self._send(200, json.dumps(out, ensure_ascii=False),
                                   "application/json; charset=utf-8")
@@ -1720,11 +1887,90 @@ class H(BaseHTTPRequestHandler):
                 return self._send(500, json.dumps({"ok": False, "err": "task_ik: %s" % e}, ensure_ascii=False),
                                   "application/json; charset=utf-8")
 
+        # 🏗 三层结构视图 (工艺 → 功能 → 服务) — tools/space_structure_page.py
+        if p in ("/space/structure", "/space/structure.html", "/space/three-layer",
+                 "/space/layers", "/space/architecture"):
+            try:
+                import space_structure_page as _ST
+                return self._send(200, _ST.structure_html(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "structure page: %s" % e, "text/plain; charset=utf-8")
+        # 🧩 摆盘结构子路径: /space/structure/tray (集成 scene_marvin_900 三层结构)
+        if p in ("/space/structure/tray", "/space/structure/tray.html",
+                 "/space/structure/pantray", "/space/structure/pantray.html",
+                 "/space/structure/scene_marvin_900", "/space/structure/scene_marvin_900.html"):
+            try:
+                import space_structure_page as _ST
+                return self._send(200, _ST.structure_html("tray"), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "structure tray page: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/structure.json", "/space/structure/structure.json",
+                 "/space/structure/tray.json", "/space/structure/pantray.json",
+                 "/space/structure/scene_marvin_900.json"):
+            try:
+                import space_structure_page as _ST
+                return self._send(200, json.dumps(_ST.structure_payload(), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "structure json: %s" % e},
+                                                  ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+
+        # 📋 功能清单服务 (平台能力 + 摆盘场景功能) — tools/space_feature_service.py
+        if p in ("/space/features", "/space/features.html", "/space/feature-list",
+                 "/space/feature_list", "/space/functions", "/space/feature-list.html"):
+            try:
+                import space_feature_service as _FS
+                return self._send(200, _FS.page_html(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "feature page: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/features.json", "/space/feature-list.json",
+                 "/space/feature_list.json", "/space/functions.json"):
+            try:
+                import space_feature_service as _FS
+                _sys = (qs.get("system") or [None])[0]
+                _scope = (qs.get("scope") or [None])[0]
+                _q = (qs.get("q") or [None])[0]
+                out = _FS.payload(system=_sys, scope=_scope, q=_q)
+                return self._send(200, json.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "feature json: %s" % e},
+                                                  ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+
+        # 🏷 Label 清单服务 — tools/space_label_page.py
+        if p in ("/space/label", "/space/label.html", "/space/labels", "/space/labels.html"):
+            try:
+                import space_label_page as _LB
+                return self._send(200, _LB.page_html(), "text/html; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, "label page: %s" % e, "text/plain; charset=utf-8")
+        if p in ("/space/label.json", "/space/labels.json"):
+            try:
+                import space_label_page as _LB
+                return self._send(200, _LB.page_json(), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "label json: %s" % e},
+                                                  ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+        if p in ("/space/structure/labels", "/space/structure/labels.json",
+                 "/space/structure/labels_api"):
+            try:
+                import space_label_page as _LB
+                return self._send(200, json.dumps(_LB.assignments_payload(), ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "labels json: %s" % e},
+                                                  ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+
         # 🏭 工位场景 (桌子 + 桌上料盘 + 移动箱体 + 两个单臂) — tools/space_tray_scene_page.py
         if p in ("/space/tray/scene", "/space/tray/scene.html",
                  "/space/tray/scene_single", "/space/tray/scene_single.html",
                  "/space/tray/scene_marvin", "/space/tray/scene_marvin.html",
-                 "/space/tray/scene_marvin_900", "/space/tray/scene_marvin_900.html"):
+                 "/space/tray/scene_marvin_900", "/space/tray/scene_marvin_900.html",
+                 "/space/tray/scene_marvin_900_state", "/space/tray/scene_marvin_900_state.html"):
             try:
                 import space_tray_scene_page as _TS
                 import os as _os, time as _time

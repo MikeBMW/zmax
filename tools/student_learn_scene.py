@@ -205,6 +205,17 @@ def _rpc_unix(sock_path, path, payload, timeout=300):
         return r.status, {"ok": False, "err": raw[:300].decode("utf-8", "replace")}
 
 
+def _reset_model(root, model_root, svc, timeout=60):
+    """释放模型服务常驻显存 (训练子进程要自己加载模型/头前必须腾 GPU)."""
+    try:
+        code, r = _model_rpc(root, model_root, svc, "/reset", {}, timeout=timeout)
+        log("[%s] reset (free GPU): code=%s resp=%s" % (svc, code, str(r)[:160]))
+        return code == 200 or bool((r or {}).get("ok"))
+    except Exception as e:
+        log("[%s] reset warn: %s" % (svc, e))
+        return False
+
+
 def _rpc_unix_get(sock_path, path, timeout=30):
     import http.client
 
@@ -488,9 +499,51 @@ def load_teacher_rows(data_dir, side, max_rows=64):
                          "q_prev": arr[max(0, i - 1)]["q"],
                          "grip_prev": arr[max(0, i - 1)]["grip"],
                          "progress": float(i) / max(1, n - 1)})
+    sample_mode = str(os.environ.get("STUDENT_SAMPLE_MODE") or "").strip().lower()
     if len(rows) > max_rows:
-        idx = np.linspace(0, len(rows) - 1, max_rows).round().astype(int)
-        rows = [rows[int(k)] for k in sorted(set(idx.tolist()))]
+        if sample_mode in ("recent", "latest", "incremental"):
+            # 自主进化: 取最近 N 个教师 episode 的样本均匀铺开, 保证新录数据进训练 (不复用缓存挑选)
+            try:
+                n_eps = max(1, int(os.environ.get("STUDENT_SAMPLE_EPISODES") or 3))
+            except Exception:
+                n_eps = 3
+            eps = sorted(set(r["ep"] for r in rows))[-n_eps:]
+            _ep_ts = {}
+            for _r in rows:
+                _e = _r["ep"]
+                _ts = float(_r.get("ts_a") or 0.0)
+                if _e not in _ep_ts or _ts > _ep_ts[_e]:
+                    _ep_ts[_e] = _ts
+            eps = sorted(_ep_ts, key=lambda _e: _ep_ts[_e])[-n_eps:]
+            pool = [r for r in rows if r["ep"] in eps]
+            if pool:
+                if len(pool) > max_rows:
+                    idx = np.linspace(0, len(pool) - 1, max_rows).round().astype(int)
+                    rows = [pool[int(k)] for k in sorted(set(idx.tolist()))]
+                else:
+                    rows = pool
+                log("[data] recent rows selected=%d (eps=%s, max_rows=%d)" % (len(rows), ",".join(eps[-2:]), max_rows))
+        else:
+            # 数据准备加速: SmolVLA 编码是冻结 VLM, 每张约 2s; 已有 emb_cache 的帧直接复用.
+            # 若带缓存的真实教师帧足够 (>=60% max_rows), 优先用这些帧组批, 不再为凑数重编码几千张.
+            def _cached(r):
+                try:
+                    fp = os.path.join(data_dir, r["img_a"])
+                    return os.path.isfile(_emb_cache_path(data_dir, "smolvla", fp))
+                except Exception:
+                    return False
+            cached = [r for r in rows if _cached(r)]
+            if len(cached) >= max(64, int(max_rows * 0.6)):
+                pool = cached
+                if len(pool) > max_rows:
+                    idx = np.linspace(0, len(pool) - 1, max_rows).round().astype(int)
+                    rows = [pool[int(k)] for k in sorted(set(idx.tolist()))]
+                else:
+                    rows = pool
+                log("[data] cached smolvla rows selected=%d (max_rows=%d)" % (len(rows), max_rows))
+            else:
+                idx = np.linspace(0, len(rows) - 1, max_rows).round().astype(int)
+                rows = [rows[int(k)] for k in sorted(set(idx.tolist()))]
     return rows
 
 
@@ -520,6 +573,7 @@ def train_left(root, model_root, data_dir, rows, status_path, job_id, round_no=1
     set_status(status_path, stage="left_encode", msg="左臂 SmolVLA: 编码教师图像 (VLM /stage/encode)")
     img_cache = _encode_images(root, model_root, data_dir, "smolvla",
                                [r["img_a"] for r in rows], status_path)
+    _reset_model(root, model_root, "smolvla")
     if not rows:
         raise RuntimeError("左臂教师样本为 0")
     mm_per_unit = 180.0
@@ -749,9 +803,11 @@ def train_right(root, model_root, data_dir, rows, status_path, job_id, round_no=
     if "PYTHONPATH" not in os.environ:
         os.environ["PYTHONPATH"] = pp
     dev = _pick_device(torch)
+    _reset_model(root, model_root, "smolvla")   # 释放左臂常驻 smolvla 显存, 给右臂 INTACT 腾 GPU
     set_status(status_path, stage="right_encode", msg="右臂 INTACT: 编码教师图像 (ViT /stage/encode, 当前+目标)")
     img_cache = _encode_images(root, model_root, data_dir, "intact",
                                [r["img_a"] for r in rows], status_path)
+    _reset_model(root, model_root, "intact")   # 编码完释放服务显存, 训练进程自己加载 intact
     z_t = torch.tensor(np.stack([img_cache[r["img_a"]] for r in rows], 0), dtype=torch.float32)
     z_g = z_t.clone()   # 不再用 i+3 未来帧当 goal; 防未来信息泄漏
     acts = np.zeros((len(rows), 1, 8), dtype=np.float32)

@@ -27,8 +27,9 @@ _RUNTIME_KEY = None
 
 
 def _install_libs():
-    if LIBS not in sys.path:
-        sys.path.insert(0, LIBS)
+    if LIBS in sys.path:
+        sys.path.remove(LIBS)
+    sys.path.insert(0, LIBS)
 
 
 class _LanceStubFinder:
@@ -112,8 +113,11 @@ def get_runtime(root: str | None = None, ckpt: str | None = None, task: str = "c
         cfg_path, _wts, policy_dir = _resolve_config_path(ckpt)
         kind = _runtime_kind(cfg_path)
         # marker: 必须在 import stable_worldmodel 之前把 jepa/module 清干净
-        for modname in ("jepa", "module", "stable_worldmodel", "stable_pretraining"):
-            sys.modules.pop(modname, None)
+        for modname in list(sys.modules):
+            if modname in ("jepa", "module") or modname == "stable_worldmodel" or \
+                    modname.startswith("stable_worldmodel.") or modname == "stable_pretraining" or \
+                    modname.startswith("stable_pretraining."):
+                sys.modules.pop(modname, None)
         if kind == "paper":
             pr = os.path.join(repo, "paper_runtime")
             if pr not in sys.path:

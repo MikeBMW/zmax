@@ -27,11 +27,33 @@ _SEQ = [0]
 _T = {}            # 唯一一张表: id -> record (state 行 + cmd 行)
 _TOPIC = {}        # topic -> 最新 state 行 id (索引)
 _CMD_ORDER = []    # cmd 行 id 索引 (按提交顺序)
-_PAGE = {"page": {}, "page_t": 0.0, "page_seq": 0, "client": ""}
+def _new_page():
+    return {"page": {}, "page_t": 0.0, "page_seq": 0, "client": ""}
+
+
+_PAGES = {"teacher": _new_page(), "student": _new_page()}
+_PAGE = _PAGES["teacher"]      # 兼容旧调用: 主/教师页
 _STATS = {"state_pub": 0, "cmd_pub": 0, "errors": 0}
 MAX_CMD_HISTORY = 80
-STICKY_S = float(os.environ.get("ZMAX_SCENE_STICKY_S", "3.0"))
+STICKY_S = float(os.environ.get("ZMAX_SCENE_STICKY_S", "30.0"))
 FRESH_S = 10.0
+
+
+def _norm_role(role):
+    r = str(role or "").strip().lower()
+    return r if r in ("teacher", "student") else "teacher"
+
+
+def _role_live_locked(role, now=None, limit=3.0):
+    pg = _PAGES.get(role) or {}
+    t = float(pg.get("page_t") or 0.0)
+    if not pg.get("client") or not t:
+        return False
+    if now is None:
+        now = _now()
+    if (now - t) >= limit:
+        return False
+    return (pg.get("page") or {}).get("visible", True) is True
 
 
 def _now():
@@ -187,6 +209,7 @@ def submit_cmd(kind, replace=None, **kw):
         for k, v in kw.items():
             if v is not None:
                 cmd[k] = v
+        cmd["lane"] = _norm_role(cmd.get("lane") or "teacher")
         _T[cid] = cmd
         _CMD_ORDER.append(cid)
         while len(_CMD_ORDER) > MAX_CMD_HISTORY:
@@ -197,18 +220,35 @@ def submit_cmd(kind, replace=None, **kw):
         return _cmd_view(cmd)
 
 
-def poll_cmd(since=0, client=None):
+def poll_cmd(since=0, client=None, role=None):
     try:
         since = int(since or 0)
     except Exception:                                              # noqa: BLE001
         since = 0
     with _LOCK:
-        active = str(_PAGE.get("client") or "")
-        if not client or not active or str(client) != active:
+        if not client:
             return None
+        r = str(role or "").strip().lower()
+        if r not in ("teacher", "student"):
+            r = ""
+            for rr in ("teacher", "student"):
+                if str(_PAGES[rr].get("client") or "") == str(client):
+                    r = rr
+                    break
+            if not r:
+                return None
+        if str(client) != str(_PAGES[r].get("client") or ""):
+            return None
+        student_page_ok = _role_live_locked("student", limit=3.0)
         for cid in _CMD_ORDER:
             c = _T.get(cid)
-            if c and c.get("id", 0) > since and c.get("status") == "pending":
+            if not c or c.get("id", 0) <= since or c.get("status") != "pending":
+                continue
+            lane = _norm_role(c.get("lane") or "teacher")
+            if lane == r:
+                return _cmd_view(c)
+            # 只有一个默认/教师页时, 学生通道指令回落到该页执行 (兼容单页面老用法)
+            if r == "teacher" and lane == "student" and not student_page_ok:
                 return _cmd_view(c)
     return None
 
@@ -288,45 +328,127 @@ def set_page_state(payload):
         if not client:
             return {"ok": True, "ignored": "legacy page heartbeat (no client)",
                     "ts": _iso()}
-        if payload.get("visible") is not True:
-            return {"ok": True, "ignored": "hidden/legacy tab heartbeat (visible!=true)",
-                    "ts": _iso()}
-        cur = str(_PAGE.get("client") or "")
         now = _now()
-        if cur and cur != client and _PAGE.get("page_t") and (now - _PAGE["page_t"]) < STICKY_S:
+        role_in = str(payload.get("role") or "").strip().lower()
+        if role_in in ("teacher", "student"):
+            role = role_in
+        else:
+            # 同一 client 已经占了一个角色就固定住, 不能因为下一次心跳又补到另一角色
+            existing_role = ""
+            for rr in ("teacher", "student"):
+                if str(_PAGES[rr].get("client") or "") == client:
+                    existing_role = rr
+                    break
+            if existing_role:
+                role = existing_role
+            else:
+                # 没带 role 的场景页自动补位: 先教师, 教师已占则学生, 两个都占则按教师(被动页)
+                def _busy(rr):
+                    pg0 = _PAGES[rr]
+                    return bool(pg0.get("client") and pg0.get("page_t")
+                                and (now - pg0["page_t"]) < STICKY_S
+                                and (pg0.get("page") or {}).get("visible", True))
+                if not _busy("teacher"):
+                    role = "teacher"
+                elif not _busy("student"):
+                    role = "student"
+                else:
+                    role = "teacher"
+        payload = dict(payload)
+        payload["role"] = role
+        pg = _PAGES[role]
+        cur = str(pg.get("client") or "")
+        if payload.get("visible") is not True:
+            if cur and client == cur:
+                # 当前角色执行页切到后台: 记录 visible=False 但不再算“连接中”; 可见副页可立即接手
+                pg["page"] = payload
+                pg["page_t"] = now
+                pg["page_seq"] += 1
+                publish_state("scene.arm_state" if role == "teacher" else "scene.arm_state.student",
+                              payload, source="scene_page",
+                              ts=float(payload.get("ts") or 0.0) / 1000.0 if payload.get("ts") else now)
+                return {"ok": True, "active": True, "hidden": True, "role": role,
+                        "page_seq": pg["page_seq"], "ts": _iso()}
+            return {"ok": True, "ignored": "hidden/legacy tab heartbeat (visible!=true)",
+                    "role": role, "ts": _iso()}
+        cur_ver = 0
+        try:
+            cur_ver = int(((pg.get("page") or {}).get("rt_version")) or 0)
+        except Exception:                                         # noqa: BLE001
+            cur_ver = 0
+        try:
+            new_ver = int(payload.get("rt_version") or 0)
+        except Exception:                                         # noqa: BLE001
+            new_ver = 0
+        cur_visible = bool(((pg.get("page") or {}).get("visible", True)))
+        if cur and cur != client and new_ver < cur_ver:
+            # 旧页 (低版本 JS) 永远不能从新页接管; 防止渲染线程忙 >STICKY_S 时旧页抢走指令
+            return {"ok": True, "ignored": "newer scene page already active (rt_version)",
+                    "active_client": cur, "active_version": cur_ver, "role": role, "ts": _iso()}
+        # 同角色粘性: 仅当前角色执行页 visible=True 且心跳新鲜时拒绝另一个可见页;
+        # 执行页切后台(visible=False)或已 stale ⇒ 当前可见页立即接手
+        if (cur and cur != client and cur_visible and pg.get("page_t")
+                and (now - pg["page_t"]) < STICKY_S and new_ver <= cur_ver):
             return {"ok": True, "ignored": "another active scene page is alive (sticky client)",
-                    "active_client": cur, "ts": _iso()}
+                    "active_client": cur, "role": role, "ts": _iso()}
         if cur and cur != client:
             for cid in list(_CMD_ORDER):
                 c = _T.get(cid)
-                if c and c.get("status") == "running":
+                if c and c.get("status") == "running" and _norm_role(c.get("lane") or "teacher") == role:
                     c["status"] = "error"
                     c["ok"] = False
                     c["err"] = "stale: scene page client changed/reloaded"
                     c["finished_at"] = now
-        _PAGE["page"] = payload
-        _PAGE["client"] = client
-        _PAGE["page_t"] = now
-        _PAGE["page_seq"] += 1
-        publish_state("scene.arm_state", payload, source="scene_page",
+        pg["page"] = payload
+        pg["client"] = client
+        pg["page_t"] = now
+        pg["page_seq"] += 1
+        publish_state("scene.arm_state" if role == "teacher" else "scene.arm_state.student",
+                      payload, source="scene_page",
                       ts=float(payload.get("ts") or 0.0) / 1000.0 if payload.get("ts") else now)
-    return {"ok": True, "page_seq": _PAGE["page_seq"], "ts": _iso()}
+        seq = pg["page_seq"]
+    return {"ok": True, "active": True, "role": role, "page_seq": seq, "ts": _iso()}
 
 
-def scene_snapshot(include_history=10):
+def scene_snapshot(include_history=10, role=None):
     with _LOCK:
         now = _now()
         hist = [ _cmd_view(_T[i]) for i in _CMD_ORDER[-max(1, int(include_history)):] if i in _T ]
+        pages = {}
+        for rr in ("teacher", "student"):
+            pg = _PAGES[rr]
+            age = round(now - pg["page_t"], 2) if pg.get("page_t") else None
+            pages[rr] = {
+                "role": rr,
+                "page": copy.deepcopy(pg["page"]),
+                "page_age_s": age,
+                "page_connected": bool(pg.get("client") and pg.get("page_t")
+                                       and (now - pg["page_t"]) < 3.0
+                                       and (pg.get("page") or {}).get("visible", True) is True),
+                "client": pg.get("client") or None,
+                "page_seq": pg["page_seq"],
+            }
+        if role:
+            pr = _norm_role(role)
+        elif pages["teacher"]["client"] or pages["teacher"]["page"]:
+            pr = "teacher"
+        elif pages["student"]["client"] or pages["student"]["page"]:
+            pr = "student"
+        else:
+            pr = "teacher"
+        p = pages[pr]
         return {
             "ok": True,
             "service": "/space/scene_cmd",
             "seq": max((c.get("id", 0) for c in hist), default=_SEQ[0]),
-            "page": copy.deepcopy(_PAGE["page"]),
-            "page_age_s": round(now - _PAGE["page_t"], 2) if _PAGE["page_t"] else None,
-            "page_connected": bool(_PAGE.get("client") and _PAGE["page_t"]
-                                   and (now - _PAGE["page_t"]) < 3.0),
-            "client": _PAGE.get("client") or None,
-            "page_seq": _PAGE["page_seq"],
+            "page": p["page"],
+            "page_age_s": p["page_age_s"],
+            "page_connected": p["page_connected"],
+            "client": p["client"],
+            "role": pr,
+            "page_seq": p["page_seq"],
+            "pages": pages,
+            "active_clients": [pages[r]["client"] for r in ("teacher", "student") if pages[r]["client"]],
             "pending": sum(1 for i in _CMD_ORDER if _T.get(i, {}).get("status") == "pending"),
             "running": sum(1 for i in _CMD_ORDER if _T.get(i, {}).get("status") == "running"),
             "last": (_cmd_view(_T.get(_CMD_ORDER[-1])) if _CMD_ORDER else None),
@@ -339,7 +461,8 @@ def reset_cmds():
         for cid in list(_CMD_ORDER):
             _T.pop(cid, None)
         _CMD_ORDER.clear()
-        _PAGE.update({"page": {}, "page_t": 0.0, "page_seq": 0, "client": ""})
+        for pg in _PAGES.values():
+            pg.update({"page": {}, "page_t": 0.0, "page_seq": 0, "client": ""})
     return {"ok": True}
 
 

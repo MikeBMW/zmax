@@ -137,11 +137,25 @@ def _warmup() -> dict:
             from tools import intact_inproc as _ip           # noqa: PLC0415
         except ImportError:                                  # 直接跑脚本时 tools 不是包
             import intact_inproc as _ip                      # noqa: PLC0415
+        # 同进程里 SmolVLA 预热可能改过 torch 默认 dtype (bf16), 导致 INTACT 部分层按 bf16 建出来
+        # 与 float32 输入混算 → mat1 Float/mat2 BFloat16。装配前强制回到 float32。
+        import torch as _th                              # noqa: PLC0415
+        _prev_dt = _th.get_default_dtype()
+        _th.set_default_dtype(_th.float32)
         _pol = os.environ.get("INTACT_POLICY") or ("intact_scene_vit_r" if os.path.isdir(
             os.path.join(os.environ.get("STABLEWM_HOME", os.path.join(ROOT, "zmax_data", "stable-wm-cache")),
                          "checkpoints", "intact_scene_vit_r")) else "intact_l4_current")
-        rt = _ip.get_runtime(ckpt=_pol,
-                            task=_ST["task"], device=_ST["device"])
+        try:
+            rt = _ip.get_runtime(ckpt=_pol,
+                                task=_ST["task"], device=_ST["device"])
+        finally:
+            _th.set_default_dtype(_prev_dt)
+        try:
+            _m0 = getattr(rt, "model", None)
+            if _m0 is not None and any(p.dtype != _th.float32 for p in _m0.parameters()):
+                _m0.float()
+        except Exception:
+            pass
         _RT["rt"] = rt
         _ST.update({
             "loaded": True, "loading": False, "load_s": round(time.time() - t, 2),
@@ -162,7 +176,7 @@ def _warmup() -> dict:
                     "reason": "加载失败: %s: %s" % (type(e).__name__, e),
                     "last_err": traceback.format_exc()[-1200:]})
         return {"ok": False, "trained": False, "reason": _ST["reason"],
-                "trace": _ST["last_err"]}
+                "trace": _ST["last_err"], "last_err": _ST.get("last_err")}
 
 
 def _infer(req: dict) -> dict:

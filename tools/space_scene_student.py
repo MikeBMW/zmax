@@ -67,7 +67,7 @@ def _counts():
 
 def _write_status(d):
     _ensure_dirs()
-    tmp = STATUS_JSON + ".tmp.%d" % os.getpid()
+    tmp = STATUS_JSON + ".tmp.%d.%d.%d" % (os.getpid(), threading.get_ident(), time.time_ns())
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(d, fh, ensure_ascii=False, indent=2)
     os.replace(tmp, STATUS_JSON)
@@ -101,6 +101,21 @@ def _pid_alive(pid):
         if pid <= 0:
             return False
         os.kill(pid, 0)
+        # SIGTERM 后子进程可能变僵尸 (Z) 未被 waitpid 回收: os.kill(pid,0) 仍成功, 必须看 /proc 状态
+        try:
+            with open("/proc/%d/stat" % pid, "r", encoding="utf-8", errors="replace") as fh:
+                s = fh.read()
+            rp = s.rfind(")")
+            if rp >= 0 and len(s) > rp + 2:
+                state = s[rp + 2:rp + 3]
+                if state in ("Z", "X", "x"):
+                    try:
+                        os.waitpid(pid, os.WNOHANG)
+                    except Exception:
+                        pass
+                    return False
+        except OSError:
+            return False
         return True
     except Exception:
         return False
@@ -177,7 +192,26 @@ def _pick_model_root():
     return REPO
 
 
-def learn_status():
+_COUNTS_CACHE = {"key": None, "val": None, "ts": 0.0}
+
+
+def _counts_cached(ttl=30.0):
+    """_counts() 扫 35MB teacher.jsonl 约 6s; 页面 1s 轮询不能每次扫, 按 (mtime,size) 缓存."""
+    try:
+        st = os.stat(TEACHER_JSONL)
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = None
+    now = time.time()
+    c = _COUNTS_CACHE
+    if c["val"] is not None and (c["key"] == key or (now - c["ts"]) < ttl):
+        return dict(c["val"])
+    v = _counts()
+    _COUNTS_CACHE.update(key=key, val=dict(v), ts=now)
+    return v
+
+
+def learn_status(fast=False):
     st = _read_status() or {"state": "idle", "stage": "", "msg": "尚未开始"}
     st = dict(st)
     if st.get("state") == "running":
@@ -187,12 +221,10 @@ def learn_status():
             st["stage"] = "dead"
             st["msg"] = "训练进程已退出 (pid %s 不在), 查看日志 %s" % (pid, LOG_FILE)
             st["updated_at"] = time.time()
-            try:
-                _write_status(st)
-            except Exception:
-                pass
+            # 只读检测, 绝不回写 status.json: 并发 learn_status() 会把旧 job 的 error 覆盖到新 job 上
     st["ok"] = True
-    st["counts"] = _counts()
+    if not fast:
+        st["counts"] = _counts_cached()
     st["log"] = LOG_FILE
     h = _read_loss_history()
     last_round = 0
@@ -218,7 +250,7 @@ def start_learn(body=None):
             out["already"] = True
             out["counts"] = _counts()
             return out
-        c = _counts()
+        c = _counts_cached()
         miss = []
         if c["L"] < MIN_L:
             miss.append("左臂(SmolVLA) 需≥%d 帧, 当前 %d" % (MIN_L, c["L"]))
@@ -243,6 +275,10 @@ def start_learn(body=None):
             env["STUDENT_SMOLVLA_EPOCHS"] = str(max(1, int(body.get("left_epochs"))))
         if body.get("right_epochs"):
             env["STUDENT_INTACT_EPOCHS"] = str(max(1, int(body.get("right_epochs"))))
+        if body.get("sample_mode"):
+            env["STUDENT_SAMPLE_MODE"] = str(body.get("sample_mode"))
+        if body.get("sample_episodes"):
+            env["STUDENT_SAMPLE_EPISODES"] = str(max(1, int(body.get("sample_episodes"))))
         hist = _read_loss_history()
         last_round = 0
         for arr in (hist.get("left_curve") or [], hist.get("right_curve") or [], hist.get("rounds") or []):

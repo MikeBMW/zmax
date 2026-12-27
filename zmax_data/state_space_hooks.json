@@ -3,7 +3,7 @@
  "service": "/space/state-space",
  "default_state": "suspended",
  "source": "data/database/zmax/sources/canvas/state_space_obs.json",
- "updated_at": "2026-12-19T21:40:00+08:00",
+ "updated_at": "2026-12-27T21:00:23+0800",
  "nodes": {
   "ssbg_data": {
    "state": "suspended",
@@ -136,12 +136,12 @@
    "endpoint": null
   },
   "VEH.5.257": {
-   "state": "suspended",
-   "service": null,
+   "state": "enabled",
+   "service": "/space/dataspace/state",
    "method": "GET",
    "body": null,
-   "note": "",
-   "hooked_at": null,
+   "note": "统一数据空间服务: 单表总线(记忆总线+摆盘场景 感知/规划轨迹/动作/指令队列), 页面 /space/dataspace",
+   "hooked_at": "2026-12-22T08:00:50+0800",
    "name": "🧩 SU(2) 统一状态空间 (二阶特殊酉群)",
    "type": "system",
    "kind": "service",
@@ -328,7 +328,11 @@
    "type": "model",
    "kind": "service",
    "target": null,
-   "endpoint": null
+   "endpoint": null,
+   "pos": {
+    "x": 2383.0,
+    "y": 3703.0
+   }
   },
   "VEH.5.501": {
    "state": "enabled",
@@ -750,7 +754,11 @@
    "type": "model",
    "kind": "service",
    "target": null,
-   "endpoint": null
+   "endpoint": null,
+   "pos": {
+    "x": 5583.0,
+    "y": 3028.0
+   }
   },
   "VEH.5.345": {
    "state": "suspended",
@@ -949,19 +957,6 @@
    "target": null,
    "endpoint": null
   },
-  "VEH.5.249": {
-   "state": "suspended",
-   "service": null,
-   "method": "GET",
-   "body": null,
-   "note": "",
-   "hooked_at": null,
-   "name": "💪 L2 肌肉记忆技能库 (光模块抓放循环)",
-   "type": "model",
-   "kind": "service",
-   "target": null,
-   "endpoint": null
-  },
   "VEH.5.428": {
    "state": "suspended",
    "service": null,
@@ -1032,16 +1027,20 @@
   },
   "VEH.5.267": {
    "state": "enabled",
-   "service": "/space/plan/ik",
-   "method": "GET",
-   "body": null,
-   "note": "hook task_ik 关节关键帧服务 /space/plan/ik",
-   "hooked_at": "2026-12-16T22:25:47+0800",
-   "name": "运动规划",
+   "service": "/space/plan/task_plan",
+   "method": "POST",
+   "body": {
+    "mode": "action_seq",
+    "seq": "red_single",
+    "side": "R"
+   },
+   "note": "主功能 hook 动作序列规划服务 /space/plan/task_plan mode=action_seq (SVC-ALG-ACTION-01)",
+   "hooked_at": "2026-12-27T21:00:23+0800",
+   "name": "动作序列规划",
    "type": "model",
    "kind": "service",
    "target": null,
-   "endpoint": null
+   "endpoint": "/space/plan/task_plan"
   },
   "VEH.5.506": {
    "state": "suspended",
@@ -1217,32 +1216,6 @@
    "target": null,
    "endpoint": null
   },
-  "VEH.5.442": {
-   "state": "suspended",
-   "service": null,
-   "method": "GET",
-   "body": null,
-   "note": "",
-   "hooked_at": null,
-   "name": "🧮 十维流形引擎 (4D 宏观 ⊕ 6D 隐藏 · 块对角度规 · 隐藏量硬约束)",
-   "type": "model",
-   "kind": "service",
-   "target": null,
-   "endpoint": null
-  },
-  "VEH.5.443": {
-   "state": "suspended",
-   "service": null,
-   "method": "GET",
-   "body": null,
-   "note": "",
-   "hooked_at": null,
-   "name": "🌀 十维黎曼梯度流 (Δξ=−αG⁻¹∇V · Armijo 单调 · 每步投影回 M6)",
-   "type": "model",
-   "kind": "service",
-   "target": null,
-   "endpoint": null
-  },
   "VEH.5.268": {
    "state": "enabled",
    "service": "/space/skill/flip",
@@ -1251,19 +1224,6 @@
    "note": "hook SK13 自动翻转服务 /space/skill/flip (绿色拉环：吸盘放上翻转电机→翻180°→再吸起→tray)",
    "hooked_at": "2026-12-17T21:10:37+0800",
    "name": "⑬ 自动翻转 · SK13",
-   "type": "model",
-   "kind": "service",
-   "target": null,
-   "endpoint": null
-  },
-  "VEH.5.444": {
-   "state": "suspended",
-   "service": null,
-   "method": "GET",
-   "body": null,
-   "note": "",
-   "hooked_at": null,
-   "name": "💰 十一维商业物理流形引擎 (4D 时空 ⊕ 6D 物理场 ⊕ 成本维 C · 成本权重卡)",
    "type": "model",
    "kind": "service",
    "target": null,

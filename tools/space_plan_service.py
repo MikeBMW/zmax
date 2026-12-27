@@ -131,6 +131,32 @@ def precision_api(payload):
 
 
 def task_plan(payload):
+    if str((payload or {}).get("mode") or "") == "action_seq":
+        import space_tray_action_plan as _AP
+        t0 = time.time()
+        out = _AP.action_sequence(payload)
+        ms = round((time.time() - t0) * 1000.0, 1)
+        if isinstance(out, dict):
+            out["plan_ms"] = ms
+            STATE["calls"] += 1
+            STATE["last_kind"] = "action_seq"
+            STATE["last"] = {"t": time.time(), "ms": ms, "ok": out.get("ok"),
+                             "seq": out.get("seq"), "side": out.get("side"),
+                             "n_actions": out.get("n_actions"), "err": out.get("err")}
+        return out
+    if str((payload or {}).get("mode") or "") == "alt_piece":
+        import space_tray_scene_task as _TK
+        t0 = time.time()
+        out = _TK.alt_plan(payload)
+        ms = round((time.time() - t0) * 1000, 1)
+        if isinstance(out, dict):
+            out["plan_ms"] = ms
+            out["round"] = {"steps_per_side": {s["side"]: s["n"] for s in out.get("sides") or []}}
+            STATE["calls"] += 1
+            STATE["last_kind"] = "alt_plan"
+            STATE["last"] = {"t": time.time(), "ms": ms, "n_mod": out.get("n_mod"),
+                             "steps_per_side": out["round"]["steps_per_side"]}
+        return out
     occ, n, src, limit = _inputs(payload)
     t0 = time.time()
     import space_tray_scene_task as _TK
@@ -149,6 +175,35 @@ def task_plan(payload):
 
 
 def task_ik(payload):
+    if str((payload or {}).get("mode") or "") == "arm_batch":
+        import space_tray_scene_traj as _TR
+        t0 = time.time()
+        out = _TR.arm_batch(payload)
+        ms = round((time.time() - t0) * 1000.0, 1)
+        if isinstance(out, dict):
+            out["ik_ms"] = ms
+            STATE["calls"] += 1
+            STATE["last_kind"] = "arm_batch"
+            STATE["last"] = {"t": time.time(), "ms": ms, "ok": out.get("ok"),
+                             "side": out.get("side"), "steps": out.get("n_steps"),
+                             "done": out.get("done_steps"), "err": out.get("err")}
+        return out
+    if str((payload or {}).get("mode") or "") == "arm_traj":
+        import space_tray_scene_traj as _TR
+        t0 = time.time()
+        out = _TR.arm_traj(payload)
+        ms = round((time.time() - t0) * 1000, 1)
+        if isinstance(out, dict):
+            out["ik_ms"] = ms
+            STATE["calls"] += 1
+            STATE["last_kind"] = "arm_traj"
+            STATE["last"] = {"t": time.time(), "ms": ms, "ok": out.get("ok"),
+                             "side": out.get("side"), "tag": out.get("tag"),
+                             "n": out.get("n"), "minClr": out.get("minClr"),
+                             "maxErr": out.get("maxErr"), "dir": out.get("dir"),
+                             "colliders": out.get("colliders"),
+                             "err": out.get("err")}
+        return out
     occ, n, src, _limit = _inputs(payload)
     t0 = time.time()
     import space_tray_scene_task as _TK

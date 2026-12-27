@@ -1,4 +1,8 @@
-# 🧩 状态空间系统 Feature List & Test Cases (2026-09-03)
+# 🧩 状态空间系统 · 平台能力清单 & Test Cases（scope=platform）
+
+> 分类声明（2026-12-24）：本文件保留**平台通用能力**（与具体场景无关），`F-A–F-H` 编号不变。  
+> 摆盘场景功能单独维护：`docs/3-天玑-能力功能/scene_marvin_900_feature_list.md`（`scope=scene`，`F-Ixx`；通过 `depends_on` 复用本文件平台能力，不改写平台编号）。  
+> 场景流程（教师 7 盘、换盘、UPH 等）不算平台原子能力，放在场景清单 §3。
 
 验证层真源: `src/lerobot/verification/verification_layer.py`(全部断言在此,断点可进)
 画布: 状态空间画布底部「🧩 验证层 · Feature/Test 质量门 (回路外元层)」

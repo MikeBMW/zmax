@@ -2,6 +2,119 @@
   "version": "0.2.0",
   "configurations": [
     {
+      "name": "🎯 全流程 7盘 · scene_marvin_900_state (8888 + YOLO3D + 规则摆盘 · 自动开页)",
+      "type": "python",
+      "request": "launch",
+      "program": "${workspaceFolder}/tools/space_server.py",
+      "args": [
+        "--port",
+        "8888",
+        "--host",
+        "0.0.0.0"
+      ],
+      "python": "/home/ubuntu/zmax/gui-venv311/bin/python",
+      "pythonArgs": [
+        "-X",
+        "frozen_modules=off"
+      ],
+      "cwd": "/home/ubuntu/zmax",
+      "console": "integratedTerminal",
+      "justMyCode": false,
+      "subProcess": false,
+      "stopOnEntry": false,
+      "env": {
+        "PYTHONPATH": "/home/ubuntu/zmax/src:/home/ubuntu/zmax/tools:/home/ubuntu/zmax",
+        "PYTHONUNBUFFERED": "1",
+        "PYDEVD_DISABLE_FILE_VALIDATION": "1",
+        "ZMAX_INPROC_MODELS": "1",
+        "HF_HOME": "/home/ubuntu/zmax/zmax_data/hf",
+        "HF_HUB_OFFLINE": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+        "STABLEWM_HOME": "/home/ubuntu/zmax/zmax_data/stable-wm-cache",
+        "INTACT_POLICY": "intact_scene_vit_r",
+        "INTACT_TASK": "optical_insert",
+        "INTACT_RUNTIME": "root",
+        "INTACT_DEVICE": "cuda",
+        "SMOLVLA_DEVICE": "cuda",
+        "YOLO_DEVICE": "cpu",
+        "ZMAX_BRK_ACT": "0",
+        "QT_QPA_PLATFORM": "offscreen",
+        "ZMAX_INPROC_WARM_ONLY": "yolo",
+        "ZMAX_YOLO_WEIGHTS": "${workspaceFolder}/models/yolo_tray_mod3d_pose.pt"
+      },
+      "preLaunchTask": "zmax-stop-8888 (F5 单进程前释放 8888)",
+      "postDebugTask": "zmax-start-8888 (F5 结束后恢复常驻服务)"
+    },
+    {
+      "name": "🧪 YOLO 场景检测 · 8888 服务调试 (space_server.py, 可断点)",
+      "type": "python",
+      "request": "launch",
+      "program": "${workspaceFolder}/tools/space_server.py",
+      "args": [
+        "--port",
+        "8888",
+        "--host",
+        "0.0.0.0"
+      ],
+      "python": "/home/ubuntu/zmax/gui-venv311/bin/python",
+      "cwd": "/home/ubuntu/zmax",
+      "console": "integratedTerminal",
+      "justMyCode": false,
+      "subProcess": false,
+      "stopOnEntry": false,
+      "env": {
+        "PYTHONPATH": "/home/ubuntu/zmax/src:/home/ubuntu/zmax/tools:/home/ubuntu/zmax",
+        "PYTHONUNBUFFERED": "1",
+        "PYDEVD_DISABLE_FILE_VALIDATION": "1",
+        "ZMAX_INPROC_MODELS": "1",
+        "HF_HOME": "/home/ubuntu/zmax/zmax_data/hf",
+        "HF_HUB_OFFLINE": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+        "STABLEWM_HOME": "/home/ubuntu/zmax/zmax_data/stable-wm-cache",
+        "INTACT_POLICY": "intact_scene_vit_r",
+        "INTACT_TASK": "optical_insert",
+        "INTACT_RUNTIME": "root",
+        "INTACT_DEVICE": "cuda",
+        "SMOLVLA_DEVICE": "cuda",
+        "YOLO_DEVICE": "cpu",
+        "ZMAX_BRK_ACT": "0",
+        "QT_QPA_PLATFORM": "offscreen",
+        "ZMAX_INPROC_WARM_ONLY": "yolo",
+        "ZMAX_YOLO_WEIGHTS": "${workspaceFolder}/models/yolo_tray_mod3d_pose.pt"
+      },
+      "preLaunchTask": "zmax-stop-8888 (F5 单进程前释放 8888)",
+      "postDebugTask": "zmax-start-8888 (F5 结束后恢复常驻服务)",
+      "pythonArgs": [
+        "-X",
+        "frozen_modules=off"
+      ]
+    },
+    {
+      "name": "🖼 工位场景页 space_server 调试 (space_tray_scene_page.py · 18890)",
+      "type": "python",
+      "request": "launch",
+      "program": "${workspaceFolder}/tools/space_server.py",
+      "args": [
+        "--port",
+        "18890"
+      ],
+      "python": "/home/ubuntu/zmax/gui-venv311/bin/python",
+      "pythonArgs": [
+        "-X",
+        "frozen_modules=off"
+      ],
+      "cwd": "/home/ubuntu/zmax",
+      "console": "integratedTerminal",
+      "justMyCode": true,
+      "subProcess": false,
+      "stopOnEntry": false,
+      "env": {
+        "PYTHONPATH": "/home/ubuntu/zmax/src:/home/ubuntu/zmax/tools",
+        "PYTHONUNBUFFERED": "1",
+        "PYDEVD_DISABLE_FILE_VALIDATION": "1"
+      }
+    },
+    {
       "name": "🎯 流形引擎 /correct 纠偏调试 (manifold_correct_debug)",
       "type": "python",
       "request": "launch",
@@ -262,6 +375,73 @@
         "ZMAX_DEBUG_SESSION": "1",
         "PYDEVD_DISABLE_FILE_VALIDATION": "1",
         "ZMAX_BRK_ACT": "0"
+      }
+    },
+    {
+      "name": "📸 YOLO 环前后数据集生成调试 (ringF+ringB, 1类光模块)",
+      "type": "python",
+      "request": "launch",
+      "program": "${workspaceFolder}/tools/tray_yolo_3d_synth_actual.py",
+      "python": "/home/ubuntu/zmax/gui-venv311/bin/python",
+      "pythonArgs": [
+        "-X",
+        "frozen_modules=off"
+      ],
+      "args": [
+        "--train",
+        "300",
+        "--val",
+        "60",
+        "--out",
+        "zmax_data/tray_yolo_3d_ring",
+        "--cams",
+        "ringF,ringB",
+        "--single-class"
+      ],
+      "cwd": "/home/ubuntu/zmax",
+      "console": "integratedTerminal",
+      "justMyCode": true,
+      "subProcess": false,
+      "env": {
+        "PYTHONPATH": "/home/ubuntu/zmax/src:/home/ubuntu/zmax/tools",
+        "PYTHONUNBUFFERED": "1",
+        "PYDEVD_DISABLE_FILE_VALIDATION": "1"
+      }
+    },
+    {
+      "name": "🏋 YOLO 环前后训练调试 (ringF+ringB, 1类光模块)",
+      "type": "python",
+      "request": "launch",
+      "program": "${workspaceFolder}/tools/tray_yolo_3d_train.py",
+      "python": "/home/ubuntu/zmax/gui-venv311/bin/python",
+      "pythonArgs": [
+        "-X",
+        "frozen_modules=off"
+      ],
+      "args": [
+        "--epochs",
+        "45",
+        "--imgsz",
+        "768",
+        "--batch",
+        "8",
+        "--data",
+        "zmax_data/tray_yolo_3d_ring/data.yaml",
+        "--model-yaml",
+        "zmax_data/tray_yolo_3d_ring/yolo11-pose4-1cls.yaml",
+        "--name",
+        "ring_2cam_1cls"
+      ],
+      "cwd": "/home/ubuntu/zmax",
+      "console": "integratedTerminal",
+      "justMyCode": true,
+      "subProcess": false,
+      "env": {
+        "PYTHONPATH": "/home/ubuntu/zmax/src:/home/ubuntu/zmax/tools",
+        "PYTHONUNBUFFERED": "1",
+        "PYDEVD_DISABLE_FILE_VALIDATION": "1",
+        "HF_HOME": "/home/ubuntu/zmax/zmax_data/hf",
+        "HF_HUB_OFFLINE": "1"
       }
     }
   ]

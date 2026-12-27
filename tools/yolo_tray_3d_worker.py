@@ -62,6 +62,8 @@ def infer(frames, imgsz, conf, device):
         raise RuntimeError("model not loaded")
     t0 = time.time()
     out_frames = []
+    _names = getattr(model, "names", {}) or {}
+    _single = len(_names) <= 1
     for fr in frames:
         im = decode_img(fr.get("img"))
         if im is None:
@@ -77,10 +79,17 @@ def infer(frames, imgsz, conf, device):
             clss = res.boxes.cls.cpu().numpy().astype(int)
             kxy = res.keypoints.xy.cpu().numpy()
             for i in range(len(bxy)):
-                d = lift_3d_box(kxy[i], int(clss[i]), K, Rwc, twc)
+                if _single:
+                    # 单类光模块: 固定位姿已知, 按相机视野定平面 — ringB 看后灰桌方盘(z=36), ringF 看前 tray(z=10)
+                    _ztop = 36.0 if str(fr.get("side")) == "ringB" else 10.0
+                    d = lift_3d_box(kxy[i], 0, K, Rwc, twc, plane_override=_ztop)
+                    _cname = _names.get(0, "module")
+                else:
+                    d = lift_3d_box(kxy[i], int(clss[i]), K, Rwc, twc)
+                    _cname = _names.get(int(clss[i]), ("module_pan" if int(clss[i]) == 0 else "module_tray"))
                 boxes.append({
                     "class_id": int(clss[i]),
-                    "class_name": "module_pan" if int(clss[i]) == 0 else "module_tray",
+                    "class_name": _cname,
                     "conf": round(float(confs[i]), 4),
                     "center_mm": [round(float(v), 2) for v in d["center"]],
                     "yaw_deg": round(math.degrees(float(d["yaw"])), 2),
@@ -135,8 +144,8 @@ class H(BaseHTTPRequestHandler):
                 return self._send(413, {"ok": False, "err": "body size %d" % n})
             body = json.loads(self.rfile.read(n).decode("utf-8"))
             frames = body.get("frames") or []
-            if not frames or len(frames) > 4:
-                return self._send(400, {"ok": False, "err": "frames 1~4"})
+            if not frames or len(frames) > 8:
+                return self._send(400, {"ok": False, "err": "frames 1~8"})
             with LOCK:
                 out = infer(frames, self.server.imgsz, self.server.conf, self.server.device)
             return self._send(200, out)

@@ -794,7 +794,7 @@
    "color": "#58a6ff",
    "params": {
     "src_switch": true,
-    "src_state": "AR场景",
+    "src_state": "插拔场景",
     "source": "src/lerobot/middleware/nodes/impl/data.py",
     "task": "peg-insert-side-v3",
     "frames": 4800,
@@ -1013,8 +1013,8 @@
     "state_space": true,
     "manifold_engine": true,
     "kind": "real",
-    "role": "L4 核心内核 — 高维状态→低维流形, 流形上 表征/投影/度量/导航/反馈",
-    "api": "project() · navigate() · gradient_flow() · feedback_update() · step() · query()",
+    "role": "L4 核心内核 — 高维状态→低维流形, 流形上 表征/投影/度量/导航/反馈；已合并十维流形引擎/十维黎曼梯度流/十一维商业物理流形引擎",
+    "api": "project() · navigate() · gradient_flow() · feedback_update() · step() · query() · step10() · run_flow() · step11()",
     "pipeline": "编码(Encoder/PCA) → 投影(ManifoldProjector) → 度量+梯度(MetricCalculator) → 导航(Navigator 测地线) → 反馈(FeedbackLoop 有界)",
     "manifolds_ready": "euclidean · sphere · torus · so3 · se3 · su2 · latent_flat",
     "manifolds_planned": "calabi_yau(Ricci-flat 度量未实现) · hyperbolic(未实现) — 仅登记, 不造数",
@@ -1024,14 +1024,59 @@
     "measured": "端到端 0.056ms/帧 · 投影 0.019ms · 测地线T=16 0.24ms · 约束违例 1.1e-16 · 上限 ~3500Hz (真跑引擎轨迹实测)",
     "spec_target": "延迟<10ms · 投影<1ms · 测地线<50ms · >100Hz — 全部达标",
     "caveat": "解码器(岭回归)只在标定分布内可信 (训练段逐维相关 0.76~0.94; 未见段 R² 负) → 跨段须重标定",
-    "desc": "L4 核心内核: 把高维状态自动约束为低维流形, 在流形上做测地线导航/梯度流/有界反馈; 输出意图与动作建议",
+    "desc": "L4 流形内核（已合并 VEH.5.442 十维流形引擎 + VEH.5.443 十维黎曼梯度流 + VEH.5.444 十一维商业物理流形引擎）：十维/十一维流形、黎曼梯度流、成本势与门控统一由本节点承载。",
     "core": true,
     "core_color": "#FFC53D",
     "core_role": "系统核心 (流形引擎)",
     "pure_verified": true,
     "source_line": 505,
     "orig_id": "ss_mani_eng",
-    "code": "VEH.5.435"
+    "code": "VEH.5.435",
+    "merged_from": {
+     "VEH.5.442": {
+      "name": "🧮 十维流形引擎 (4D 宏观 ⊕ 6D 隐藏 · 块对角度规 · 隐藏量硬约束)",
+      "role": "4D 宏观(x,y,z,θ) ⊕ 6D 隐藏(力/公差/置信度) 的块对角度规; 动作走带隐藏硬约束的 active-set QP",
+      "api": "build_metric() · utilization() · violation_error() · constrained_step() · step10()",
+      "source": "src/lerobot/manifold/core/manifold10d.py",
+      "source_symbol": "def step10",
+      "src_engine": "ss_mani10",
+      "gate": "输出 gate.force_ok / gate.conf_ok —— L2 引擎闸(engine_gate)认这两个字段",
+      "evidence": null,
+      "note": "只出动作增量与门控量, 不下发运动; 下发仍走 l2_daemon + 8793 授权",
+      "card": null,
+      "orig_id": "ss_mani10",
+      "code": "VEH.5.442"
+     },
+     "VEH.5.443": {
+      "name": "🌀 十维黎曼梯度流 (Δξ=−αG⁻¹∇V · Armijo 单调 · 每步投影回 M6)",
+      "role": "Δξ = −α·G(u(X))⁻¹∇V + 每步硬投影; Armijo 保证 V 单调下降; 速率限幅保物理可执行",
+      "api": "analytic_grad() · riemannian_step() · run_flow() · selftest_flow()",
+      "source": "src/lerobot/manifold/core/flow10d.py",
+      "source_symbol": "def run_flow",
+      "src_engine": "ss_mani_flow",
+      "gate": null,
+      "evidence": "解析∇V vs 有限差分 rel 7.4e-9 · 黎曼 43 步到 V=5.9e-10 · 欧氏同起点 300 步仍 4.44 · 越界 0",
+      "note": "action6 取第一步位移(收敛后 ΔX≈0, 取末态等于不发动作)",
+      "card": null,
+      "orig_id": "ss_mani_flow",
+      "code": "VEH.5.443"
+     },
+     "VEH.5.444": {
+      "name": "💰 十一维商业物理流形引擎 (4D 时空 ⊕ 6D 物理场 ⊕ 成本维 C · 成本权重卡)",
+      "role": "10D 物理态 ⊕ 1D 成本 C(元/件); G11 带进度×力耦合; 成本势 V_cost=C̃²/2+预算壁垒; 按成本权重卡在「硬怼」与「温柔重试」间取期望成本最小, 报废概率超线则止损回撤",
+      "api": "build_metric11() · cost_model() · v_cost() · arbitrate() · step11() · Ledger",
+      "source": "src/lerobot/manifold/core/manifold11d.py",
+      "source_symbol": "def step11",
+      "src_engine": "ss_mani11",
+      "gate": "输出 gate.force_ok / conf_ok / cost_ok —— engine_gate 三件套 (已放行 ss_mani11)",
+      "evidence": null,
+      "note": "只出 action6/门控/账单, 不下发运动; 下发仍走 8793 授权 + L2 执行器",
+      "card": "data/database/zmax/manifold11d_weights.json",
+      "orig_id": "ss_mani11",
+      "code": "VEH.5.444"
+     }
+    },
+    "merged_at": "2026-12-25T18:45:36+0800"
    },
    "inputs": [
     "in1",
@@ -1048,7 +1093,8 @@
     "out4",
     "out5"
    ],
-   "actions": []
+   "actions": [],
+   "desc": "L4 流形内核（已合并 VEH.5.442 十维流形引擎 + VEH.5.443 十维黎曼梯度流 + VEH.5.444 十一维商业物理流形引擎）：十维/十一维流形、黎曼梯度流、成本势与门控统一由本节点承载。"
   },
   {
    "type": "model",
@@ -1716,8 +1762,29 @@
     "source_symbol": "def node_ss_mem_l2",
     "source_line": 71,
     "orig_id": "ss_mem_l2",
-    "code": "VEH.5.250"
-   }
+    "code": "VEH.5.250",
+    "kind": "real",
+    "real": true,
+    "skill": "data/skills/l2_muscle/光模块_抓放循环_v1.json",
+    "bridge": "tools/l2_ros2_bridge.py",
+    "layer": "L2",
+    "merged_from": {
+     "VEH.5.249": {
+      "name": "💪 L2 肌肉记忆技能库 (光模块抓放循环)",
+      "role": "L2 肌肉记忆技能库: 对准→下降→夹紧(force40)→抬起; 由 L3 序列调用, 经 l2_ros2_bridge(ROS2) 转发 Orin",
+      "skill": "data/skills/l2_muscle/光模块_抓放循环_v1.json",
+      "bridge": "tools/l2_ros2_bridge.py",
+      "layer": "L2",
+      "source": "src/lerobot/engineering/nodes/library.py",
+      "source_symbol": "def node_n_l2_muscle",
+      "source_line": 6066,
+      "orig_id": "n_l2_muscle",
+      "code": "VEH.5.249"
+     }
+    },
+    "desc": "L2 肌肉记忆操作（小脑·标杆回放；已合并 VEH.5.249 肌肉记忆技能库/光模块抓放循环）：标杆回放与技能库均由本节点承载。"
+   },
+   "desc": "L2 肌肉记忆操作（小脑·标杆回放；已合并 VEH.5.249 肌肉记忆技能库/光模块抓放循环）：标杆回放与技能库均由本节点承载。"
   },
   {
    "id": "VEH.5.345",
@@ -2088,30 +2155,6 @@
    }
   },
   {
-   "id": "VEH.5.249",
-   "type": "model",
-   "name": "💪 L2 肌肉记忆技能库 (光模块抓放循环)",
-   "x": 5420,
-   "y": 3012,
-   "w": 280,
-   "h": 124,
-   "icon": "💪",
-   "color": "#3FB950",
-   "params": {
-    "kind": "real",
-    "real": true,
-    "skill": "data/skills/l2_muscle/光模块_抓放循环_v1.json",
-    "bridge": "tools/l2_ros2_bridge.py",
-    "layer": "L2",
-    "desc": "L2 肌肉记忆: 对准→下降→夹紧(force40)→抬起; 由 L3 序列调用, 经 l2_ros2_bridge(ROS2) 转发 Orin",
-    "source": "src/lerobot/engineering/nodes/library.py",
-    "source_symbol": "def node_n_l2_muscle",
-    "source_line": 6066,
-    "orig_id": "n_l2_muscle",
-    "code": "VEH.5.249"
-   }
-  },
-  {
    "id": "VEH.5.428",
    "type": "model",
    "name": "🧬 元数据MOE门控路由",
@@ -2293,12 +2336,12 @@
   {
    "id": "VEH.5.267",
    "type": "model",
-   "name": "运动规划",
+   "name": "动作序列规划",
    "x": 8890,
    "y": 5306,
    "w": 280,
    "h": 110,
-   "desc": "运动规划节点: 输入原子技能意图 + 安全限制 (+可选前馈), 输出**段表**(PlanSegments)。\n后端可切: rule = 现有确定性 3~4 段(抬升→横移→下落, 绕 50102 奇异); moveit = MoveIt2 轨迹抽稀成段。\n📚 2026-10-18 老倪: 「将 moveit 节点更改为 plan 节点, 之前 moveit 功能先包装到 plan 节点」\n执行不在本节点: 段表交给 n_exec (tools/l2_daemon.py) 收口下发。",
+   "desc": "动作序列规划节点: 输入场景槽位分配(items/slots)+序列类型(seq), 输出声明式 actions 序列(move/pitch/flip_theta/attach_carry/to_unit_clamp/from_unit_pick/release_slot/release_batch_slots/piece 等)。\n主功能由 SVC-ALG-ACTION-01 承载: POST /space/plan/task_plan (mode=action_seq)。只产动作顺序, 不算关节 qs、不下发、不碰执行器。\n轨迹规划/IK 服务已挂载到 VEH.5.261: SVC-ALG-PLAN-01 /space/plan/task_ik (mode=arm_batch|arm_traj)。",
    "inputs": [
     "in1",
     "in2"
@@ -2308,27 +2351,22 @@
    ],
    "params": {
     "layer": "L2",
-    "role": "意图/技能 → 段表 (规划); 不下发、不碰执行器",
-    "backends": [
-     "orin_sdk_bridge (xCoreSDK 直连, 默认/效率优先)",
-     "ros2_srv (兼容现有 /move_pose)"
-    ],
-    "sdk_bridge": "http://192.168.23.66:39061",
-    "controller": "192.168.23.160",
-    "safety": "Δ守卫 · 向下限幅 · dry-run 默认 · 现场闸门",
-    "src": "src/lerobot/arm/arm_control.py",
-    "parity": "SDK vs ROS2 关节最大偏差 0.91 µrad (2026-09-26 实测)",
-    "bridge_vff": false,
-    "bridge_vff_cap_mms": 10.0,
-    "bridge_vff_deadband_mms": 3.0,
-    "bridge_vff_src": "SS-EPI-CORNER 仿真 v_ff (只取方向)",
-    "bridge_vff_cap_hard_mms": 10.0,
+    "role": "任务/动作序列编排 → 声明式 actions 序列; 不下发、不碰执行器",
+    "safety": "只返回声明式 actions；不直接生成 qs，不下发",
     "station_link": true,
-    "source": "src/lerobot/policies/left_right/state_space/motion_plan.py",
-    "source_symbol": "def run",
-    "source_line": 460,
-    "orig_id": "n_moveit",
-    "code": "VEH.5.267"
+    "source": "tools/space_tray_action_plan.py",
+    "source_symbol": "def action_sequence",
+    "source_line": 313,
+    "code": "VEH.5.267",
+    "main_function": "动作序列规划",
+    "service": "SVC-ALG-ACTION-01",
+    "endpoint": "POST /space/plan/task_plan (mode=action_seq)",
+    "seqs": [
+     "red_single",
+     "red_ee4",
+     "green_single",
+     "green_ee4"
+    ]
    }
   },
   {
@@ -3087,7 +3125,7 @@
    "y": 4438,
    "w": 280,
    "h": 110,
-   "desc": "obs43 → ManifoldEngine.project → 潜空间测地线(H=8, 指数映射+slerp) → ① out1 3D 引导位姿 (视觉3D 孔口/模块 + hover 40mm, pos_mm/quat/进给轴/cos 校验) → 运动规划 ② out2 块 chunk[H,4] → 加权(与前馈 u_ff) → 动作调制器。只规划不下发。源码 nodes/geo_plan_impl.py",
+   "desc": "obs43 → ManifoldEngine.project → 潜空间测地线(H=8, 指数映射+slerp) → ① out1 3D 引导位姿 (视觉3D 孔口/模块 + hover 40mm, pos_mm/quat/进给轴/cos 校验) → 运动规划 ② out2 块 chunk[H,4] → 加权(与前馈 u_ff) → 动作调制器。只规划不下发。源码 nodes/geo_plan_impl.py\n已挂载轨迹规划服务 SVC-ALG-PLAN-01: POST /space/plan/task_ik (mode=arm_batch / arm_traj)。",
    "inputs": [
     "in1",
     "in2"
@@ -3207,54 +3245,6 @@
    "outputs": []
   },
   {
-   "id": "VEH.5.442",
-   "type": "model",
-   "name": "🧮 十维流形引擎 (4D 宏观 ⊕ 6D 隐藏 · 块对角度规 · 隐藏量硬约束)",
-   "x": 5020,
-   "y": 1860,
-   "w": 340,
-   "h": 130,
-   "icon": "🧮",
-   "color": "#7bdcb5",
-   "params": {
-    "state_space": true,
-    "kind": "real",
-    "src_engine": "ss_mani10",
-    "role": "4D 宏观(x,y,z,θ) ⊕ 6D 隐藏(力/公差/置信度) 的块对角度规; 动作走带隐藏硬约束的 active-set QP",
-    "api": "build_metric() · utilization() · violation_error() · constrained_step() · step10()",
-    "gate": "输出 gate.force_ok / gate.conf_ok —— L2 引擎闸(engine_gate)认这两个字段",
-    "source": "src/lerobot/manifold/core/manifold10d.py",
-    "source_symbol": "def step10",
-    "note": "只出动作增量与门控量, 不下发运动; 下发仍走 l2_daemon + 8793 授权",
-    "orig_id": "ss_mani10",
-    "code": "VEH.5.442"
-   }
-  },
-  {
-   "id": "VEH.5.443",
-   "type": "model",
-   "name": "🌀 十维黎曼梯度流 (Δξ=−αG⁻¹∇V · Armijo 单调 · 每步投影回 M6)",
-   "x": 5420,
-   "y": 1860,
-   "w": 340,
-   "h": 130,
-   "icon": "🌀",
-   "color": "#8f7bff",
-   "params": {
-    "state_space": true,
-    "kind": "real",
-    "src_engine": "ss_mani_flow",
-    "role": "Δξ = −α·G(u(X))⁻¹∇V + 每步硬投影; Armijo 保证 V 单调下降; 速率限幅保物理可执行",
-    "api": "analytic_grad() · riemannian_step() · run_flow() · selftest_flow()",
-    "evidence": "解析∇V vs 有限差分 rel 7.4e-9 · 黎曼 43 步到 V=5.9e-10 · 欧氏同起点 300 步仍 4.44 · 越界 0",
-    "source": "src/lerobot/manifold/core/flow10d.py",
-    "source_symbol": "def run_flow",
-    "note": "action6 取第一步位移(收敛后 ΔX≈0, 取末态等于不发动作)",
-    "orig_id": "ss_mani_flow",
-    "code": "VEH.5.443"
-   }
-  },
-  {
    "id": "VEH.5.268",
    "type": "model",
    "name": "⑬ 自动翻转 · SK13",
@@ -3289,32 +3279,6 @@
     "cap_level": "L2",
     "orig_id": "sssk13",
     "code": "VEH.5.268"
-   }
-  },
-  {
-   "id": "VEH.5.444",
-   "type": "model",
-   "name": "💰 十一维商业物理流形引擎 (4D 时空 ⊕ 6D 物理场 ⊕ 成本维 C · 成本权重卡)",
-   "x": 5820,
-   "y": 1860,
-   "w": 340,
-   "h": 130,
-   "icon": "💰",
-   "color": "#ffd166",
-   "params": {
-    "state_space": true,
-    "kind": "real",
-    "src_engine": "ss_mani11",
-    "role": "10D 物理态 ⊕ 1D 成本 C(元/件); G11 带进度×力耦合; 成本势 V_cost=C̃²/2+预算壁垒; 按成本权重卡在「硬怼」与「温柔重试」间取期望成本最小, 报废概率超线则止损回撤",
-    "api": "build_metric11() · cost_model() · v_cost() · arbitrate() · step11() · Ledger",
-    "gate": "输出 gate.force_ok / conf_ok / cost_ok —— engine_gate 三件套 (已放行 ss_mani11)",
-    "source": "src/lerobot/manifold/core/manifold11d.py",
-    "source_symbol": "def step11",
-    "card": "data/database/zmax/manifold11d_weights.json",
-    "in4": "成本权重卡 (W_time/W_scrap/W_wear); 留空 ⇒ 读 card 文件, 业务 Agent 可热改",
-    "note": "只出 action6/门控/账单, 不下发运动; 下发仍走 8793 授权 + L2 执行器",
-    "orig_id": "ss_mani11",
-    "code": "VEH.5.444"
    }
   },
   {
@@ -3610,7 +3574,7 @@
    "t": "VEH.5.263",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "标杆直通建议 → 调度"
+   "label": "标杆直通建议 → 调度 / L2 肌肉记忆 → 动作调制"
   },
   {
    "id": "lkvlm_yolo",
@@ -4109,14 +4073,6 @@
    "label": "DeepSeek-V4-Flash 判读结果 → 场景理解层 (人机在环)"
   },
   {
-   "id": "lkl2m3",
-   "f": "VEH.5.249",
-   "t": "VEH.5.263",
-   "f_port": "out1",
-   "t_port": "in1",
-   "label": "L2 肌肉记忆 → 动作调制"
-  },
-  {
    "id": "lkff_sched",
    "f": "VEH.5.260",
    "t": "VEH.5.263",
@@ -4303,10 +4259,10 @@
   {
    "id": "lk0924_ssskill_n_l2_muscle_in1",
    "f": "VEH.5.511",
-   "t": "VEH.5.249",
+   "t": "VEH.5.250",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "L3 序列 → 调用 L2 肌肉记忆技能库"
+   "label": "L3 序列 → 调用 L2 肌肉记忆库"
   },
   {
    "id": "lk0924_swds_swintact_in1",
@@ -4378,7 +4334,7 @@
    "t": "VEH.5.435",
    "f_port": "out2",
    "t_port": "in1",
-   "label": "43D 状态 (融合定位建图) → x∈R^N · 含核对后大偏差 ⇒ 流形引擎顶层结构补偿 (改目标点/结构; 见 ss_engine_loop._top_compensate)"
+   "label": "43D 状态 (融合定位建图) → x∈R^N · 含核对后大偏差 ⇒ 流形引擎顶层结构补偿 (改目标点/结构; 见 ss_engine_loop._top_compensate)；43D 状态(位姿+力+公差) → 十维 X10 (4 宏观 + 6 隐藏)；43D 状态(位姿+力+公差) → 11D X11 (含成本维)"
   },
   {
    "id": "lk0924_ssobs_ss_mani_eng",
@@ -4450,7 +4406,7 @@
    "t": "VEH.5.263",
    "f_port": "out5",
    "t_port": "in4",
-   "label": "动作指令 a (解码器输出)"
+   "label": "动作指令 a (解码器输出)；action6 (第一步位移, 已限幅) → 动作调制"
   },
   {
    "id": "lk0924f_2d3d_fuse",
@@ -4513,133 +4469,152 @@
    "t": "VEH.5.271",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "段表 → 执行器 (plan → exec)"
+   "label": "段表 → 执行器 (plan → exec)",
+   "id": "lkfix_267_271"
   },
   {
    "f": "VEH.5.265",
    "t": "VEH.5.267",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "技能轨迹 → MoveIt 规划/执行"
+   "label": "技能轨迹 → MoveIt 规划/执行",
+   "id": "lkfix_265_267"
   },
   {
    "f": "VEH.5.269",
    "t": "VEH.5.267",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "技能轨迹 → MoveIt 规划/执行"
+   "label": "技能轨迹 → MoveIt 规划/执行",
+   "id": "lkfix_269_267"
   },
   {
    "f": "VEH.5.272",
    "t": "VEH.5.267",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "技能轨迹 → MoveIt 规划/执行"
+   "label": "技能轨迹 → MoveIt 规划/执行",
+   "id": "lkfix_272_267"
   },
   {
    "f": "VEH.5.274",
    "t": "VEH.5.267",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "技能轨迹 → MoveIt 规划/执行"
+   "label": "技能轨迹 → MoveIt 规划/执行",
+   "id": "lkfix_274_267"
   },
   {
    "f": "VEH.5.275",
    "t": "VEH.5.267",
    "f_port": "out1",
    "t_port": "in2",
-   "label": "技能轨迹 → MoveIt 规划/执行"
+   "label": "技能轨迹 → MoveIt 规划/执行",
+   "id": "lkfix_275_267"
   },
   {
    "f": "VEH.5.276",
    "t": "VEH.5.267",
    "f_port": "out1",
    "t_port": "in2",
-   "label": "技能轨迹 → MoveIt 规划/执行"
+   "label": "技能轨迹 → MoveIt 规划/执行",
+   "id": "lkfix_276_267"
   },
   {
    "f": "VEH.5.266",
    "t": "VEH.5.267",
    "f_port": "out1",
    "t_port": "in2",
-   "label": "技能轨迹 → MoveIt 规划/执行"
+   "label": "技能轨迹 → MoveIt 规划/执行",
+   "id": "lkfix_266_267"
   },
   {
    "f": "VEH.5.270",
    "t": "VEH.5.267",
    "f_port": "out1",
    "t_port": "in2",
-   "label": "技能轨迹 → MoveIt 规划/执行"
+   "label": "技能轨迹 → MoveIt 规划/执行",
+   "id": "lkfix_270_267"
   },
   {
    "f": "VEH.5.264",
    "t": "VEH.5.269",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "🛡 限幅后控制 → ② 对位 · SK0"
+   "label": "🛡 限幅后控制 → ② 对位 · SK0",
+   "id": "lkfix_264_269"
   },
   {
    "f": "VEH.5.264",
    "t": "VEH.5.272",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "🛡 限幅后控制 → ③ 下降 · SK0"
+   "label": "🛡 限幅后控制 → ③ 下降 · SK0",
+   "id": "lkfix_264_272"
   },
   {
    "f": "VEH.5.264",
    "t": "VEH.5.274",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "🛡 限幅后控制 → ④ 抓取 · SK0"
+   "label": "🛡 限幅后控制 → ④ 抓取 · SK0",
+   "id": "lkfix_264_274"
   },
   {
    "f": "VEH.5.264",
    "t": "VEH.5.275",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "🛡 限幅后控制 → ⑤ 抬起 · SK0"
+   "label": "🛡 限幅后控制 → ⑤ 抬起 · SK0",
+   "id": "lkfix_264_275"
   },
   {
    "f": "VEH.5.264",
    "t": "VEH.5.276",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "🛡 限幅后控制 → ⑥ 转移 · SK0"
+   "label": "🛡 限幅后控制 → ⑥ 转移 · SK0",
+   "id": "lkfix_264_276"
   },
   {
    "f": "VEH.5.264",
    "t": "VEH.5.266",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "🛡 限幅后控制 → ⑦ 插入 · SK0"
+   "label": "🛡 限幅后控制 → ⑦ 插入 · SK0",
+   "id": "lkfix_264_266"
   },
   {
    "f": "VEH.5.264",
    "t": "VEH.5.270",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "🛡 限幅后控制 → ⑧ 完成 · SK0"
+   "label": "🛡 限幅后控制 → ⑧ 完成 · SK0",
+   "id": "lkfix_264_270"
   },
   {
    "f": "VEH.5.348",
    "t": "VEH.5.267",
    "f_port": "out1",
    "t_port": "in2",
-   "label": "action 直通 → MoveIt (原端到端快路径改为经 MoveIt)"
+   "label": "action 直通 → MoveIt (原端到端快路径改为经 MoveIt)",
+   "id": "lkfix_348_267"
   },
   {
    "f": "VEH.5.501",
    "t": "VEH.5.506",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "相机帧 → 双眼叠加"
+   "label": "相机帧 → 双眼叠加",
+   "id": "lkfix_501_506"
   },
   {
    "f": "VEH.5.506",
    "t": "VEH.5.441",
    "f_port": "out1",
    "t_port": "in2",
-   "label": "真实场景 + sim2real 映射 → 引擎同步"
+   "label": "真实场景 + sim2real 映射 → 引擎同步",
+   "id": "lkfix_506_441"
   },
   {
    "id": "lkl5_01",
@@ -5038,14 +5013,16 @@
    "t": "VEH.5.261",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "obs 43D → 测地线规划"
+   "label": "obs 43D → 测地线规划",
+   "id": "lkfix_257_261"
   },
   {
    "f": "VEH.5.261",
    "t": "VEH.5.263",
    "f_port": "out2",
    "t_port": "in9",
-   "label": "块 → 加权 → 调制"
+   "label": "块 → 加权 → 调制",
+   "id": "lkfix_261_263"
   },
   {
    "id": "lkgeo_guard",
@@ -5141,7 +5118,7 @@
    "t": "VEH.5.440",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "流形坐标 p / 度规 M → 相空间通道"
+   "label": "流形坐标 p / 度规 M → 相空间通道；V / 利用率 / 闸门 → 相空间通道判据"
   },
   {
    "id": "lkpf2",
@@ -5168,48 +5145,8 @@
    "label": "H/K 场态 (k_ax·α·m·Θ·p) → 相图 (Θ,p)"
   },
   {
-   "id": "lkw_1124_sensor_m10",
-   "f": "VEH.5.256",
-   "t": "VEH.5.442",
-   "f_port": "out2",
-   "t_port": "in1",
-   "label": "43D 状态(位姿+力+公差) → 十维 X10 (4 宏观 + 6 隐藏)"
-  },
-  {
-   "id": "lkw_1124_meng_m10",
-   "f": "VEH.5.435",
-   "t": "VEH.5.442",
-   "f_port": "out1",
-   "t_port": "in2",
-   "label": "流形坐标 p / 度规 M → 十维参考点 X_ref"
-  },
-  {
-   "id": "lkw_1124_m10_flow",
-   "f": "VEH.5.442",
-   "t": "VEH.5.443",
-   "f_port": "out1",
-   "t_port": "in1",
-   "label": "X10 当前状态 → 沿 −G⁻¹∇V 走测地线"
-  },
-  {
-   "id": "lkw_1124_flow_sched",
-   "f": "VEH.5.443",
-   "t": "VEH.5.263",
-   "f_port": "out1",
-   "t_port": "in10",
-   "label": "action6 (第一步位移, 已限幅) → 动作调制"
-  },
-  {
-   "id": "lkw_1124_m10_phase",
-   "f": "VEH.5.442",
-   "t": "VEH.5.440",
-   "f_port": "out2",
-   "t_port": "in2",
-   "label": "V / 利用率 / 闸门 → 相空间通道判据"
-  },
-  {
    "id": "lkw_1124_flow_phaseview",
-   "f": "VEH.5.443",
+   "f": "VEH.5.435",
    "t": "VEH.5.425",
    "f_port": "out2",
    "t_port": "in2",
@@ -5280,40 +5217,8 @@
    "label": "⚖ 技能动作 → 动力学约束"
   },
   {
-   "id": "lkw_1204_sensor_m11",
-   "f": "VEH.5.256",
-   "t": "VEH.5.444",
-   "f_port": "out2",
-   "t_port": "in1",
-   "label": "43D 状态(位姿+力+公差) → 11D X11 (含成本维)"
-  },
-  {
-   "id": "lkw_1204_meng_m11",
-   "f": "VEH.5.435",
-   "t": "VEH.5.444",
-   "f_port": "out1",
-   "t_port": "in2",
-   "label": "流形坐标 p / 度规 M → 成本感知参考点 X_ref"
-  },
-  {
-   "id": "lkw_1204_m10_m11",
-   "f": "VEH.5.442",
-   "t": "VEH.5.444",
-   "f_port": "out1",
-   "t_port": "in3",
-   "label": "X10 基线意图 → 成本势梯度修正 (∇V_cost 注入)"
-  },
-  {
-   "id": "lkw_1204_m11_flow",
-   "f": "VEH.5.444",
-   "t": "VEH.5.443",
-   "f_port": "out1",
-   "t_port": "in2",
-   "label": "成本感知 action6 → 测地线流 (下游)"
-  },
-  {
    "id": "lkw_1204_m11_limit",
-   "f": "VEH.5.444",
+   "f": "VEH.5.435",
    "t": "VEH.5.264",
    "f_port": "out2",
    "t_port": "in4",
@@ -5345,7 +5250,7 @@
   },
   {
    "id": "lk_arch_gate",
-   "f": "VEH.5.444",
+   "f": "VEH.5.435",
    "t": "VEH.5.522",
    "f_port": "out2",
    "t_port": "in4",
@@ -5384,68 +5289,100 @@
    "label": "潜空间 192 维 → 意图解码"
   },
   {
-   "id": "lk_live_yolo_plan",
+   "id": "lkflow_252_261",
    "f": "VEH.5.252",
    "t": "VEH.5.261",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "YOLO 检测/槽位 → 测地线规划 (真实数据流)"
+   "label": "YOLO 检测/槽位 → 测地线规划"
   },
   {
-   "id": "lk_live_yolo_ik",
+   "id": "lkflow_252_267",
    "f": "VEH.5.252",
    "t": "VEH.5.267",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "YOLO 检测/槽位 → 运动规划 IK (真实数据流)"
+   "label": "YOLO 检测/槽位 → 运动规划 IK"
   },
   {
-   "id": "lk_live_plan_mani",
+   "id": "lkflow_261_435",
    "f": "VEH.5.261",
    "t": "VEH.5.435",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "规划航点/槽位 → 流形安全通道 (真实数据流)"
+   "label": "规划航点/槽位 → 流形安全通道"
   },
   {
-   "id": "lk_live_plan_place",
+   "id": "lkflow_261_270",
    "f": "VEH.5.261",
    "t": "VEH.5.270",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "规划槽位 → 精准放置 (真实数据流)"
+   "label": "规划槽位 → 精准放置"
   },
   {
-   "id": "lk_live_ik_flip",
+   "id": "lkflow_267_268",
    "f": "VEH.5.267",
    "t": "VEH.5.268",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "IK 位姿 → 自动翻转 (真实数据流)"
+   "label": "IK 位姿 → 自动翻转"
   },
   {
-   "id": "lk_live_flip_place",
+   "id": "lkflow_268_270",
    "f": "VEH.5.268",
    "t": "VEH.5.270",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "翻转结果 → 精准放置 (真实数据流)"
+   "label": "翻转结果 → 精准放置"
   },
   {
-   "id": "lk_live_vlm_intent",
+   "id": "lkflow_347_436",
    "f": "VEH.5.347",
    "t": "VEH.5.436",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "VLM 潜空间 z → 意图解码 (真实数据流)"
+   "label": "VLM 潜空间 z → 意图解码"
   },
   {
-   "id": "lk_live_latent_lora",
+   "id": "lkflow_427_437",
    "f": "VEH.5.427",
    "t": "VEH.5.437",
    "f_port": "out1",
    "t_port": "in1",
-   "label": "潜空间 latent → LoRA 条件 (真实数据流)"
+   "label": "潜空间 latent → LoRA 条件"
+  },
+  {
+   "id": "lkflow_501_257",
+   "f": "VEH.5.501",
+   "t": "VEH.5.257",
+   "f_port": "out1",
+   "t_port": "in1",
+   "label": "场景帧/状态 → SU(2) 统一状态空间"
+  },
+  {
+   "id": "lkflow_501_422",
+   "f": "VEH.5.501",
+   "t": "VEH.5.422",
+   "f_port": "out1",
+   "t_port": "in1",
+   "label": "场景帧/状态 → 物理世界导航"
+  },
+  {
+   "id": "lkflow_422_522",
+   "f": "VEH.5.422",
+   "t": "VEH.5.522",
+   "f_port": "out1",
+   "t_port": "in1",
+   "label": "导航状态 → 总调度"
+  },
+  {
+   "id": "lkflow_522_271",
+   "f": "VEH.5.522",
+   "t": "VEH.5.271",
+   "f_port": "out1",
+   "t_port": "in1",
+   "label": "总调度仲裁 → 动作执行器"
   }
  ],
  "params_note": "",
@@ -5502,7 +5439,6 @@
    "VEH.5.346",
    "VEH.5.347",
    "VEH.5.348",
-   "VEH.5.249",
    "VEH.5.250",
    "VEH.5.251",
    "VEH.5.252",

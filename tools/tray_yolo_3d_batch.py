@@ -25,6 +25,17 @@ def decode_img(s):
     return cv2.imdecode(arr, cv2.IMREAD_COLOR)
 
 
+# 当前工位有效检测区 (只保留两张目标桌上的光模块; 红车在 x>=880, 不检测/不显示)
+_ZONE_X = {"ringF": (230.0, 830.0), "ringB": (-670.0, -70.0)}
+_ZONE_Y = (-550.0, 1050.0)
+def _in_target_zone(side, center):
+    xr = _ZONE_X.get(str(side or ""))
+    if xr is None:
+        return True
+    x, y = float(center[0]), float(center[1])
+    return xr[0] <= x <= xr[1] and _ZONE_Y[0] <= y <= _ZONE_Y[1]
+
+
 def run_frames(frames, weights=None, imgsz=768, conf=0.25, model=None, device=None):
     """对场景顶视帧做真实 YOLO3D 推理 (YOLO11n-Pose + PnP/平面约束).
 
@@ -36,6 +47,8 @@ def run_frames(frames, weights=None, imgsz=768, conf=0.25, model=None, device=No
         from ultralytics import YOLO
         model = YOLO(weights)
     out_frames = []
+    _names = getattr(model, "names", {}) or {}
+    _single = len(_names) <= 1
     for fr in (frames or []):
         im = decode_img(fr.get("img"))
         if im is None:
@@ -53,10 +66,19 @@ def run_frames(frames, weights=None, imgsz=768, conf=0.25, model=None, device=No
             clss = res.boxes.cls.cpu().numpy().astype(int)
             kxy = res.keypoints.xy.cpu().numpy()
             for i in range(len(bxy)):
-                d = lift_3d_box(kxy[i], int(clss[i]), K, Rwc, twc)
+                if _single:
+                    # 单类光模块: 固定位姿已知, 按相机视野定平面 — ringB 看后灰桌方盘(z=36), ringF 看前 tray(z=10)
+                    _ztop = 36.0 if str(fr.get("side")) == "ringB" else 10.0
+                    d = lift_3d_box(kxy[i], 0, K, Rwc, twc, plane_override=_ztop)
+                    _cname = _names.get(0, "module")
+                else:
+                    d = lift_3d_box(kxy[i], int(clss[i]), K, Rwc, twc)
+                    _cname = _names.get(int(clss[i]), ("module_pan" if int(clss[i]) == 0 else "module_tray"))
+                if _single and not _in_target_zone(str(fr.get("side")), d["center"]):
+                    continue  # 红车/非目标区域的光模块: 不输出, 不显示
                 boxes.append({
                     "class_id": int(clss[i]),
-                    "class_name": "module_pan" if int(clss[i]) == 0 else "module_tray",
+                    "class_name": _cname,
                     "conf": round(float(confs[i]), 4),
                     "center_mm": [round(float(v), 2) for v in d["center"]],
                     "yaw_deg": round(math.degrees(float(d["yaw"])), 2),

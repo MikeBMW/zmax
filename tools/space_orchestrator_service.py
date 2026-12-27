@@ -72,8 +72,14 @@ def _sequence(task):
         return [("vision", "vision")]
     if t in ("red", "load_red", "load", "上料"):
         return [("red", "load_red")]
-    if t in ("green", "load_green", "flip", "flip_load", "上料翻面"):
+    if t in ("green", "load_green", "flip_load", "上料翻面"):
         return [("green", "load_green")]
+    if t in ("flip", "flip_motor", "set_flip", "flip_theta", "翻转电机"):
+        return [("flip", "flip")]
+    if t in ("handover", "swap_pan", "change_pan", "换盘"):
+        return [("handover", "handover")]
+    if t in ("toolchange", "change_tool", "tool_change", "换夹", "换吸盘"):
+        return [("toolchange", "toolchange")]
     if t in ("model_load", "load_model", "模型动作摆盘"):
         return [("model_load", "load_model")]
     if t in ("intact_load", "load_intact", "intact摆盘单步"):
@@ -302,8 +308,9 @@ def _run_models_stage():
     return out
 
 
-def _run_task(run_id, task, limit, timeout):
+def _run_task(run_id, task, limit, timeout, params=None):
     seq = _sequence(task)
+    params = params if isinstance(params, dict) else {}
     t_all = time.time()
     stages = _RUN["stages"]
     ok_all = True
@@ -334,6 +341,9 @@ def _run_task(run_id, task, limit, timeout):
             body = {"op": "action", "action": action, "wait": True, "timeout": timeout}
             if limit is not None and action in ("load_red", "load_green", "load_model", "load_intact"):
                 body["limit"] = limit
+            for _k in ("theta", "deg", "side", "sides", "target_type", "target"):
+                if params.get(_k) is not None:
+                    body[_k] = params[_k]
             r = EX.exec_api(body)
             cmd = r.get("cmd") or {}
             st["cmd_id"] = cmd.get("id")
@@ -344,7 +354,8 @@ def _run_task(run_id, task, limit, timeout):
             st["result"] = {k: inner.get(k) for k in
                             ("action", "frozen", "done", "total", "limit", "stat",
                              "side", "placed", "results", "model", "mode", "steps",
-                             "reason", "chunks", "attach", "carried") if k in inner}
+                             "reason", "chunks", "attach", "carried", "theta",
+                             "units", "skipped", "detail", "state") if k in inner}
             if inner.get("done") is not None:
                 st["done"] = inner.get("done")
             if inner.get("total") is not None:
@@ -394,13 +405,15 @@ def orchestrate_api(body):
         else:
             limit = max(0, int(body.get("limit") or 0))
         timeout = float(body.get("timeout") or 180.0)
+        extra = {k: body.get(k) for k in ("theta", "deg", "side", "sides", "target_type", "target")
+                 if body.get(k) is not None}
         run_id = int(_RUN.get("run_id") or 0) + 1
         _RUN = {"running": True, "run_id": run_id,
                 "task": str(body.get("task") or "auto"),
                 "limit": limit, "stages": [], "ok": None, "err": None,
                 "started_at": _now_iso(), "finished_at": None, "ms": None,
                 "source": "VEH.5.522"}
-    th = threading.Thread(target=_run_task, args=(run_id, body.get("task") or "auto", limit, timeout),
+    th = threading.Thread(target=_run_task, args=(run_id, body.get("task") or "auto", limit, timeout, extra),
                           name="orchestrator-%d" % run_id, daemon=True)
     th.start()
     if body.get("wait"):

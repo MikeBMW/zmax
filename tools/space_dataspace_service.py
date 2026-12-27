@@ -436,7 +436,7 @@ def topics_payload(with_value=True, max_chars=120000):
     out = UB.snapshot_all(with_value=with_value, max_chars=max_chars, history=12)
     out["service"] = SERVICE
     out["node_id"] = NODE_ID
-    out["name"] = "统一数据空间 (单表: 记忆总线 + 摆盘场景)"
+    out["name"] = "统一数据空间"
     out["collector"] = {
         "started": _LOOP_STATE["started"], "tick": _LOOP_STATE["tick"],
         "last_tick_age_s": round(max(0.0, time.time() - _LOOP_STATE["last_tick_at"]), 2)
@@ -469,7 +469,7 @@ def state_payload():
     arm = UB.get_state("ds.scene.arm") or {}
     return {
         "ok": True, "node": NODE_ID, "service": SERVICE,
-        "name": "统一数据空间服务 (单表总线: 记忆总线 + 摆盘场景)",
+        "name": "统一数据空间",
         "single_table": True, "seq": snap.get("seq"), "n_topics": snap.get("n_topics"),
         "n_cmds": snap.get("n_cmds"), "n_records": snap.get("n_records"),
         "updated_at": _now_iso(),
@@ -501,7 +501,7 @@ def dispatch_get(sub):
 PAGE = r"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>统一数据空间 · 摆盘场景实时数据</title>
+<title>统一数据空间</title>
 <style>
 :root{--bg:#0b0f14;--panel:#111821;--line:#1f2a37;--txt:#d7e0ea;--dim:#8296ab;--ok:#34d399;--warn:#fbbf24;--err:#f87171;--key:#93c5fd}
 *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.5 ui-monospace,Menlo,Consolas,monospace}
@@ -531,9 +531,19 @@ button:hover{border-color:#3b4d63} input{background:#0d141d;color:var(--txt);bor
 .cmp .k{color:var(--dim)}
 .cmp .v{color:#eaf2fb;font-family:ui-monospace,Menlo,Consolas,monospace;word-break:break-all;line-height:1.45}
 .hide{display:none}
+.plan-now{margin:2px 0 8px;padding:8px 10px;background:#0f2a22;border:1px solid #34d399;border-radius:8px;color:#d1fae5;font-size:13px;line-height:1.5}
+.plan-now b{color:#6ee7b7}
+.plan-now .pn-sub{color:#94a3b8;font-size:11px;margin-top:3px;word-break:break-all}
+.wp.active{background:#123326;border-color:#34d399;box-shadow:0 0 0 1px #34d399;color:#ecfdf5}
+.wp.active .runTag{display:inline-block;background:#059669;color:#fff;border-radius:4px;padding:0 5px;font-size:10px;margin-right:4px}
 </style></head><body>
 <header>
-  <h1>🌐 统一数据空间 · 摆盘场景实时数据</h1>
+  <h1>统一数据空间</h1>
+  <span class="pill" style="display:flex;align-items:center;gap:6px">数据源
+    <input id="dsSource" type="url" value="http://127.0.0.1:8888/space/tray/scene_marvin_900_state" style="width:310px"
+      title="数据源页面地址" placeholder="http://127.0.0.1:8888/space/tray/scene_marvin_900_state">
+    <a id="dsSourceOpen" href="http://127.0.0.1:8888/space/tray/scene_marvin_900_state" target="_blank" style="color:var(--key)">打开↗</a>
+  </span>
   <span class="pill"><span id="liveDot" class="dot"></span><span id="liveTxt">连接中…</span></span>
   <span class="pill"><span id="connDot" class="dot warn"></span><span id="connTxt">场景页 —</span></span>
   <span class="pill">seq <b id="seq">-</b></span>
@@ -544,10 +554,15 @@ button:hover{border-color:#3b4d63} input{background:#0d141d;color:var(--txt);bor
     <button id="btnCopyAll">复制全部 JSON</button>
     <a href="/space/dataspace/topics.json" target="_blank"><button>原始 JSON</button></a>
     <a href="/space/state-space" target="_blank"><button>画布</button></a>
-    <a href="/space/tray/scene" target="_blank"><button>场景页</button></a>
+    <a id="dsScenePage" href="http://127.0.0.1:8888/space/tray/scene_marvin_900_state" target="_blank"><button>场景页</button></a>
   </span>
 </header>
 <main>
+  <div class="card" id="planCard" style="grid-column:1/-1">
+    <h2>🧭 规划结果 · 当前运行动作 / 左右手未来轨迹</h2>
+    <div id="planNow" class="plan-now">—</div>
+    <div id="planTraj" class="muted">—</div>
+  </div>
   <div class="card" id="nowCard">
     <h2>⚡ 当前动作 (action · 摆盘实时)</h2>
     <div class="big" id="actText">—</div>
@@ -572,15 +587,19 @@ button:hover{border-color:#3b4d63} input{background:#0d141d;color:var(--txt);bor
 
   <div class="grid">
     <div class="card" style="grid-column:1/-1"><h2>🎯 感知结果 · 物体 bounding box</h2><div id="percCard" class="muted">—</div></div>
-    <div class="card" style="grid-column:1/-1"><h2>🧭 规划结果 · 左右手未来轨迹</h2><div id="planTraj" class="muted">—</div></div>
   </div>
 
 </main>
 <script>
 const $=id=>document.getElementById(id);
 let PAUSED=false, LAST=null, OPEN=new Set(), HOLD=false;
-// 选中文字时冻结 500ms 自动重绘: #planTraj.innerHTML 被替换会把浏览器选区清掉 ⇒ 看起来"选不中"
+const _HC={};
+function setHTML(id, html){ if(_HC[id]===html) return; const el=$(id); if(!el) return; el.innerHTML=html; _HC[id]=html; }
+function setText(id, txt){ const s=String(txt==null?'':txt); if(_HC['t_'+id]===s) return; const el=$(id); if(!el) return; el.textContent=s; _HC['t_'+id]=s; }
+// 选中文字/鼠标拖动时冻结自动重绘: 只更新变化的块, 不反复替换 DOM, 便于选中/复制
 document.addEventListener('selectionchange', ()=>{ try{ HOLD = !!(window.getSelection && String(window.getSelection()).trim()); }catch(e){ HOLD=false; } });
+document.addEventListener('mousedown', ()=>{ HOLD=true; });
+document.addEventListener('mouseup', ()=>{ setTimeout(()=>{ try{ HOLD = !!(window.getSelection && String(window.getSelection()).trim()); }catch(e){ HOLD=false; } }, 80); });
 function fmtAge(a){ if(a==null) return '—'; return a<1? (a*1000).toFixed(0)+'ms' : a<60? a.toFixed(1)+'s' : (a/60).toFixed(1)+'min'; }
 function tsShort(iso){ if(!iso) return '—'; const m=String(iso).match(/T(\d\d:\d\d:\d\d)/); return m?m[1]:String(iso).slice(0,19); }
 function b(v,n){ let s; try{ s=JSON.stringify(v); }catch(e){ s=String(v); } if(s==null) return '—'; return s.length>n? s.slice(0,n)+'…' : s; }
@@ -616,7 +635,7 @@ function render(j){
   $('connTxt').textContent = connOn? ('场景页 已连接 · 端口 '+(cur.source_port||8888)) : ('场景页 未连接'+(cur.page_age_s!=null? (' · 最近上报 '+fmtAge(cur.page_age_s)+'前') : ''));
   if(cur.action_text) $('actText').textContent = cur.action_text;
   else if(connOn) $('actText').textContent = '(空闲 · 场景页已连接，等待指令)';
-  else $('actText').textContent = '场景页未连接' + (cur.last_action_text? ('（最近上报：'+cur.last_action_text+'）') : '') + ' — 请打开 http://127.0.0.1:8888/space/tray/scene';
+  else { const _u=((document.getElementById('dsSource')&&document.getElementById('dsSource').value)||'http://127.0.0.1:8888/space/tray/scene_marvin_900_state'); $('actText').innerHTML='场景页未连接'+(cur.last_action_text? ('（最近上报：'+esc(cur.last_action_text)+'）') : '')+' — 请打开 <a href="'+esc(_u)+'" target="_blank" style="color:#58a6ff;text-decoration:underline;word-break:break-all">'+esc(_u)+'</a>'; }
   if(cur.last_action_text) $('actText').title = '最近动作: '+cur.last_action_text;
   $('tcpNow').textContent = JSON.stringify(cur.tcp_R||der.R_tcp||null);
   $('tcpNowL').textContent = JSON.stringify(cur.tcp_L||der.L_tcp||null);
@@ -672,41 +691,86 @@ function render(j){
     ? ('真机 tcp_out (独立 base_link，页面仿真不下发真机，与上方不同坐标系不可直接比)：xyz '+JSON.stringify(rp.xyz_mm)+
        ' mm · rpy '+JSON.stringify(rp.rpy_deg)+'° · 帧龄 '+fmtAge(rp.file_age_s))
     : ('真机 tcp_out: '+(rp && rp.err ? rp.err : '—'));
-  $('poseCmp').innerHTML =
+  setHTML('poseCmp',
     '<div class="cmp">' +
     '<div class="h">字段</div><div class="h">🎯 当前步目标位姿</div><div class="h">🟦 场景当前位姿</div>' +
     rowsCmp.map(r=>'<div class="k">'+esc(r[0])+'</div><div class="v">'+esc(pct(r[1]))+'</div><div class="v">'+esc(pct(r[2]))+'</div>').join('') +
     '</div>' +
     '<div class="muted" style="margin-top:7px;font-size:11px">'+esc(rtTxt)+'</div>' +
     '<div class="muted" style="margin-top:3px;font-size:11px">场景仿真 TCP：R '+esc(JSON.stringify(armPage.R&&armPage.R.tcp||cur.tcp_R||der.R_tcp||null))+
-      ' · L '+esc(JSON.stringify(armPage.L&&armPage.L.tcp||cur.tcp_L||der.L_tcp||null))+'</div>';
+      ' · L '+esc(JSON.stringify(armPage.L&&armPage.L.tcp||cur.tcp_L||der.L_tcp||null))+'</div>');
   // 感知
   const per = (T['ds.scene.perception']||{}).value || {};
   const bxs = per.boxes || [];
-  if(!bxs.length){ $('percCard').innerHTML = '<span class="muted">'+esc(per.note || '暂无感知结果')+'</span>'; }
+  if(!bxs.length){ setHTML('percCard', '<span class="muted">'+esc(per.note || '暂无感知结果')+'</span>'); }
   else {
-    $('percCard').innerHTML = '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">' + ['R','L'].map(sd=>{
+    setHTML('percCard', '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">' + ['R','L'].map(sd=>{
       const rows = bxs.filter(x=>x.side===sd);
       const body = rows.length? rows.map(x=>'<div class="wp" style="margin-bottom:4px"><b>'+esc(x.cls||'')+'</b><br>bbox_2d '+esc(JSON.stringify(x.bbox_2d))+'<br>center '+esc(JSON.stringify(x.center_mm))+'</div>').join('') : '<span class="muted">无检测</span>';
       return '<div><div class="muted" style="margin-bottom:4px"><b>'+sd+' 臂</b> · '+rows.length+' 个</div><div style="max-height:320px;overflow:auto">'+body+'</div></div>';
-    }).join('') + '</div>';
+    }).join('') + '</div>');
   }
-  // 规划结果: 左右手未来轨迹 (逐步 waypoints, mm)
+  // 规划结果: 当前运行动作高亮并置顶, 其余轨迹按原顺序
   const tr = (T['ds.scene.trajectory']||{}).value || {};
   const trSides = (tr.sides||[]);
+  const nowAct = cur.action_text || cur.last_action_text || '';
+  const planNowHtml = '<b>▶ 当前正在运行的动作</b>：' + (nowAct? esc(nowAct) : (tpOk? esc(tgtStep) : '—')) +
+    (tpOk ? '<div class="pn-sub">目标：' + esc(tgtStep) + ' · 目标点 xyz ' + esc(tp.xyz?JSON.stringify(tp.xyz):'—') + ' · 侧 ' + esc(tp.side||'—') + '</div>' : '');
+  setHTML('planNow', planNowHtml);
   if(trSides.length){
-    $('planTraj').innerHTML = '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(420px,1fr))">' + trSides.map(sd=>{
+    function _wpDist(a,b){ if(!Array.isArray(a)||!Array.isArray(b)) return 1e9; return Math.hypot((+a[0])-(+b[0]),(+a[1])-(+b[1]),(+a[2])-(+b[2])); }
+    function _findActiveStep(sd, steps){
+      if(!tpOk || !steps || !steps.length) return null;
+      const tpSide=String(tp.side||'').toUpperCase();
+      if(tpSide && String(sd.arm||'').toUpperCase()!==tpSide) return null;
+      const si = (tp.step_i!=null) ? Number(tp.step_i) : (tp.step!=null ? Number(tp.step) : null);
+      if(si!=null && isFinite(si)){ const hit=steps.find(st=>Number(st.i)===si); if(hit) return hit; }
+      if(Array.isArray(tp.xyz)){
+        let best=null, bd=1e9;
+        steps.forEach(st=>{ (st.wps||[]).forEach(w=>{ const d=_wpDist(w.xyz, tp.xyz); if(d<bd){ bd=d; best=st; } }); });
+        if(best && bd<=20) return best;
+      }
+      return null;
+    }
+    const activeSide = tpOk ? String(tp.side||'').toUpperCase() : '';
+    const sidesSorted = trSides.slice().sort((a,b)=>{
+      const aa=(String(a.arm||'').toUpperCase()===activeSide)?0:1, bb=(String(b.arm||'').toUpperCase()===activeSide)?0:1;
+      return aa-bb;
+    });
+    const planHtml = '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(420px,1fr))">' + sidesSorted.map(sd=>{
       const steps = sd.steps || [];
-      const htmlSteps = steps.map(st=>{
+      const sideUp = String(sd.arm||'').toUpperCase();
+      const isLiveSide = tpOk && tp.live && activeSide===sideUp;
+      const active = _findActiveStep(sd, steps);
+      let ordered = steps.slice();
+      if(active){ const ai=ordered.findIndex(st=>Number(st.i)===Number(active.i)); if(ai>0){ const a=ordered.splice(ai,1)[0]; ordered=[a].concat(ordered); } }
+      const liveHtml = isLiveSide ? ('<div class="wp active" style="margin-bottom:3px"><span class="runTag">▶ 正在运行</span>'+
+        '<b>实时执行目标 · '+esc(tp.wp_name||tp.tag||'move')+'</b> '+esc(tp.tag||'')+'<br>'+
+        'xyz '+esc(JSON.stringify(tp.xyz||[]))+(tp.grip!=null?' · grip='+esc(String(tp.grip)):'')+
+        (tp.paused?' · ⏸ 已暂停':'')+'</div>') : '';
+      const htmlSteps = liveHtml + ordered.map(st=>{
+        const act = !!(active && Number(st.i)===Number(active.i));
         const wps = (st.wps||[]).map(w=>esc(w.n)+' '+esc(JSON.stringify(w.xyz))+(w.rpy_deg?' rpy='+esc(JSON.stringify(w.rpy_deg)):'')).join(' → ');
-        return '<div class="wp" style="margin-bottom:3px"><b>'+esc(String(st.i))+'. '+esc(st.kind||'')+'/'+esc(st.phase||'')+'</b> '+esc(st.mod_id||'')+'<br>'+wps+'</div>';
+        return '<div class="wp'+(act?' active':'')+'" style="margin-bottom:3px">'+(act?'<span class="runTag">▶ 正在运行</span>':'')+
+          '<b>'+esc(String(st.i))+'. '+esc(st.kind||'')+'/'+esc(st.phase||'')+'</b> '+esc(st.mod_id||'')+'<br>'+wps+'</div>';
       }).join('');
-      return '<div><div class="muted" style="margin-bottom:4px"><b>'+esc(sd.arm)+' 臂</b> · '+steps.length+' 步</div><div style="max-height:300px;overflow:auto">'+htmlSteps+'</div></div>';
+      return '<div><div class="muted" style="margin-bottom:4px"><b>'+esc(sd.arm)+' 臂</b> · '+steps.length+' 步'+(activeSide===sideUp?' · ▶ 当前运行侧（置顶高亮）':'')+'</div>'+
+        '<div style="max-height:300px;overflow:auto;user-select:text">'+htmlSteps+'</div></div>';
     }).join('') + '</div>';
-  } else { $('planTraj').textContent = '—'; }
+    setHTML('planTraj', planHtml);
+  } else { setHTML('planTraj', '—'); }
 }
 
 
+(function(){
+  const DEF='http://127.0.0.1:8888/space/tray/scene_marvin_900_state';
+  const inp=document.getElementById('dsSource'), op=document.getElementById('dsSourceOpen'), sp=document.getElementById('dsScenePage');
+  try{ const v=localStorage.getItem('ds_source_url'); if(v) inp.value=v; }catch(e){}
+  const sync=()=>{ const v=String(inp.value||'').trim()||DEF; inp.value=v; if(op) op.href=v; if(sp) sp.href=v; try{ localStorage.setItem('ds_source_url',v); }catch(e){} };
+  inp.addEventListener('change',sync);
+  inp.addEventListener('keydown',e=>{ if(e.key==='Enter'){ sync(); window.open(inp.value,'_blank'); } });
+  sync();
+})();
 $('btnPause').onclick = ()=>{ PAUSED=!PAUSED; $('btnPause').textContent = PAUSED? '继续刷新' : '暂停刷新'; };
 $('btnCopyAll').onclick = ()=>{ if(LAST) copy(JSON.stringify(LAST)); $('btnCopyAll').textContent='已复制'; setTimeout(()=>$('btnCopyAll').textContent='复制全部 JSON',1200); };
 load(); setInterval(load, 500);

@@ -40,13 +40,26 @@ ITEMS = [
     ("tensor/MODELS", "★ SmolVLA vs INTACT · 模块拆解对比", "625.20M vs 20.98M · 每模型归一 1600 块 · 同外框",
      "仿 /space/tensor/RGB 小立方体: 每个模块一簇方块, 体积 ∝ 参数占比 (encoder/predictor/action/proj 等); 双模型同尺寸外框并排, 可切全局同尺度; 数据真源 zmax_data/ss_live/model_compare.json (权重 numel 实算, tools/model_compare_snapshot.py)",
      "2026-12-21 13:30"),
+    ("label", "🏷 Label 清单 · 标签与定义",
+     "10 条 · sOBJ 1 / MANI 7 / COM 1 / SAF 1",
+     "8888 /space/label Label 清单网页服务: 标签 ID + 名称 + 定义, 可搜索/按前缀筛选/单条复制/复制全部; JSON /space/label.json · 源 tools/space_label_page.py",
+     "2026-12-25 08:08"),
+    ("structure", "🏗 三层结构 · 工艺 → 功能 → 服务",
+     "7 盘摆盘场景：工艺 1 → 功能 28 → 服务 16 一页看清",
+     "8888 /space 三层结构视图: 第一层 工艺 FLOW-S900 → 第二层 功能 FN-SYS* (感知/规划/执行) → 第三层 服务 SVC-ALG/DATA/API; 源 tools/space_structure_page.py, 数据复用 /space/features.json",
+     "2026-12-24 17:00"),
+    ("features", "📋 功能清单 · 工艺 → 功能 → 服务",
+     "工艺 1 + 功能 115 + 服务 16 = 132 条 · 三层 工艺→功能→服务（平台 87 / 场景 28）",
+     "8888 /space 功能清单服务: 读工程库 functions 表(87条) + scene_marvin_900_feature_list.md(FN-SYS0-PERC-SRC-01, FN-SYS0-PERC-TRAY-01, FN-SYS0-EXEC-MOTION-01, FN-SYS1-PLAN-TASK-01, FLOW-S900-01, SVC-*); "
+     "页面 /space/features 可搜索/筛选/复制/导出; JSON /space/features.json · 源 tools/space_feature_service.py",
+     "2026-12-24 17:00"),
     ("state-space", "状态空间工程服务",
      "97 节点 (含 10 行背景) · 251 连线 · 10690×7358 画布 · 默认全部挂起 · 可随时挂钩 /space 服务",
      "把状态空间工程作为整体服务: 页面 /space/state-space 可缩放/拖动/搜索节点, 每个节点带 hook 字段 (state=suspended|hooked, service=/space/...), "
      "默认 suspended 不接入主体逻辑; GET status/nodes.json/hooks.json/services.json, POST hook/unhook/suspend_all/layout; "
      "hook 状态持久化 zmax_data/state_space_hooks.json, 不改核心画布 JSON/连线 · 源 tools/space_state_space_service.py + flows/state_space_obs.json",
      "2026-12-16 22:40"),
-    ("dataspace", "★ 统一数据空间 · 单表总线 (记忆总线 + 摆盘场景实时数据)",
+    ("dataspace", "统一数据空间",
      "单表: 18+ topics · 记忆总线节点记忆与摆盘场景同表 · 实时刷新",
      "单表总线 space_unified_bus: 记忆总线节点记忆 (source=memory_bus) 与摆盘场景 topic 同表; "
      "页面 /space/dataspace 实时显示全部 topic + 摆盘数据; GET /space/dataspace/topics.json、"
@@ -105,7 +118,7 @@ ITEMS = [
  "YOLO11n-Pose 2.65M 参数 · 4 顶面角点+已知水平面约束 · 768 输入 · val 3D 中心均值 2.29mm · 真页 48/48 检出",
  "唯一 YOLO = 场景 YOLO3D · 8888 进程内单例 (inproc_model_host 线程) · /space/model/yolo 与 /space/tray/scene/yolo_vision 共用同一权重 · 2D peg 已退役 · 源 tools/space_yolo_page.py",
  "2026-12-16 21:00"),
- ("tray/hmi", "★ Z100FD 摆盘工位 HMI · 按 Visio 规格的可点界面",
+ ("tray/hmi", "HMI 人机交互",
      "登录 → 总览(七画面: ①场景3D / ②前视 / ③俯视 / ④左腕 / ⑤右腕 / ⑥环前 / ⑦环后, 点谁放大谁; ②为圆柱顶唯一前视相机 (原顶视改名, 删原⑥后视窗口); ⑥⑦为顶视柱 φ200 安装环前后相机视角) · 控制面板(吸盘1-4·夹爪1-4·变距1-2·双臂各6轴) · 作业流程(上料/下料各5步 + UPH 节拍实时) · 配置选择(三配置 880·660·450 + 11 机种表)",
      "按 Downloads/Z100FD操作交互界面.vsdx 5 页规格做成可点 HTML: 真件=机械臂 12 轴点动(直接改 3D FK 关节角)+播放/倍速+工序跟随+事件报警; 预留=吸盘/夹爪/变距(本工位无执行机构, 标徽标不假装动作); 门禁为演示(不鉴权)。内嵌 /space/tray/scene?hmi=1, 数据同一份 plan.json · 源 tools/space_tray_hmi_page.py",
      "2026-12-11 11:40"),
