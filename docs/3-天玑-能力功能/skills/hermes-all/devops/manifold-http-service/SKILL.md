@@ -61,6 +61,15 @@ metadata:
   - 出参核心：`delta_x/y/z`、`warning`（ok | out_of_tolerance | force_over_gate | near_obstacle | converged，可组合）、`is_injected`（‖F‖≤18 且 ‖δ‖>0.01）；诊断：`index, s_mm, target, error_mm, error_norm_mm, V, V_pos, force_n, law, gains_1_over_sigma2, gain_norm, V_euclid, clearance_mm`。
 - `GET /debug/state?i=`：单点 11D 状态：`state_11d`（labels: x,y,z,t,fx,fy,fz,sigma_radial,sigma_axial,confidence,cost；每维带 provenance；confidence=null 表示无真值不编数）、`metric`（dim 11，raw_weights=[1/σr²,1/σr²,1/σa²,1×8]，g_diag=g·M，cond，positive_definite）、`potential`（Φ=attract+repel，nearest box/d/F，grad_xyz，natural_grad，descent_dir，step_raw/clipped）、`tolerance_band`（V_tube 截断值 / 未截断值 / in_tolerance / err_mm）、`attractor`。
 
+## 「安全通道服务现在能用么」现场三连验
+
+- 状态入口只有 `GET /space/manifold/api/v1/manifold/status`；`GET /space/manifold/health` 是 404，不能据此判服务故障。
+- 现场冒烟按 `POST /constraints → POST /plan → POST /correct` 跑一轮（`/constraints` 用默认 `sigma_radial=0.3, sigma_axial=6.0`，`/plan` 给 `config_id + start_pose/goal_pose`，例如源盘 `[-660,-86.19,31]` → tray `[485.3,-119.11,5]`）：
+  - `/plan` 看 `status`（`valid|tight`）、`corridor_id`、`metrics.pass/min_clearance_mm/length_mm`、`solve_ms`；首次调用会带模块导入约 1.5s，后续再测不要拿首次墙钟当常态。
+  - `/correct` 返回字段是 `delta_x/delta_y/delta_z` + `warning`（不是 `delta`/`warn`）；向量版 `[dx,dy,dz]` 在 `status.last_correct.delta`。`is_injected` 为 true 表示 ‖δ‖>0.01 且力未过闸，跨过 `rate_cap=2mm/拍` 会被截到 2mm。
+  - `/status.counters` 的 `cfg/cor/plan_calls/correct_calls` 增长才是真走通 HTTP 的证据；只 curl 页面 200 不算。
+- 同时验场景端 `GET /space/tray/scene/corridor.json?flow=feed&ring=red&side=R` 返回 `ok:true` 且有 `path`；回答时写明该层是 `safety_corridor_only`（避障/纠偏，不下发真机运动），落槽精度走 `/space/skill/precision`。
+
 ## 11D 修正公式（与 /correct 逐值对照过）
 
 - 度规 `W = diag(1/σr², 1/σr², 1/σa²)`；归一增益 `gain = W/max(W) = (1, 1, (σr/σa)²)`；σr=0.3, σa=6 → `(1, 1, 0.0025)`（XY 满步，Z 只走 0.25%）。

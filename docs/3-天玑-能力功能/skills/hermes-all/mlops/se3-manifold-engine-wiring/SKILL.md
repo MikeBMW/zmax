@@ -362,6 +362,31 @@ B S²(`sphere`) / C S³(`su2`) / D S¹(`torus`) / E S¹(`torus`), C⇄(B,D) 用 
 - 验收叙述顺序: constraints → plan (长度/点数/最小间隙/解算 ms) → correct 收敛曲线 (`|e| 5.7→0.1mm / V 178.8→0.08`) →
   力柔顺真实性 (5N → `0.05mm/N×5=0.25mm`) → 力栅栏 (`is_injected:false`) → 404。缺一项就是“看着有个服务”。
 
+## 21. 管道 Frenet (Bishop) 标架 + INTACT-Frenet 头 (2026-12-28 实测)
+
+模块: `src/lerobot/manifold/corridor_frenet.py` (Bishop 标架/投影/反投影/度规/限幅, 纯 numpy) ·
+数据 `tools/intact_frenet_data.py` · 训练 `tools/train_intact_frenet.py` · 基线 `tools/probe_intact_frenet.py` ·
+入口 `tools/run_frenet.sh`。
+
+1. **参考曲线自折返(下插→抬起)必须给 `s_hint` 单调窗口**: 全局最近点在两支间跳 ⇒ s 83% 单调、
+   Δs 达 ±7531mm。传 `s_hint` + window=30mm 后 s 单调、剔帧后 683 样本可用。
+2. **先按遥测跳点切段**: 真机 30Hz 轨迹含 155mm 瞬跳(不是运动), 按单帧 >60mm 切段、丢掉 <25 帧的短段; 
+   中心线用每段滑动平均 (k=11) 当标称线, 否则 d_N/d_B 全是跳变。
+3. 🔴 **目标增量绝不许进 obs**: 先写成 `obs=[state,Δ]` 配 `tgt=Δ` ⇒ 恒等映射, 训练/验证 loss 都低但没用。
+   正确切分: `state(6)=s/L,d_N,d_B,ω3` / `prev(6)=上一拍Δ` / `tgt(6)=本拍Δ`。
+4. 🔴 **不标准化就跑不动**: 未标准化 val loss 150+, 轴向 MAE 13.4mm (≈zero 基线); 用训练折统计量
+   标化 obs/state/tgt 后轴向降到 7.3~8.2mm。度规权重 `1/σ²` 必须同时换算到标准化空间
+   (`W*sd²`), 限幅项 `max(0,|Δ|−2mm)²` 要乘回 sd 才是真 mm。
+5. **5 折结论 (683 样本/3 条真机轨迹, block=25)**: axial 7.28 (zero 15.75 / mean 8.12 / last_prev 6.96),
+   radial 3.09 (基线 2.79~3.27), rot 7.34 (基线 6.19~6.60) ⇒ **打不过 last_prev** (§17 同一事实: 
+   平滑回放的单拍增量≈上一拍)。要提升必须加图像/11D 条件或改预测多拍 Δ, 不是调超参。
+   JEPA/SADL 骨架已就位 (stop-grad 目标 + EMA + Demand 防坍缩/S 范数包络 + `structured_mask` 抑制动作)。
+6. **别新建 venv 装 torch**: 本机 `_cleanup_20261221_pyenvs/lerobot-venv/lib/python3.12/site-packages` 
+   已有 torch 2.7.1+cu128 (CUDA 可用), `PYTHONPATH=$SP /usr/bin/python3.12` 直接跑;
+   uv 装 torch==2.6.0 会拉 4G nvidia-* 而且慢到超时, 白下 2G。
+7. 退化环境: 本机 `~/.venvs` 已被清理, 只有 `_cleanup_*` 里那份 site-packages 可用 ⇒ 训练/自检脚本
+   一律走 `PYTHONPATH` 而不是 `source activate`。
+
 ## 改动画布时
 六断言 + `_archive` 备份 + 剔除新增后逐条比对，见 `state-space-canvas-engineering`。
 本链做到“零画布改动”是因为 `n_vlm_llm → ss_mani_eng in1` 这条线本来就有，只是代码不读它。
