@@ -12,7 +12,7 @@ metadata:
 
 # 状态空间画布工程 (改节点/连线/拓扑的安全做法)
 
-> references/: 见 references/（node-mount-submenu.md；scene-runtime-migration.md：融合7盘=执行非训练；交付只留一个场景页）
+> references/: 见 references/（node-mount-submenu.md；scene-runtime-migration.md：融合7盘/后台保持/YOLO调用与检测渲染；overnight-rule-training.md：规则页录数据训练；交付只留一个场景页）
 
 ## 节点挂载与排序硬规则
 - 节点列表：已挂载节点置顶（组内按编号数字升序）；每个已挂载节点行内显示挂载功能名，搜索可搜挂载功能 ID/名称（不能只显示「挂载 N」）；挂载只 `add`，不覆盖/不清用户已挂；摆盘结构子路径 `/space/structure/tray`。

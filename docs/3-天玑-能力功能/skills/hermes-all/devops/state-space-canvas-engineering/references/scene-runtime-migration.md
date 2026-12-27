@@ -22,9 +22,29 @@
 - 同版本粘性窗口 `STICKY_S=30.0`（原 3s 会在仿真同步计算 >3s 时被旧页偷走指令，wait 报 `stale: scene page client changed/reloaded`）。
 - 多标签执行权：页面 `visibilitychange`/`pagehide` 会发 `visible:false` 心跳，服务端把当前执行页标为 hidden（不再算 connected），当前可见的另一个 scene 页可立即接手；被动页收到 `ignored` 响应后顶部红条“副场景页只读”并禁用教师/学生按钮；trigger 带 `client`，与当前 active client 不一致直接拒绝。切换标签页期间若正好有 running 动作，active client 变更仍会把该 cmd 标 `stale: scene page client changed/reloaded` ⇒ **流程运行中不要切场景页标签**。
 - 场景页崩溃/切走时心跳 age >10s，runtime 直接报“场景页未连接”，避免等到硬超时。
-- **双页双通道 (教师/学生同时看)**: `space_unified_bus` 维护 `_PAGES={teacher,student}`，每条 cmd 带 `lane`；页面 heartbeat 带 `role`（URL `?role=teacher|student`，没带则自动补位：同一 client 已占角色固定，第一页教师、第二页学生）。`poll_cmd(role)` 只给对应 lane；单页无 student 页时 student lane 回落到教师页。`space_scene_runtime._lanes_separate()` 为真时教师 flow 与学生训练不再互斥、可并行；`run_action(..., lane=)` 决定通道（`student_cycle` 自动 student lane）。**必须两个并排可见的窗口**：后台标签 rAF/定时器暂停、心跳 visible=false 会被判未连接；同角色第二个可见页才是红条副读页。
+- **双页双通道 (教师/学生同时看)**: `space_unified_bus` 维护 `_PAGES={teacher,student}`，每条 cmd 带 `lane`；页面 heartbeat 带 `role`（URL `?role=teacher|student`，没带则自动补位：同一 client 已占角色固定，第一页教师、第二页学生）。`poll_cmd(role)` 只给对应 lane；单页无 student 页时 student lane 回落到教师页。`space_scene_runtime._lanes_separate()` 为真时教师 flow 与学生训练不再互斥、可并行；`run_action(..., lane=)` 决定通道（`student_cycle` 自动 student lane）。**基线页/普通页必须可见窗口**：后台标签 rAF/定时器暂停、心跳 visible=false 会被判未连接；同角色第二个可见页才是红条副读页。**状态空间页例外**：`IS_STATE_PAGE` 已内置后台保持（见下文「后台/最小化持续运行」）。
 - 单角色粘性/执行权：同角色 `_PAGES[role]` 只允许一个 active client，旧版本 (低 rt_version) 永远不能抢新页；同角色第二个可见标签被 `ignored: another active scene page is alive (sticky client)` 拒绝并显示红条副页 + 禁用按钮；同角色切换标签仍会把该 lane running cmd 标 `stale: scene page client changed/reloaded`。
 - 僵尸子进程坑：`SIGTERM` 后 `student_learn_scene.py` 可能变 Z 态，`os.kill(pid,0)` 仍成功会误判 running（`start_learn` 返回 already 不启动）；`_pid_alive` 必须读 `/proc/<pid>/stat` 判 Z/X 并尝试 `waitpid(WNOHANG)`。
+
+## 后台/最小化持续运行（仅 scene_marvin_900_state）
+- 症状/机制：Chrome 最小化或切后台后 `document.hidden=true`，`requestAnimationFrame` 暂停、`setTimeout/setInterval` 节流；页面若按 `visible:document.visibilityState!=='hidden'` 上报，`space_unified_bus.scene_snapshot` 的 `page_connected` 要求 `visible=true` 且心跳 age<3s ⇒ 后端等动作超时报 `timeout 420s waiting for scene page`。
+- 修复（只在 `IS_STATE_PAGE` 生效）：模块开头起一个 Web Worker `setInterval(16ms)`，主线程用 worker postMessage 驱动自建调度器，覆盖 `window.setTimeout/setInterval/clearTimeout/clearInterval/requestAnimationFrame/cancelAnimationFrame`（rAF 回调也由 worker tick 执行）；心跳固定上报 `visible:true` 并带 `hidden/keepalive`，`rt_version` 升到 5 让旧页不能抢。用户必须 Ctrl+R 刷新才会加载新页面 JS；关闭标签页仍会断，最小化/切后台可继续。
+- 不要用静音音频当唯一保活：Chrome 对「静音音轨」不算发声，且自动播放/刷新后 AudioContext 需要新的用户手势；worker tick 不依赖手势，刷新后自动生效。
+- 实测：另起临时 Chrome（独立 CDP 端口、`?role=student` 不抢教师 lane），`xdotool windowminimize <XID>` 后 CDP evaluate `window.__BG_TICKS`：`hidden=true` 时 3s 增加 188 次（约 62/s），同时 `/space/state-space/runtime` 的 `pages.student.connected=true`。排查用 `window.__BG_WORKER`、`window.__BG_TICKS` 和 runtime `pages.<role>.connected`。
+- 基线页 `scene_marvin_900` 没有该 worker 调度器；夜间训练用的基线 `role=student` 页仍应保持可见窗口（不要让系统最小化/休眠）。
+
+## YOLO 服务架构与调用节奏
+- 单进程：`zmax-space-8888.service` 以 `ZMAX_INPROC_MODELS=1` 启动 `space_server.py`；`main()` 在 HTTP 前调 `inproc_model_host.start_all(warm=True)`，用 importlib 在同 PID 加载 `yolo_model_service.py`/`smolvla_model_service.py`/`intact_model_service.py` 并起三个 unix-socket HTTP 线程（`zmax_data/run/{yolo,smolvla,intact}_model.sock`），后台顺序 warmup。
+- YOLO 权重 `/home/ubuntu/zmax/models/yolo_tray_mod3d_pose.pt`（YOLO11n-Pose，2 类 module_pan/module_tray，2.662M 参数，`YOLO_DEVICE=cpu`，约 1.2s 加载），模块内单例 `_M['model']` + `RLock` 串行；`/space/tray/scene/yolo_vision` 路由直接 `inproc_model_host.get_module('yolo').scene_vision(frames)`（engine=inproc-yolo3d），不再起子进程/新端口；`/space/model/api/yolo/*` 经 unix socket 转发但监听线程仍在同一 PID。
+- 调用不是固定周期/连续视频轮询，而是事件驱动：规则 flow 开始时 1 次 `vision`，每次方盘空执行 `handover` 后 1 次 `vision`；其余上料拍复用冻结计划，不每拍调 YOLO；人工按钮/学生闭环也可单独触发。
+- 一次 `vision` = 页面离屏渲染 2 张 960×720 JPEG（R/L）→ 一个 POST → YOLO 对 2 帧各推理一次（imgsz=768, conf=0.25, iou=0.45），输出 2D box+4 角点 → PnP/平面约束（方盘 z=36mm、料盘 z=10mm）→ 3D center/yaw。实测 2 帧请求总耗时约 308ms（服务端 295.7ms，YOLO 294ms，R 13/L 16 个 3D 框）。
+
+## YOLO 检测结果实时渲染（state 页）
+- 服务端在 `/space/tray/scene/yolo_vision` 每次成功推理后（无论 inproc/remote 引擎）把精简结果原子写入 `zmax_data/ss_live/yolo_last_boxes.json`（先写 `.tmp` 再 `os.replace`）：`ts/ts_iso/weights/engine/ms/server_ms/frames[{side,n}]/n/boxes[{side,class_id,class_name,conf,center_mm,yaw_deg,top_z_mm,bbox_2d,keypoints_2d}]`；另加 GET `/space/tray/scene/yolo_last` 返回该文件并补 `age_s`。
+- 页面渲染（仅 `IS_STATE_PAGE`）：新增独立 `YOLO_LAYER` Three.js Group；每 700ms 轮询 `/space/tray/scene/yolo_last`，仅在 `ts` 变化时重建线框，并在 `visionYoloScan` 拿到结果后立刻调一次 `yoloPoll()`。**必须用响应里的真实 `center_mm/yaw_deg/top_z_mm`**，不要用场景 truth 造框：`module_pan` 用 `D.pan.spec.L×W`（315×230，青色 `#22d3ee`），`module_tray` 用 `D.tray.spec.mX×mY`（149.7×22.58，橙色 `#f59e0b`）；`rotation.z=-yaw*π/180`，放在 `top_z_mm` 上方，`depthTest:false` + 高 `renderOrder` 以免被物体挡住。
+- 页面 HUD：右上角 `#yoloHud` 显示框数、方盘/料盘拆数、R/L 帧数、权重、`engine`、模型 ms、服务端 ms、检测时间（`ts_iso`）；`window.__YOLO_RENDER_LAST` 存最近一次渲染摘要（`ts/n/pan/tray/R/L/built/at`）供 CDP 验收；`window.__YOLO_DEBUG()` 可读前 16 个框的投影 NDC；`window.__YOLO_CLEAR()` 清层。
+- 验收：用保存的真实两帧 `zmax_data/state_space/scene_vision_frames.json` POST `/space/tray/scene/yolo_vision` 生成 `yolo_last`；页面加载后应显示 70 框左右（示例 R16/L54、pan17/tray53，实测对齐）。再 POST 一次，700ms 内 HUD 时间和 ms 变化即证明实时刷新。
+- 视觉取证坑：左侧控制面板和右侧栏会盖住场景中心的线框，截图“看不见框”先收起面板（或隐藏 `#lossPanel/#taktHud` 等）再截图；不要只看 HUD 数字就宣称场景已画上。用 `window.__YOLO_RENDER_LAST.built` 确认对象数，再截图 vision 确认框落在方盘/料盘上。
 
 ## 验证步骤
 1. `cd tools && ../gui-venv311/bin/python -m py_compile space_scene_runtime.py space_state_space_service.py space_exec_service.py space_tray_scene_page.py space_unified_bus.py`

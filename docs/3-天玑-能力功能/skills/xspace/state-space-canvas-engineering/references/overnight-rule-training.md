@@ -27,3 +27,10 @@
 - 左 SmolVLA 96 样本/12 epoch：编码阶段约 370s（~4s/图），训练+reload 共 ~8min；右 INTACT 8 epoch 仅 ~20s。
 - 单轮训练日志示例：左 `50.72→49.17mm`、`grip 0.685→0.726`；右 `6.24→5.594°`；权重 checkpoint 在 `zmax_data/stable-wm-cache/checkpoints/{smolvla_scene_head_vit_left,intact_scene_vit_r}/`。
 - 摆盘每轮约 14min；训练与摆盘并行；一轮结束后等两者都停再进下一轮。
+- 多轮会进入平台期：左臂最后一两轮 `saved=false` 是验证没提升、不覆盖最佳权重，不是失败；右臂可能继续小步下降。汇报必须给 before→after + saved 状态（如右 3.423→3.388° saved=true）。
+
+## 收尾与「怎么又卡住了」判读
+- 循环自然结束：`run.log` 末行 `=== 自主进化循环结束 (rounds=40) ===`，systemd 显示 inactive 是正常退出（`Restart=on-failure` 不会重启成功退出的进程），不是崩溃。40 轮/8h 实际约 6.7h（单轮 714–730s）。
+- 场景页停在 `✓ 教师交替 · 红色拉环完成` 且不动：先查 `/runtime` 的 `job.running/job_id/phase`、`pages` 心跳和 `zmax_data/state_space_fusion.jsonl` 最后时间。若 `job_id=0`/idle 且没有新的融合记录，就是旧的失败 job 残留文字，不是新卡死；最常见原因是用户把场景页切到后台/最小化，后端等到 `timeout 420.0s waiting for scene page`。
+- 恢复：让用户 Ctrl+R 整页刷新（复位场景并加载最新页面 JS/rt_version）后重新点「融合 7 盘」；状态空间页已支持最小化/切后台继续跑（见 scene-runtime-migration「后台/最小化持续运行」），基线固定轨迹页仍需保持可见窗口。不要为此重启 8888（重启会打断别的任务/再次造成假卡死）。
+- 用户白天/夜间的页面任务与夜间训练是两回事：夜间用 `role=student` 基线页后用户 teacher 页保持原样；用户问「卡住」时同时给夜间训练结果（已完成轮数、新增教师帧、左右指标 before→after、是否 saved）和页面当前真实状态。
