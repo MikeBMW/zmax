@@ -842,5 +842,14 @@ if p == "/station/x/echo":        # POST {boxes:[[x1,y1,x2,y2],...]}
 - **验证新命令前先确认自己的标签页是 active client**：`GET /space/tray/scene/arm_state.json` 的 `client` 必须等于 `window.__SCENE_CLIENT`；多个 Chromium（桌面旧页、旧 9333 无头、新 9447 无头）都会心跳抢命令，旧页报 `unknown action: load_intact` 不是服务端没改。关掉旧标签/旧浏览器后对自己的页 `location.reload()` 再验 `client`，收尾用 `pkill -f '[r]emote-debugging-port=9447'`（方括号避免自杀）。
 更细的命令、槽位坐标、架子车对应与自测步骤：`references/scene-live-action-buttons.md`（含 §5 场景页节拍 HUD/甘特、教师交替、小车布局、换吸盘治具自换）。
 
+### §14l 连续摆盘动作：卡顿/瞬移/闪烁（服务端整轮预规划 + 页面纯回放）
+
+用户说「卡顿、瞬间移动、往复、画面时清时糊、屏幕闪烁」时，按 `references/scene-motion-playback-smoothness.md` 排查，四条硬规则先记住：
+
+- 🔴 **不要每个航点等一次 HTTP**：服务端超时（4~6s）后页面会回退本地同步规划，主线程阻塞且轨迹换线 ⇒ 跳/往复。改为在现有 `/space/plan/task_ik` 上 `mode=arm_batch` 一次规划当前轮次（单件 6 航点 / 4 件批次 5 航点 / 绿色翻转分阶段），返回每段 `qs`；页面按 `side+tag+target(≤0.8mm)+Z` 缓存，`_flipArmTo()` 命中直接回放，播放中零请求、零回退重规划。
+- 🔴 **运行中禁止改分辨率/刷新率/画布尺寸**：`setPixelRatio(1)` 固定；`visionYoloScan()` 拍 YOLO 帧必须用独立离屏 `WebGLRenderer`，绝不能把主画布 resize 到 800×450 再恢复（那会让用户屏幕每轮闪一下）。
+- 🔴 **段时长按逐段限速算**：`Math.max(2.0, Math.max(dq/jmax, segLen/speed)*1000)`；`Math.max(0.05,…)*1000` 是每 10mm 微段强制 50ms 的慢动作 bug。播放端独立限速 ≤0.9m/s、≤1.8rad/s，缓动 `e` 插值。
+- 🔴 **软件 WebGL 先查 draw call**：810 模块 × 5~13 mesh ≈ 4000 draw call，无 GPU 时仅 ~7fps；每模块合并 1 mesh + 顶点色、共享几何缓存，`userData.ring/isModule` 同步给读色与可见性重置。服务端 `_kin()` 只缓存 URDF+臂 home，不得调 `scene_payload()`/`place_cells()`（8797 慢路径 3~4s）；FK 矩阵乘法展开可把热态 4 件批次规划从数秒降到 ~1.2s。
+
 一页的模块骨架、helper 清单、路由/`?param=` 映射写法与已交付十页（tray / pan / table / eeprom / gripper / operator / rack / switch / bi）的真源对照表：
 `references/space-three-view-pages.md`。

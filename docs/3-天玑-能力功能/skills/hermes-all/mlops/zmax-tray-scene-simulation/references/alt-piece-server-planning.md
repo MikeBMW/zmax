@@ -85,3 +85,55 @@ PY
 - **卡住定位（health 未更新时）**: 页面不动、`/space/plan/health.last` 还是上一段成功值（例如 `L pick4`）并不代表当前段成功；用 `sudo -n env PATH="$PATH" py-spy dump --pid <8888 pid> --locals` 抓活跃 HTTP 处理线程，能直接看到 `space_tray_scene_traj.py` 的 `target_cands/try_keys/plan_points` 栈及 `payload` 的 `side/tag/target/colliders`。`sys.gettrace()` 调试放宽到 1800s 后回退扫描会拖很久；先修路线/减少候选，不要等超时。
 - **VSCode 断点暂停会耗规划超时**: `arm_traj` 默认 deadline 45s；在 `arm_traj:283` 暂停超过 45s，继续后 `_deadline_ok` 全部 false → 返回失败（且旧失败返回缺 side/tag，health 里为 null）。实现用 `sys.gettrace() is not None` 时把 deadline 放宽到 1800s；断点期间整个 8888 HTTP 线程冻结、页面等待是正常现象，按 F5 继续；不要误判成机械臂/浏览器坏了。
 - **失败返回必须带诊断**: `{ok:false, mode:'arm_traj', side, tag, err, stats, colliders, ms}`，`/space/plan/health.last` 记录 `side/tag/err/colliders`；否则只能看到 `ms=45168, side=null, tag=null` 无法定位哪一段。
+
+## 动作序列规划服务 (action_seq)
+
+### 定位
+- 入口仍是 8888 的 `POST /space/plan/task_plan`，`mode:'action_seq'` → `space_plan_service.task_plan` → `space_tray_action_plan.action_sequence(payload)`；不是新端口/新进程。
+- 分工：`alt_piece` 决定“取哪些件/放哪些槽/分几批”，`action_seq` 决定“按什么动作顺序执行（含 pitch/翻转/上叉/吸附/释放/park）”，`task_ik arm_batch` 只按页面传来的 move steps 算 `qs`。
+- 支持 `seq`：`red_single`（单件直入）、`red_ee4`（4件批次）、`green_single`（单件翻面）、`green_ee4`（左 ee4 4件翻面）；`_redSideRun1L` 旧兼容路径尚在页面。
+
+### action 协议
+```json
+{"op":"move","tag":"L pick4","target":[x,y,z],"Z":380,"dir":"cw","carry":false}
+{"op":"pitch","value":30,"dur":220}
+{"op":"flip_theta","unit":"flipN","from":0,"to":180,"dur":500}
+{"op":"attach_carry","mode":"single|ee4","item_idx":0,"items":[0,1,2,3]}
+{"op":"to_unit_clamp","mode":"green_single|green_ee4","item_idx":0,"unit":"flipN","local_x":120,"remove_carry":true}
+{"op":"from_unit_pick","mode":"single|ee4","item_idx":0,"unit":"flipN","k":-1.5}
+{"op":"release_slot","item_idx":0,"slot_idx":0,"quat":"saved_source|current_at_take","load":"REDLOAD"}
+{"op":"release_batch_slots","pairs":[[0,0]],"quat":"saved_source|current_at_release","load":"FLIPLOAD"}
+{"op":"piece","ring":"red","src":[x,y,z],"dst":[x,y,z],"item_idx":0,"moving":true}
+{"op":"progress","done":4,"load":"REDLOAD"}
+```
+- 页面请求带 `side/items/slots`（页面按顺序排好的数组，服务端用 `item_idx/slot_idx` 指回）和质量参数：`cup`、`pitch_src/pitch_dst`、`dir_src/dir_tray`、`piece_ring`、`done_base`、`park`、`waypoints/hop4_z`（red_ee4）；green 还需 `clamp0/clamp180` 或 `clamp_front/clamp_rear`、`unit_id`、`unit_theta/default_theta`、`clamp_x`、`cupK/use_ee4/pitch`。
+- `tags/target/Z/dir` 必须与页面旧 `_flipArmTo` 完全一致，才能命中 `_preplanRound` 缓存。`carry` 只用于预规划碰撞排除口径，不决定运行时是否带着模块。
+
+### 页面执行器坑
+- `_tryActionSeq()` 只在 fetch 失败或 JSON 非法时 return false 让旧序列兜底；`_execActionSeq()` 已经开始动作后的异常必须抛出，不能在外层 catch 后回退旧函数，否则会重复搬同一件。
+- `_execActionSeq` 先收集全部 move steps 一次 `_preplanRound`；green_ee4 22 个 move 超过默认 9s abort，必须按步骤数放大 abort/timeout（页面 `_preplanRound` 支持可选 timeoutMs）。
+- `attach_carry(ee4)` 必须先 `ctx.carryMany=[]` 再挂 4 件并按 `_EE4_KS[idx]` 设 k；`to_unit_clamp(remove_carry)` 从 carryMany/CARRY 移除后挂 `unit.fork`；`release_slot(current_at_take)` 用 `from_unit_pick` 时保存的四元数，`release_batch_slots(current_at_release)` 必须在 detach 前抓各件当前世界四元数。
+- `red_ee4` 多批 `progress.done = done_base + 4`，末批才带 `park:true`；service 成功后页面要跳过旧 `park4` 以免重复。
+
+### waypoint 时间顺序渲染
+- `_tryActionSeq` 成功后 `_execActionSeq` 直接执行并 return，旧 `_redSideRun/_flipSideRun` 末尾的 `__WP_PRELOAD_LIVE` 不会执行；必须在 `_execActionSeq` 开头自己预载。
+- 顺序抽 `op:'move'` 构造 `wps`：`tag` 必须保留完整标签（如 `R approachRed`，与 `_flipArmTo` 的 `tag` 完全一致），`xyz`/`tcp_xyz` 取 `a.target`，加 `seq:true`；调 `__WP_PRELOAD_LIVE(ctx.side, wps, true, {seq:true})` 自动打开 🎯 轨迹航点面板。
+- 现有 `__WP_NOTE_TARGET` 在每次 `_flipArmTo` 开始前按 tag 匹配预载项并推进 active 圆环，不需要另写一套动画状态。
+- `wpRender` 默认会合并同坐标航点且编号 badge 被关闭；动作序列里 `approach`/`lift`、`over`/`retreat` 经常同坐标，seq 模式必须按索引分组不合并并开启编号（1,2,3…），面板 hint 写「编号=执行顺序 · 圆环=即将执行」。
+- 非 move 的 `piece/attach_carry/release_slot/progress/pitch/flip_theta/status` 不生成航点：用页面顶部 `#actNowHud` + `_actSeqSetHud(actions, idx, ctx, done)` 显示当前与下一动作，`window.__ACTION_SEQ_NOW` 留证；`_preplanRound` 前先显示第 1 步，循环每步开头刷新，完成后传 done。
+
+### 验真
+- 离线直调（无需 8888 在线）：
+```python
+import sys; sys.path.insert(0,'tools')
+import space_plan_service as P
+items=[{'xyz':[0,100+i*22.58,5]} for i in range(4)]
+slots=[{'xyz':[530,250+i*22.58,5],'rc':[0,i]} for i in range(4)]
+r=P.task_plan({'mode':'action_seq','seq':'red_ee4','side':'L','cup':100.6,
+ 'pitch_src':30,'pitch_dst':35,'dir_src':'cw','dir_tray':'ccw','done_base':0,
+ 'items':items,'slots':slots})
+print(r['ok'], r['n_actions'], sum(1 for a in r['actions'] if a['op']=='move'))
+```
+- 四类 seq 预期 move 数：`red_single` 6、`red_ee4` 5（末批带 park4 时 6）、`green_single` 8、`green_ee4` 22。
+- 页面断点：`_tryActionSeq`（fetch body/响应）、`_execActionSeq`（各 op 分支）、`window.__ACTION_PLAN_LAST`；服务端断点：`space_plan_service.py` 的 `mode=='action_seq'`、`space_tray_action_plan.action_sequence`。
+- 改页面 `.py`/服务端模块后必须按现有方式重启 8888 调试会话/服务并强刷场景页；旧进程没有 action_seq 时页面会静默回退旧本地序列，`/space/plan/health.last_kind` 也不会出现 `action_seq`。

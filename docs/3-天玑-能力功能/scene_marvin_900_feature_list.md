@@ -106,18 +106,22 @@
 |---|---|---|---|---|
 | SVC-ALG-YOLO-01 | YOLO 光模块检测与归槽算法服务（ringF/ringB 单类 module） | 算法服务 | `POST /space/tray/scene/yolo_vision` | FN-SYS0-PERC-PAN-01, FN-SYS0-PERC-TRAY-01, FN-SYS0-PERC-SRC-01, FN-SYS0-PERC-TRAYSLOT-01 |
 | SVC-ALG-OBJECT-01 | 场景对象视觉感知算法服务（桌子/翻转电机/治具） | 算法服务 | `POST /space/tray/scene/object_vision`（`scene_object_perception.py`，经典 CV；topall 800×450 帧） | FN-SYS0-PERC-TABLE-01, FN-SYS0-PERC-FLIP-01, FN-SYS0-PERC-TOOLCH-01 |
-| SVC-ALG-PLAN-01 | 摆盘任务规划 / IK 算法服务 | 算法服务 | `/space/plan/task_plan` + `/space/plan/task_ik` | FN-SYS1-PLAN-TASK-01 |
-| SVC-ALG-EXEC-01 | 摆盘运动执行控制算法服务 | 算法服务 | `/space/plan/ik/scene900/*` | FN-SYS0-EXEC-MOTION-01 |
+| SVC-ALG-ACTION-01 | 摆盘动作序列规划服务（VEH.5.267 主功能） | 算法服务 | `POST /space/plan/task_plan`（`mode=action_seq`；`space_tray_action_plan.py`） | FN-SYS1-PLAN-TASK-01 |
+| SVC-ALG-PLAN-01 | 摆盘轨迹规划服务（挂载到 VEH.5.261） | 算法服务 | `POST /space/plan/task_ik`（`mode=arm_batch` / `arm_traj`；`space_tray_scene_traj.py`）+ `/space/plan` | FN-SYS1-PLAN-TASK-01 |
+| SVC-ALG-FLIP-01 | 自动翻转 SK13 算法服务（VEH.5.268） | 算法服务 | `/space/skill/flip`（`space_flip_service.py`，仿真契约 `real_send=False`） | FN-SYS0-EXEC-FLIP-01 |
+| SVC-ALG-ORCH-01 | 总调度 Orchestrator 工序编排服务（VEH.5.522） | 算法服务 | `/space/skill/orchestrate` · `/last.json`（`space_orchestrator_service.py`） | FN-SYS1-PLAN-ORCH-01, FLOW-S900-01 |
+| SVC-ALG-FUSION-01 | 融合 7 盘自动循环调度服务 | 算法服务 | `/space/state-space/runtime/{flow,stop,trigger}` · `/space/state-space/fusion_log`（`space_scene_runtime.py`；默认规则 YOLO+规划/轨迹） | FLOW-S900-01, FN-SYS2-INTERACT-LEARN-01 |
+| SVC-ALG-EXEC-01 | 摆盘运动执行控制算法服务 | 算法服务 | `/space/skill/exec` + `/space/plan/ik/scene900/*` | FN-SYS0-EXEC-MOTION-01 |
 | SVC-ALG-CORRIDOR-01 | 安全通道 / 流形势场算法服务 | 算法服务 | `POST /space/tray/scene/exec_corridor` + `POST /space/tray/scene/exec_correct`；`/space/manifold`（`space_manifold_service.solve_corridor` / 引力坑场） | FN-SYS0-SAFE-CORRIDOR-01, FN-SYS1-PLAN-FIELD-01 |
 | SVC-ALG-PRECISION-01 | 精准放置 / 位置姿态微调算法服务 | 算法服务 | `/space/skill/precision`（旧 `/space/plan/precision` 兼容；`space_place_precision.py`） | FN-SYS0-EXEC-FINEPOS-01, FN-SYS0-EXEC-FINEORI-01 |
-| SVC-POLICY-INTACT-01 | INTACT + DiT 策略服务 | 策略服务 | `POST /space/tray/scene/intact_action` | FN-SYS0-EXEC-MOTION-01（场景独立驱动 🧠 INTACT） |
+| SVC-POLICY-INTACT-01 | INTACT + DiT 策略服务 | 策略服务 | `POST /space/tray/scene/intact_action` · `/space/model/api/intact/chain/{encode,latent,intent,lora,manifold,flow,flow_goal,action,action_live}` | FN-SYS0-EXEC-MOTION-01（场景独立驱动 🧠 INTACT） |
 | SVC-POLICY-SMOLVLA-01 | SmolVLA 策略服务 | 策略服务 | `POST /space/tray/scene/smolvla_action` | FN-SYS0-EXEC-MOTION-01（场景独立驱动 🤖 SmolVLA） |
 | SVC-LEARN-STUDENT-01 | 学生在线学习服务 | 学习服务 | `POST /space/tray/scene/student_learn` | FN-SYS2-INTERACT-LEARN-01, FLOW-S900-01（示教轨迹） |
 | SVC-DATA-SCENE-01 | 摆盘场景几何数据服务 | 数据服务 | `/space/tray/scene_marvin/scene.json`（`scene_marvin_900_state`，`single_tray=True, marvin_robot=True`；旧 `/space/tray/scene/scene.json` 兼容） | FN-SYS0-PERC-PAN-01, FN-SYS0-PERC-TRAY-01, FN-SYS0-PERC-SRC-01, FN-SYS0-PERC-TRAYSLOT-01, FN-SYS1-PLAN-TASK-01, FN-SYS2-INTERACT-VIEW-01 |
 | SVC-DATA-RECORD-01 | 示教轨迹 / 录制数据服务 | 数据服务 | `POST /space/tray/scene/teacher_record` | FN-SYS2-INTERACT-LEARN-01, FN-SYS2-INTERACT-REC-01, FLOW-S900-01 |
 | SVC-DATA-DATASPACE-01 | 统一数据空间 / 单表总线数据服务 | 数据服务 | `/space/dataspace` · `/space/dataspace.json` · `/space/dataspace/topics.json` · `/space/dataspace/state`（`space_dataspace_service.py`） | VEH.5.257 / FLOW-S900-01 |
 | SVC-DATA-UPH-01 | UPH / 节拍计算与导出数据服务 | 数据服务 | `/space/tray/scene/beat` · `/space/tray/scene/beats_all` · `/space/tray/scene/export.xlsx`（`_BEATS` + `space_tray_scene_uph.py` + 页面 `TAKT`） | FLOW-S900-01, FN-SYS2-INTERACT-REC-01 |
-| SVC-API-THREE-01 | Three.js 场景执行接口服务 | 接口服务 | `/space/plan/ik/scene900/*` | FN-SYS0-EXEC-MOTION-01, FN-SYS2-INTERACT-VIEW-01 |
+| SVC-API-THREE-01 | Three.js 摆盘场景页面与执行接口服务 | 接口服务 | `/space/tray/scene` · `/space/plan/ik/scene900/*` | FN-SYS0-EXEC-MOTION-01, FN-SYS2-INTERACT-VIEW-01 |
 | SVC-API-NAV-01 | 物理世界导航服务（红蓝车换车 / 上下盘） | 接口服务 | `/space/nav` · `/space/tray/scene/nav`（`space_nav_service.py`，VEH.5.422） | FN-SYS0-EXEC-CART-01, FN-SYS1-PLAN-MULTI-01 |
 | SVC-API-HMI-01 | 摆盘工位 HMI 人机交互接口服务 | 接口服务 | `/space/tray/hmi`（`space_tray_hmi_page.py`；帮助页 `/space/tray/hmi/help.pdf`、`/space/tray/hmi/fig/*`） | FN-SYS2-INTERACT-HMI-01 |
 

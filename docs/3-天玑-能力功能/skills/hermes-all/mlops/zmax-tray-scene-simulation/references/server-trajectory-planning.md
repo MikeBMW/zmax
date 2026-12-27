@@ -48,9 +48,15 @@
 4. 把页面 `_flipArmTo` 规划块包成 `planWrap(arm,tp,opts,dirs,makePts,q0,base,t0,horiz,Z)` 时，从 `let plan=null...` 到 fallback 结束原样复制；**必须保留 `if(sm.ok && trv.ok){ plan=sm; usedDir=dir; break; }` 的 `break`**，否则会继续执行反向块并覆盖结果，出现 Python 选了 `+rev`/耗时数十秒而页面 0.18s 选前向的假差异。
 5. 对比函数：`tcp/clear/evalIk/route/planPath/smooth/travel/targetCandidates/viaKeys/viaRoute/planWrap(plan_arm)`；同一 colliders 输入。实测应逐点一致（例如无碰撞 R `n=184 len=1791.6059 maxDq=0.033538`；L pick4 `n=296 len=2771.8206 ccw+R580`；R 反向目标 `n=103 len=1020.6589`）。出现数值差先查输入口径（mouth/thin/ee4/scene payload/colliders），不要先改算法。
 
+## 整轮预规划 arm_batch 与快速 FK
+- 页面不再逐航点请求：新增 `mode="arm_batch"`，payload `{side,q0,steps:[{target,Z,dir,tag,carry}],mouth,thin,ee4,keep_clear,maxdq,step_timeout_s,total_timeout_s,colliders,colliders_carry}`；`arm_batch()` 逐步 `arm_traj`，每步 `p["q0"]=上一段 qs[-1]`，`carry=true` 换用 `colliders_carry`，返回 `{ok,side,plans:[{ok,tag,target,Z,qs,n,len,maxDq,minClr,maxErr,dir,dur_ms}],n_steps,done_steps,err,ms}`。`space_plan_service.task_ik` 必须先判 `mode=='arm_batch'` 再判 `arm_traj`（健康检查 `last_kind=arm_batch`）。
+- 页面预规划缓存在 `_ROUND_CACHE[side]`，`_flipArmTo` 先 `_roundTake(side,tp,Z,tag)`；步骤 `tag/target/Z` 必须与实际调用一致。`_preplanRound` 同步传 `colliders` 与 `colliders_carry`（后者把本轮要抓的件排除）；单段请求仍作 miss 兜底。
+- 快速 FK：`Kin` 检测 URDF 为串行链（所有 joint parent=上一 child）时启用 `_fk_serial_tip/points`，跳过单位 `R0` 矩阵乘法，非串行自动退回原 `fk()`；必须随机多组 q 与旧 `fk` 对比 `maxdiff 0`。实测 `L pick4` 热态 0.85→0.285s，L 4件 5 航点 batch 热态 0.82s；`_kin()` 仍只缓存在 URDF/双臂 home/base，不能回退去调 `scene_payload()`。
+- 超时口径更新：批量规划页面 `step_timeout_s:6.0,total_timeout_s:24.0`、Abort 9s；单段兜底仍 `timeout_s:6.0`/Abort 6.5s。`arm_batch` 任何一步失败即返回已完成 `plans`+`err`，页面缺的部分继续走单段/本地回退，不得卡死整个流程。
+
 ## 超时、默认路径与现场诊断
-- 页面默认 `window.__SERVER_TRAJ!==false`；fetch `timeout_s:4.0` + `AbortController` 5s；服务端失败/超时/`qs<2` 时 `_srvPlan=null` 回退页面本地规划，不能 throw 卡死。`window.__SERVER_TRAJ=false` 可强制本地。
-- 服务端 `arm_traj` 使用 thread-local `_DL.deadline`，在所有长循环检查 `_expired()`；**任何调试/正常状态都严格按 payload `timeout_s`（页面 4s）停止**，不要用 `sys.gettrace()` 放宽到 1800s。实测 `timeout_s=4` 时 wall≈4.0s 返回 `ok=false/why=timeout`；否则一次复杂回退会在调试进程里跑几十秒占满 CPU，页面虽已 abort 回退本地，服务端线程继续跑造成卡顿/stale。
+- 页面默认 `window.__SERVER_TRAJ!==false`；单段兜底 `timeout_s:6.0` + `AbortController` 6.5s（整轮预规划 batch 见上节）；服务端失败/超时/`qs<2` 时 `_srvPlan=null` 回退页面本地规划，不能 throw 卡死。`window.__SERVER_TRAJ=false` 可强制本地。
+- 服务端 `arm_traj` 使用 thread-local `_DL.deadline`，在所有长循环检查 `_expired()`；**任何调试/正常状态都严格按 payload `timeout_s` 停止**，不要用 `sys.gettrace()` 放宽到 1800s。实测 `timeout_s=4` 时 wall≈4.0s 返回 `ok=false/why=timeout`；否则一次复杂回退会在调试进程里跑几十秒占满 CPU，页面虽已 abort 回退本地，服务端线程继续跑造成卡顿/stale。
 - Python 精确移植的 `viaRoute` 在复杂回退下可能 15–20s；正常前向路径约 0.1–0.5s（首次 `scene_payload` 冷缓存约 1.6s）。服务端超时自动回退本地，不靠调大超时掩盖。
 - 页面卡住先看 `/space/state-space/runtime` 与 `/space/plan/health`（`last_kind=arm_traj`、`last.ok/ms/side/tag/dir`），再看 `/space/skill/exec` 页面状态；若 `job.running=false`、`teacher_job.running=false`、`page.action/busy/stat` 全空且 plan health 无新 `last`，是流程未启动而不是规划卡住——用 `POST /space/state-space/runtime/flow` 直接验证，不要重启服务或改规划器。`sudo -n env PATH="$PATH" py-spy dump --pid <8888pid> --locals` 看线程栈与局部 `target/side/tag`。
 - debugpy 逐行跟踪会让离线 0.03s 放大到数秒；正常跑不要留无条件断点。改 Python/HTML 后旧 8888 进程不会自动加载，必须重开 VSCode 调试会话并让页面 `Ctrl+Shift+R`；不要自行重启 8888。

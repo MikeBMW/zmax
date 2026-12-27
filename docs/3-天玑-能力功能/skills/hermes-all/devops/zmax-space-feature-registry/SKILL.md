@@ -17,6 +17,7 @@ metadata:
 - 要把页面动作（上料/翻转/换盘/换夹）封装成后端服务，或接进 `FN-SYS1-PLAN-ORCH-01` 调度。
 - 要给场景页加真实视觉对象识别（桌子/翻转电机/治具），或核对“真服务/真视觉”口径。
 - 要在 8888 `/space` 下新增/修改只读清单页（如 `/space/label`），或按场景页实际控件审计功能清单完备性。
+- 用户问「`/space/structure/tray` 的服务都完备吧 / 映射到状态空间和摆盘场景」时，做服务清单 ↔ 状态空间挂载/hook ↔ 场景页 `/space` 入口的双向审计并补齐。
 
 ## 三层模型与真源
 - 第一层工艺：`FLOW-S900-*`；第二层功能：平台 DB 87 条 + 场景功能 md；第三层服务：`SERVICES` 常量。
@@ -24,7 +25,7 @@ metadata:
 - 服务真源：`tools/space_feature_service.py::SERVICES`，必须有 `svc_id/name/svc_type/svc_type_label/endpoint/source/used_by/status/note`。
 - `/space/structure`：`tools/space_structure_page.py::structure_payload()` 只放 scene funcs + 全部 services；`fcat()` 按 `fn_id` 子串分组。
 - `/space/features` 页面自己渲染全量 platform+scene+services；其 `SVC_CATS/ALL_KEYS/svcRows()` 没覆盖的类型会不显示。
-- `/space/structure/tray.json` 与 `/space/state-space/mount_catalog.json` 同源：后者 `_mount_catalog()` 调 `structure_payload()`，缓存 `_CATALOG_TTL=5s`；当前 45 条 key 应逐条一致（1 flow + 28 scene functions + 16 services；10 labels / 16 function_labels）。挂载 `zmax_data/state_space_node_mounts.json` 只引用 key，改描述/名称不改 ID 时不需要重新挂载。
+- `/space/structure/tray` 与 `/space/structure` 共用 `structure_html(structure_payload())`，tray 只换标题/面包屑；`/space/structure/tray.json` 与 `/space/state-space/mount_catalog.json` 同源：后者 `_mount_catalog()` 调 `structure_payload()`，缓存 `_CATALOG_TTL=5s`；当前 1 flow + 28 scene functions + 20 services = 49 key 应逐条一致（10 labels / 16 function_labels）。每次增删服务都要重算 key 数，不要沿用旧 45/46；`zmax_data/state_space_node_mounts.json` 只引用 key，改描述/名称不改 ID 时不需要重新挂载，但**新增服务必须同时进 `SERVICES` 并挂到至少一个节点**。
 - 场景页 `/space/tray/scene_marvin_900_state` 的几何独立于结构清单：读 `/space/tray/scene_marvin/scene.json`（`scene_payload(single_tray=True, marvin_robot=True)`），不要拿结构页条目去推断场景物体。
 - “状态空间跟场景同步”只指三件事：挂载目录来自 structure_payload、runtime/`_vision_map` 与场景页共用同一份 scene_payload、场景页每拍 `yolo_vision` 经 `VEH.5.501→VEH.5.252` 写总线；画布节点图本身是静态 93 节点/255 连线，不会随场景自动重画。
 
@@ -36,7 +37,7 @@ metadata:
 - **第三层不得出现 `exec` / “执行服务”类**：所有执行类进第二层；`/space/features` 的 `SVC_CATS`/`ALL_KEYS`、`/space/structure` 的 `types`/step3/ lhead 标题都不能有 `exec`。若用户质疑“怎么又多出来执行服务”，直接删 `SVC-EXEC-*`、恢复第二层 `FN-SYS0-EXEC-*` 并在同一轮同步页面分组与计数。
 - **复用或重命名已有 ID 先全仓替换再插入**：先把旧 ID 在 md §2/§2.1/flow 行、服务 `used_by`（md 与 `SERVICES` 两处）全部 grep 替换（如旧 `TRAY-01` → `TRAYSLOT-01`），再插入新 `TRAY-01` 行；顺序反了会把刚加的新行也替掉。
 - 容器识别与槽位占用分开编号：容器 `FN-SYS0-PERC-PAN-01`（源方盘识别，当前灰桌两盘 `GR_tab0/GR_tab1`）、`FN-SYS0-PERC-TRAY-01`（Tray盘识别，当前单 tray `R_tray1`）；槽位占用 `FN-SYS0-PERC-TRAYSLOT-01`；`SRC-01` 是组合源件检测；不要把 `TRAY` 同时用于容器和槽位，否则增量编号冲突。当前这四项都由 `ringF/ringB` 单类 `module` YOLO3D 按已知槽位归槽实现，不是旧黄桌 2×6 经典 CV。
-- 自动调度/技能编排与 `FN-SYS1-PLAN-ORCH-01` 是同一功能：只保留功能条目（名称可写“自动调度 / 流程编排（技能编排）”），不再单列 `SVC-ALG-ORCH-01`。出现“服务名就是功能名”的重复项，先合并成一个条目再维护计数。
+- 自动调度/技能编排与 `FN-SYS1-PLAN-ORCH-01` 是同一功能：功能层只保留一个条目；当前 live 为覆盖状态空间 `VEH.5.522 → /space/skill/orchestrate` hook 而列了在役服务 `SVC-ALG-ORCH-01`（名称「总调度 Orchestrator 工序编排服务」）。若用户要求去重，再把服务并回第二层功能说明，同步删 mounts/SERVICES/计数；不要同时保留两个同名“功能+服务”却不说明同源。
 - 交互类：`FN-SYS2-INTERACT-HMI-01`（HMI `/space/tray/hmi`）+ 第三层 `SVC-API-HMI-01`；第二层类目新增时同步 `fcat()`、CSS 徽章（如 `.b-interact`）和 `order` 数组。
 - 真实服务口径：页面按钮本地 JS 仿真不算第三层服务；执行动作归第二层功能，经 `/space/skill/exec` 或 `/space/skill/orchestrate` 下发并回读结果。当前 state 页场景几何真源写 `/space/tray/scene_marvin/scene.json`（`scene_marvin_900_state`，`single_tray=True, marvin_robot=True`），旧 `/space/tray/scene/scene.json` 仅兼容；不要写不存在的 `/space/tray/scene_marvin_900/scene.json` 目录。
 - **md 表格单元格不能出现裸 `|`**：功能行的输入/输出/判据列写 `action:'load_red' / 'load_green'`，不要写 `action:'load_red|load_green'`；`_load_scene_md()` 按 `|` 切列，会错位导致字段截断/状态显示成半句。
@@ -57,6 +58,11 @@ metadata:
 3. 同步 `scene_id`：`space_feature_service._load_scene_md()` 的 `scene_id`、`space_structure_page.structure_payload()` 的 `scene_id`、页面标题/`fcat` 标签一起改成当前真源 `scene_marvin_900_state`；只改 md 文件不会改 `scene_id`。
 4. 服务口径同步：`SVC-ALG-YOLO-01` 的 `used_by` 含 PAN/TRAY/SRC/TRAYSLOT；`SVC-ALG-OBJECT-01` 只保留 TABLE/FLIP/TOOLCH 并删掉“方盘/Tray盘”描述；`SVC-DATA-SCENE-01` endpoint 写 `/space/tray/scene_marvin/scene.json`。
 5. 验证：离线 `structure_payload()` + `_mount_catalog(force=True)` 检查 45 条 key 完全一致、labels 10、function_labels 16；再等 >5s 后 curl live 两端点对比。若 live 服务行/scene_id 仍是旧值，明确报告“md 函数行已生效，模块常量待重载 8888”，不要把旧值说成新口径。
+
+## 服务完备性审计与状态空间主功能/挂载映射
+- **双向审计，不能只看 `SERVICES` 条数**：A) `SERVICES` 的每个 `service:<id>` 至少在 `state_space_node_mounts.json` 挂一个节点，mounts 里不能有未进 `SERVICES` 的 key；B) `state_space_hooks.json` 每个 enabled service hook 的路径要在某条服务 `endpoint` 里出现；C) `space_tray_scene_page.py` 实际 fetch 的 `/space/...` 路径要在服务表里有对应；D) 每条服务 `used_by` 必须含场景功能 `FN-...` 或 `FLOW-S900-01`，否则结构页卡片没有「被使用」映射。直接跑 `scripts/audit_service_mounts.py`（不通过退出码非 0）并 live 回读 `/space/structure/tray.json.summary`、`/space/state-space/nodes.json`。常见漏项：自动翻转 `/space/skill/flip`（268）、总调度 `/space/skill/orchestrate`（522）、融合 7 盘 `/space/state-space/runtime/*`+`/fusion_log`（522）、统一执行器 `/space/skill/exec`（271）、INTACT chain `/space/model/api/intact/chain/*`（347/427/348/436/437/438）、`/space/model/yolo`（252）、场景页 `/space/tray/scene`（501）。
+- **“主功能”与“挂载”不是同一层**：节点主功能 = flow JSON 节点 `name/desc/params` + `state_space_hooks.json` 的 hook（`service/method/body`）；挂载 = `state_space_node_mounts.json` 列表里的 `service:<svc_id>`（默认表在 `space_state_space_mount_tray.py`）。改主功能要同时改 flow 节点与 hook，并把旧功能专属 params 清掉；挂载要同步真实 JSON 与默认表，主服务插到列表首位。POST service hook 必须在 hook 写 `method:"POST"` 与 `body`（`MB.call_hook` 只把上游放 `_bus_upstream`，不会展开成 payload 字段）。
+- **当前映射口径**：`VEH.5.267` 主功能 = 动作序列规划（hook `POST /space/plan/task_plan` body `mode=action_seq`，服务 `SVC-ALG-ACTION-01`）；`VEH.5.261` 挂载轨迹规划服务 `SVC-ALG-PLAN-01`（`/space/plan/task_ik` `mode=arm_batch|arm_traj`）。只改 flow/hook/mounts 是展示与节点主功能映射，不会自动把 `space_state_space_service.RUN_NODES['ik']`/`_run_load` 旧 `task_ik` 宏改成 action_seq；要改运行链另做并回归。完整映射、字段与验证命令见 `references/state-space-service-mapping.md`。
 
 ## 场景功能完备性审计（页面控件 → 第二层功能/第三层服务）
 1. 先枚举页面真实控件：`grep -o '<button[^>]*>[^<]*</button>' tools/space_tray_scene_page.py | sed 's/<[^>]*>//g'`，再补 grep 内部按钮/JS handler（`上车|换车|下车|录制|导出视频|上报画面|教师|学生|引力坑|保存默认` 等）。

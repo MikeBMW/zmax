@@ -55,6 +55,19 @@
 - 清理 `state_space_hooks.json` 与 `state_space_node_mounts.json` 中已删节点的孤儿条目（两者顶层都是 `nodes` 字典）；目标节点 hook/挂载保留，不要无脑清空文件。
 - 验收：`/nodes.json` 不再含被删节点、无悬空连线；`active_flow.missing==0` 且 real_links 不变；BFS 仍能从源到全部 enabled 节点；报告节点数要区分 JSON 总条目（含 `type=row_bg` 装饰）与实际功能节点。
 
+## 节点「主功能」与「挂载」分开改 (用户指定某节点主功能 / 某服务挂到另一节点)
+
+- 术语口径: `主功能` = 节点自身 `name/desc/params` + `state_space_hooks.json` 的 hook（节点被点击/执行时调用的主服务）; `挂载` = `state_space_node_mounts.json` 里该节点的 `mounts` 列表（子菜单）。用户说「A 服务作为 VEH.x 的主功能」要同时改两边：节点名/描述/角色/源码指向 + hook 的 `service/method/body/note/name`；用户说「B 服务挂载到 VEH.y」只改 mounts，不要顺手改 y 的主 hook。
+- 先把服务目录拆清: `tools/space_feature_service.py::SERVICES` 里一个 `svc_id` 代表一个可挂项；两个服务（如动作序列规划 vs 轨迹规划）必须拆成两个 `SVC-*` 条目，各写自己的 `endpoint/source/used_by/note`，并同步 `docs/3-天玑-能力功能/scene_marvin_900_feature_list.md` 服务表。不要只挂同一 `SVC-ALG-PLAN-01` 造成名称/接口含糊。
+- 写节点映射的四个落点缺一不可:
+  1. `data/database/zmax/sources/canvas/state_space_obs.json`（`flows/state_space_obs.json` 是它的软链，改目标实体文件；用 `json.load` → 只改目标节点 → `json.dumps(..., ensure_ascii=False, indent=1)` 保持原格式，避免整文件 diff）。
+  2. `zmax_data/state_space_hooks.json`（顶层 `nodes[VEH.id]`；原文件 indent=1、无尾换行，先 roundtrip 对比格式再写，防止 2k 行无意义 diff；同时更新顶层 `updated_at`）。
+  3. `zmax_data/state_space_node_mounts.json`（`nodes[VEH.id]` 数组；主功能服务放第一项，迁移服务从旧节点 `remove` 后加入新节点；更新 `updated_at`）。
+  4. `tools/space_state_space_mount_tray.py::MOUNT_TRAY` 默认映射同步改，否则下次重置映射又回到旧挂法。
+- 主功能 hook 用动作序列这类需要 payload 的服务时: `kind:'service'`, `service:'/space/plan/task_plan'`, `method:'POST'`, `body:{'mode':'action_seq','seq':'red_single','side':'R'}`（GET hook 无 payload 会返回 unknown seq；POST body 固定 mode/seq 至少返回 `ok:true` 空序列）；节点 `params` 更新 `main_function/service/endpoint/seqs/source/source_symbol/source_line`，删掉旧运动规划的 `backends/sdk_bridge/controller/parity/bridge_vff*` 等矛盾字段。
+- 直接验证（不用等 8888）: 新进程 `PYTHONPATH=tools python3 -c` 调 `space_state_space_service.nodes_payload()` / `mounts_payload()` / `space_structure_page.structure_payload()`，确认节点 name、hook、mounts 第一项和 catalog 名称；`status_payload()` 的 `nodes_mounted/total` 应变化。
+- 🔴 `space_feature_service.SERVICES` / `space_structure_page` 也是模块常量，运行中的 8888/VSCode debug 进程不重载；改完必须重启调试会话才看得到新服务条目，不要用运行中旧进程的 `/mount_catalog` 判改坏。状态空间旧 `_run_load` 宏里的 `task_plan/task_ik` 调用仍是历史执行链，未点要求不要顺带重写；只改结构/挂载/主功能别名。
+
 ## 场景挂载依赖审计 (scene_marvin_900)
 - 「45/45 catalog key 都有挂载」只是必要条件，不够：还要按 `docs/3-天玑-能力功能/scene_marvin_900_feature_list.md` §2.1 节点映射与 §4 服务 `used_by` 做函数→服务依赖闭包，把支撑服务补挂到对应功能节点。
 - 典型漏项：文档指定 `VEH.5.267` 承载 `EXEC-MOTION/FINEPOS/FINEORI` 并需要 `SVC-ALG-EXEC/PRECISION/API-THREE`；`SVC-DATA-SCENE-01` 应覆盖感知/规划/视图节点（如 252/261/267/509 等）；`SVC-DATA-UPH-01` 应覆盖 REC/FLOW 节点；`SVC-DATA-RECORD-01` 应覆盖 LEARN/FLOW 节点；`SVC-ALG-CORRIDOR-01` 应覆盖 SAFE/FIELD 节点；`SVC-API-NAV-01` 覆盖 MULTI 节点。挂载前同样备份 mounts，用 `POST /space/state-space/mount` `op=add` 幂等补，保留用户已有项。
