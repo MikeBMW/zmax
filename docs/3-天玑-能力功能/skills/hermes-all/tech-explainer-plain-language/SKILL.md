@@ -64,6 +64,19 @@ metadata:
 - 用户把 `return {"ok": ..., "load_s": ...}` 说成“列表”或“这就加载了”时，先纠语法与动作时点：`[]` 是列表，`{}` 带冒号是字典；加载发生在上游 `get_runtime()/rt.load()`（模型对象存模块级 `_RT["rt"]`），`return` 只是状态回执。逐行解释时明确“这一行做了什么 / 没做什么”，别顺着用户的误读往下讲。
 - 用户连续问 `importlib` / `inproc` / `Runtime` / `spec.loader.exec_module` 这类基础名词时，用一句人话锚住（如 `inproc = 同进程直接函数调用，不序列化`、`importlib = 按文件路径手工 import`），再给这一行的输入输出与它在调用链中的位置；只有他明确问“历史/技术由来”才展开多段历史。
 
+### 他贴 PyTorch/Ultralytics 源码问「怎么又到这了 / 这不是自己调用自己么」
+
+- **先判是不是同一个对象**：反复出现 `_wrapped_call_impl/_call_impl/__getattr__` 是每个 `nn.Module` 调用的固定管线，不是循环；让他在 Debug Console 看 `type(self), id(self)`——第一次是 `AutoBackend`、接着 `PoseModel`、再是 `Conv2d` 等，`self` 不同。`for m in self.model: x = m(x)` 里的 `m` 是当前子层，不是 `_predict_once` 自己，调用的是 `m.forward`。
+- **每层子模块都会重复 wrapper**：`AutoBackend` 是 `nn.Module`，其内 `PyTorchBackend` 调 `PoseModel`（又是 `nn.Module`），`_predict_once` 里每个 `Conv/C3k2/SiLU/Conv2d` 也都是；`_compiled_call_impl=None`（未 `torch.compile`）、无 hooks 时直接走 `self.forward`。问「什么技术」答：Python `__call__` 协议 + PyTorch hooks/`torch.compile` 包装，一两句带过，明确问历史才展开。
+- **`embed=None` 一定走全层**：`embed` 变成 `{-1}`、`max_idx=-1`，`m.i in embed` 永不成立，循环跑到最后的 `Pose` 头再 `return x`；只有显式传 `embed=[...]` 才会在对应层提前返回。
+- **Pose/Detect 原始输出是 tuple `(y, preds)`**：`y` 是解码后整图张量 `[1, 4+nc+nk, anchors]`（单类 `kpt_shape=[4,3]` ⇒ 17 行：4 框 + 1 分数 + 12 关键点；448×768 输入 anchors=56·96+28·48+14·24=7056），**还没 NMS**；`preds` 是 dict：`boxes=[1,4*reg_max,anchors]` 原始 DFL logits、`scores=[1,nc,anchors]` 原始 logits（负值正常）、`kpts=[1,nk,anchors]` 原始偏移、`feats=[P3,P4,P5]`。`Detect.forward` 非 export 才返回 tuple；扁平 dict 表示非 end2end。
+- **回到 `stream_inference` 的判定**：`preds` 已变成 `[tensor, dict]`（`AutoBackend` 对 tuple 逐项 `from_numpy`，dict 原样；`len(y)==2` 且 names 非 999 不推 nc）；`profilers` 只是计时；`if self.args.embed` 为假就跳过，下一步进 `postprocess`，`non_max_suppression` 只取 `prediction[0]`，生成 `Results`。
+- **回答顺序固定**：一句定性（还没开始 / 已到哪一层 / 这是框架包装）→ 3~5 行调用栈 → 本模型实际走哪条分支 → 下一步按键和该看的变量；用户问「开始了么」必须明确说「还没/现在开始」，不要复述整段源码。
+- **框架层别展开历史**：`__call__` / hooks / `torch.compile` / `__getattr__` 只用一两句人话锚住机制；用户明确问「什么技术/历史」才按四段式展开。
+- **融合推理**：`forward_fuse` 里没有 BN 是因为 `model.fuse()` 把 BN 折进 Conv 权重/偏置，不是丢了层；`F.silu` 是逐元素激活、无参数。
+- **最底层判断**：Python 调试可见的最底层是 `F.conv2d` 这一行；再往下是 ATen/C++/cuDNN/oneDNN kernel，按 `F10` 步过拿输出张量，别按 `F11` 钻 C++。
+- **他因反复停而烦躁时**：直接给省步数办法——在目标层 / `return x` / `Pose.forward` 下断点，或按 `F10` 步过 wrapper；必要时把 `justMyCode` 改回 `true` 只看项目代码。
+
 ### 他贴一段模型返回 JSON 问「action 在哪里 / 哪个是输出 / 啥意思」
 
 先分清**接口输入、参考字段、模型输出、派生量**，再解释；混着讲会让他反复问同一句：

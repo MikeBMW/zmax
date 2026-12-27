@@ -1,5 +1,7 @@
 # 对象感知与执行服务 · 详细坑与实现要点
 
+> **当前场景口径（scene_marvin_900_state）**：前黄桌只剩单 tray `R_tray1`，后灰桌只剩 `GR_tab0/GR_tab1` 两源盘，黄桌方盘已删除。本文件下面描述的 `pans[]/trays[]` 黄桌 2×6 方盘 / 大黄 tray 识别是旧场景实现；当前 `FN-SYS0-PERC-PAN-01/TRAY-01/SRC-01/TRAYSLOT-01` 统一走 `POST /space/tray/scene/yolo_vision` 的 `ringF/ringB` 单类 `module` YOLO3D 归槽。`object_vision` 仅保留桌子/翻转电机/治具（TABLE/FLIP/TOOLCH）；以下 pans/trays 细节只用于维护旧接口或回归，不要拿它的 pans/trays 数量验收当前场景。
+
 ## 对象感知 `scene_object_perception.py`
 - 入口：`POST /space/tray/scene/object_vision`，路由在 `tools/space_server.py::do_POST`；body 大小上限 8MB。
 - 输出类别：

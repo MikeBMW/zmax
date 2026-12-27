@@ -24,6 +24,9 @@ metadata:
 - 服务真源：`tools/space_feature_service.py::SERVICES`，必须有 `svc_id/name/svc_type/svc_type_label/endpoint/source/used_by/status/note`。
 - `/space/structure`：`tools/space_structure_page.py::structure_payload()` 只放 scene funcs + 全部 services；`fcat()` 按 `fn_id` 子串分组。
 - `/space/features` 页面自己渲染全量 platform+scene+services；其 `SVC_CATS/ALL_KEYS/svcRows()` 没覆盖的类型会不显示。
+- `/space/structure/tray.json` 与 `/space/state-space/mount_catalog.json` 同源：后者 `_mount_catalog()` 调 `structure_payload()`，缓存 `_CATALOG_TTL=5s`；当前 45 条 key 应逐条一致（1 flow + 28 scene functions + 16 services；10 labels / 16 function_labels）。挂载 `zmax_data/state_space_node_mounts.json` 只引用 key，改描述/名称不改 ID 时不需要重新挂载。
+- 场景页 `/space/tray/scene_marvin_900_state` 的几何独立于结构清单：读 `/space/tray/scene_marvin/scene.json`（`scene_payload(single_tray=True, marvin_robot=True)`），不要拿结构页条目去推断场景物体。
+- “状态空间跟场景同步”只指三件事：挂载目录来自 structure_payload、runtime/`_vision_map` 与场景页共用同一份 scene_payload、场景页每拍 `yolo_vision` 经 `VEH.5.501→VEH.5.252` 写总线；画布节点图本身是静态 93 节点/255 连线，不会随场景自动重画。
 
 ## 编号与分层规则
 - 功能：`FN-<System>-<能力类>-<对象>-<序号>`；能力类缩写 `PERC/PLAN/EXEC/SAFE/INTERACT`；对象段用具体物体 `PAN/TRAY/TRAYSLOT/SRC/TABLE/FLIP/TOOLCH/TASK/MOTION/ORCH/CORRIDOR/HMI/GRASP/FINEPOS/FINEORI/DUALARM/MULTI/MES`。
@@ -32,19 +35,28 @@ metadata:
 - **执行动作是第二层执行类功能，不是第三层服务**：上料/上料翻面、翻转、换盘、换夹分别是 `FN-SYS0-EXEC-PLACE-01`、`FN-SYS0-EXEC-FLIP-01`、`FN-SYS0-EXEC-CHANGE-01`、`FN-SYS0-EXEC-TOOLCH-01`；满载物流/满 tray 换盘也归第二层 `FN-SYS0-EXEC-CART-01` / `FN-SYS0-EXEC-TRAYSWAP-01`。真实后端入口 `/space/skill/exec` 只是这些功能的实现通道，不要在 `SERVICES` 里列 `SVC-EXEC-*`。`FN-SYS1-PLAN-ORCH-01` 编排这些执行功能。
 - **第三层不得出现 `exec` / “执行服务”类**：所有执行类进第二层；`/space/features` 的 `SVC_CATS`/`ALL_KEYS`、`/space/structure` 的 `types`/step3/ lhead 标题都不能有 `exec`。若用户质疑“怎么又多出来执行服务”，直接删 `SVC-EXEC-*`、恢复第二层 `FN-SYS0-EXEC-*` 并在同一轮同步页面分组与计数。
 - **复用或重命名已有 ID 先全仓替换再插入**：先把旧 ID 在 md §2/§2.1/flow 行、服务 `used_by`（md 与 `SERVICES` 两处）全部 grep 替换（如旧 `TRAY-01` → `TRAYSLOT-01`），再插入新 `TRAY-01` 行；顺序反了会把刚加的新行也替掉。
-- 容器识别与槽位占用分开编号：容器 `FN-SYS0-PERC-PAN-01`（方盘识别）、`FN-SYS0-PERC-TRAY-01`（Tray盘识别）；槽位占用 `FN-SYS0-PERC-TRAYSLOT-01`；`SRC-01` 是组合源件检测；不要把 `TRAY` 同时用于容器和槽位，否则增量编号冲突。
+- 容器识别与槽位占用分开编号：容器 `FN-SYS0-PERC-PAN-01`（源方盘识别，当前灰桌两盘 `GR_tab0/GR_tab1`）、`FN-SYS0-PERC-TRAY-01`（Tray盘识别，当前单 tray `R_tray1`）；槽位占用 `FN-SYS0-PERC-TRAYSLOT-01`；`SRC-01` 是组合源件检测；不要把 `TRAY` 同时用于容器和槽位，否则增量编号冲突。当前这四项都由 `ringF/ringB` 单类 `module` YOLO3D 按已知槽位归槽实现，不是旧黄桌 2×6 经典 CV。
 - 自动调度/技能编排与 `FN-SYS1-PLAN-ORCH-01` 是同一功能：只保留功能条目（名称可写“自动调度 / 流程编排（技能编排）”），不再单列 `SVC-ALG-ORCH-01`。出现“服务名就是功能名”的重复项，先合并成一个条目再维护计数。
 - 交互类：`FN-SYS2-INTERACT-HMI-01`（HMI `/space/tray/hmi`）+ 第三层 `SVC-API-HMI-01`；第二层类目新增时同步 `fcat()`、CSS 徽章（如 `.b-interact`）和 `order` 数组。
-- 真实服务口径：页面按钮本地 JS 仿真不算第三层服务；执行动作归第二层功能，经 `/space/skill/exec` 或 `/space/skill/orchestrate` 下发并回读结果。场景几何端点写 `/space/tray/scene/scene.json`，不要写 `/space/tray/scene_marvin_900/scene.json`（可能返回 int/报错）。
+- 真实服务口径：页面按钮本地 JS 仿真不算第三层服务；执行动作归第二层功能，经 `/space/skill/exec` 或 `/space/skill/orchestrate` 下发并回读结果。当前 state 页场景几何真源写 `/space/tray/scene_marvin/scene.json`（`scene_marvin_900_state`，`single_tray=True, marvin_robot=True`），旧 `/space/tray/scene/scene.json` 仅兼容；不要写不存在的 `/space/tray/scene_marvin_900/scene.json` 目录。
 - **md 表格单元格不能出现裸 `|`**：功能行的输入/输出/判据列写 `action:'load_red' / 'load_green'`，不要写 `action:'load_red|load_green'`；`_load_scene_md()` 按 `|` 切列，会错位导致字段截断/状态显示成半句。
+- 🔴 **md §4 服务表只是文档，不是服务真源**：`_load_scene_md()` 只解析 `| FN-SYS` 与 `| FLOW-S900` 行，不解析 `| SVC-` 行；改服务名/`used_by`/endpoint/status 必须改 `tools/space_feature_service.py::SERVICES`（md §4 同步改只防文档不一致）。live 8888 的 `SERVICES` 是启动时模块常量，改文件后仍显示旧服务行/旧 `scene_id` 是进程未重载，不是 md 解析错。
 
 ## 改清单的固定顺序
 1. 改 md §2（新增/改名/删行）+ `SERVICES` 常量；合并重复项时先决定保留第二层还是第三层，只留一处。
 2. 同步 `space_structure_page.py` 的 `fcat()`/徽章/`order`/第三层类型顺序；如新增服务类型，同步 `/space/features` 的 `SVC_CATS` 与 `svcRows()` badge。
 3. 重算并在 `space_index_page.py` 更新列表文案：`total_all = platform + scene + flows + services`；不要沿用旧数字。新增页面时 `space_index_page.py::ITEMS` 也加一行（否则首页 `/space` 看不到入口），但不改变三层计数。
 4. `cd /home/ubuntu/zmax/tools && ../gui-venv311/bin/python -m py_compile ...` 全改过的 py。
-5. `sudo -n systemctl restart --no-block zmax-space-8888`，轮询 `systemctl is-active`。
+5. 生效口径：**用户未点名时不要自行重启 8888**。改 md 的函数行会被 `_load_scene_md()` 每次请求重新读取，结构/挂载目录的函数描述会立即更新（catalog TTL 5s）；但 `SERVICES` 常量、`space_structure_page.py` 的 `scene_id`/文案等模块级常量仍是旧进程内存，必须等用户 F5 调试或点名重启后才变。先离线用 `gui-venv311/bin/python` 新导入核对，再 curl live 并明确告知哪些项待重载。
 6. `curl /space/features.json` 读回 `summary` 与 services 列表；浏览器打开 `/space/structure` 核对分组条数、新卡片和旧条目消失。
+7. 同时 curl `/space/structure/tray.json` 与 `/space/state-space/mount_catalog.json`，按 key 比对 45 条是否完全一致、labels 是否 10 条；若函数描述已变而服务行/scene_id 未变，说明是 8888 旧进程，不要报成“全部已生效”。
+
+## 场景变更 → 功能清单同步（先认场景真源）
+1. 先读当前场景真源：`gui-venv311/bin/python` 调 `space_tray_scene_page.scene_payload(single_tray=True, marvin_robot=True)`，或 curl `/space/tray/scene_marvin/scene.json`；核对 `tray.single/pos_mm`、`pan.stack_pos` 中 `on==='table_gray'` 的源盘位（`GR_tab0/GR_tab1`）、黄桌是否还有 `on==='table'` 盘、YOLO 相机是否为 `ringF/ringB`。当前 state 场景 = 单 tray `R_tray1` + 后灰桌两源盘、黄桌无方盘。
+2. 用 grep 扫旧口径：`黄桌.*方盘|R_tab1|L_tab1|G_tab0|class_id=0|topall.*方盘|pans\[\].*trays\[\]`（同时覆盖 `docs/3-天玑-能力功能/scene_marvin_900_feature_list.md` 与 `tools/space_feature_service.py`）。逐处改 md §1 对象表、§2 功能行（输入/输出/判据/状态）、§2.1 依赖表、§4 服务表 + `SERVICES` 常量的 `used_by/name/status/source/endpoint`；只改语义时保持 FN/SVC ID 不变，状态空间挂载（按 key）无需重建。
+3. 同步 `scene_id`：`space_feature_service._load_scene_md()` 的 `scene_id`、`space_structure_page.structure_payload()` 的 `scene_id`、页面标题/`fcat` 标签一起改成当前真源 `scene_marvin_900_state`；只改 md 文件不会改 `scene_id`。
+4. 服务口径同步：`SVC-ALG-YOLO-01` 的 `used_by` 含 PAN/TRAY/SRC/TRAYSLOT；`SVC-ALG-OBJECT-01` 只保留 TABLE/FLIP/TOOLCH 并删掉“方盘/Tray盘”描述；`SVC-DATA-SCENE-01` endpoint 写 `/space/tray/scene_marvin/scene.json`。
+5. 验证：离线 `structure_payload()` + `_mount_catalog(force=True)` 检查 45 条 key 完全一致、labels 10、function_labels 16；再等 >5s 后 curl live 两端点对比。若 live 服务行/scene_id 仍是旧值，明确报告“md 函数行已生效，模块常量待重载 8888”，不要把旧值说成新口径。
 
 ## 场景功能完备性审计（页面控件 → 第二层功能/第三层服务）
 1. 先枚举页面真实控件：`grep -o '<button[^>]*>[^<]*</button>' tools/space_tray_scene_page.py | sed 's/<[^>]*>//g'`，再补 grep 内部按钮/JS handler（`上车|换车|下车|录制|导出视频|上报画面|教师|学生|引力坑|保存默认` 等）。
@@ -62,7 +74,7 @@ metadata:
 - `POST /space/tray/scene/object_vision`，实现 `tools/scene_object_perception.py`；输入 `{img|image|frame:dataURL/base64}`；输出 `tables[] / flip_motors[] / toolchangers[] / pans[] / trays[] / counts / stats / image_size`。
 - 页面 `space_tray_scene_page.py` 的 `_VCAM` 加 `topall`；`camPresetPose('topall')` 用 `position(250,250,3000), up(0,1,0), lookAt(250,250,0), fov=45`；按钮 `bObjVis` 调 `viewFrame('topall',800,450)` 再 POST。
 - 完整坑与参数见 `references/object-vision-and-exec-ops.md`：**黑底渲染要把 topall 临时清屏成浅色、输入先归一化到高 1062、桌面要多块米色合并、暗背景去边框连通、治具聚类 gap=30**。
-- **方盘/Tray盘/治具必须互相排斥**：黄桌凸包内暗色 box 中，方盘是 2×6 视觉网格（归一化宽 82–125/高 105–165/面积 5k–15k，映射 `L_tab1/R_tab1`）；Tray盘是大暗色网格（宽≥170/高 100–260/面积≥18k，`tray_1…`）；治具聚类前必须排除这两类 box，否则治具 bbox 会把旁边方盘吞进去。
+- **当前场景对象口径（不是旧黄桌）**：`scene_marvin_900_state` 前黄桌只放单 tray `R_tray1`，后灰桌只留 `GR_tab0/GR_tab1` 两源盘，黄桌方盘已删；旧 `object_vision` 的 `pans[]/trays[]`（黄桌 2×6 方盘 / 大黄 tray）不再作为当前功能真源。`FN-SYS0-PERC-PAN-01/TRAY-01/SRC-01/TRAYSLOT-01` 已改为 `POST /space/tray/scene/yolo_vision` 单类 `module` YOLO3D 归槽：PAN/TRAY 用 `ringB`/`ringF` 固定槽位几何，SRC/TRAYSLOT 用检测框中心 ±14mm（z 容差 pan ±8 / tray ±7）；`object_vision` 只保留 TABLE/FLIP/TOOLCH。验收当前场景看 `yolo_last` 与 `mount_catalog` 功能描述，不要用 object_vision 的旧 pans/trays 数量当场景真值。
 
 ## Label 清单与第二层功能卡片 label 绑定
 - Label 真源：`tools/space_label_page.py::LABELS`（10 条，分组 `sOBJ/MANI/COM/SAF`）；页面 `/space/label`、JSON `/space/label.json`。
@@ -83,5 +95,5 @@ metadata:
 - 执行服务默认都是场景仿真：响应 `real_send:false`；真机 `real_motion:true` 仍须 403。测试前页面须开在 `/space/tray/scene_marvin_900` 并轮询 cmd。
 
 ## 验收
-- 对象感知稳定帧：topall 800×450 返回 `tables=2, flip_motors=2, toolchangers=2, pans=2, trays=1`；耗时约 30–60ms；`pans` 为 `L_tab1/R_tab1`，`trays` 为 `tray_1`；`bays` 是竖向三等分估算，不能对外说成独立工位检测。
+- 当前场景验收：`/space/tray/scene_marvin/scene.json` 的 `stack_pos` 中 `on==='table'` 为空、灰桌仅 `GR_tab0/GR_tab1`、tray 仅 `R_tray1`；`/space/tray/scene/yolo_vision` 两路 `ringF/ringB` 的单类 `module` 归槽 `nUnmapped=0`。`object_vision` 旧 pans/trays 黄桌数字已不代表当前场景；仅兼容旧接口时验 `tables=2, flip_motors=2, toolchangers=2`，`bays` 仍是竖向三等分估算。
 - 执行回读：`flip theta=90` 返回 `units[{id:'flipN',theta:90},...]`；`orchestrate {task:'flip',theta:0}` 回 0；`handover` 无空盘 skipped；`toolchange` 同工具 no-op；全部 `real_send:false`。执行动作按第二层 `FN-SYS0-EXEC-*` 验，不在服务表找 `SVC-EXEC-*`。

@@ -1,7 +1,7 @@
-# 🧩 摆盘场景 scene_marvin_900 功能清单（Scene Feature Pack）
+# 🧩 摆盘场景 scene_marvin_900_state 功能清单（Scene Feature Pack）
 
-范围：`http://127.0.0.1:8888/space/tray/scene_marvin_900`  
-分类：`scope = scene`，`scene_id = scene_marvin_900`
+范围：`http://127.0.0.1:8888/space/tray/scene_marvin_900_state`（当前场景：单 tray + 后灰桌中间两方盘）  
+分类：`scope = scene`，`scene_id = scene_marvin_900_state`
 
 ## 0. 分类规则（平台能力 vs 场景功能）
 
@@ -27,11 +27,11 @@
 | 物体 | 具体规格 / 位置 | 在感知中的角色 |
 |---|---|---|
 | 光模块 | 带拉环光模块，`149.7 × 22.58 × 10 mm`；红/绿/黄拉环，黄件带散热片 | 被检测、被搬运的唯一工件 |
-| 方盘 | 4#方盘（周转盘），`315 × 230 × 40 mm`，`1 × 12 = 12` 槽，8 层堆叠；桌面盘 `R_tab1=[645,-297.5,20]`，`L_tab1=[645,797.5,20]`，黄阶段 `G_tab0/G_tab1` | 源件容器；只有桌面方盘内的光模块算“源件” |
-| 托盘 | 左盘 MOD30，`545 × 380 × 10 mm`，`3 × 10 = 30` 槽，单 tray，位置 `[530,250,5]` | 目标容器；槽位占用状态 |
+| 方盘 | 4#方盘（周转盘），`315 × 230 × 40 mm`，`1 × 12 = 12` 槽，8 层堆叠；**当前场景源盘 = 后灰桌中间两盘** `GR_tab0=[-370,50,20]`、`GR_tab1=[-370,450,20]`（黄桌方盘已删除；按阶段换入红/绿/黄满盘） | 源件容器；只有后灰桌中间两盘内的光模块算“源件” |
+| 托盘 | 左盘 MOD30，`545 × 380 × 10 mm`，`3 × 10 = 30` 槽，**单 tray** `R_tray1`，位置 `[530,250,5]` | 目标容器；槽位占用状态 |
 | 架子车 / 料架 | 放置备用方盘/满盘 | 备件存储；不进入本轮源件/托盘占用感知 |
-| 桌面 / 灰桌 / 黄桌 | 承载方盘、托盘的工位台面 | 限定有效感知区域 |
-| 顶视相机 | R/L 两个顶视视角，960×720 | 感知输入图像来源 |
+| 桌面 / 灰桌 / 黄桌 | 承载方盘、托盘的工位台面；前黄桌 x=530 放单 tray，后灰桌 x=-370 放两只源方盘（无黄桌方盘） | 限定有效感知区域 |
+| 感知相机 | `ringF` 环前（+X）看前 tray、`ringB` 环后（−X）看后灰桌中间两盘，均 800×450；YOLO 只用这两路；红车上的光模块过滤不参与检测 | YOLO 感知输入图像来源；`topall` 仅用于旧对象识别接口 |
 | 翻转电机 | flipN（左, x=91, y=980）、flipS（右, x=91, y=-489）；叉轴 z=200，0..180° | 翻面工位识别 / 位姿校验 |
 | 末端执行器更换治具 | 左右三工位集成切换治具，中心 (415,∓297.5)/(415,797.5)，bays S/Q/T | 换夹 / 换吸盘工位识别 |
 
@@ -41,10 +41,10 @@
 
 | ID | Feature | System | 输入 | 输出 | 判据 | 实测/状态 |
 |---|---|---|---|---|---|---|
-| FN-SYS0-PERC-PAN-01 | 方盘识别 | System 0（L2 感知） | `topall` 顶视全场景帧；黄桌内暗色 12 槽网格（视觉 2×6） | `pans[]`：`id`（`L_tab1` / `R_tab1`）、`side`、`bbox`、`center`、`area_px`、`conf` | 黄桌凸包内暗色网格按宽高比/面积/位置过滤；与治具暗块、大 Tray 网格区分；上=L_tab1、下=R_tab1 | 已实现（经典 CV，`POST /space/tray/scene/object_vision`；topall 帧 2 个方盘） |
-| FN-SYS0-PERC-TRAY-01 | Tray盘识别 | System 0（L2 感知） | `topall` 顶视全场景帧；黄桌内大暗色槽网格（MOD30 3×10 容器） | `trays[]`：`id`（`tray_1`…）、`bbox`、`center`、`area_px`、`conf` | 黄桌凸包内大面积暗色网格；宽高比 1.0–2.2、宽≥170/高 100–260（归一化像素）、面积≥18000；与方盘/治具区分 | 已实现（经典 CV，`POST /space/tray/scene/object_vision`；topall 帧 1 个 Tray盘） |
-| FN-SYS0-PERC-SRC-01 | 光模块位姿估计（图像，方盘源件） | System 0（L2 感知） | R/L 顶视帧；4#方盘 `1×12` 槽位几何；`yolo_tray_mod3d_pose.pt` | `src.R/src.L`：方盘 id、槽位 k、xyz、yaw、conf、det_id；`stats{nPan,nBox,nUnmapped,conf,ms}` | 只认桌面方盘的 `class_id=0` 光模块；最近槽位 xy≤14mm、z≤8mm；同槽去重；只读 | 部分实现（YOLO 3D 位姿 + 方盘归槽；条码区域/拉环正反面未实现）；待补实测数值 |
-| FN-SYS0-PERC-TRAYSLOT-01 | 托盘光模块槽位占用检测 | System 0（L2 感知） | R/L 顶视帧；MOD30 `3×10` 槽位几何；`yolo_tray_mod3d_pose.pt` | `occ.R/occ.L`：`tid/mask/busy/free`；tray 检测框 `dets[]`；`stats{nTray,nBox,nUnmapped,conf,ms}` | 非 `class_id=0` 的托盘内光模块；最近槽位 xy≤14mm、z≤7mm；一槽一件；位图 bit=`1<<(r*10+c)` | 已实现（`visionFromYolo`）；待补实测数值 |
+| FN-SYS0-PERC-PAN-01 | 源方盘识别（灰桌两盘） | System 0（L2 感知） | `ringB` 环后 800×450 帧；后灰桌固定盘位 `GR_tab0` [−370,50,20]、`GR_tab1` [−370,450,20]，各 `1×12` 槽；`yolo_tray_mod3d_pose.pt`（单类 `module`） | `pans[]`：源盘 `id`（`GR_tab0` / `GR_tab1`）、`side`（R / L）、槽位 k、3D xyz、conf；`stats{nPan,nBox,nUnmapped,conf,ms}` | 固定源盘位 + YOLO 单类 module 3D 框中心归槽 `xy≤14mm、z≤8mm`；黄桌方盘已删除不参与；旧黄桌 2×6 方盘 CV 已退役 | 已实现（`visionFromYolo` / 状态空间 `_vision_map` 单类归槽；后灰桌两盘） |
+| FN-SYS0-PERC-TRAY-01 | Tray盘识别 | System 0（L2 感知） | `ringF` 环前 800×450 帧；单 tray `R_tray1` 固定位置 `[530,250,5]`，MOD30 `3×10` 槽；`yolo_tray_mod3d_pose.pt`（单类 `module`） | `trays[]` / 槽位：`R_tray1`、槽位 r/c、3D xyz、conf；`stats{nTray,nBox,nUnmapped,conf,ms}` | 固定单 tray 槽位几何 + YOLO 单类 module 3D 框中心归槽 `xy≤14mm、z≤7mm`；只认 `R_tray1`，不再输出旧 `L_tray1` / 黄桌双盘 | 已实现（`visionFromYolo` / `_vision_map` 单类归槽；单 tray） |
+| FN-SYS0-PERC-SRC-01 | 光模块位姿估计（图像，灰桌源件） | System 0（L2 感知） | `ringB` 环后 800×450 帧；后灰桌 `GR_tab0/GR_tab1` `1×12` 槽位几何；`yolo_tray_mod3d_pose.pt`（YOLO11n-Pose 单类 `module`） | `src.R/src.L`：源盘 id、槽位 k、xyz、yaw、conf、det_id；`stats{nPan,nBox,nUnmapped,conf,ms}` | 单类 `module` 不限 class_id；3D 框中心归槽 `xy≤14mm、z≤8mm`；同槽去重；红车过滤；只读 | 已实现（真实 YOLO3D + ringB 源盘归槽；7 盘每拍 `alt_piece` 重扫并消费 `src`） |
+| FN-SYS0-PERC-TRAYSLOT-01 | 托盘光模块槽位占用检测 | System 0（L2 感知） | `ringF` 环前 800×450 帧；单 tray `R_tray1` `3×10` 槽位几何；`yolo_tray_mod3d_pose.pt`（单类 `module`） | `occ.R`：`tid/mask/busy/free`（单 tray `R_tray1`）；tray 检测框 `dets[]`；`stats{nTray,nBox,nUnmapped,conf,ms}` | 单类 `module` 3D 框中心归槽 `xy≤14mm、z≤7mm`；一槽一件；位图 bit=`1<<(r*10+c)`；只认 `R_tray1` | 已实现（`visionFromYolo` 单类版；7 盘每拍 `alt_piece` 重扫并消费 `occ`） |
 | FN-SYS0-PERC-TABLE-01 | 工作区域桌子识别 | System 0（L2 感知） | `topall` 顶视全场景帧；HSV 米色/冷灰分割 | `tables[]`：`id`（`yellow_table` / `gray_table`）、`bbox`、`center`、`area_px`、`conf` | 黄桌米色大轮廓 + 灰桌冷灰大平面；长轴竖向/面积门槛；遮挡帧不认 | 已实现（经典 CV，`POST /space/tray/scene/object_vision`；topall 帧 2 桌；中间夹板遮挡时不单独输出） |
 | FN-SYS0-PERC-FLIP-01 | 翻转电机识别 | System 0（L2 感知） | `topall` 顶视全场景帧；暗色机体 + 金属叉爪 ROI | `flip_motors[]`：`id`（`flipN` / `flipS`）、`bbox`、`center`、`fork_axis_px`、`fork_tip_px`、`conf` | 中间夹桌左侧暗色机体（尺寸/长宽比/面积过滤；黄桌中心右侧排除）+ 金属叉爪特征；边缘裁切不认 | 已实现（经典 CV，`POST /space/tray/scene/object_vision`；topall 帧 2 台） |
 | FN-SYS0-PERC-TOOLCH-01 | 末端执行器更换治具识别 | System 0（L2 感知） | `topall` 顶视全场景帧；米色桌面内暗色结构聚类 | `toolchangers[]`：`id`（`toolchanger_L` / `toolchanger_R`）、`bbox`、`center`、`bays{S,Q,T}`、`conf` | 米色桌面凸包内暗色块邻近聚类；面积/宽高过滤区分托盘网格；上下映射左右 | 已实现（经典 CV，`POST /space/tray/scene/object_vision`；topall 帧 2 套；bays 为竖向三等分估算） |
@@ -74,10 +74,10 @@
 
 | 场景功能 | 节点 | 入口 | 复用的平台能力 |
 |---|---|---|---|
-| FN-SYS0-PERC-SRC-01 | VEH.5.252 | `POST /space/tray/scene/yolo_vision`；快照 `/space/model/yolo/scene900/state` | F-C01 YOLO 真实检测 |
-| FN-SYS0-PERC-TRAYSLOT-01 | VEH.5.252 | 同上 | F-C01 YOLO 真实检测 |
-| FN-SYS0-PERC-PAN-01 | VEH.5.252（对象感知） | `POST /space/tray/scene/object_vision`（topall 帧） | 经典 CV 容器识别 |
-| FN-SYS0-PERC-TRAY-01 | VEH.5.252（对象感知） | `POST /space/tray/scene/object_vision`（topall 帧） | 经典 CV 容器识别 |
+| FN-SYS0-PERC-SRC-01 | VEH.5.252 | `POST /space/tray/scene/yolo_vision`（`ringB` 帧）；快照 `/space/model/yolo/scene900/state` | F-C01 YOLO 真实检测（单类 `module`） |
+| FN-SYS0-PERC-TRAYSLOT-01 | VEH.5.252 | `POST /space/tray/scene/yolo_vision`（`ringF` 帧）；同上 | F-C01 YOLO 真实检测（单类 `module`） |
+| FN-SYS0-PERC-PAN-01 | VEH.5.252 | `POST /space/tray/scene/yolo_vision`（`ringB` 帧）；固定盘位 `GR_tab0/GR_tab1` | YOLO3D 单类 `module` 归槽 |
+| FN-SYS0-PERC-TRAY-01 | VEH.5.252 | `POST /space/tray/scene/yolo_vision`（`ringF` 帧）；单 tray `R_tray1` | YOLO3D 单类 `module` 归槽 |
 | FN-SYS1-PLAN-TASK-01 | VEH.5.261 | `/space/plan/scene900/*`；`/space/plan/task_plan`、`/space/plan/task_ik` | F-D01 任务规划能力 |
 | FN-SYS1-PLAN-FIELD-01 | VEH.5.261 | `/space/manifold`（势场/引力坑） | 流形势场 / 安全通道 |
 | FN-SYS0-EXEC-CART-01 | VEH.5.422 | `/space/nav`（`load_blue / swap / unload_red`）；页面 4/5/6 按钮 | 物理世界导航服务 / 场景仿真 |
@@ -89,8 +89,8 @@
 | FN-SYS1-PLAN-MULTI-01 | VEH.5.422（物流车部分） | `/space/nav`（红蓝车）；辅助机械臂/多机联合调度未接 | 多机调度设计定义 |
 | FN-SYS2-INTERACT-MES-01 | — | 无（预留 MES/WMS/MCS/扫码） | 仅接口定义 |
 | FN-SYS0-EXEC-MOTION-01 | VEH.5.267 | `/space/plan/ik/scene900/*` | F-B09 否决 / F-B11 安全限幅 |
-| FN-SYS2-INTERACT-HMI-01 | —（8888 页面） | `/space/tray/hmi`（内嵌 `/space/tray/scene_marvin_900?hmi=1`） | 页面交互 / 场景状态读取 |
-| FN-SYS2-INTERACT-VIEW-01 | —（8888 页面） | `/space/tray/scene_marvin_900`（Three.js 视图） | Three.js 场景接口 / 场景状态 |
+| FN-SYS2-INTERACT-HMI-01 | —（8888 页面） | `/space/tray/hmi`（内嵌 `/space/tray/scene_marvin_900_state?hmi=1`） | 页面交互 / 场景状态读取 |
+| FN-SYS2-INTERACT-VIEW-01 | —（8888 页面） | `/space/tray/scene_marvin_900_state`（Three.js 视图） | Three.js 场景接口 / 场景状态 |
 | FN-SYS2-INTERACT-REC-01 | —（8888 页面） | 场景页录制/截图 + `/space/tray/scene/shot` + `/space/tray/scene/export.xlsx` | 浏览器录制 / 截图 / UPH 导出 |
 | FN-SYS2-INTERACT-LEARN-01 | —（8888 页面） | `/space/tray/scene/teacher_record`、`/space/tray/scene/student_learn` | 示教 / 在线学习服务 |
 
@@ -98,14 +98,14 @@
 
 | ID | 流程 | 组成 | 说明 |
 |---|---|---|---|
-| FLOW-S900-01 | 7 盘自动循环 | ①视觉引导 → ②上料 / ⑦上料翻面（红4→绿2→黄1；绿翻面、黄换薄片夹）→ 满盘自动换 tray → 方盘空自动换盘 → 黄阶段黄盘准备 → 第 7 盘黄满停；功能链 FN-SYS0-PERC-PAN-01/FN-SYS0-PERC-TRAY-01/FN-SYS0-PERC-SRC-01/FN-SYS0-PERC-TRAYSLOT-01 → FN-SYS1-PLAN-TASK-01 → FN-SYS0-EXEC-* → FN-SYS0-SAFE-CORRIDOR-01 | 红4→绿2→黄1，共 210 件/51 拍；第 7 盘黄满停；页面 `3 换盘` 是独立方盘换盘按钮（教师循环内部也调用换盘），`4 上车 / 5 换车 / 6 下车` 由 `FN-SYS0-EXEC-CART-01` 承载，是独立物流演示按钮，未接入自动循环 |
+| FLOW-S900-01 | 7 盘自动循环 | ①视觉引导 → ②上料 / ⑦上料翻面（红4→绿2→黄1；绿翻面、黄换薄片夹）→ 满盘自动换 tray → 方盘空自动换盘 → 黄阶段黄盘准备 → 第 7 盘黄满停；目标单 tray `R_tray1`（30 槽），源盘后灰桌 `GR_tab0/GR_tab1`（各 12 槽）；每拍 `alt_piece` 先跑真实 YOLO，取放只认 `src/occ`（`FN-SYS0-PERC-PAN-01/TRAY-01/SRC-01/TRAYSLOT-01`）→ `FN-SYS1-PLAN-TASK-01` → `FN-SYS0-EXEC-*` → `FN-SYS0-SAFE-CORRIDOR-01` | 红4→绿2→黄1，共 210 件/51 拍；第 7 盘黄满停；当前默认规则 7 盘每拍重扫 `ringF/ringB` YOLO，轨迹仍走规则固定轨迹；页面 `3 换盘` 是独立方盘换盘按钮，`4 上车 / 5 换车 / 6 下车` 由 `FN-SYS0-EXEC-CART-01` 承载，是独立物流演示按钮，未接入自动循环 |
 
 ## 4. 服务层（第三层）
 
 | ID | 服务 | 类型 | 入口 / 数据源 | 被哪些功能使用 |
 |---|---|---|---|---|
-| SVC-ALG-YOLO-01 | YOLO 光模块检测与归槽算法服务 | 算法服务 | `POST /space/tray/scene/yolo_vision` | FN-SYS0-PERC-SRC-01, FN-SYS0-PERC-TRAYSLOT-01 |
-| SVC-ALG-OBJECT-01 | 场景对象视觉感知算法服务（桌子/翻转电机/治具/方盘/Tray盘） | 算法服务 | `POST /space/tray/scene/object_vision`（`scene_object_perception.py`，经典 CV；topall 800×450 帧） | FN-SYS0-PERC-TABLE-01, FN-SYS0-PERC-FLIP-01, FN-SYS0-PERC-TOOLCH-01, FN-SYS0-PERC-PAN-01, FN-SYS0-PERC-TRAY-01 |
+| SVC-ALG-YOLO-01 | YOLO 光模块检测与归槽算法服务（ringF/ringB 单类 module） | 算法服务 | `POST /space/tray/scene/yolo_vision` | FN-SYS0-PERC-PAN-01, FN-SYS0-PERC-TRAY-01, FN-SYS0-PERC-SRC-01, FN-SYS0-PERC-TRAYSLOT-01 |
+| SVC-ALG-OBJECT-01 | 场景对象视觉感知算法服务（桌子/翻转电机/治具） | 算法服务 | `POST /space/tray/scene/object_vision`（`scene_object_perception.py`，经典 CV；topall 800×450 帧） | FN-SYS0-PERC-TABLE-01, FN-SYS0-PERC-FLIP-01, FN-SYS0-PERC-TOOLCH-01 |
 | SVC-ALG-PLAN-01 | 摆盘任务规划 / IK 算法服务 | 算法服务 | `/space/plan/task_plan` + `/space/plan/task_ik` | FN-SYS1-PLAN-TASK-01 |
 | SVC-ALG-EXEC-01 | 摆盘运动执行控制算法服务 | 算法服务 | `/space/plan/ik/scene900/*` | FN-SYS0-EXEC-MOTION-01 |
 | SVC-ALG-CORRIDOR-01 | 安全通道 / 流形势场算法服务 | 算法服务 | `POST /space/tray/scene/exec_corridor` + `POST /space/tray/scene/exec_correct`；`/space/manifold`（`space_manifold_service.solve_corridor` / 引力坑场） | FN-SYS0-SAFE-CORRIDOR-01, FN-SYS1-PLAN-FIELD-01 |
@@ -113,7 +113,7 @@
 | SVC-POLICY-INTACT-01 | INTACT + DiT 策略服务 | 策略服务 | `POST /space/tray/scene/intact_action` | FN-SYS0-EXEC-MOTION-01（场景独立驱动 🧠 INTACT） |
 | SVC-POLICY-SMOLVLA-01 | SmolVLA 策略服务 | 策略服务 | `POST /space/tray/scene/smolvla_action` | FN-SYS0-EXEC-MOTION-01（场景独立驱动 🤖 SmolVLA） |
 | SVC-LEARN-STUDENT-01 | 学生在线学习服务 | 学习服务 | `POST /space/tray/scene/student_learn` | FN-SYS2-INTERACT-LEARN-01, FLOW-S900-01（示教轨迹） |
-| SVC-DATA-SCENE-01 | 摆盘场景几何数据服务 | 数据服务 | `/space/tray/scene/scene.json` | FN-SYS0-PERC-SRC-01, FN-SYS0-PERC-TRAYSLOT-01, FN-SYS1-PLAN-TASK-01, FN-SYS2-INTERACT-VIEW-01 |
+| SVC-DATA-SCENE-01 | 摆盘场景几何数据服务 | 数据服务 | `/space/tray/scene_marvin/scene.json`（`scene_marvin_900_state`，`single_tray=True, marvin_robot=True`；旧 `/space/tray/scene/scene.json` 兼容） | FN-SYS0-PERC-PAN-01, FN-SYS0-PERC-TRAY-01, FN-SYS0-PERC-SRC-01, FN-SYS0-PERC-TRAYSLOT-01, FN-SYS1-PLAN-TASK-01, FN-SYS2-INTERACT-VIEW-01 |
 | SVC-DATA-RECORD-01 | 示教轨迹 / 录制数据服务 | 数据服务 | `POST /space/tray/scene/teacher_record` | FN-SYS2-INTERACT-LEARN-01, FN-SYS2-INTERACT-REC-01, FLOW-S900-01 |
 | SVC-DATA-DATASPACE-01 | 统一数据空间 / 单表总线数据服务 | 数据服务 | `/space/dataspace` · `/space/dataspace.json` · `/space/dataspace/topics.json` · `/space/dataspace/state`（`space_dataspace_service.py`） | VEH.5.257 / FLOW-S900-01 |
 | SVC-DATA-UPH-01 | UPH / 节拍计算与导出数据服务 | 数据服务 | `/space/tray/scene/beat` · `/space/tray/scene/beats_all` · `/space/tray/scene/export.xlsx`（`_BEATS` + `space_tray_scene_uph.py` + 页面 `TAKT`） | FLOW-S900-01, FN-SYS2-INTERACT-REC-01 |
