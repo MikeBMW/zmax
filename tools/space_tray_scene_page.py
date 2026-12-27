@@ -1559,11 +1559,10 @@ html.statePage #leftDock{bottom:8px}
     <button class="b" id="bState" title="7盘摆盘: 一键完整执行红4→绿2→黄1 共7盘(210件): 复位场景 → 教师工艺自动上料 → 自动换盘/换黄盘/补黄盘 → 第7盘黄盘装满停止; 不用 INTACT/SmolVLA; 运行中再点一次停止" style="border-color:#0369a1;color:#0369a1;font-weight:600">7盘摆盘</button>
     <button class="b" id="bPercep" title="打开/关闭 感知结果渲染 (YOLO 3D 检测框 + 槽位标记 + HUD); 默认关闭, 减少画面干扰" style="border-color:#64748b;color:#64748b">👁 感知渲染: 关</button>
     <button class="b" id="bTeacher" title="教师: 无限循环 ①视觉引导 → ②上料 → 刷新 → ①视觉引导 → ⑦上料翻面 → 刷新（刷新会重载场景并自动续跑）" style="border-color:#0f766e;color:#0f766e;font-weight:600">教师</button>
-    <button class="b" id="bStudent" title="学生: 停止教师循环" style="border-color:#64748b;color:#64748b">学生</button>
-    <button class="b" id="bSmolvla" title="SmolVLA 看场景图连续驱动: 页面顶视渲染 224×224 真帧(与场景轨迹同口径) → 同进程 SmolVLA (VLM 原权重 + 场景轨迹 fine-tune 的 action head/state_encoder) → action [dx,dy,dz,grip] → 朝锁存 goal_tcp 的 TCP 增量(±45mm/步) → IK → Three.js 右臂; 点击开始连续循环, 运行中再点一次停止" style="border-color:#7c3aed;color:#7c3aed">🤖 SmolVLA 看场景驱动</button>
-    <button class="b" id="bIntact" title="INTACT + DiT 看场景图连续驱动: 页面顶视渲染 224×224 真帧(与场景训练同口径 viewFrame('top',224,224)) + 当前关节 q0 → /space/tray/scene/intact_action → GoalDiT(216d: z_t+live skill_ctx, 锁存最近轨迹目标) → action_chunk 单步关节增量 → 限幅 ±0.35rad/步 → Three.js 右臂; 点击开始连续循环, 再点停止" style="border-color:#0f766e;color:#0f766e">🧠 INTACT 看场景驱动</button>
-    <button class="b" id="bCorr" title="安全通道: 用 manifold 流形服务算一条搬运步的可行通道并渲染 (紫色=臂通道, 橙色=模块轨迹, 红框=膨胀障碍); 再点一次收起; 点左侧动作行可切到那一步" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
-    <button class="b" id="bWps" title="规划结果 6 个目标航点 (approach/pick/lift/over/place/retreat) 的 3D 位置 + 6D 姿态渲染: 可在右下角切步骤、看 xyz/rpy/quat/grip, 点动作序列行同步切换; 再点收起" style="border-color:#0b7f8b;color:#0b7f8b">🎯 轨迹航点</button>
+    <button class="b" id="bSmolvla" title="SmolVLA 学习: 页面顶视渲染 224×224 真帧(与场景轨迹同口径) → 同进程 SmolVLA (VLM 原权重 + 场景轨迹 fine-tune 的 action head/state_encoder) → action [dx,dy,dz,grip] → 朝锁存 goal_tcp 的 TCP 增量(±45mm/步) → IK → Three.js 右臂; 点击开始连续循环, 运行中再点一次停止" style="border-color:#7c3aed;color:#7c3aed">🤖 SmolVLA 学习</button>
+    <button class="b" id="bIntact" title="INTACT 学习: 页面顶视渲染 224×224 真帧(与场景训练同口径 viewFrame('top',224,224)) + 当前关节 q0 → /space/tray/scene/intact_action → GoalDiT(216d: z_t+live skill_ctx, 锁存最近轨迹目标) → action_chunk 单步关节增量 → 限幅 ±0.35rad/步 → Three.js 右臂; 点击开始连续循环, 再点停止" style="border-color:#0f766e;color:#0f766e">🧠 INTACT 学习</button>
+    <button class="b" id="bCorr" title="安全通道: 显示/不显示场景中的安全通道 (紫色=臂通道)" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
+    <button class="b" id="bWps" title="轨迹航点: 显示/不显示场景中的轨迹 (航点轨迹 + 实际运动轨迹)" style="border-color:#0b7f8b;color:#0b7f8b">🎯 轨迹航点</button>
     <button class="b" id="bObjVis" title="对象识别: 顶视全场景渲染 topall → POST /space/tray/scene/object_vision → 识别黄桌/灰桌、flipN/flipS 翻转电机、左右三工位更换治具、方盘 L_tab1/R_tab1、Tray盘" style="border-color:#0b7f8b;color:#0b7f8b">🔍 对象识别</button>
     <button class="b" id="bPit" title="引力坑: 用 /space/manifold 流形引擎的当前目标/吸引子 (势场引力坑), 在场景中显示红色引力坑标记; 再点一次收起" style="border-color:#dc2626;color:#dc2626">◎ 引力坑</button>
     <button class="b" id="bJog" title="关节 J1–J6 点动: 选左/右臂, 每个关节独立 − / + 转动 (支持按住连点); 场景内 URDF 运动学驱动, 不是真机" style="border-color:#b4530a;color:#b4530a">🎮 关节 J1–J6</button>
@@ -4796,7 +4795,7 @@ function checkCollisions(forceAll){
   RIGIDCOL.n=armHits.length; RIGIDCOL.hits=armHits; RIGIDCOL.first=armHits[0]||null;
   /* 急停不该变成"死锁": 重叠如果已经被重力/穿模修复解决掉了, 每 250ms 的这次检查就自动解除,
      否则用户看到的就是"点了没反应/一直吸不走" (实际是被急停闸住, 没人告诉他) */
-  if(!hits.length && !armHits.length && ESTOP){
+  if(!hits.length && !armHits.length && ESTOP && !(window.__SAFETY_GATE && window.__SAFETY_GATE.blocked)){
     ESTOP=false;
     const el=document.getElementById('alarm');
     if(el){ el.style.display='none'; el.textContent=''; el.onclick=null; }
@@ -6118,6 +6117,9 @@ document.getElementById('bVis').onclick=()=>runVision();
 }
 { const _bIn=document.getElementById('bIntact');
   if(_bIn) _bIn.onclick=async()=>{
+    if(typeof window.__INTACT_LEARN_TOGGLE==='function'){
+      try{ const r=window.__INTACT_LEARN_TOGGLE(); if(r!==false) return; }catch(e){ console.warn('[intact learn toggle]', e); }
+    }
     const st=document.getElementById('stat');
     const say=(t)=>{ if(st) st.textContent=t; };
     if(window.__INTACT_IS_RUNNING && window.__INTACT_IS_RUNNING()){
@@ -7392,44 +7394,105 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
       jTot[j]+=d; if(d>jMax[j]) jMax[j]=d;
     }
   }
-  try{ const _tr0=updateArm(arm); if(window.__TRACE_ADD) window.__TRACE_ADD(ctx.side,[_tr0.x,_tr0.y,_tr0.z]); }catch(e){}
-  if(window.__FAST_MOTION){
+  /* 每次真实臂动作前, 按本次实际 qs 预生成这一拍单向安全通道 (含本地回退/左侧旧序列, 保证左臂也有) */
+  try{ await _pregenFutureCorridorQs(ctx.side, qs, ctx, arm, opts.tag||''); }catch(e){}
+  if(window.__SAFETY_GATE && window.__SAFETY_GATE.blocked) throw {cancel:true, safety:true};
+  /* 操作女工接近时: 左臂只按截断后的短安全通道走, 到达截断尽头后等待;
+     女工离开 -> 恢复完整安全通道 -> 从断点继续走到原目标. 右臂不截断. */
+  const _truncTkOf=(tr)=>{
+    if(!tr || !tr.truncated) return 1;
+    let _f=null;
+    if(tr.cutQIndex!=null && isFinite(+tr.cutQIndex) && qs.length>1){
+      const _qi=Math.max(0, Math.min(qs.length-1, +tr.cutQIndex));
+      const _i0=Math.floor(_qi), _fr=_qi-_i0;
+      if(_i0>=qs.length-1) _f=1;
+      else _f=segCum[_i0]+(segCum[_i0+1]-segCum[_i0])*_fr;
+    }
+    if(_f==null) _f=(tr.cutArmFrac!=null)?+tr.cutArmFrac:+tr.cutFrac;
+    return (isFinite(_f) && _f>0 && _f<0.999) ? Math.max(0.002, Math.min(1, _f)) : 1;
+  };
+  let _opTruncArmFrac=1;
+  try{
+    const _tr=(ctx.side==='L' && window.__FUTURE_CORR_TRUNC) ? window.__FUTURE_CORR_TRUNC.L : null;
+    _opTruncArmFrac=_truncTkOf(_tr);
+  }catch(e){}
+  try{ const _tr0=updateArm(arm); if(window.__TRACE_ADD) window.__TRACE_ADD(ctx.side,[_tr0.x,_tr0.y,_tr0.z]); if(window.__FUTURE_CORR_TRIM) window.__FUTURE_CORR_TRIM(ctx.side,[_tr0.x,_tr0.y,_tr0.z]); }catch(e){}
+  if(window.__FAST_MOTION && !(ctx.side==='L' && _opTruncArmFrac<0.999)){
     arm.q=qs[N-1].slice(); const tcp=updateArm(arm);
-    try{ if(window.__TRACE_ADD) window.__TRACE_ADD(ctx.side,[tcp.x,tcp.y,tcp.z]); }catch(e){}
+    try{ if(window.__TRACE_ADD) window.__TRACE_ADD(ctx.side,[tcp.x,tcp.y,tcp.z]); if(window.__FUTURE_CORR_TRIM) window.__FUTURE_CORR_TRIM(ctx.side,[tcp.x,tcp.y,tcp.z]); }catch(e){}
     _live.tcp=[tcp.x,tcp.y,tcp.z]; _live.q=arm.q.slice(); _live.t=performance.now();
     _carryApply(ctx, tcp, dzCarry, qt, 1);
     if(ctx.carry) ctx.carry.updateMatrixWorld(true);
     if(ctx.carryMany) ctx.carryMany.forEach(cm=>cm.mesh&&cm.mesh.updateMatrixWorld(true));
     frameMinClr=plan.minClr; frameMaxStep=plan.maxDq; dur=1;
   } else {
-  await _armAnim(gen, dur, (e,k)=>{
-    /* 用缓动后的进度 e 查逐段时间表 (启动/停止都有平滑加减速, 不是瞬间起停);
-       k 只用于调试/进度显示, 不再直接驱动关节 ⇒ 消除每段起止的顿挫感 */
-    const tk=e;
-    let lo=0, hi=N-1;
-    while(hi-lo>1){ const mid=(lo+hi)>>1; if(segCum[mid]<=tk) lo=mid; else hi=mid; }
-    const wseg=(segCum[lo+1]-segCum[lo])||1;
-    const sp=lo+(tk-segCum[lo])/wseg;
-    const i=Math.min(N-2, Math.floor(sp)), f=sp-i;
-    const q=new Array(6);
-    for(let j=0;j<6;j++) q[j]=qs[i][j]+(qs[i+1][j]-qs[i][j])*f;
-    /* 页面约束②: 任何一帧关节增量硬限幅 (≤_ARM_MAX_DQ_FRAME), 无论规划器/缓存/掉帧
-       给出多大的步长, 都拆成多帧平滑走完, 页面不允许瞬间移动。 */
-    const _jd=_armQMaxDiff(q, arm.q);
-    if(_jd>_ARM_MAX_DQ_FRAME){
-      const _s=_ARM_MAX_DQ_FRAME/_jd;
-      for(let j=0;j<6;j++) q[j]=arm.q[j]+(q[j]-arm.q[j])*_s;
-      _ARM_GUARD.clamped++; _ARM_GUARD.lastClamp=performance.now();
+  let _prog0=0, _lastTk=0, _lastPrevTk=0;
+  while(_prog0 < 1 - 1e-9){
+    let _tr=null;
+    try{ _tr=(ctx.side==='L' && window.__FUTURE_CORR_TRUNC) ? window.__FUTURE_CORR_TRUNC.L : null; }catch(e){}
+    let _lim=1;
+    if(_tr && _tr.truncated){
+      _lim=_truncTkOf(_tr);
     }
-    let dq=0; for(let j=0;j<6;j++) dq=Math.max(dq,Math.abs(q[j]-prevQ[j]));
-    frameMaxStep=Math.max(frameMaxStep,dq); prevQ=q.slice();
-    if(!_srvPlan){ const cc=_flipClear(arm,q).min; if(cc<frameMinClr) frameMinClr=cc; }
-    arm.q=q; const tcp=updateArm(arm);
-    try{ if(window.__TRACE_ADD) window.__TRACE_ADD(ctx.side,[tcp.x,tcp.y,tcp.z]); }catch(e){}
-    _live.tcp=[tcp.x,tcp.y,tcp.z]; _live.q=arm.q.slice(); _live.t=performance.now();
-    _carryApply(ctx, tcp, dzCarry, qt, e);
-    draw();
-  });
+    if(_lim <= _prog0 + 1e-6){
+      if(_tr && _tr.truncated){
+        await _waitOperatorCorridorClear(ctx.side, gen, ctx, arm);
+        continue;
+      }
+      _lim=1;
+    }
+    const _segDur=(_prog0<=1e-9 && _lim>=0.999) ? dur : Math.max(80, Math.round(dur*(_lim-_prog0)));
+    _lastPrevTk=_prog0; _lastTk=_prog0;
+    try{
+      await _armAnim(gen, _segDur, (e,k)=>{
+        const tk=_prog0 + e*(_lim - _prog0);
+        /* 动作途中女工突然接近 -> 立即停在当前帧, 等女工离开/完整通道恢复再继续 */
+        if(ctx.side==='L' && _lim>=0.999 && _opBlockingNow() &&
+           !(window.__FUTURE_CORR_TRUNC && window.__FUTURE_CORR_TRUNC.L && window.__FUTURE_CORR_TRUNC.L.truncated)){
+          throw {opPauseNow:true, tk:_lastPrevTk};
+        }
+        _lastTk=tk;
+        /* 用缓动后的进度 tk 查逐段时间表 (启动/停止都有平滑加减速, 不是瞬间起停);
+           k 只用于调试/进度显示, 不再直接驱动关节 ⇒ 消除每段起止的顿挫感 */
+        let lo=0, hi=N-1;
+        while(hi-lo>1){ const mid=(lo+hi)>>1; if(segCum[mid]<=tk) lo=mid; else hi=mid; }
+        const wseg=(segCum[lo+1]-segCum[lo])||1;
+        const sp=lo+(tk-segCum[lo])/wseg;
+        const i=Math.min(N-2, Math.floor(sp)), f=sp-i;
+        const q=new Array(6);
+        for(let j=0;j<6;j++) q[j]=qs[i][j]+(qs[i+1][j]-qs[i][j])*f;
+        /* 页面约束②: 任何一帧关节增量硬限幅 (≤_ARM_MAX_DQ_FRAME), 无论规划器/缓存/掉帧
+           给出多大的步长, 都拆成多帧平滑走完, 页面不允许瞬间移动。 */
+        const _jd=_armQMaxDiff(q, arm.q);
+        if(_jd>_ARM_MAX_DQ_FRAME){
+          const _s=_ARM_MAX_DQ_FRAME/_jd;
+          for(let j=0;j<6;j++) q[j]=arm.q[j]+(q[j]-arm.q[j])*_s;
+          _ARM_GUARD.clamped++; _ARM_GUARD.lastClamp=performance.now();
+        }
+        let dq=0; for(let j=0;j<6;j++) dq=Math.max(dq,Math.abs(q[j]-prevQ[j]));
+        frameMaxStep=Math.max(frameMaxStep,dq); prevQ=q.slice();
+        if(!_srvPlan){ const cc=_flipClear(arm,q).min; if(cc<frameMinClr) frameMinClr=cc; }
+        arm.q=q; const tcp=updateArm(arm);
+        try{ if(window.__TRACE_ADD) window.__TRACE_ADD(ctx.side,[tcp.x,tcp.y,tcp.z]); if(window.__FUTURE_CORR_TRIM) window.__FUTURE_CORR_TRIM(ctx.side,[tcp.x,tcp.y,tcp.z]); }catch(e){}
+        _live.tcp=[tcp.x,tcp.y,tcp.z]; _live.q=arm.q.slice(); _live.t=performance.now();
+        _carryApply(ctx, tcp, dzCarry, qt, e);
+        draw();
+        _lastPrevTk=tk;
+      });
+      _prog0=_lim;
+    }catch(err2){
+      if(err2 && err2.opPauseNow){
+        _prog0=Math.max(_prog0, Math.min(_lim, _lastPrevTk||_prog0));
+        await _waitOperatorCorridorClear(ctx.side, gen, ctx, arm);
+        continue;
+      }
+      throw err2;
+    }
+    if(_prog0 < 1 - 1e-9){
+      /* 到达截断安全通道的尽头: 原地停住, 直到女工离开且完整安全通道恢复 */
+      await _waitOperatorCorridorClear(ctx.side, gen, ctx, arm);
+    }
+  }
   /* 若播放末帧被硬限幅留在目标前 (极少见): 继续按每帧上限平滑补齐, 绝不直接跳到 qs[N-1] */
   let _tail=0;
   while(_tail++<240){
@@ -7441,7 +7504,7 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
     const _q=arm.q.slice();
     for(let j=0;j<6;j++) _q[j]=arm.q[j]+(_qend[j]-arm.q[j])*_s;
     arm.q=_q; const _tcp=updateArm(arm);
-    try{ if(window.__TRACE_ADD) window.__TRACE_ADD(ctx.side,[_tcp.x,_tcp.y,_tcp.z]); }catch(e){}
+    try{ if(window.__TRACE_ADD) window.__TRACE_ADD(ctx.side,[_tcp.x,_tcp.y,_tcp.z]); if(window.__FUTURE_CORR_TRIM) window.__FUTURE_CORR_TRIM(ctx.side,[_tcp.x,_tcp.y,_tcp.z]); }catch(e){}
     _live.tcp=[_tcp.x,_tcp.y,_tcp.z]; _live.q=arm.q.slice(); _live.t=performance.now();
     _carryApply(ctx, _tcp, dzCarry, qt, 1);
     draw();
@@ -7450,7 +7513,7 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
   const _endJump=_armQMaxDiff(qs[N-1], arm.q);
   if(_endJump>_ARM_MAX_DQ_FRAME){ _ARM_GUARD.clamped++; _ARM_GUARD.lastClamp=performance.now(); }
   arm.q=qs[N-1].slice(); const tcp=updateArm(arm);
-  try{ if(window.__TRACE_ADD) window.__TRACE_ADD(ctx.side,[tcp.x,tcp.y,tcp.z]); }catch(e){}
+  try{ if(window.__TRACE_ADD) window.__TRACE_ADD(ctx.side,[tcp.x,tcp.y,tcp.z]); if(window.__FUTURE_CORR_TRIM) window.__FUTURE_CORR_TRIM(ctx.side,[tcp.x,tcp.y,tcp.z]); }catch(e){}
   _live.tcp=[tcp.x,tcp.y,tcp.z]; _live.q=arm.q.slice(); _live.t=performance.now();
   _carryApply(ctx, tcp, dzCarry, qt, 1);
   if(ctx.carry) ctx.carry.updateMatrixWorld(true);
@@ -7591,6 +7654,311 @@ async function _tryActionSeq(seq, payload, ctx, arm, gen, items, slots, carriedM
   await _execActionSeq(j.actions, ctx, arm, gen, items, slots, carriedMeshes||[]);
   return true;
 }
+
+/* ── 动作前预生成「即将发生的真实轨迹」安全通道 ──
+   从 arm_batch 返回的真实 qs 经 FK 取 TCP 轨迹点 → 调 /space/manifold plan(waypoints)
+   固定中心线安全通道 → 在执行第一拍之前画成紫色安全通道管。 */
+function _peekRoundPlan(side, tp, Z, tag){
+  const arr=_ROUND_CACHE[side]||[];
+  for(let i=0;i<arr.length;i++){
+    const e=arr[i];
+    if(String(e.tag)!==String(tag||'')) continue;
+    const dx=e.target[0]-tp[0], dy=e.target[1]-tp[1], dz=e.target[2]-tp[2];
+    if(Math.sqrt(dx*dx+dy*dy+dz*dz)>0.8) continue;
+    if(Math.abs((e.Z==null?e.target[2]:e.Z)-(Z==null?tp[2]:Z))>0.8) continue;
+    return e.plan||null;
+  }
+  return null;
+}
+function _sampleFuturePath(raw, minD, maxN){
+  const out=[];
+  for(const p of raw){
+    if(!p || p.length<3) continue;
+    const x=+p[0], y=+p[1], z=+p[2];
+    if(!isFinite(x)||!isFinite(y)||!isFinite(z)) continue;
+    if(out.length){
+      const q=out[out.length-1];
+      if(Math.hypot(x-q[0],y-q[1],z-q[2]) < minD) continue;
+    }
+    out.push([x,y,z]);
+  }
+  if(out.length>maxN){
+    const slim=[]; const step=(out.length-1)/(maxN-1);
+    for(let i=0;i<maxN;i++) slim.push(out[Math.round(i*step)]);
+    return slim;
+  }
+  return out;
+}
+function _opBlockingNow(){
+  try{ const b=window.__OPERATOR_GET_BLOCKER?window.__OPERATOR_GET_BLOCKER():null; return !!(b&&b.active); }catch(e){ return false; }
+}
+function _futureCorrArc(pts){
+  const a=[0];
+  for(let i=1;i<pts.length;i++){
+    const p=pts[i-1], q=pts[i];
+    a.push(a[a.length-1]+Math.hypot(q[0]-p[0],q[1]-p[1],q[2]-p[2]));
+  }
+  return a;
+}
+function _futureTruncateForOperator(side, path, d, raw){
+  if(side!=='L') return null;
+  let blk=null; try{ blk=window.__OPERATOR_GET_BLOCKER?window.__OPERATOR_GET_BLOCKER():null; }catch(e){}
+  if(!blk || !blk.active) return null;
+  if(!Array.isArray(path)||path.length<3) return null;
+  const arcs=_futureCorrArc(path), total=arcs[arcs.length-1]||0;
+  if(total<=1) return null;
+  let cutS=total;
+  const maxSeg=Math.max(1, +blk.max_seg_mm||160);
+  cutS=Math.min(cutS, maxSeg);
+  const rad=Math.max(1, +blk.radius||420);
+  for(let i=1;i<path.length;i++){
+    const p=path[i];
+    if(Math.hypot(p[0]-blk.x, p[1]-blk.y) <= rad){ cutS=Math.min(cutS, arcs[i-1]); break; }
+  }
+  if(cutS >= total-0.5 || cutS <= 1.0) return null;
+  const tp=[];
+  for(let i=0;i<path.length;i++){
+    if(arcs[i] <= cutS+1e-6){ tp.push([path[i][0],path[i][1],path[i][2]]); }
+    else {
+      const a0=arcs[i-1], a1=arcs[i], t=(a1>a0)?((cutS-a0)/(a1-a0)):0;
+      const p0=path[i-1], p1=path[i];
+      tp.push([p0[0]+(p1[0]-p0[0])*t, p0[1]+(p1[1]-p0[1])*t, p0[2]+(p1[2]-p0[2])*t]);
+      break;
+    }
+  }
+  if(tp.length<2) return null;
+  const cutEnd=tp[tp.length-1];
+  let cutArmFrac=cutS/total, cutQIndex=null;
+  if(Array.isArray(raw) && raw.length>1){
+    const ra=_futureCorrArc(raw), rtot=ra[ra.length-1]||0;
+    let best=1e18, bestS=0;
+    for(let i=1;i<raw.length;i++){
+      const a=raw[i-1], b=raw[i];
+      const dx=b[0]-a[0], dy=b[1]-a[1], dz=b[2]-a[2];
+      const L2=dx*dx+dy*dy+dz*dz;
+      let t=L2>0?((cutEnd[0]-a[0])*dx+(cutEnd[1]-a[1])*dy+(cutEnd[2]-a[2])*dz)/L2:0;
+      t=Math.max(0,Math.min(1,t));
+      const px=a[0]+dx*t, py=a[1]+dy*t, pz=a[2]+dz*t;
+      const d2=(cutEnd[0]-px)*(cutEnd[0]-px)+(cutEnd[1]-py)*(cutEnd[1]-py)+(cutEnd[2]-pz)*(cutEnd[2]-pz);
+      if(d2<best){ best=d2; bestS=ra[i-1]+Math.sqrt(L2)*t; }
+    }
+    if(rtot>0){
+      let bi=0; while(bi<raw.length-2 && ra[bi+1]<bestS) bi++;
+      const segL=ra[bi+1]-ra[bi];
+      const bf=segL>0?Math.max(0,Math.min(1,(bestS-ra[bi])/segL)):0;
+      cutQIndex=bi+bf;
+      cutArmFrac=Math.max(0,Math.min(1,bestS/rtot));
+    }
+  }
+  const fullPath=path.map(p=>[p[0],p[1],p[2]]);
+  const info={side:'L', truncated:true, cutS:cutS, total:total, cutFrac:cutS/total,
+    cutArmFrac:cutArmFrac, cutQIndex:cutQIndex, reason:'operator_near', phase:blk.phase||'',
+    at:Date.now(), full_path:fullPath, full_len:total};
+  window.__FUTURE_CORR_TRUNC=window.__FUTURE_CORR_TRUNC||{R:null,L:null};
+  window.__FUTURE_CORR_FULL=window.__FUTURE_CORR_FULL||{R:null,L:null};
+  const fullD=Object.assign({}, d, {path:fullPath.map(p=>p.slice()), goal:fullPath[fullPath.length-1].slice(), truncated:false});
+  window.__FUTURE_CORR_FULL.L={d:fullD, path:fullPath, goal:fullD.goal, at:Date.now()};
+  window.__FUTURE_CORR_TRUNC.L=info;
+  return {path:tp, goal:cutEnd, cutS:cutS, total:total, cutFrac:cutS/total, cutArmFrac:cutArmFrac, cutQIndex:cutQIndex, fullPath:fullPath, info:info};
+}
+async function _waitOperatorCorridorClear(side, gen, ctx, arm){
+  let guard=0;
+  const _blocked0=_opBlockingNow();
+  if(_blocked0 && side==='L'){
+    try{
+      const tr=(window.__FUTURE_CORR_TRUNC&&window.__FUTURE_CORR_TRUNC.L)||null;
+      const st=(window.__FUTURE_CORR_STATES&&window.__FUTURE_CORR_STATES.L)||null;
+      let tp=null;
+      try{ tp=arm&&arm.tcp?(Array.isArray(arm.tcp)?arm.tcp.slice():[arm.tcp.x,arm.tcp.y,arm.tcp.z]):null; }catch(e){}
+      /* 动作途中女工突然接近(未截断规划): 在左臂当前停住的位置插一堵安全墙, 禁止通行 */
+      try{
+        if(tp && !(st && st.wall)){
+          const grpW=(typeof FUTURE_CORR_GRP!=='undefined')?FUTURE_CORR_GRP.L:null;
+          if(grpW){
+            const _pe=new THREE.Vector3(tp[0],tp[1],tp[2]);
+            let _d=new THREE.Vector3(0,-1,0);
+            try{
+              const ps=(st&&st.pts)||[]; let bi=0, bd=1e18;
+              for(let i=0;i<ps.length;i++){
+                const dd=Math.hypot(ps[i][0]-tp[0],ps[i][1]-tp[1],ps[i][2]-tp[2]);
+                if(dd<bd){ bd=dd; bi=i; }
+              }
+              const j2=Math.min(ps.length-1, bi+1), j1=Math.max(0, bi-1);
+              if(ps.length>1 && j2!==j1){ _d.set(ps[j2][0]-ps[j1][0], ps[j2][1]-ps[j1][1], ps[j2][2]-ps[j1][2]); }
+              if(_d.lengthSq()<1e-9) _d.set(0,-1,0);
+              _d.normalize();
+            }catch(e){}
+            const wg=_opSafetyWallMesh('L', _pe, _d, (st&&st.total)||0);
+            grpW.add(wg); if(st) st.wall=wg;
+            try{ window.__SAFETY_WALL={side:'L', at:Date.now(), mid_motion:true,
+              point:[+tp[0].toFixed(1),+tp[1].toFixed(1),+tp[2].toFixed(1)],
+              dir:[+_d.x.toFixed(3),+_d.y.toFixed(3),+_d.z.toFixed(3)],
+              size_mm:+wg.userData.wall_mm.toFixed(0), cutoff_by_arm:true,
+              text:'⛔ 安全墙 · 禁止通行'}; }catch(e){}
+            try{ if(typeof draw==='function') draw(true); }catch(e){}
+          }
+        }
+      }catch(e){}
+      window.__OPERATOR_LEFT_SAFE_STOP={
+        waiting:true, at:Date.now(), side:'L',
+        corridor_truncated:!!((tr&&tr.truncated)||(st&&st.truncated)),
+        cut_mm:(tr&&tr.cutS!=null)?+Number(tr.cutS).toFixed(1):((st&&st.truncated_cut_mm!=null)?+Number(st.truncated_cut_mm).toFixed(1):null),
+        full_mm:(tr&&tr.total!=null)?+Number(tr.total).toFixed(1):null,
+        tcp:tp?tp.map(v=>+Number(v).toFixed(1)):null,
+        corridor_id:(st&&st.corridor_id)||null,
+        note:'左臂停在截断后的安全通道尽头, 等待女工离开后恢复完整通道再继续'
+      };
+    }catch(e){}
+  }
+  for(;;){
+    try{
+      if(gen!==undefined && typeof FLIPLOAD!=='undefined' && typeof REDLOAD!=='undefined'){
+        if(!((gen===FLIPLOAD.tok && FLIPLOAD.on) || (gen===REDLOAD.tok && REDLOAD.on))) throw {cancel:true};
+      }
+    }catch(e){ throw e; }
+    if(!_opBlockingNow()) break;
+    await new Promise(r=>setTimeout(r,100));
+    if(++guard>600) break;
+  }
+  try{
+    if(side==='L' && window.__OPERATOR_LEFT_SAFE_STOP && window.__OPERATOR_LEFT_SAFE_STOP.waiting){
+      const _st=Object.assign({}, window.__OPERATOR_LEFT_SAFE_STOP);
+      _st.waiting=false; _st.released_at=Date.now();
+      window.__OPERATOR_LEFT_SAFE_STOP=Object.assign({}, window.__OPERATOR_LEFT_SAFE_STOP, {waiting:false, released_at:_st.released_at});
+      window.__OPERATOR_LEFT_SAFE_STOP_LAST=_st;
+    }
+  }catch(e){}
+  try{ if(window.__FUTURE_CORR_RESTORE_FULL) window.__FUTURE_CORR_RESTORE_FULL(side, arm&&arm.tcp?arm.tcp:null); }catch(e){}
+  try{ if(typeof draw==='function') draw(true); }catch(e){}
+  return true;
+}
+async function _pregenFutureCorridorSubmit(side, raw, ctx, arm, tag, nMoves){
+  try{
+    const pts=_sampleFuturePath(raw, 4.0, 1200);
+    if(pts.length<2) return null;
+    const fixed=pts.map(p=>[+p[0].toFixed(2),+p[1].toFixed(2),+p[2].toFixed(2)]);
+    const body={task_id:'TRAY_SCENE_FUTURE', side:side,
+      waypoints:fixed,
+      start_pose:{x:fixed[0][0], y:fixed[0][1], z:fixed[0][2]},
+      goal_pose:{x:fixed[fixed.length-1][0], y:fixed[fixed.length-1][1], z:fixed[fixed.length-1][2]},
+      env_mm:20.0, up_mm:50.0, source:'scene_actual_move_plan'};
+    const _ac=(typeof AbortController!=='undefined')?new AbortController():null;
+    const _tm=setTimeout(()=>{ try{ _ac&&_ac.abort(); }catch(e){} }, 8000);
+    let j=null;
+    try{
+      const r=await fetch('/space/manifold/api/v1/manifold/plan',{method:'POST',
+        headers:{'content-type':'application/json'}, signal:(_ac?_ac.signal:undefined),
+        body:JSON.stringify(body)});
+      j=await r.json();
+    } finally { clearTimeout(_tm); }
+    if(!j || !j.corridor_id || !Array.isArray(j.trajectory) || j.trajectory.length<2) return null;
+    const path=j.trajectory.map(t=>[t.x,t.y,t.z]);
+    const d={ok:true, unit:'mm', mode:'future_actual_trajectory', side:side,
+      engine:'space_manifold_service.fixed_future', engine_service:'/space/manifold',
+      path:path, goal:path[path.length-1], metrics:j.metrics||{}, near_obstacles:[],
+      future:true, corridor_id:j.corridor_id,
+      n_steps:1, step_index:0,
+      step:{kind:'future', what:'即将发生的真实轨迹 · 单向安全通道', moving:(tag||'')}};
+    /* 操作女工接近左桌时: 左臂安全通道只能规划一小段 (被女工截断), 右臂不受影响 */
+    let _truncInfo=null;
+    try{
+      const _fullPathSnap=path.map(p=>[p[0],p[1],p[2]]);
+      const _fullDSnap=Object.assign({}, d, {path:_fullPathSnap.map(p=>p.slice()),
+        goal:_fullPathSnap[_fullPathSnap.length-1].slice(), truncated:false});
+      if(side==='L' && _opBlockingNow()){
+        _truncInfo=_futureTruncateForOperator('L', path, d, raw);
+      }
+      if(_truncInfo){
+        d.path=_truncInfo.path; d.goal=_truncInfo.goal; d.truncated=true;
+        d.metrics=Object.assign({}, d.metrics, {
+          operator_truncated:true,
+          operator_cut_mm:+_truncInfo.cutS.toFixed(1),
+          operator_full_len_mm:+_truncInfo.total.toFixed(1),
+          operator_cut_frac:+_truncInfo.cutFrac.toFixed(3),
+          operator_cut_arm_frac:+_truncInfo.cutArmFrac.toFixed(4),
+          operator_cut_q_index:(_truncInfo.cutQIndex!=null)?+_truncInfo.cutQIndex.toFixed(3):null});
+      } else if(side==='L'){
+        window.__FUTURE_CORR_TRUNC=window.__FUTURE_CORR_TRUNC||{R:null,L:null};
+        window.__FUTURE_CORR_FULL=window.__FUTURE_CORR_FULL||{R:null,L:null};
+        window.__FUTURE_CORR_TRUNC.L=null;
+        window.__FUTURE_CORR_FULL.L={d:_fullDSnap, path:_fullPathSnap, goal:_fullDSnap.goal, at:Date.now()};
+      }
+    }catch(e){}
+    try{ _drawFutureCorridor(d); draw(true); }catch(e){}
+    /* 初始裁剪线从本次通道起点开始(避免 arm.tcp 陈旧把左臂通道瞬间整条裁掉) */
+    try{ if(window.__FUTURE_CORR_TRIM && path.length) window.__FUTURE_CORR_TRIM(side, path[0]); }catch(e){}
+    /* 动态新增障碍预检: 若前方通道与已登记障碍冲突, 立即关闭通道并急停 */
+    try{
+      const states=window.__FUTURE_CORR_STATES||{};
+      const st=states[side];
+      const ex=window.__SAFETY_OBSTACLES||[];
+      if(st && ex.some(o=>_safetyPathBlocked(st,o))){
+        const o=ex.find(o=>_safetyPathBlocked(st,o));
+        const why='预测通道前方存在障碍 '+o.id+' ('+side+'臂)';
+        window.__SAFETY_GATE={blocked:true, id:o.id, reason:why, at:Date.now(), sides:[side], active:_safetyIsActive()};
+        if(window.__FUTURE_CORR_CLEAR) window.__FUTURE_CORR_CLEAR();
+        _safetyStopNow(why);
+        return null;
+      }
+    }catch(e){}
+    window.__FUTURE_CORR_LAST={ok:true, side:side, tag:tag||'',
+      corridor_id:j.corridor_id,
+      points:path.length, moves:nMoves||1, solve_ms:j.solve_ms,
+      pass:!!(j.metrics&&j.metrics.pass), min_clearance_mm:j.metrics&&j.metrics.min_clearance_mm,
+      truncated:!!(d&&d.truncated),
+      operator_cut_mm:(d&&d.metrics&&d.metrics.operator_cut_mm)||null,
+      operator_full_len_mm:(d&&d.metrics&&d.metrics.operator_full_len_mm)||null,
+      at:Date.now()};
+    return j;
+  }catch(e){
+    window.__FUTURE_CORR_LAST={ok:false, side:side, tag:tag||'', err:String((e&&e.message)||e), at:Date.now()};
+    return null;
+  }
+}
+async function _pregenFutureCorridor(side, moves, ctx, arm){
+  try{
+    const raw=[], base=(arm&&arm.base)||[0,0,0];
+    for(const a of moves||[]){
+      const tp=(a.target||[0,0,0]).slice(0,3);
+      const Z=(a.Z!=null)?a.Z:tp[2];
+      const pl=_peekRoundPlan(side, tp, Z, a.tag||'');
+      if(pl && Array.isArray(pl.qs) && pl.qs.length>1){
+        for(const q of pl.qs){
+          let t; try{ t=tcpOf(q, base); }catch(e){ continue; }
+          raw.push(t);
+        }
+      } else {
+        if(!raw.length){ const t0=tcpOf(arm.q.slice(),base); raw.push(t0); }
+        raw.push(tp);
+      }
+    }
+    if(raw.length<2){
+      try{ const t0=tcpOf(arm.q.slice(),base); raw.push(t0); }catch(e){}
+      for(const a of (moves||[])) raw.push((a.target||[0,0,0]).slice(0,3));
+    }
+    return await _pregenFutureCorridorSubmit(side, raw, ctx, arm,
+      (moves&&moves[0]&&moves[0].tag)||'', (moves||[]).length);
+  }catch(e){
+    window.__FUTURE_CORR_LAST={ok:false, side:side, err:String((e&&e.message)||e), at:Date.now()};
+    return null;
+  }
+}
+async function _pregenFutureCorridorQs(side, qs, ctx, arm, tag){
+  try{
+    if(!Array.isArray(qs) || qs.length<2) return null;
+    const raw=[], base=(arm&&arm.base)||[0,0,0];
+    for(const q of qs){
+      let t; try{ t=tcpOf(q, base); }catch(e){ continue; }
+      raw.push(t);
+    }
+    if(raw.length<2) return null;
+    return await _pregenFutureCorridorSubmit(side, raw, ctx, arm, tag||'', 1);
+  }catch(e){
+    window.__FUTURE_CORR_LAST={ok:false, side:side, tag:tag||'', err:String((e&&e.message)||e), at:Date.now()};
+    return null;
+  }
+}
+
 async function _execActionSeq(actions, ctx, arm, gen, items, slots, carriedMeshes){
   const moves=actions.filter(a=>a && a.op==='move');
   /* 每条动作序列开始时清空该侧实际路径轨迹; 执行期间逐帧采样真实 TCP 落点 */
@@ -7600,6 +7968,7 @@ async function _execActionSeq(actions, ctx, arm, gen, items, slots, carriedMeshe
       dir:(a.dir==null?null:a.dir), carry:!!a.carry}));
     try{ await _preplanRound(arm, ctx, gen, steps, carriedMeshes,
       Math.max(9000, 6000 + steps.length*600)); }catch(e){}
+    /* 不整段预生成: 安全通道只预测当前这一拍单向动作; 每拍 move 前单独生成 */
   }
   const unitOf=(id)=>{
     try{ if(id) return _flipUnit(id); }catch(e){}
@@ -8718,6 +9087,27 @@ async function runAltPiece(kind){
   }
 }
 window.__runAltPiece=runAltPiece;
+/* 调试: 用真实左/右臂走一次 _flipArmTo 到目标点 (用于验证女工截断短通道 -> 尽头等待 -> 完整通道恢复续行) */
+window.__TRAY_TEST_FLIP=async function(side, target, opts){
+  try{
+    const arm=ARMS[side]; if(!arm) return {ok:false, err:'no arm'};
+    const ctx={side:side, arm:arm, carry:null, carryMany:[], cupOff:0};
+    const wasOn=REDLOAD.on;
+    REDLOAD.tok++; REDLOAD.on=true; const gen=REDLOAD.tok;
+    const t0=Date.now();
+    try{
+      await _flipArmTo(arm, target, ctx, gen, opts||{tag:'test_flip'});
+      const _tp=Array.isArray(arm.tcp)?arm.tcp:(arm.tcp?[arm.tcp.x,arm.tcp.y,arm.tcp.z]:null);
+      return {ok:true, side:side, ms:Date.now()-t0,
+        q:arm.q.map(v=>+v.toFixed(4)),
+        tcp:_tp?_tp.map(v=>+v.toFixed(1)):null,
+        last:window.__FUTURE_CORR_LAST||null,
+        trunc:(window.__FUTURE_CORR_TRUNC&&window.__FUTURE_CORR_TRUNC[side])||null};
+    } finally {
+      if(!wasOn) REDLOAD.on=false;
+    }
+  }catch(e){ return {ok:false, err:(e&&e.message)||String(e), stack:(e&&e.stack)?String(e.stack).slice(0,500):null}; }
+};
 { const _b=document.getElementById('bFlipLoad'); if(_b) _b.onclick=()=>{
   if(FLIPLOAD.on){ FLIPLOAD.tok++; FLIPLOAD.on=false; statEl.textContent='上料翻面已停止'; return; }
   runFlipLoad();
@@ -9606,6 +9996,7 @@ function _setAttractor(x, y, z){
 const _ATTR_CH = (typeof BroadcastChannel!=='undefined') ? new BroadcastChannel('zmax_tray_scene_step') : null;
 let _OWN_STEP_SEEN = null;
 let CORR_WANT=false, CORR_AUTO_STEP=null, CORR_TOK=0, _CORR_AUTO_T=null;
+let CORR_VISIBLE=true;   /* 安全通道显示开关: bCorr 按钮只做显示/不显示切换 */
 function _stepAttractor(step){
   try{
     const sd=SIDES&&SIDES[0]; const ps=sd&&sd.plan&&sd.plan.steps;
@@ -9763,20 +10154,41 @@ setInterval(()=>{
   }).catch(()=>{});
 }, 400);
 const CORR = new THREE.Group(); CORR.name='corridor'; CORR.userData={noFit:true}; scene.add(CORR);
+/* 双臂预测安全通道各自独立分组/状态: 左臂和右臂可同时显示, 互不覆盖 */
+const FUTURE_CORR_GRP={R:new THREE.Group(), L:new THREE.Group()};
+FUTURE_CORR_GRP.R.name='future_corridor_R'; FUTURE_CORR_GRP.R.userData={noFit:true}; scene.add(FUTURE_CORR_GRP.R);
+FUTURE_CORR_GRP.L.name='future_corridor_L'; FUTURE_CORR_GRP.L.userData={noFit:true}; scene.add(FUTURE_CORR_GRP.L);
+window.__FUTURE_CORR_STATES={R:null, L:null};
+/* 动态新增障碍物(安全联锁): 运行中突然加障碍 → 关闭前方安全通道 → 急停 */
+const SAFETY_OBS_GRP=new THREE.Group(); SAFETY_OBS_GRP.name='safety_extra_obstacles';
+SAFETY_OBS_GRP.userData={noFit:true}; scene.add(SAFETY_OBS_GRP);
+window.__SAFETY_OBSTACLES=[];
+window.__SAFETY_GATE={blocked:false, id:null, reason:'', at:0, sides:[], active:false};
 let CORR_I = 0, CORR_LAST = null;
-function _corrBtn(on){
-  CORR_WANT=!!on;
+function _applyCorrVisibility(){
+  const on=!!CORR_VISIBLE;
+  try{
+    CORR.visible=on;
+    FUTURE_CORR_GRP.R.visible=on;
+    FUTURE_CORR_GRP.L.visible=on;
+  }catch(e){}
   const b=document.getElementById('bCorr'); if(!b) return;
-  b.classList.toggle('on', !!on);
-  b.style.borderColor = on ? '#7c3aed' : '#7c3aed';
-  b.style.color = on ? '#fff' : '#7c3aed';
-  b.textContent = on ? '🛡 安全通道 ✓' : '🛡 安全通道';
+  b.classList.toggle('on', on);
+  b.style.borderColor='#7c3aed';
+  b.style.color=on?'#fff':'#7c3aed';
+  b.textContent=on?'🛡 安全通道 ✓':'🛡 安全通道';
+}
+function _corrBtn(on){
+  CORR_VISIBLE=!!on;
+  CORR_WANT=!!on;
+  _applyCorrVisibility();
 }
 function corrClear(){
   while(CORR.children.length){ const c=CORR.children.pop();
     if(c.geometry) c.geometry.dispose(); if(c.material) c.material.dispose(); }
-  _corrBtn(false);
+  _applyCorrVisibility();
 }
+try{ _applyCorrVisibility(); }catch(e){}
 function corrInfo(txt, ok){
   const e=document.getElementById('corrinfo');
   if(!e) return;                                  // 信息条已按用户要求移除
@@ -9785,23 +10197,847 @@ function corrInfo(txt, ok){
   e.style.borderColor = ok===false ? '#fca5a5' : '#c4b5fd';
   e.style.color = ok===false ? '#b42318' : '#12181f';
 }
+function _futureCorrClearSide(side){
+  const grp=FUTURE_CORR_GRP[side];
+  if(grp){ while(grp.children.length){ const c=grp.children.pop();
+    if(c.geometry) c.geometry.dispose(); if(c.material) c.material.dispose(); } }
+  if(window.__FUTURE_CORR_STATES) window.__FUTURE_CORR_STATES[side]=null;
+  if(window.__FUTURE_CORR_STATE && window.__FUTURE_CORR_STATE.side===side) window.__FUTURE_CORR_STATE=null;
+}
+/* 安全墙: 操作女工接近 -> 在安全通道被截断/停住的位置竖一堵墙, 明确「禁止通行」。
+   墙法线沿通道切线方向(正对来路): 半透明红面 + 红色描边 + 黄色斜条纹警示带 + 字牌。 */
+function _opSafetyWallMesh(side, pEnd, dir, total){
+  const WS=Math.max(150, Math.min(320, (total||0)*0.35+120));
+  const wg=new THREE.Group(); wg.name='safety_wall'; wg.userData={noFit:true};
+  const wgeo=new THREE.PlaneGeometry(WS,WS);
+  const wmat=new THREE.MeshBasicMaterial({color:0xef4444, transparent:true, opacity:0.34,
+    side:THREE.DoubleSide, depthTest:false, depthWrite:false});
+  const wm=new THREE.Mesh(wgeo, wmat);
+  wm.position.copy(pEnd);
+  wm.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1), dir);
+  wm.renderOrder=1000; wm.userData={noFit:true}; wg.add(wm);
+  const wle=new THREE.LineSegments(new THREE.EdgesGeometry(wgeo),
+    new THREE.LineBasicMaterial({color:0xef4444, transparent:true, depthTest:false}));
+  wle.position.copy(pEnd); wle.quaternion.copy(wm.quaternion);
+  wle.renderOrder=1001; wle.userData={noFit:true}; wg.add(wle);
+  try{
+    const stPts=[];
+    for(let k=-1;k<=1;k++){
+      const o=k*WS*0.3;
+      stPts.push(new THREE.Vector3(-WS*0.46, o-40, 1), new THREE.Vector3(WS*0.46, o+40, 1));
+    }
+    const sl=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(stPts),
+      new THREE.LineBasicMaterial({color:0xfbbf24, transparent:true, opacity:0.9, depthTest:false}));
+    sl.position.copy(pEnd); sl.quaternion.copy(wm.quaternion);
+    sl.renderOrder=1002; sl.userData={noFit:true}; wg.add(sl);
+  }catch(e){}
+  try{
+    const cv=document.createElement('canvas'); cv.width=512; cv.height=128;
+    const cx=cv.getContext('2d');
+    cx.fillStyle='rgba(127,29,29,.88)'; cx.fillRect(0,0,512,128);
+    cx.strokeStyle='#fecaca'; cx.lineWidth=6; cx.strokeRect(3,3,506,122);
+    cx.fillStyle='#fee2e2'; cx.font='bold 52px system-ui,"Noto Sans CJK SC",sans-serif';
+    cx.textAlign='center'; cx.textBaseline='middle';
+    cx.fillText('⛔ 安全墙 · 禁止通行',256,64);
+    const wtex=new THREE.CanvasTexture(cv); wtex.needsUpdate=true;
+    const wsp=new THREE.Sprite(new THREE.SpriteMaterial({map:wtex, transparent:true,
+      depthTest:false, depthWrite:false}));
+    wsp.scale.set(WS*2.2, WS*0.55, 1);
+    wsp.position.copy(pEnd).add(new THREE.Vector3(0,0,WS*0.62));
+    wsp.renderOrder=1003; wsp.userData={noFit:true}; wg.add(wsp);
+  }catch(e){}
+  wg.userData.wall_mm=WS;
+  return wg;
+}
+function _drawFutureCorridor(d){
+  if(!d || !d.ok || !Array.isArray(d.path) || d.path.length<2) return;
+  const side=(d.side==='L')?'L':'R';
+  const grp=FUTURE_CORR_GRP[side]; if(!grp) return;
+  grp.visible=!!CORR_VISIBLE;
+  _futureCorrClearSide(side);
+  const pts=d.path.map(q=>new THREE.Vector3(q[0],q[1],q[2]));
+  const _camD=cam.position.distanceTo(pts[0]||new THREE.Vector3());
+  const TUBE_R=Math.max(5.0, Math.min(34, _camD*0.0060));
+  let tube=null, thin=null;
+  if(pts.length>2){
+    tube=new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts),
+        Math.min(900, pts.length*3), TUBE_R, 8, false),
+      new THREE.MeshBasicMaterial({color:(side==='L'?0xd946ef:0x7c3aed), transparent:true, opacity:0.98,
+        depthTest:false, depthWrite:false}));
+    tube.renderOrder=995; tube.userData={noFit:true}; grp.add(tube);
+    thin=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineBasicMaterial({color:(side==='L'?0xa21caf:0x6d28d9), depthTest:false, transparent:true}));
+    thin.renderOrder=998; thin.userData={noFit:true}; grp.add(thin);
+  }
+  const goalPos=d.goal?new THREE.Vector3(d.goal[0],d.goal[1],d.goal[2]):pts[pts.length-1];
+  const goalMk=new THREE.Mesh(new THREE.SphereGeometry(9,16,12),
+    new THREE.MeshBasicMaterial({color:0xffb020, depthTest:false, transparent:true}));
+  goalMk.renderOrder=997; goalMk.position.copy(goalPos); goalMk.userData={noFit:true}; grp.add(goalMk);
+  const arc=[0];
+  for(let i=1;i<pts.length;i++) arc.push(arc[i-1]+pts[i].distanceTo(pts[i-1]));
+  const total=arc[arc.length-1]||0;
+  /* 引导功能: 沿单向通道画朝目标方向的箭头, 从当前点指向最远目标, 方向无歧义 */
+  const arrows=[];
+  if(total>15 && pts.length>2){
+    const nA=Math.max(1, Math.min(8, Math.floor(total/140)||1));
+    const coneH=Math.max(14, Math.min(42, total*0.065)), coneR=coneH*0.46;
+    for(let k=0;k<nA;k++){
+      const s=total*(k+1)/(nA+0.35);
+      let j=1; while(j<arc.length-1 && arc[j]<s) j++;
+      const a0=arc[j-1], a1=arc[j], ft=(a1>a0)?((s-a0)/(a1-a0)):0;
+      const p=pts[j-1].clone().lerp(pts[j], Math.max(0,Math.min(1,ft)));
+      const dir=pts[j].clone().sub(pts[j-1]);
+      if(dir.lengthSq()<1e-9) continue;
+      dir.normalize();
+      const cone=new THREE.Mesh(new THREE.ConeGeometry(coneR, coneH, 3),
+        new THREE.MeshBasicMaterial({color:0xffffff, transparent:true, opacity:0.96,
+          depthTest:false, depthWrite:false}));
+      cone.position.copy(p);
+      cone.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), dir);
+      cone.renderOrder=999; cone.userData={noFit:true}; grp.add(cone);
+      arrows.push({mesh:cone, s:s});
+    }
+  }
+  /* 🧱 操作女工接近 -> 安全通道在此处被截断: 在截断点竖一堵「安全墙」, 禁止通行 */
+  let safetyWall=null;
+  if(d && d.truncated){
+    try{
+      const _n=pts.length;
+      const _pEnd=goalPos.clone();
+      const _pPrev=pts[Math.max(0,_n-2)];
+      let _dir=_pEnd.clone().sub(_pPrev);
+      if(_dir.lengthSq()<1e-9) _dir=new THREE.Vector3(0,0,1);
+      _dir.normalize();
+      safetyWall=_opSafetyWallMesh(side, _pEnd, _dir, total);
+      grp.add(safetyWall);
+      try{ window.__SAFETY_WALL={side:side, at:Date.now(),
+        cut_mm:+((d.metrics&&d.metrics.operator_cut_mm)||0).toFixed(1),
+        full_mm:+((d.metrics&&d.metrics.operator_full_len_mm)||0).toFixed(1),
+        point:[+_pEnd.x.toFixed(1),+_pEnd.y.toFixed(1),+_pEnd.z.toFixed(1)],
+        dir:[+_dir.x.toFixed(3),+_dir.y.toFixed(3),+_dir.z.toFixed(3)],
+        size_mm:+safetyWall.userData.wall_mm.toFixed(0), mid_motion:false,
+        text:'⛔ 安全墙 · 禁止通行'}; }catch(e){}
+    }catch(e){}
+  }
+  const nSeg=tube?Math.min(900,pts.length*3):0;
+  const idxCount=(tube&&tube.geometry&&tube.geometry.index)?tube.geometry.index.count:0;
+  const st={side:side, corridor_id:(d&&d.corridor_id)||null,
+    pts:pts.map(p=>[p.x,p.y,p.z]), arc:arc, total:total,
+    tube:tube||null, thin:thin||null, goalMk:goalMk||null, arrows:arrows, wall:safetyWall||null,
+    nSeg:nSeg, idxCount:idxCount, perSeg:nSeg?Math.floor(idxCount/nSeg):0,
+    progress:0, hidden:false, truncated:!!(d&&d.truncated),
+    truncated_cut_mm:(d&&d.metrics&&d.metrics.operator_cut_mm)||null,
+    at:Date.now()};
+  window.__FUTURE_CORR_STATES[side]=st;
+  window.__FUTURE_CORR_STATE=st;
+}
+function _futureCorrProject(pts, tcp){
+  let bestD=1e18, bestS=0, sRun=0;
+  for(let i=1;i<pts.length;i++){
+    const a=pts[i-1], b=pts[i];
+    const dx=b[0]-a[0], dy=b[1]-a[1], dz=b[2]-a[2];
+    const L2=dx*dx+dy*dy+dz*dz;
+    let t=L2>0?((tcp[0]-a[0])*dx+(tcp[1]-a[1])*dy+(tcp[2]-a[2])*dz)/L2:0;
+    t=Math.max(0,Math.min(1,t));
+    const px=a[0]+dx*t, py=a[1]+dy*t, pz=a[2]+dz*t;
+    const d2=(tcp[0]-px)*(tcp[0]-px)+(tcp[1]-py)*(tcp[1]-py)+(tcp[2]-pz)*(tcp[2]-pz);
+    if(d2<bestD){ bestD=d2; bestS=sRun+Math.sqrt(L2)*t; }
+    sRun+=Math.sqrt(L2);
+  }
+  return bestS;
+}
+/* 预测通道只能在前方: 用当前真实 TCP 在通道中心线上的投影推进裁剪线,
+   已走过的管段/线/起点标记立即隐藏, 机械臂后面绝不残留安全通道。 */
+window.__FUTURE_CORR_TRIM=function(side, tcp){
+  const states=window.__FUTURE_CORR_STATES||{};
+  const key=(side==='L'||side==='R')?side:(window.__FUTURE_CORR_STATE&&window.__FUTURE_CORR_STATE.side);
+  const st=(key&&states[key])||window.__FUTURE_CORR_STATE;
+  if(!st || !st.pts || st.pts.length<2) return 0;
+  if(side && st.side && String(side)!==String(st.side)) return 0;
+  if(!tcp || tcp.length<3) return st.progress||0;
+  let sProj=0; try{ sProj=_futureCorrProject(st.pts, tcp); }catch(e){ return st.progress||0; }
+  st.progress=Math.max(st.progress||0, Math.min(st.total||0, sProj));
+  /* 被女工截断的短通道: 手臂走到尽头后仍保留通道末端/终点标记可见 (不整条消失),
+     女工离开后恢复完整通道再由正常裁剪继续推进 */
+  const trimS=st.truncated?Math.min(st.progress, (st.total||0)*0.88):st.progress;
+  const frac=(st.total>0)?(trimS/st.total):1;
+  if(st.tube && st.tube.geometry && st.tube.geometry.index && st.perSeg>0){
+    const startSeg=Math.min(st.nSeg, Math.floor(frac*st.nSeg));
+    const i0=Math.min(st.idxCount, startSeg*st.perSeg);
+    st.tube.geometry.setDrawRange(i0, Math.max(0, st.idxCount-i0));
+  }
+  st.hidden=(!st.truncated && st.progress>=st.total-1e-6);
+  if(st.thin && st.thin.geometry){
+    let p0=0; while(p0<st.arc.length-1 && st.arc[p0] < trimS) p0++;
+    if(st.hidden) st.thin.geometry.setDrawRange(st.pts.length, 0);
+    else st.thin.geometry.setDrawRange(p0, Math.max(0, st.pts.length-p0));
+  }
+  if(st.tube && st.tube.geometry && st.hidden) st.tube.geometry.setDrawRange(0, 0);
+  if(st.goalMk) st.goalMk.visible=!st.hidden;
+  if(st.wall) st.wall.visible=!st.hidden;
+  if(st.arrows) st.arrows.forEach(a=>{ if(a&&a.mesh) a.mesh.visible=(!st.hidden && a.s>trimS+2.0); });
+  st.at=Date.now();
+  window.__FUTURE_CORR_STATE=st;
+  return st.progress;
+};
+window.__FUTURE_CORR_CLEAR=function(){
+  ['R','L'].forEach(sd=>{ try{ _futureCorrClearSide(sd); }catch(e){} });
+  window.__FUTURE_CORR_STATE=null;
+  try{ if(window.__FUTURE_CORR_TRUNC){ window.__FUTURE_CORR_TRUNC.R=null; window.__FUTURE_CORR_TRUNC.L=null; } }catch(e){}
+  try{ if(window.__FUTURE_CORR_FULL){ window.__FUTURE_CORR_FULL.R=null; window.__FUTURE_CORR_FULL.L=null; } }catch(e){}
+};
+window.__FUTURE_CORR_CLEAR_SIDE=function(side){
+  try{ if(side==='L'||side==='R') _futureCorrClearSide(side); }catch(e){}
+  try{ if(window.__FUTURE_CORR_TRUNC) window.__FUTURE_CORR_TRUNC[side]=null; }catch(e){}
+  try{ if(window.__FUTURE_CORR_FULL) window.__FUTURE_CORR_FULL[side]=null; }catch(e){}
+};
+window.__FUTURE_CORR_RESTORE_FULL=function(side, tcp){
+  try{
+    const key=(side==='L')?'L':'R';
+    const f=window.__FUTURE_CORR_FULL&&window.__FUTURE_CORR_FULL[key];
+    if(!f || !Array.isArray(f.path) || f.path.length<2) return false;
+    const d=Object.assign({}, f.d||{}, {
+      path:f.path.map(p=>[p[0],p[1],p[2]]),
+      goal:(f.goal||f.path[f.path.length-1]).slice(0,3),
+      truncated:false, side:key});
+    if(d.metrics){
+      d.metrics=Object.assign({}, d.metrics);
+      delete d.metrics.operator_truncated;
+      delete d.metrics.operator_cut_mm;
+      delete d.metrics.operator_full_len_mm;
+      delete d.metrics.operator_cut_frac;
+      delete d.metrics.operator_cut_arm_frac;
+    }
+    _drawFutureCorridor(d);
+    try{ if(window.__FUTURE_CORR_TRIM && window.__FUTURE_CORR_STATES && window.__FUTURE_CORR_STATES[key]){
+      window.__FUTURE_CORR_TRIM(key, tcp||f.path[0]);
+    } }catch(e){}
+    if(window.__FUTURE_CORR_TRUNC) window.__FUTURE_CORR_TRUNC[key]=null;
+    try{ window.__FUTURE_CORR_LAST=Object.assign({}, window.__FUTURE_CORR_LAST||{},
+      {ok:true, side:key, truncated:false, restored_full:true, points:f.path.length,
+       corridor_id:f.d&&f.d.corridor_id, at:Date.now()}); }catch(e){}
+    try{ if(typeof draw==='function') draw(true); }catch(e){}
+    return true;
+  }catch(e){ return false; }
+};
+window.__FUTURE_CORR_SHOW=function(d){
+  try{ if(d && d.future) _drawFutureCorridor(d); else drawCorridor(d); draw(true); }catch(e){}
+  const st=(d && d.side && window.__FUTURE_CORR_STATES && window.__FUTURE_CORR_STATES[d.side]) || window.__FUTURE_CORR_STATE;
+  return st?{ok:true,side:st.side,n:st.pts.length,total:st.total}:{ok:false};
+};
+/* 调试: 仅用给定 TCP 路径走一次安全通道规划/绘制 (不移动机械臂), 用于验证女工截断与完整恢复 */
+window.__FUTURE_CORR_PREVIEW_TEST=async function(side, waypoints, tag){
+  try{
+    await _pregenFutureCorridorSubmit(side, waypoints, {side:side}, {base:[0,0,0]}, tag||'preview', 1);
+    const st=window.__FUTURE_CORR_STATES&&window.__FUTURE_CORR_STATES[side];
+    return {ok:true, last:window.__FUTURE_CORR_LAST||null,
+      trunc:(window.__FUTURE_CORR_TRUNC&&window.__FUTURE_CORR_TRUNC[side])||null,
+      full:!!(window.__FUTURE_CORR_FULL&&window.__FUTURE_CORR_FULL[side]),
+      state:st?{n:st.pts.length,total:st.total,truncated:!!st.truncated,hidden:!!st.hidden,progress:st.progress||0}:null};
+  }catch(e){ return {ok:false, err:String((e&&e.message)||e)}; }
+};
+const _SAFETY_ENV_MM=20.0;
+function _safetyNormalizeObs(obs){
+  const a=obs||{};
+  const id=String(a.id || ('obs_'+Date.now().toString(36)+'_'+Math.floor(Math.random()*1e4)));
+  let c=null, sz=null;
+  if(Array.isArray(a.xyz)) c=[+a.xyz[0],+a.xyz[1],+a.xyz[2]];
+  else if(Array.isArray(a.center)) c=[+a.center[0],+a.center[1],+a.center[2]];
+  else if(a.min && a.max) c=[(+a.min[0]+ +a.max[0])/2,(+a.min[1]+ +a.max[1])/2,(+a.min[2]+ +a.max[2])/2];
+  if(Array.isArray(a.size)) sz=[+a.size[0],+a.size[1],+a.size[2]];
+  else if(a.min && a.max) sz=[+a.max[0]- +a.min[0],+a.max[1]- +a.min[1],+a.max[2]- +a.min[2]];
+  else if(Array.isArray(a.half)) sz=[2*(+a.half[0]),2*(+a.half[1]),2*(+a.half[2])];
+  if(!c || !sz || c.length<3 || sz.length<3 || !isFinite(c[0]+c[1]+c[2]+sz[0]+sz[1]+sz[2]))
+    throw new Error('障碍物需要 xyz/center 与 size/half/min+max (mm)');
+  sz=sz.map(v=>Math.max(1,Math.abs(v)));
+  return {id:id, center:c, size:sz, half:[sz[0]/2,sz[1]/2,sz[2]/2]};
+}
+function _safetyBoxDist(p, o){
+  let s=0;
+  for(let k=0;k<3;k++){
+    const d=Math.abs((+p[k]) - o.center[k]) - o.half[k];
+    if(d>0) s+=d*d;
+  }
+  return Math.sqrt(s);
+}
+function _safetyPathBlocked(st, o, env){
+  if(!st || !Array.isArray(st.pts) || st.pts.length<2) return false;
+  const e=(env==null?_SAFETY_ENV_MM:env);
+  const prog=(st.progress||0);
+  /* 连续线段检查: 以 2mm 步长沿剩余通道采样, 避免稀疏路径点漏掉中间侵入的障碍 */
+  for(let i=1;i<st.pts.length;i++){
+    const a=st.pts[i-1], b=st.pts[i];
+    const sa=(st.arc&&st.arc[i-1]!=null)?st.arc[i-1]:(i-1)*4.0;
+    const sb=(st.arc&&st.arc[i]!=null)?st.arc[i]:i*4.0;
+    if(sb < prog - 0.5) continue;                       // 整段都在身后, 跳过
+    let t0=0;
+    if(prog > sa && sb > sa) t0=Math.max(0, Math.min(1, (prog-sa)/(sb-sa)));
+    const segLen=Math.hypot(b[0]-a[0], b[1]-a[1], b[2]-a[2]);
+    const n=Math.max(1, Math.ceil(segLen*(1-t0)/2.0));
+    for(let k=0;k<=n;k++){
+      const t=t0+(1-t0)*(k/n);
+      const p=[a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t];
+      if(_safetyBoxDist(p,o) <= e) return true;
+    }
+  }
+  return false;
+}
+function _safetyIsActive(){
+  try{ if(typeof PLAY!=='undefined' && PLAY.on) return true; }catch(e){}
+  try{ if(typeof REDLOAD!=='undefined' && REDLOAD.on) return true; }catch(e){}
+  try{ if(typeof FLIPLOAD!=='undefined' && FLIPLOAD.on) return true; }catch(e){}
+  return false;
+}
+function _safetyStopNow(reason){
+  try{ if(typeof REDLOAD!=='undefined') REDLOAD.on=false; }catch(e){}
+  try{ if(typeof FLIPLOAD!=='undefined') FLIPLOAD.on=false; }catch(e){}
+  try{ if(typeof PLAY!=='undefined') PLAY.on=false; }catch(e){}
+  try{ if(typeof _SMOOTH_ARMS_TOK!=='undefined') _SMOOTH_ARMS_TOK++; }catch(e){}
+  ESTOP=true;
+  try{ if(typeof parkCarried==='function') parkCarried(); }catch(e){}
+  try{ const el=document.getElementById('alarm');
+    if(el){ el.style.display='block'; el.textContent='⛔ 安全通道关闭急停 — '+reason;
+      try{ if(typeof estopBannerBtn==='function') estopBannerBtn(); }catch(e){} } }catch(e){}
+  try{ if(typeof statEl!=='undefined' && statEl) statEl.textContent='⛔ 安全通道关闭急停: '+reason+' · 已停 (点 ↺ 复位场景 解除)'; }catch(e){}
+  try{ if(typeof draw==='function') draw(true); }catch(e){}
+}
+function _safetyDrawObs(o){
+  try{
+    const g=new THREE.Group(); g.name='safety_obs_'+o.id; g.userData={noFit:true, safetyObs:o.id};
+    const box=new THREE.Mesh(new THREE.BoxGeometry(o.size[0],o.size[1],o.size[2]),
+      new THREE.MeshBasicMaterial({color:0xff1744, transparent:true, opacity:0.38,
+        depthTest:false, depthWrite:false}));
+    box.position.set(o.center[0],o.center[1],o.center[2]); box.renderOrder=994; box.userData={noFit:true};
+    g.add(box);
+    const ed=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(o.size[0],o.size[1],o.size[2])),
+      new THREE.LineBasicMaterial({color:0xff1744, depthTest:false}));
+    ed.position.copy(box.position); ed.renderOrder=996; ed.userData={noFit:true}; g.add(ed);
+    SAFETY_OBS_GRP.add(g);
+    return g;
+  }catch(e){ return null; }
+}
+window.__SAFETY_ADD_OBSTACLE=function(obs){
+  try{
+    const o=_safetyNormalizeObs(obs);
+    const list=window.__SAFETY_OBSTACLES||[];
+    const old=list.findIndex(x=>x.id===o.id);
+    if(old>=0){ window.__SAFETY_REMOVE_OBSTACLE(o.id); }
+    o.mesh=_safetyDrawObs(o);
+    list.push(o); window.__SAFETY_OBSTACLES=list;
+    const states=window.__FUTURE_CORR_STATES||{};
+    const hit=[]; ['R','L'].forEach(sd=>{ if(_safetyPathBlocked(states[sd],o)) hit.push(sd); });
+    const anyCorr=!!(states.R || states.L);
+    const active=_safetyIsActive();
+    let stopped=false;
+    if(active || anyCorr){
+      const reason='新增障碍 '+o.id+' 侵入前方预测通道'+(hit.length?(' ['+hit.join('/')+']'):' (环境已变, 安全通道失效)');
+      window.__SAFETY_GATE={blocked:true, id:o.id, reason:reason, at:Date.now(),
+        sides:hit.length?hit.slice():['R','L'], active:active};
+      try{ if(window.__FUTURE_CORR_CLEAR) window.__FUTURE_CORR_CLEAR(); }catch(e){}
+      _safetyStopNow(reason);
+      stopped=true;
+    }
+    try{ if(typeof draw==='function') draw(true); }catch(e){}
+    return {ok:true, id:o.id, active:active, anyCorridor:anyCorr, sides:hit, stopped:stopped,
+      blocked:!!window.__SAFETY_GATE.blocked};
+  }catch(e){ return {ok:false, err:String((e&&e.message)||e)}; }
+};
+window.__SAFETY_REMOVE_OBSTACLE=function(id){
+  try{
+    const list=window.__SAFETY_OBSTACLES||[];
+    const idx=list.findIndex(x=>x.id===String(id));
+    if(idx<0) return {ok:false, err:'not found'};
+    const o=list[idx];
+    if(o.mesh && o.mesh.parent) o.mesh.parent.remove(o.mesh);
+    list.splice(idx,1);
+    return {ok:true, id:String(id)};
+  }catch(e){ return {ok:false, err:String((e&&e.message)||e)}; }
+};
+window.__SAFETY_CLOSE_CORRIDOR=function(reason){
+  const why=String(reason||'安全通道关闭');
+  window.__SAFETY_GATE={blocked:true, id:'manual_close', reason:why, at:Date.now(), sides:['R','L'], active:_safetyIsActive()};
+  try{ if(window.__FUTURE_CORR_CLEAR) window.__FUTURE_CORR_CLEAR(); }catch(e){}
+  try{ if(typeof corrClear==='function') corrClear(); }catch(e){}
+  _safetyStopNow(why);
+  return {ok:true, stopped:true, gate:window.__SAFETY_GATE};
+};
+window.__SAFETY_CLEAR_OBSTACLES=function(resetGate){
+  try{
+    (window.__SAFETY_OBSTACLES||[]).forEach(o=>{ if(o.mesh && o.mesh.parent) o.mesh.parent.remove(o.mesh); });
+    window.__SAFETY_OBSTACLES=[];
+    if(resetGate){ window.__SAFETY_GATE={blocked:false, id:null, reason:'', at:0, sides:[], active:false}; }
+    try{ if(typeof draw==='function') draw(true); }catch(e){}
+    return {ok:true};
+  }catch(e){ return {ok:false, err:String((e&&e.message)||e)}; }
+};
+window.__SAFETY_STATUS=function(){
+  return {gate:window.__SAFETY_GATE||null, obstacles:(window.__SAFETY_OBSTACLES||[]).map(o=>({id:o.id,center:o.center,size:o.size})),
+    estop:(typeof ESTOP!=='undefined'&&!!ESTOP), active:_safetyIsActive(),
+    corridors:Object.keys(window.__FUTURE_CORR_STATES||{}).filter(k=>!!window.__FUTURE_CORR_STATES[k])};
+};
+
+/* ─────────── 操作女工 (来源: /space/operator 三视图 SPEC) ───────────
+   需求: 女操作工站在机器人左手(左臂 L)的桌子旁边; 不再每 10 秒循环移动,
+   只在「换 tray 盘」时接近一次 → 安全报警 → 关闭左臂安全通道 → 左臂停车;
+   随后远离左桌, 到远处自动解除联锁, 让机器人继续工作 (不动右臂, 不下真机).
+   只挂在 scene_marvin_900_state 场景页. */
+(function(){
+  const OPW_PAGE = /scene_marvin_900_state/.test(location.pathname);
+  /* 与 tools/space_operator_page.py::SPEC 一致 (H=1600, 头高 200, 肩宽 370, 腰宽 230, 臀宽 340, 腿根 760, 膝 455, 踝 75, 脚长 95, 臂 1330→1040→800, 深度 210/170/240) */
+  const OPW_SPEC = {H:1600, headH:200, chin:1400, neckY:1350, shY:1330, shW:370,
+    waistY:1000, waistW:230, hipY:860, hipW:340, crotch:760,
+    kneeY:455, ankleY:75, footL:95, elbowY:1040, wristY:800,
+    chestD:210, waistD:170, hipD:240};
+  const OPW = {
+    enabled:false, x:530.0, startY:1500.0, nearY:1180.0, triggerY:1230.0, floorZ:-750.0,
+    approachMs:2200, nearMs:4000, retreatMs:2200,
+    observeHoldMs:3000, nearMaxMs:20000,
+    safeRadius:420.0, truncMaxMm:160.0,
+    corrSeenAt:0, stopSeenAt:0,
+    phase:'idle', phaseT0:0, triggered:false, swapCount:0, nearCount:0, alarmCount:0,
+    idleYaw:Math.PI/2,   /* 待命/最开始: 脸朝 +X (与机器人前脸同向, 面向屏幕外/相机侧) */
+    latch:false, labelKind:'', lastMsg:'', lastY:null, lastPhase:'', yawCur:Math.PI/2,
+    group:null, parts:{}, zone:null, zoneMat:null, zoneEdge:null, zoneEdgeMat:null,
+    beacon:null, labelCv:null, labelTex:null, labelSpr:null, bar:null, timer:null,
+    waiters:[], events:[], spec:OPW_SPEC
+  };
+  window.__OPERATOR_ALARM_L = false;
+  window.__ARM_SAFETY = window.__ARM_SAFETY || {R:false, L:false};
+  if(typeof window.__ARM_SAFETY.L!=='boolean') window.__ARM_SAFETY.L=false;
+  if(typeof window.__ARM_SAFETY.R!=='boolean') window.__ARM_SAFETY.R=false;
+  function _opEase(k){ k=Math.max(0,Math.min(1,+k||0)); return k<0.5 ? 2*k*k : 1-Math.pow(-2*k+2,2)/2; }
+  function _opTaper(topW, botW, depth, h, mat, z){
+    const g=new THREE.CylinderGeometry(1, Math.max(0.05,botW/Math.max(0.01,topW)), 1, 12);
+    g.rotateX(Math.PI/2);
+    const m=new THREE.Mesh(g, mat);
+    m.scale.set(topW/2, depth/2, h); m.position.z=z; return m;
+  }
+  function _opBand(w, d, h, z, mat){
+    const g=new THREE.CylinderGeometry(1,1,1,16); g.rotateX(Math.PI/2);
+    const m=new THREE.Mesh(g, mat);
+    m.scale.set(w/2, d/2, h); m.position.z=z; return m;
+  }
+  function _opLimb(rTop, rBot, h, mat){
+    const g=new THREE.CylinderGeometry(rTop, rBot, h, 10); g.rotateX(Math.PI/2);
+    return new THREE.Mesh(g, mat);
+  }
+  function _opRoundRect(c,x,y,w,h,r){
+    c.beginPath(); c.moveTo(x+r,y); c.lineTo(x+w-r,y); c.quadraticCurveTo(x+w,y,x+w,y+r);
+    c.lineTo(x+w,y+h-r); c.quadraticCurveTo(x+w,y+h,x+w-r,y+h); c.lineTo(x+r,y+h);
+    c.quadraticCurveTo(x,y+h,x,y+h-r); c.lineTo(x,y+r); c.quadraticCurveTo(x,y,x+r,y); c.closePath();
+  }
+  function _opLabelSet(kind){
+    if(OPW.labelKind===kind || !OPW.labelCv) return;
+    OPW.labelKind=kind;
+    const cv=OPW.labelCv, c=cv.getContext('2d');
+    c.clearRect(0,0,cv.width,cv.height);
+    const M={
+      normal:['操作女工','rgba(15,23,42,.86)','#94a3b8'],
+      approach:['操作女工 → 接近左桌','rgba(180,83,9,.92)','#fed7aa'],
+      retreat:['操作女工 ← 正在远离','rgba(15,23,42,.86)','#94a3b8'],
+      hot:['⚠ 操作女工 接近左桌','rgba(200,20,20,.96)','#fecaca'],
+      latch:['操作女工 · 左臂已停车','rgba(127,29,29,.92)','#fca5a5']
+    };
+    const m=M[kind]||M.normal, txt=m[0], bg=m[1], bd=m[2];
+    _opRoundRect(c,6,18,cv.width-12,cv.height-36,22);
+    c.fillStyle=bg; c.fill(); c.lineWidth=4; c.strokeStyle=bd; c.stroke();
+    let fs=52;
+    c.font='bold '+fs+'px "Noto Sans CJK SC","Microsoft YaHei",system-ui,sans-serif';
+    while(c.measureText(txt).width > cv.width-30 && fs>24){
+      fs-=2; c.font='bold '+fs+'px "Noto Sans CJK SC","Microsoft YaHei",system-ui,sans-serif';
+    }
+    c.fillStyle='#fff'; c.textAlign='center'; c.textBaseline='middle';
+    c.fillText(txt, cv.width/2, cv.height/2+2);
+    if(OPW.labelTex) OPW.labelTex.needsUpdate=true;
+  }
+  function _opBuild(){
+    const matSkin=new THREE.MeshStandardMaterial({color:0xf1c27d, roughness:.65});
+    const matVest=new THREE.MeshStandardMaterial({color:0xff8a1f, roughness:.45, emissive:0x4a1a00, emissiveIntensity:.35});
+    const matStripe=new THREE.MeshStandardMaterial({color:0xfef08a, roughness:.35, emissive:0x665500, emissiveIntensity:.45});
+    const matSleeve=new THREE.MeshStandardMaterial({color:0xbfdbfe, roughness:.7});
+    const matPants=new THREE.MeshStandardMaterial({color:0x1e3a8a, roughness:.7});
+    const matShoe=new THREE.MeshStandardMaterial({color:0x111827, roughness:.85});
+    const matHair=new THREE.MeshStandardMaterial({color:0x1f2937, roughness:.8});
+    const root=new THREE.Group(); root.name='operator_worker'; OPW.group=root; scene.add(root);
+    const body=new THREE.Group(); root.add(body); OPW.parts.body=body;
+    body.add(_opTaper(370,230,210,330,matVest,1165));
+    body.add(_opTaper(230,340,170,140,matVest,930));
+    body.add(_opBand(270,155,34,1080,matStripe));
+    body.add(_opBand(336,190,34,1245,matStripe));
+    body.add(_opTaper(340,300,240,130,matPants,795));
+    const neck=new THREE.Mesh(new THREE.CylinderGeometry(40,44,62,10), matSkin);
+    neck.rotation.x=Math.PI/2; neck.position.set(0,0,1375); body.add(neck);
+    const head=new THREE.Mesh(new THREE.SphereGeometry(1,16,12), matSkin);
+    head.scale.set(82,95,100); head.position.set(0,0,1500); body.add(head);
+    const hair=new THREE.Mesh(new THREE.SphereGeometry(1,16,12), matHair);
+    hair.scale.set(86,74,78); hair.position.set(0,40,1522); body.add(hair);
+    const nose=new THREE.Mesh(new THREE.SphereGeometry(11,10,8), matSkin);
+    nose.position.set(0,-93,1488); body.add(nose);
+    [-30,30].forEach(function(ex){
+      const eye=new THREE.Mesh(new THREE.SphereGeometry(7,8,6), matHair);
+      eye.position.set(ex,-89,1512); body.add(eye);
+    });
+    function _opArm(sx){
+      const piv=new THREE.Group(); piv.position.set(sx*152,0,1324); body.add(piv);
+      const up=_opLimb(40,34,280,matSleeve); up.position.z=-140; piv.add(up);
+      const fore=new THREE.Group(); fore.position.z=-280; piv.add(fore);
+      const fa=_opLimb(33,27,245,matSkin); fa.position.z=-122.5; fore.add(fa);
+      const hand=new THREE.Mesh(new THREE.SphereGeometry(38,10,8), matSkin);
+      hand.position.z=-245; fore.add(hand);
+      piv.rotation.y = -sx*0.10;
+      return piv;
+    }
+    OPW.parts.armL=_opArm(-1); OPW.parts.armR=_opArm(1);
+    function _opLeg(sx){
+      const piv=new THREE.Group(); piv.position.set(sx*82,0,800); body.add(piv);
+      const up=_opLimb(62,50,330,matPants); up.position.z=-165; piv.add(up);
+      const lo=_opLimb(48,38,400,matPants); lo.position.z=-530; piv.add(lo);
+      const shoe=new THREE.Mesh(new THREE.BoxGeometry(108,95,65), matShoe);
+      shoe.position.set(0,-22,-767.5); piv.add(shoe);
+      return piv;
+    }
+    OPW.parts.legL=_opLeg(-1); OPW.parts.legR=_opLeg(1);
+    const cv=document.createElement('canvas'); cv.width=512; cv.height=128;
+    OPW.labelCv=cv;
+    const tex=new THREE.CanvasTexture(cv); tex.colorSpace=THREE.SRGBColorSpace; OPW.labelTex=tex;
+    const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tex, transparent:true, depthTest:false, depthWrite:false}));
+    sp.scale.set(540,135,1); sp.position.set(0,0,1740); sp.renderOrder=1002; sp.userData={noFit:true};
+    OPW.labelSpr=sp; root.add(sp);
+    const bcn=new THREE.Mesh(new THREE.SphereGeometry(28,12,8),
+      new THREE.MeshBasicMaterial({color:0xff2d2d, transparent:true, opacity:0.95, depthTest:false}));
+    bcn.position.set(0,0,1670); bcn.visible=false; bcn.renderOrder=1001; bcn.userData={noFit:true};
+    OPW.beacon=bcn; root.add(bcn);
+    const zoneMat=new THREE.MeshBasicMaterial({color:0xef4444, transparent:true, opacity:0.09,
+      side:THREE.DoubleSide, depthWrite:false});
+    const zone=new THREE.Mesh(new THREE.PlaneGeometry(480,280), zoneMat);
+    zone.position.set(530,1195,-748.2); zone.userData={noFit:true}; zone.name='operator_safety_zone';
+    scene.add(zone); OPW.zone=zone; OPW.zoneMat=zoneMat;
+    const eg=new THREE.EdgesGeometry(new THREE.PlaneGeometry(480,280));
+    const edgeMat=new THREE.LineBasicMaterial({color:0xef4444, transparent:true, opacity:0.45});
+    const edge=new THREE.LineSegments(eg, edgeMat);
+    edge.position.set(530,1195,-747.8); edge.userData={noFit:true};
+    scene.add(edge); OPW.zoneEdge=edge; OPW.zoneEdgeMat=edgeMat;
+    const bar=document.createElement('div'); bar.id='operatorStatusBar';
+    bar.style.cssText='position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:99997;'+
+      'padding:7px 14px;border-radius:999px;border:1px solid #64748b;background:rgba(15,23,42,.82);'+
+      'color:#fff;font:600 13px/1.4 system-ui,"Noto Sans CJK SC",sans-serif;'+
+      'box-shadow:0 2px 12px rgba(0,0,0,.35);pointer-events:none;white-space:nowrap;display:none';
+    document.body.appendChild(bar); OPW.bar=bar;
+  }
+  function _opUpdateBar(now, phase, y){
+    let txt,bg,bd;
+    if(OPW.latch){
+      if(phase==='retreat'){
+        txt='🚨 安全报警保持 · 操作女工正在远离左桌 → 远离后恢复完整安全通道';
+        bg='rgba(180,83,9,.94)'; bd='#fed7aa';
+      } else if(phase==='near' && OPW.corrSeenAt && OPW.stopSeenAt){
+        txt='🛑 左臂已停在截断安全通道尽头 · 女工停留观察中 (第 '+OPW.alarmCount+' 次)';
+        bg='rgba(185,28,28,.96)'; bd='#fecaca';
+      } else if(phase==='near' && OPW.corrSeenAt && !OPW.stopSeenAt){
+        txt='🚨 已规划截断安全通道 (半段) · 等待左臂走到尽头停车…';
+        bg='rgba(220,38,38,.95)'; bd='#fecaca';
+      } else if(phase==='near'){
+        txt='🚨 安全报警 · 女工靠桌停留 · 等待左臂规划截断安全通道…';
+        bg='rgba(220,38,38,.95)'; bd='#fecaca';
+      } else {
+        txt='🚨 安全报警 · 操作女工接近左桌 → 左臂安全通道将被截断 (第 '+OPW.alarmCount+' 次)';
+        bg='rgba(220,38,38,.95)'; bd='#fecaca';
+      }
+    } else if(phase==='approach'){
+      txt='👷 操作女工 · 换 tray 盘 → 接近左桌 …';
+      bg='rgba(180,83,9,.92)'; bd='#fed7aa';
+    } else if(phase==='retreat'){
+      txt='👷 操作女工 · 正在远离左桌 → 即将恢复左臂 …';
+      bg='rgba(15,23,42,.82)'; bd='#64748b';
+    } else {
+      txt='👷 操作女工待命 · 换 tray 盘时接近左桌';
+      bg='rgba(15,23,42,.82)'; bd='#64748b';
+    }
+    if(OPW.bar && txt!==OPW.lastMsg){
+      OPW.lastMsg=txt;
+      OPW.bar.textContent=txt; OPW.bar.style.background=bg; OPW.bar.style.borderColor=bd;
+    }
+  }
+  function _opTriggerAlarm(now){
+    now=(now==null)?performance.now():now;
+    OPW.latch=true; OPW.alarmCount++;
+    window.__OPERATOR_ALARM_L=true;
+    window.__ARM_SAFETY=window.__ARM_SAFETY||{R:false,L:false};
+    window.__ARM_SAFETY.L=true;   /* 仅限制手动关节 drive; 自动轨迹走截断安全通道在尽头等待 */
+    /* 不再把左臂整臂锁死, 也不清掉已规划通道: 左臂下一次规划会按女工位置把安全通道截断成一小段,
+       手臂走到截断尽头后等待; 动作途中女工接近则当前帧停住等待; 女工离开/完整通道恢复后继续. 右臂不受影响. */
+    try{
+      OPW.events.push({at:Date.now(), type:'operator_tray_swap_alarm', swap:OPW.swapCount,
+        count:OPW.alarmCount, corridor:'L_closed', arm_stop:'L'});
+      if(OPW.events.length>80) OPW.events.shift();
+    }catch(e){}
+    try{ if(window.__ARM_GUARD) window.__ARM_GUARD.operatorStops=(window.__ARM_GUARD.operatorStops||0)+1; }catch(e){}
+    OPW.lastMsg='';
+    try{ if(typeof draw==='function') draw(true); }catch(e){}
+    return OPW.alarmCount;
+  }
+  function _opReleaseLatch(reason){
+    const was=!!(OPW.latch || window.__OPERATOR_ALARM_L || (window.__ARM_SAFETY&&window.__ARM_SAFETY.L));
+    OPW.latch=false;
+    window.__OPERATOR_ALARM_L=false;
+    if(window.__ARM_SAFETY) window.__ARM_SAFETY.L=false;
+    OPW.labelKind='';
+    try{ _opLabelSet('normal'); }catch(e){}
+    OPW.lastMsg='';
+    if(was){
+      try{
+        OPW.events.push({at:Date.now(), type:'operator_far_release_left_arm', swap:OPW.swapCount, reason:String(reason||'')});
+        if(OPW.events.length>80) OPW.events.shift();
+      }catch(e){}
+    }
+    try{ if(typeof draw==='function') draw(true); }catch(e){}
+  }
+  function _opResolveWaiters(){
+    const ws=OPW.waiters.splice(0);
+    ws.forEach(function(fn){ try{ fn({ok:true, completed:true, swap:OPW.swapCount}); }catch(e){} });
+  }
+  function _opTick(force){
+    if(!OPW.enabled || !OPW.group) return;
+    const now=performance.now();
+    let phase=OPW.phase;
+    let y=OPW.startY, moving=false, yaw=OPW.idleYaw, eased=0;
+    /* 观察证据: 1) 左臂截断安全通道(半段)已规划并显示; 2) 左臂已停在截断通道尽头等待 */
+    let _corrTruncObs=false, _armStopObs=false;
+    try{
+      const tr=window.__FUTURE_CORR_TRUNC&&window.__FUTURE_CORR_TRUNC.L;
+      const st=window.__FUTURE_CORR_STATES&&window.__FUTURE_CORR_STATES.L;
+      _corrTruncObs=!!((tr&&tr.truncated)||(st&&st.truncated));
+      _armStopObs=!!(window.__OPERATOR_LEFT_SAFE_STOP && window.__OPERATOR_LEFT_SAFE_STOP.waiting);
+    }catch(e){}
+    if(OPW.latch && (OPW.phase==='approach' || OPW.phase==='near')){
+      if(_corrTruncObs && !OPW.corrSeenAt){
+        OPW.corrSeenAt=now;
+        try{ OPW.events.push({at:Date.now(), type:'truncated_corridor_observed', swap:OPW.swapCount,
+          cut_mm:(window.__FUTURE_CORR_TRUNC&&window.__FUTURE_CORR_TRUNC.L)?+Number(window.__FUTURE_CORR_TRUNC.L.cutS).toFixed(1):null}); if(OPW.events.length>80) OPW.events.shift(); }catch(e){}
+      }
+      if(_corrTruncObs && _armStopObs && !OPW.stopSeenAt){
+        OPW.stopSeenAt=now;
+        try{ OPW.events.push({at:Date.now(), type:'left_arm_stopped_at_truncated_corridor', swap:OPW.swapCount,
+          cut_mm:(window.__FUTURE_CORR_TRUNC&&window.__FUTURE_CORR_TRUNC.L)?+Number(window.__FUTURE_CORR_TRUNC.L.cutS).toFixed(1):null,
+          tcp:(window.__OPERATOR_LEFT_SAFE_STOP&&window.__OPERATOR_LEFT_SAFE_STOP.tcp)||null}); if(OPW.events.length>80) OPW.events.shift(); }catch(e){}
+      }
+    }
+    if(phase==='approach'){
+      const k=Math.min(1,Math.max(0,(now-OPW.phaseT0)/OPW.approachMs));
+      eased=_opEase(k);
+      y=OPW.startY+(OPW.nearY-OPW.startY)*eased;
+      moving=k<1; yaw=0;
+      if(!OPW.triggered && y<=OPW.triggerY){
+        OPW.triggered=true; OPW.nearCount++;
+        _opTriggerAlarm(now);
+      }
+      if(k>=1){ OPW.phase='near'; OPW.phaseT0=now; phase='near'; y=OPW.nearY; moving=false; }
+    } else if(phase==='near'){
+      y=OPW.nearY; moving=false; yaw=0;
+      /* 停留条件: 至少 nearMs; 并且已经"看到截断半段安全通道 + 左臂停在通道尽头"后再保持 observeHoldMs 才离开;
+         没有动作/无证据时最多等 nearMaxMs 兜底, 不永久卡住. */
+      const _minOk=(now-OPW.phaseT0>=OPW.nearMs);
+      const _evOk=!!(OPW.corrSeenAt && OPW.stopSeenAt && _corrTruncObs &&
+        (now-OPW.stopSeenAt>=OPW.observeHoldMs));
+      const _maxOk=(now-OPW.phaseT0>=OPW.nearMaxMs);
+      if((_minOk && _evOk) || _maxOk){
+        const _nearElapsed=now-OPW.phaseT0;
+        OPW.phase='retreat'; OPW.phaseT0=now; phase='retreat';
+        try{ OPW.events.push({at:Date.now(), type:(_evOk?'operator_retreat_after_safe_stop_seen':'operator_retreat_timeout'),
+          swap:OPW.swapCount, near_ms:Math.round(_nearElapsed), stop_hold_ms:OPW.stopSeenAt?Math.round(now-OPW.stopSeenAt):0,
+          corr_seen:!!OPW.corrSeenAt, stop_seen:!!OPW.stopSeenAt}); if(OPW.events.length>80) OPW.events.shift(); }catch(e){}
+      }
+    } else if(phase==='retreat'){
+      const k=Math.min(1,Math.max(0,(now-OPW.phaseT0)/OPW.retreatMs));
+      y=OPW.nearY+(OPW.startY-OPW.nearY)*_opEase(k);
+      moving=k<1; yaw=OPW.idleYaw;
+      if(k>=1){
+        OPW.phase='idle'; OPW.phaseT0=now; phase='idle'; y=OPW.startY; moving=false; yaw=OPW.idleYaw;
+        if(OPW.latch) _opReleaseLatch('far');
+        _opResolveWaiters();
+      }
+    } else {
+      phase='idle'; y=OPW.startY; moving=false; yaw=OPW.idleYaw;
+    }
+    const hot=OPW.latch && (phase==='near' || (phase==='approach' && OPW.triggered));
+    _opUpdateBar(now, phase, y);
+    if(OPW.yawCur==null) OPW.yawCur=yaw;
+    else {
+      let d=yaw-OPW.yawCur;
+      if(d>Math.PI) d-=2*Math.PI; if(d<-Math.PI) d+=2*Math.PI;
+      OPW.yawCur += d*0.28;
+      if(Math.abs(d)<0.004) OPW.yawCur=yaw;
+    }
+    const swing = moving ? Math.sin(now*0.0095)*0.38 : 0;
+    const bob = moving ? Math.abs(Math.sin(now*0.0095))*10 : 0;
+    OPW.group.position.set(OPW.x, y, OPW.floorZ+bob);
+    OPW.group.rotation.z=OPW.yawCur;
+    const p=OPW.parts;
+    if(p.legL) p.legL.rotation.x = swing;
+    if(p.legR) p.legR.rotation.x = -swing;
+    if(p.armL){ p.armL.rotation.x = -swing*0.78; p.armL.rotation.y = 0.10; }
+    if(p.armR){ p.armR.rotation.x = swing*0.78; p.armR.rotation.y = -0.10; }
+    if(OPW.beacon){
+      OPW.beacon.visible=!!OPW.latch;
+      if(OPW.latch){
+        const pulse=0.75+0.25*Math.sin(now*0.012);
+        OPW.beacon.scale.setScalar(pulse);
+        if(OPW.beacon.material) OPW.beacon.material.opacity=0.55+0.45*pulse;
+      }
+    }
+    if(OPW.zoneMat) OPW.zoneMat.opacity = OPW.latch ? 0.26 : (phase==='approach' ? 0.16 : 0.09);
+    if(OPW.zoneEdgeMat) OPW.zoneEdgeMat.opacity = OPW.latch ? 0.9 : (phase==='approach' ? 0.65 : 0.45);
+    let lk='normal';
+    if(hot) lk='hot';
+    else if(OPW.latch) lk='latch';
+    else if(phase==='approach') lk='approach';
+    else if(phase==='retreat') lk='retreat';
+    _opLabelSet(lk);
+    const changed = !!force || moving || OPW.latch || phase!==OPW.lastPhase || OPW.lastY==null || Math.abs(OPW.lastY-y)>0.05;
+    OPW.lastY=y; OPW.lastPhase=phase;
+    if(changed){ try{ if(typeof draw==='function') draw(true); }catch(e){} }
+  }
+  window.__OPERATOR_GET_BLOCKER=function(){
+    if(!OPW.enabled || !OPW_PAGE) return null;
+    if(OPW.phase==='idle') return null;
+    const y=OPW.group?OPW.group.position.y:OPW.startY;
+    return {active:true, phase:OPW.phase, x:OPW.x, y:y,
+      z0:OPW.floorZ, z1:OPW.floorZ+OPW_SPEC.H,
+      radius:OPW.safeRadius, max_seg_mm:OPW.truncMaxMm, latch:!!OPW.latch};
+  };
+  window.__OPERATOR_STATUS=function(){
+    return {
+      enabled:OPW.enabled, page:OPW_PAGE,
+      phase:OPW.phase, active:OPW.phase!=='idle',
+      latch:!!OPW.latch, alarm_l:!!window.__OPERATOR_ALARM_L,
+      arm_safety_L:!!(window.__ARM_SAFETY&&window.__ARM_SAFETY.L),
+      swap_count:OPW.swapCount, near_count:OPW.nearCount, alarm_count:OPW.alarmCount,
+      operator_block_L:!!(window.__OPERATOR_GET_BLOCKER&&window.__OPERATOR_GET_BLOCKER()),
+      approach_ms:OPW.approachMs, near_ms:OPW.nearMs, retreat_ms:OPW.retreatMs,
+      observe_hold_ms:OPW.observeHoldMs, near_max_ms:OPW.nearMaxMs,
+      corr_seen:!!OPW.corrSeenAt, stop_seen:!!OPW.stopSeenAt,
+      corr_seen_age_ms:OPW.corrSeenAt?Math.round(performance.now()-OPW.corrSeenAt):null,
+      stop_seen_age_ms:OPW.stopSeenAt?Math.round(performance.now()-OPW.stopSeenAt):null,
+      left_safe_stop:(window.__OPERATOR_LEFT_SAFE_STOP||null),
+      safe_radius:OPW.safeRadius, trunc_max_mm:OPW.truncMaxMm,
+      x:OPW.x, startY:OPW.startY, nearY:OPW.nearY, floorZ:OPW.floorZ,
+      y:(OPW.group?+OPW.group.position.y.toFixed(1):null),
+      idle_yaw_deg:+(OPW.idleYaw*180/Math.PI).toFixed(1),
+      yaw_deg:+(OPW.yawCur*180/Math.PI).toFixed(1),
+      face_dir:OPW.group?[+Math.sin(OPW.yawCur).toFixed(3),+(-Math.cos(OPW.yawCur)).toFixed(3)]:null,
+      left_corridor:!!(window.__FUTURE_CORR_STATES&&window.__FUTURE_CORR_STATES.L),
+      right_corridor:!!(window.__FUTURE_CORR_STATES&&window.__FUTURE_CORR_STATES.R),
+      events:(OPW.events||[]).slice(-8)
+    };
+  };
+  window.__OPERATOR_ON_TRAY_SWAP=function(reason){
+    if(!OPW.enabled || !OPW_PAGE) return {ok:false, enabled:false, page:OPW_PAGE};
+    if(OPW.phase!=='idle'){
+      return {ok:true, coalesced:true, phase:OPW.phase, swap:OPW.swapCount};
+    }
+    OPW.phase='approach'; OPW.phaseT0=performance.now();
+    OPW.triggered=false; OPW.swapCount++;
+    OPW.corrSeenAt=0; OPW.stopSeenAt=0;
+    try{ window.__OPERATOR_LEFT_SAFE_STOP=null; window.__OPERATOR_LEFT_SAFE_STOP_LAST=null; }catch(e){}
+    OPW.labelKind=''; OPW.lastMsg='';
+    try{
+      OPW.events.push({at:Date.now(), type:'operator_tray_swap_approach_start', swap:OPW.swapCount, reason:String(reason||'tray_swap')});
+      if(OPW.events.length>80) OPW.events.shift();
+    }catch(e){}
+    _opTick(true);
+    return {ok:true, started:true, phase:OPW.phase, swap:OPW.swapCount};
+  };
+  window.__OPERATOR_WAIT_CLEAR=function(timeoutMs){
+    if(!OPW.enabled || !OPW_PAGE || OPW.phase==='idle') return Promise.resolve({ok:true, idle:true});
+    return new Promise(function(res){
+      let done=false;
+      const finish=function(v){ if(done) return; done=true; res(v); };
+      OPW.waiters.push(finish);
+      const ms=Math.max(1000, Math.min(15000, +timeoutMs||9000));
+      setTimeout(function(){ finish({ok:true, timeout:true, phase:OPW.phase, latch:!!OPW.latch}); }, ms);
+      if(OPW.phase==='idle') finish({ok:true, idle:true});
+    });
+  };
+  window.__OPERATOR_RESET=function(){
+    OPW.latch=false;
+    window.__OPERATOR_ALARM_L=false;
+    if(window.__ARM_SAFETY) window.__ARM_SAFETY.L=false;
+    OPW.phase='idle'; OPW.phaseT0=performance.now(); OPW.triggered=false;
+    OPW.corrSeenAt=0; OPW.stopSeenAt=0;
+    try{ window.__OPERATOR_LEFT_SAFE_STOP=null; }catch(e){}
+    OPW.labelKind=''; OPW.lastMsg=''; OPW.yawCur=OPW.idleYaw;
+    _opResolveWaiters();
+    if(OPW.enabled && OPW.group){
+      OPW.group.position.set(OPW.x, OPW.startY, OPW.floorZ);
+      OPW.group.rotation.z=OPW.idleYaw;
+      _opTick(true);
+    }
+    try{ if(typeof draw==='function') draw(true); }catch(e){}
+    return window.__OPERATOR_STATUS();
+  };
+  window.__OPERATOR_SET=function(enabled){
+    const on=!!enabled && OPW_PAGE;
+    OPW.enabled=on;
+    if(OPW.group) OPW.group.visible=on;
+    if(OPW.labelSpr) OPW.labelSpr.visible=on;
+    if(OPW.zone) OPW.zone.visible=on;
+    if(OPW.zoneEdge) OPW.zoneEdge.visible=on;
+    if(OPW.beacon) OPW.beacon.visible=false;
+    if(OPW.bar) OPW.bar.style.display=on?'block':'none';
+    if(!on){
+      OPW.latch=false; window.__OPERATOR_ALARM_L=false;
+      if(window.__ARM_SAFETY) window.__ARM_SAFETY.L=false;
+      OPW.phase='idle'; _opResolveWaiters();
+      OPW.labelKind=''; OPW.lastMsg='';
+    } else {
+      OPW.phase='idle'; OPW.phaseT0=performance.now(); OPW.triggered=false;
+      OPW.corrSeenAt=0; OPW.stopSeenAt=0;
+      try{ window.__OPERATOR_LEFT_SAFE_STOP=null; }catch(e){}
+      OPW.labelKind=''; OPW.lastMsg=''; OPW.yawCur=OPW.idleYaw;
+      _opTick(true);
+    }
+    try{ if(typeof draw==='function') draw(true); }catch(e){}
+    return {enabled:OPW.enabled, page:OPW_PAGE};
+  };
+  window.__OPERATOR_DEBUG={state:OPW, tick:_opTick,
+    trigger:function(){ return _opTriggerAlarm(performance.now()); },
+    clearLatch:function(){ _opReleaseLatch('debug'); },
+    startSwap:function(){ return window.__OPERATOR_ON_TRAY_SWAP('debug'); },
+    waitClear:function(ms){ return window.__OPERATOR_WAIT_CLEAR(ms); }};
+  if(OPW_PAGE){
+    try{
+      _opBuild();
+      OPW.enabled=true;
+      if(OPW.bar) OPW.bar.style.display='block';
+      OPW.group.position.set(OPW.x, OPW.startY, OPW.floorZ);
+      OPW.group.rotation.z=OPW.idleYaw;
+      _opLabelSet('normal');
+      _opTick(true);
+      OPW.timer=setInterval(function(){ try{ _opTick(false); }catch(e){} }, 80);
+    }catch(e){
+      try{ window.__OPERATOR_INIT_ERR=String((e&&e.stack)||e); }catch(_e){}
+    }
+  }
+})();
 function drawCorridor(d){
+  if(d && d.future){ _drawFutureCorridor(d); return; }
   corrClear();
   if(!d||!d.ok){ corrInfo('通道计算失败: '+((d&&d.err)||'?'), false);
     statEl.textContent='安全通道计算失败: '+((d&&d.err)||'?'); return; }
   CORR_LAST=d;
-  _corrBtn(true);
+  _applyCorrVisibility();
   if(PIT_ON) _applyPitFrom(d);
   const pts=d.path.map(q=>new THREE.Vector3(q[0],q[1],q[2]));
   const _camD = cam.position.distanceTo(pts[0]||new THREE.Vector3());
   const TUBE_R = Math.max(5.0, Math.min(34, _camD*0.0060));   // 紫色管比橙色货物轨迹粗一圈, 缩小视角也能看清边界
+  let tube=null, thin=null;
   if(pts.length>2){
     const curve=new THREE.CatmullRomCurve3(pts);
-    const tube=new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(900, pts.length*3), TUBE_R, 8, false),
+    tube=new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(900, pts.length*3), TUBE_R, 8, false),
       new THREE.MeshBasicMaterial({color:0x7c3aed, transparent:true, opacity:0.98,
         depthTest:false, depthWrite:false}));   // 关深度: 被料盘/模块挡住就看不见了
     tube.renderOrder=995; tube.userData={noFit:true}; CORR.add(tube);
-    const thin=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+    thin=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
       new THREE.LineBasicMaterial({color:0x6d28d9, depthTest:false, transparent:true}));
     thin.renderOrder=998; thin.userData={noFit:true}; CORR.add(thin);
   }
@@ -10050,6 +11286,7 @@ async function corrPlanPieceOnce(piece, tok){
 }
 function _corrPieceStart(piece){
   if(!piece || !CORR.children.length || _seqSel || PLAY.on) return;
+  if(CORR_LAST && CORR_LAST.future) return;   // 保留动作前预生成的真实轨迹安全通道, 不被 feed 通道覆盖
   if(!CORR_SIDE) CORR_SIDE=piece.side||'R';
   if((piece.side||'R')!==CORR_SIDE) return;
   corrPlanPieceOnce(piece, CORR_TOK);   // 一件一次: 完整通道
@@ -10057,41 +11294,11 @@ function _corrPieceStart(piece){
 window.__CORRLIVE=CORR_LIVE;
 window.__corrPlanPieceOnce=corrPlanPieceOnce;
 function on(id, fn){ const el=document.getElementById(id); if(el) el.onclick=fn; else console.warn('[scene] 按钮不存在:', id); }
-on('bCorr', async ()=>{
-  if(CORR.children.length){
-    CORR_TOK++;
-    corrLiveStop(); CORR_SIDE=null;
-    if(_seqSel){ try{ _seqSel.li.classList.remove('sel'); }catch(e){} _seqSel=null; }
-    corrClear(); _pitBtn(false); _setAttractor(null,null,null);
-    statEl.textContent='🛡 安全通道已收起'; draw(true); return;
-  }
-  const tok=++CORR_TOK;
-  CORR_AUTO_STEP=null;
-  _pitBtn(true);
-  let t=null;
-  if(_seqSel && _seqSel.step!=null){
-    t={side:_seqSel.side||'R', step:Math.max(0,(_seqSel.step|0)-1), frm:_seqSel.frm, to:_seqSel.to};
-    await showCorrTarget(t, tok);       // 动作行点选: 按该行起终点出通道
-    return;
-  }
-  if(PLAY.on && SIDES.length){
-    const sd=SIDES.find(x=>x.arm==='R')||SIDES[0];
-    let stp=null;
-    if(sd.kf && sd.kf.length){ const cur=sd.kf[Math.max(0,Math.min(sd.kf.length-1, sd.k|0))]; if(cur) stp=cur.step; }
-    if(stp==null){ const steps=((sd.plan||{}).steps)||[]; if(steps.length) stp=steps[0].i; }
-    await showCorrTarget(_corrTargetForStep(stp, sd.arm||'R'), tok);
-    return;
-  }
-  const act=_liveActForCorr();
-  if(act && act.piece){
-    CORR_SIDE=act.side||'R';
-    await corrPlanPieceOnce(act.piece, tok);   // 动作已在进行: 仍只按本件规划一次完整通道
-    return;
-  }
-  CORR_SIDE=null;
-  const sd=SIDES.find(x=>x.arm==='R')||SIDES[0];
-  // 当前工序是「后灰桌 → 前 tray」前后运动: 默认按最近一次上料类型 (红环直入 / 绿环经翻转电机)
-  await showFeedCorr(sd? (sd.arm||'R') : 'R', LAST_LOAD_KIND, tok);
+on('bCorr', ()=>{
+  CORR_VISIBLE = !CORR_VISIBLE;
+  _applyCorrVisibility();
+  try{ statEl.textContent = CORR_VISIBLE ? '🛡 安全通道: 显示' : '🛡 安全通道: 不显示'; }catch(e){}
+  try{ draw(true); }catch(e){}
 });
 on('bPit', ()=>{ _pitToggleHandler(); });
 { const _b=document.getElementById('bStop'); if(_b) _b.onclick=()=>{ PLAY_TOK++; _MIRROR_HOLD=performance.now(); try{ if(FLIPLOAD.on||REDLOAD.on) _flipAbort(); }catch(e){} parkCarried(); PLAY.on=false; PLAY.loop=false;
@@ -10305,7 +11512,7 @@ document.querySelectorAll('#btns .b[data-v]').forEach(b=>b.onclick=()=>setViewRa
     }
   }
 /* 复位场景 (原地, 不刷新页面/不动视角): 件全部回各自方盘(重新挂回盘内), 料盘回桌面, 车回原位 */
-async function resetScene(){ PLAY_TOK++; _MIRROR_HOLD=performance.now(); PLAN_RUN=null; try{ if(window.__TRACE_RESET) window.__TRACE_RESET(); }catch(e){}
+async function resetScene(){ PLAY_TOK++; _MIRROR_HOLD=performance.now(); PLAN_RUN=null; try{ if(window.__TRACE_RESET) window.__TRACE_RESET(); }catch(e){} try{ if(window.__FUTURE_CORR_CLEAR) window.__FUTURE_CORR_CLEAR(); }catch(e){} try{ if(window.__SAFETY_CLEAR_OBSTACLES) window.__SAFETY_CLEAR_OBSTACLES(true); }catch(e){} try{ if(window.__OPERATOR_RESET) window.__OPERATOR_RESET(); }catch(e){}
   const _savedHome={R:(ARMS.R?ARMS.R.q.slice():null), L:(ARMS.L?ARMS.L.q.slice():null)};
   try{ _flipAbort(); }catch(e){}
   try{
@@ -10944,6 +12151,7 @@ setTimeout(resize,150); setTimeout(resize,600);
   function _driveQ(side, qGoal, ms){
     return new Promise(function(res, rej){
       const arm=ARMS[side]; if(!arm) return rej(new Error(side+' 缺少机械臂'));
+      if(side==='L' && window.__ARM_SAFETY && window.__ARM_SAFETY.L) return rej(new Error('左臂安全联锁停车 (操作女工接近左桌)'));
       if(!Array.isArray(qGoal) || qGoal.length!==6 || qGoal.some(v=>!isFinite(+v))) return rej(new Error('joint q[6] invalid'));
       const q1=qGoal.map(Number), q0=arm.q.slice(), tok=(DRIVE_TOK[side]||0)+1;
       DRIVE_TOK[side]=tok; DRIVE_BUSY[side]=true;
@@ -10956,6 +12164,10 @@ setTimeout(resize,150); setTimeout(resize,600);
       if(dur<=4){ finish(true,false); return; }
       function step(now){
         if(DRIVE_TOK[side]!==tok){ finish(true,true); return; }
+        if(side==='L' && window.__ARM_SAFETY && window.__ARM_SAFETY.L){
+          if(DRIVE_TOK[side]===tok) DRIVE_BUSY[side]=false;
+          rej(new Error('左臂安全联锁停车 (操作女工接近左桌)')); return;
+        }
         const f=Math.min(1,Math.max(0,(now-t0)/dur)), e=f<0.5?2*f*f:1-Math.pow(-2*f+2,2)/2;
         arm.q=q0.map((v,i)=>v+(q1[i]-v)*e);
         updateArm(arm); try{draw();}catch(err){}
@@ -12430,10 +13642,11 @@ setTimeout(resize,150); setTimeout(resize,600);
   const nowEl=document.getElementById('wpNow');
   const hintEl=document.getElementById('wpHint');
   const chkAll=document.getElementById('wpAll');
-  const state={plan:null,entries:[],cur:-1,active:0,on:false,labels:true,all:false,sel:null,
+  const state={plan:null,entries:[],cur:-1,active:0,on:false,show:true,labels:true,all:false,sel:null,
     mode:'plan',pauseOn:false,paused:false,live:{side:'R',bySide:{R:[],L:[]},active:0,t:0,tag:'',seqMode:false,preloaded:{R:false,L:false}}};
   if(!panel||!btn||!sel||!listEl) return;
-  btn.classList.remove('on');
+  btn.classList.toggle('on', state.show);
+  try{ TRACE_GRP.visible=!!state.show; }catch(e){}
   function wpClearGrp(){
     while(WP_GRP.children.length){
       const o=WP_GRP.children.pop();
@@ -12502,7 +13715,8 @@ setTimeout(resize,150); setTimeout(resize,600);
   function wpRender(){
     wpClearGrp();
     const v=wpCurView();
-    WP_GRP.visible = !!(state.on && v);
+    try{ TRACE_GRP.visible=!!state.show; }catch(e){}
+    WP_GRP.visible = !!(state.show && v);
     if(!v){ return; }
     const wps=v.wps;
     /* 同坐标航点合并成一个标记 (如 approach/lift、over/retreat 坐标完全相同) */
@@ -12791,13 +14005,22 @@ setTimeout(resize,150); setTimeout(resize,600);
   sel.onchange=()=>{ if(sel.value!==''){ state.mode='plan'; state.cur=+sel.value; state.sel=null; state.active=0; wpRenderPanel(); wpRender(); wpTick(); } };
   document.getElementById('wpPrev').onclick=()=>wpUpdateCur(state.cur-1);
   document.getElementById('wpNext').onclick=()=>wpUpdateCur(state.cur+1);
-  document.getElementById('wpClose').onclick=()=>wpSetPanel(false);
+  document.getElementById('wpClose').onclick=()=>{
+    state.show=false; btn.classList.remove('on');
+    try{ TRACE_GRP.visible=false; }catch(e){}
+    wpSetPanel(false);
+  };
   { const bb=document.getElementById('wpBack'); if(bb) bb.onclick=()=>{
       state.mode='plan'; state.sel=null; wpRenderPanel(); wpRender(); wpTick();
   }; }
   btn.onclick=()=>{
-    if(!state.entries.length){ loadWpPlan(); return; }
-    wpSetPanel(!state.on);
+    state.show=!state.show;
+    btn.classList.toggle('on', state.show);
+    try{ TRACE_GRP.visible=!!state.show; }catch(e){}
+    wpRender();
+    try{ if(typeof draw==='function') draw(true); }catch(e){}
+    try{ if(typeof statEl!=='undefined' && statEl) statEl.textContent = state.show ? '🎯 轨迹航点: 显示轨迹' : '🎯 轨迹航点: 不显示轨迹'; }catch(e){}
+    if(state.show && !state.entries.length && !(state.live.bySide.R.length||state.live.bySide.L.length)){ loadWpPlan(); }
   };
   chkAll.onchange=()=>{ state.all=!!chkAll.checked; wpRender(); };
   { const pb=document.getElementById('wpPause'); if(pb) pb.onclick=()=>{
@@ -13486,6 +14709,37 @@ setTimeout(resize,150); setTimeout(resize,600);
       }
     } finally { REC_BUSY=false; }
   }
+  function _recCorrSnap(){
+    const out={};
+    try{
+      const states=window.__FUTURE_CORR_STATES||{};
+      ['R','L'].forEach(sd=>{
+        const st=states[sd];
+        if(!st || !Array.isArray(st.pts) || st.pts.length<2) return;
+        const pts=st.pts, n=pts.length, step=Math.max(1, Math.ceil(n/32));
+        const samp=[];
+        for(let i=0;i<n;i+=step){
+          const p=pts[i]; samp.push([Math.round(p[0]*10)/10, Math.round(p[1]*10)/10, Math.round(p[2]*10)/10]);
+        }
+        const lp=pts[n-1];
+        if(samp.length && (n-1)%step!==0) samp.push([Math.round(lp[0]*10)/10, Math.round(lp[1]*10)/10, Math.round(lp[2]*10)/10]);
+        out[sd]={corridor_id:st.corridor_id||null, n:n,
+          total_mm:Math.round((st.total||0)*10)/10,
+          progress_mm:Math.round((st.progress||0)*10)/10,
+          truncated:!!st.truncated, cut_mm:st.truncated_cut_mm||null,
+          hidden:!!st.hidden, pts:samp};
+      });
+    }catch(e){}
+    return out;
+  }
+  function _recSafetySnap(){
+    const out={};
+    try{ const st=window.__SAFETY_STATUS?window.__SAFETY_STATUS():null; if(st) out.safety=st; }catch(e){}
+    try{ const op=window.__OPERATOR_STATUS?window.__OPERATOR_STATUS():null;
+      if(op) out.operator={phase:op.phase, y:op.y, latch:!!op.latch, alarm_l:!!op.alarm_l,
+        corr_seen:!!op.corr_seen, stop_seen:!!op.stop_seen, left_safe_stop:op.left_safe_stop||null}; }catch(e){}
+    return out;
+  }
   function recTick(){
     if(!((STATE && STATE.on) || REC_FORCE)) return;
     if(!(REDLOAD.on || FLIPLOAD.on)) return;
@@ -13496,9 +14750,11 @@ setTimeout(resize,150); setTimeout(resize,600);
     let img=null;
     try{ img=window.__S.viewFrame('top',224,224); }catch(e){}
     if(typeof img!=='string' || !img.startsWith('data:')) return;
+    const ss=_recSafetySnap();
     REC_BUF.push({ep:(STATE&&STATE.ep)||1, ts:Date.now()/1000,
       R:{q:qR, tcp:tR, grip:((window.__SCENE_GRIP||{}).R)||0},
-      L:{q:qL, tcp:tL, grip:((window.__SCENE_GRIP||{}).L)||0}, img:img});
+      L:{q:qL, tcp:tL, grip:((window.__SCENE_GRIP||{}).L)||0},
+      corr:_recCorrSnap(), safety:ss.safety||null, operator:ss.operator||null, img:img});
     if(REC_BUF.length>=10) recFlush();
   }
   function recStart(){ if(!REC_TIMER) REC_TIMER=setInterval(()=>{ try{ recTick(); }catch(e){} }, 350); }
@@ -13552,7 +14808,9 @@ setTimeout(resize,150); setTimeout(resize,600);
   async function runTraySwap(){
     /* 教师模式 tray 装满后:
        ① 满 tray 自动移到红车顶部右侧空位 (世界 y=+550, 原 L 侧已删的垛位);
-       ② 再从红车左侧备料垛 (世界 y=-50, stacks.R) 取最上层 1 只空 tray 换到黄桌桌面中心. */
+       ② 再从红车左侧备料垛 (世界 y=-50, stacks.R) 取最上层 1 只空 tray 换到黄桌桌面中心.
+       换 tray 盘时操作女工接近一次并多停留 → 左臂规划到的安全通道被截断成一小段,
+       左臂走到截断尽头等待, 女工离开后恢复完整通道再继续; 右臂不受影响. */
     try{
       const full=TRAYBY_ID['R_tray1']||TRAYBY_ID['L_tray1'];
       if(!full || !CART3) return false;
@@ -13561,6 +14819,11 @@ setTimeout(resize,150); setTimeout(resize,600);
         statEl.textContent='教师 tray 已满，但红车左侧无空 tray 可换';
         return false;
       }
+      try{
+        if(typeof window.__OPERATOR_ON_TRAY_SWAP==='function'){
+          window.__OPERATOR_ON_TRAY_SWAP('tray_swap');
+        }
+      }catch(e){}
       const deskObj=TRAYS.find(x=>x.group===full)||TRAYS[0];
       const TT=(deskObj&&deskObj.size&&deskObj.size[2])||10;
       const home=(deskObj&&deskObj.pos)?deskObj.pos.slice():[530,250,5];
