@@ -386,6 +386,7 @@ B S²(`sphere`) / C S³(`su2`) / D S¹(`torus`) / E S¹(`torus`), C⇄(B,D) 用 
    uv 装 torch==2.6.0 会拉 4G nvidia-* 而且慢到超时, 白下 2G。
 7. 退化环境: 本机 `~/.venvs` 已被清理, 只有 `_cleanup_*` 里那份 site-packages 可用 ⇒ 训练/自检脚本
    一律走 `PYTHONPATH` 而不是 `source activate`。
+8. **Bishop 标架启用与归属（工程口径）**: `CorridorFrame` 默认 `FRAME_MODE='bishop'`；平行输运必须是真正的离散旋转输运（上一拍法向按 `T[i-1]→T[i]` 最小旋转转到新切平面后再正交化），不能只做 `n - dot(n,T)*T` 的投影；实测正交误差 0、最大扭转 0.5°/步、数据集 687 样本可建。几何库放 `VEH.5.435` 流形/安全通道服务，提供 `/space/manifold/.../frenet/project`、`/frenet/to_pose`（输入 corridor_id 或 waypoints + pose，Bishop 投影/反投影）；`VEH.5.437` 只挂 INTACT 微调入口 `/space/model/api/intact/chain/frenet`（`action=status|train`，train 后台 Popen 跑 `tools/run_frenet.sh`→`train_intact_frenet.py`，pid/日志落 `zmax_data/autolearn/frenet_service.{pid,log}`，不阻塞 8888）；不要把 `corridor_frenet.py` 本体塞进 LoRA 节点。下游 `VEH.5.438` 流形专家/动作头消费 `intact_frenet.pt` 的 `Δs/ΔdN/ΔdB/Δω`。只改服务源文件时 8888 import 缓存不会热更，必须等下次重启才对外生效；若正常 7 盘任务在跑，只改源码 + `py_compile` + 直调函数单测，**不要重启 8888**。
 
 ## 改动画布时
 六断言 + `_archive` 备份 + 剔除新增后逐条比对，见 `state-space-canvas-engineering`。

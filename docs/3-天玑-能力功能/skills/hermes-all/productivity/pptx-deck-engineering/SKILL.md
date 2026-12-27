@@ -20,6 +20,7 @@ metadata:
 - 用户说「这家公司/这几个公司整理成一页」要按某个现有 pptx 页的风格做。
 - 要在这份 pptx 的某页增/删/重排一个条目（估值榜、对比页、图表页）。
 - 要把一份竞品分析/汇报里的多家公司展开成逐家一页的可编辑 deck。
+- 无客户模板，要出一本讲 方案/算法/实测 的内部技术说明册（深色工程风）⇒ 直接走 §G。
 
 ## 铁律
 - **原件只读**：编辑结果另存新版本名（`xxx_v3-2.pptx`），不覆盖用户给的原件。目录里有 `~$xxx.pptx` 锁文件 = 文件正被打开，更不能写同名。
@@ -63,6 +64,30 @@ metadata:
 - 多页用 PIL 拼 4 列、每页 600×338 缩略 sheet 给 vision 一次扫完，再对可疑页放大。
 - 形状越界程序化校验：`left>=0, top>=0, left+width<=W, top+height<=H`（满幅背景/竖色条加白名单）。
 
+## G. 无模板从零建「内部技术说明册」（深色工程风）
+
+没有客户模板、要出一本讲**方案/算法/实测**的内部技术说明册时：
+
+1. **别自己配一套深色 palette —— 先找同仓库最近一本同款册的生成器把 palette + helper 抄过来**（本项目定式：
+   `BG 0b1118 / PANEL 121a24 / PANEL2 16212d / WHITE e8f1f8 / MUTED 93a6b8 / DIM 6b7f93 /
+   CYAN 22d3ee / GREEN 34d399 / PURPLE a78bfa / PINK f472b6 / AMBER fbbf24 / LINE 2a3a4d`，
+   表头填充 `152a3a`、隔行 `101822`、代码块 `0d151e`、字体 `Microsoft YaHei`、页 13.333×7.5）。
+   helper 集（`tb/rect/pill/header/bullets/add_table/arrow/flowbox/code_block`）与 10 页骨架见
+   `references/dark-tech-deck-kit.md`。
+2. 🔴 **「实测判据」列里的每个数都要先用十行脚本对当前代码真跑一次再写**：凭印象写容易错在量级位
+   （正交误差 4.6e-16 被写成 2.2e-16、采样点 2218 写成 2044、往返 rot 写 0.0000° 实为 1e-6°）。
+3. 🔴 **真源自述的元数据也会错**：轨迹 json 的 `src` 写着「30 Hz 真值」而 `t` 差中位 0.068 s（≈14.7 Hz），
+   三段轨迹分别是 0.068 / 0.10 s。**帧率、时长一律按 `t` 差中位现算**，别抄 meta 字符串；标题里的「30 Hz」就是这么被打回的。
+4. **接口表的签名一律 `read_file` 源码抄，不凭记忆**：`project()` 返回 **dict**（`s/d_T/d_N/d_B/omega/p_ref/R_ref`）不是五元组，
+   `clip_step(ds, d_N, d_B)` 收 3 个标量返回 3 元组 —— 按记忆写会整表错，而 pptx 不会报错。
+5. **5 折/汇总数字从 `reports/*.json` 读进生成器**（`json.load` 直接进表），不手打均值；`dir_consistency`、`latent_std` 这类也从
+   各折 json 现算均值再写进脚注。
+6. **表格撑高撞下方卡片/代码块时的修法（都踩过）**：`add_table` 的 `row_h` 是最小值，长文案折行后整表变高 ⇒
+   同时压 `font_size` 与 `row_h`（0.44→0.38）**并**把下方 code 块/卡片 y 下移 0.2in；首版留 0.15in 缝一定撞。
+   改完只重出改动页（`pdftoppm -f N -l N`）复检。
+7. 生成器常落在被 `.gitignore` 排除的 `reports/` 里 ⇒ `cp` 到 `tools/build_<主题>_deck.py` 再提交，pptx 成品留在 `reports/` 不入库。
+
 ## 参考
+- `references/dark-tech-deck-kit.md`：深色技术说明册 palette + helper 集 + 10 页骨架 + 数字自验配方。
 - `references/jiuwu-page-shape-map.md`：玖物.pptx 单页 55 个形状索引表 + 字号/色值 + 容量上限。
 - `scripts/pptx_clone_slide.py`：clone_slide / fill_text 可直接 import。
