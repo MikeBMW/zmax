@@ -12114,6 +12114,23 @@ document.querySelectorAll('#btns .b[data-v]').forEach(b=>b.onclick=()=>setViewRa
       tick();
     } else {
       _b7set(IS_STATE_PAGE?'融合 7 盘':'7盘摆盘', false);
+      /* 手动刷新(不是点按钮触发的自动开跑): 若上一轮融合/教师流程还在调度, 先把它停掉,
+         否则服务端 runtime 会继续给新页面下发中段指令 ⇒ 刷新后看起来永远回不到初始状态。 */
+      setTimeout(async ()=>{
+        try{
+          const _S=(window.__STATE_GET&&window.__STATE_GET())||null;
+          if(_S && _S.on && typeof window.__TEACHER_STOP==='function') window.__TEACHER_STOP();
+        }catch(e){}
+        try{
+          const r=await fetch('/space/state-space/runtime',{cache:'no-store'});
+          const j=await r.json(); const job=(j&&j.job)||{};
+          if(job.running===true){
+            await fetch('/space/state-space/runtime/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({abort_scene:true})});
+            try{ window.__TEACHER_STATUS={on:false,phase:'idle',action:'已刷新复位'}; }catch(e){}
+            try{ statEl.textContent='页面已刷新 → 已停止上一轮融合流程, 场景回到初始状态 (要再跑请点「'+(IS_STATE_PAGE?'融合 7 盘':'7盘摆盘')+'」)'; }catch(e){}
+          }
+        }catch(e){}
+      }, 350);
       setTimeout(()=>{ const t=window.__TEACHER_STATUS||{}; if(t.on){ if(!_syncTimer) _syncTimer=setInterval(_syncLocal,500); _syncLocal(); } }, 1200);
     }
   }
