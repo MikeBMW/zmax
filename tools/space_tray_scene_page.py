@@ -9787,7 +9787,7 @@ window.__QJUMPS=[];
             role:(window.__SCENE_ROLE||''), passive:!!window.__SCENE_PASSIVE, hmi:!!window.__HMI_WATCH,
             vis:document.visibilityState, cli:(window.__SCENE_CLIENT||''),
             ap:ap.ms!=null?{ok:ap.ok,ms:ap.ms,err:(ap.err||null)}:null,
-            st:st.ms!=null?{ok:st.ok,ms:st.ms,err:(st.err||null)}:null};
+            st:st.ms!=null?{ok:st.ok,ms:st.ms,err:(st.err||null)}:null, fin:(window.__FIN||0), ft:(window.__FT||[]).filter(function(x){return x.ms>=300||x.err;}).slice(-4)};
         }catch(e){return {e:String((e&&e.message)||e)};}})()};
       const im=new Image(); im.src='/space/tray/scene/beat?d='+encodeURIComponent(JSON.stringify(d))+'&t='+Date.now();
     }catch(e){}
@@ -12421,6 +12421,27 @@ new ResizeObserver(()=>{ resize();
 }).observe(host);
 setTimeout(resize,150); setTimeout(resize,600);
 
+/* ── fetch 计时仪表: 最近 12 次 fetch (URL 尾段/耗时/状态/在途数) 随心跳上报, 定位谁把连接池/GIL 堵住 ── */
+(function(){
+  try{
+    const _f0=window.fetch?window.fetch.bind(window):null; if(!_f0) return;
+    window.__FT=[]; window.__FIN=0;
+    window.fetch=function(u,o){
+      const uu=String((u&&u.url)||u||'').replace(location.origin,'');
+      const t0=performance.now(); window.__FIN=(window.__FIN||0)+1;
+      const _push=function(rec){ try{ window.__FT.push(rec); if(window.__FT.length>12) window.__FT.shift(); }catch(e){} };
+      return _f0(u,o).then(function(r){
+        window.__FIN=Math.max(0,(window.__FIN||1)-1);
+        _push({u:uu.slice(-34), ms:Math.round(performance.now()-t0), s:r.status, at:Date.now()});
+        return r;
+      }, function(e){
+        window.__FIN=Math.max(0,(window.__FIN||1)-1);
+        _push({u:uu.slice(-34), ms:Math.round(performance.now()-t0), err:String((e&&e.name)||e).slice(0,20), at:Date.now()});
+        throw e;
+      });
+    };
+  }catch(e){}
+})();
 /* ───────── 状态空间 → 场景实时驱动通道 (VEH.5.271 动作执行器 / VEH.5.522 总调度) ─────────
    页面轮询 /space/tray/scene/cmd.json?since=N; 收到指令立即执行并 cmd_ack.
    kind=joint|tcp: 直接写 ARMS[side].q (rAF 插值, 不瞬移, 不经过预录关键帧).
@@ -13820,11 +13841,7 @@ setTimeout(resize,150); setTimeout(resize,600);
     throw new Error('unknown cmd kind: '+kind);
   }
   async function _pollCmd(){
-    if(LAST.busy){
-      if(!LAST.busyAt) LAST.busyAt=Date.now();
-      if(Date.now()-LAST.busyAt < 6000) return;
-      window.__POLLSTUCK=(window.__POLLSTUCK||0)+1;   /* 上一条指令卡住 >6s: 强制复位, 不让后续指令全堵死 */
-    }
+    if(LAST.busy) return;   /* 取命令的 fetch 本身有 2.5s 超时, 不会永久堵住; 执行长指令期间本来就不轮询 */
     LAST.busy=true; LAST.busyAt=Date.now(); window.__POLLB=1;
     try{
       let _ac=null, _tm=null;

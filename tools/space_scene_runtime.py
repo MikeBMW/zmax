@@ -759,6 +759,12 @@ def _flow_worker(job_id, payload):
                     rec["err"] = r.get("err") or "rule failed"
                 _fusion_record(job_id, rec)
                 fus_pending = None
+            if not r.get("ok") and ("cancel" in str(r.get("err") or "").lower()):
+                # 场景页收到停止指令 (用户点停止 / VEH.5.271 stop cmd): 按正常停止收口, 不报 error
+                _flow_log(job_id, "⏹ 场景页停止指令打断上料 (cancel=%s): 流程按停止结束" % (r.get("err") or ""))
+                _flow_update(job_id, running=False, ok=False, phase="stopped",
+                             error="stopped: scene page cancel", finished_at=_now_iso())
+                return
             if not r.get("ok"):
                 # 尝试先看是否有空盘可换 (方盘空但 runAltPiece 返回 false 的边缘)
                 st2 = _flow_action(job_id, "scene_state", {}, timeout=20)
