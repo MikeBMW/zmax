@@ -2699,7 +2699,9 @@ window.__MARVIN_FOLLOW=function(oldArm){
   if(dLast<0.2 && rig.lastT && now-rig.lastT<50) return;   // 目标基本没动: 不重算
   if(rig.lastT && now-rig.lastT<16) return;                // ≤60Hz, 且不吞目标(下一帧再来)
   rig.last=tgt.slice(); rig.lastT=now;
-  /* 热启动(上一帧关节为种子) 小步迭代跟手; 只在误差大时才加迭代, 不再每帧 12(+60) 次 */
+  /* 热启动(上一帧关节为种子)小步迭代跟手; 误差大就在同一分支上继续加迭代.
+     绝不回退到 mvSeedQ(初始构型) 种子: 远伸(后桌)时两族 IK 解并存, 用初始种子重解会切分支
+     → 7轴臂视觉上"跳回初始位姿再跳回", 即老倪看到的瞬移. */
   const _t=performance.now();
   let q=mvSolveIK(rig,tgt,rig.q,4);
   let e=mvErrFor(rig,q,tgt);
@@ -2707,15 +2709,17 @@ window.__MARVIN_FOLLOW=function(oldArm){
   if(e.perr>6 || e.rerr>0.04){
     fb=1;
     q=mvSolveIK(rig,tgt,q,14); e=mvErrFor(rig,q,tgt);
-    if(e.perr>12 || e.rerr>0.10){
-      const seed=mvSeedQ(rig.side);
-      if(seed){ const q2=mvSolveIK(rig,tgt,seed,40); const e2=mvErrFor(rig,q2,tgt); if(e2.cost<e.cost){ q=q2; e=e2; } }
-    }
+    if(e.perr>12 || e.rerr>0.10){ q=mvSolveIK(rig,tgt,q,30); e=mvErrFor(rig,q,tgt); }
   }
+  /* 同分支连续性闸: 单次更新任一关节变化 ≤0.35rad, 超了按比例缩(慢一帧追, 不瞬移) */
+  let _md=0; for(let j=0;j<7;j++) _md=Math.max(_md,Math.abs(q[j]-rig.q[j]));
+  let snap=0;
+  if(_md>0.35){ snap=1; const kk=0.35/_md; q=rig.q.map((v,j)=>v+(q[j]-v)*kk); }
   rig.q=q;
   mvApply(rig);
-  const st=window.__MVST=window.__MVST||{n:0,fb:0,ms:0};
-  st.n++; if(fb) st.fb++; st.ms+=(performance.now()-_t);
+  const st=window.__MVST=window.__MVST||{n:0,fb:0,ms:0,snap:0};
+  st.n++; if(fb) st.fb++; if(snap) st.snap++; st.ms+=(performance.now()-_t);
+  st.pe=+e.perr.toFixed(1); st.re=+e.rerr.toFixed(3);
 };
 
 /* ─────────── Marvin Pro 机器人 (CCS-809 双臂 · 最新 /space/marvinpro 外形) ─────────── */
@@ -7402,6 +7406,7 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
   const _curQ=arm.q.slice();
   const _mism=_armQMaxDiff(_curQ, qs[0]);
   let _bridgeN=0;
+  if(_mism>0.35){ try{ window.__QJ_REC&&window.__QJ_REC(ctx.side==='R'?0:1,_mism,1,_curQ,qs[0],'BRIDGE_MISM '+(opts.tag||'')); }catch(e){} }
   if(_mism>0.0015){
     const _n=Math.min(100, Math.max(4, Math.ceil(_mism/0.012)));
     const _pre=[];
@@ -9704,6 +9709,25 @@ window.__QJUMPS=[];
         act:((window.__TEACHER_STATUS||{}).action||'').slice(0,60),st:String(st||'').slice(0,300)};
       window.__QJUMPS.push(j); if(window.__QJUMPS.length>24) window.__QJUMPS.shift();
     };
+    window.__QJ_REC=rec;
+    /* 7轴 Marvin 臂 IK 分支跳变取证: 8ms 采样 rig.q, 任一关节>0.45rad 记下 */
+    const _mvSeen={};
+    setInterval(function(){
+      try{
+        const rigs=window.__MARVIN; if(!rigs) return;
+        ['R','L'].forEach(function(sd){
+          const rig=rigs[sd]; if(!rig||!rig.q) return;
+          const prev=_mvSeen[sd], cur=Array.from(rig.q);
+          if(prev){ let d=0; for(let j=0;j<7;j++) d=Math.max(d,Math.abs(cur[j]-prev[j]));
+            if(d>0.45){ const jj={t:Math.round(performance.now()),side:'mv'+sd,d:+d.toFixed(3),dt:8,
+              from:prev.map(function(x){return +x.toFixed(2);}),to:cur.map(function(x){return +x.toFixed(2);}),
+              act:((window.__TEACHER_STATUS||{}).action||'').slice(0,60),st:'marvin rig.q snap'};
+              window.__QJUMPS.push(jj); if(window.__QJUMPS.length>24) window.__QJUMPS.shift(); }
+          }
+          _mvSeen[sd]=cur;
+        });
+      }catch(e){}
+    }, 8);
     [0,1].forEach(function(i){
       const a=arms[i]; let cur=Array.from(a.q);
       try{ delete a.q; }catch(e){}
@@ -9764,7 +9788,7 @@ window.__QJUMPS=[];
         plan:(PLAN_RUN?(((PLAN_RUN.round&&PLAN_RUN.round.steps_per_side)||{}).R+'/'+((PLAN_RUN.round&&PLAN_RUN.round.steps_per_side)||{}).L):'none'),
         nstep:(SIDES&&SIDES[0]?SIDES[0].k:null), err:_ERRLOG.slice(-3), fetchN:_FETCH_N, w:innerWidth, h:innerHeight,
         qj:(window.__QJUMPS||[]).slice(-4),
-        mv:(function(){var s=window.__MVST; return s?{n:s.n,fb:s.fb,ms:+(s.ms/Math.max(1,s.n)).toFixed(2)}:null;})()};
+        mv:(function(){var s=window.__MVST; return s?{n:s.n,fb:s.fb,snap:s.snap,ms:+(s.ms/Math.max(1,s.n)).toFixed(2),pe:s.pe,re:s.re}:null;})()};
       const im=new Image(); im.src='/space/tray/scene/beat?d='+encodeURIComponent(JSON.stringify(d))+'&t='+Date.now();
     }catch(e){}
   }, 3000);
