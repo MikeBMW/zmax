@@ -2667,41 +2667,18 @@ function mvPlaceTool(rig){
   oa.mod.rotation.set(0,0,0);
 }
 window.__MARVIN_FOLLOW=function(oldArm){
+  /* 7轴 Marvin 臂 = 旧臂 TCP 的连续数值 IK 跟随。无 rest 姿态、无闲置回位、无初始构型种子:
+     每段动作只是同一连续轨迹的下一小段, 绝不"跳回初始点"。 */
   const rigs=window.__MARVIN; if(!rigs) return;
   const rig=rigs[oldArm.name]; if(!rig || !oldArm.tcp) return;
   rig.oldArm=oldArm;
   mvPlaceTool(rig);
-  let tgt=mvTargetLocal(oldArm, rig.rob, rig.side);
-  if(!rig.homeXYZ) rig.homeXYZ=[tgt[0],tgt[1],tgt[2]];
-  const rest=mvRestTarget(rig.side);
-  const isHome=oldArm.q&&oldArm.q0&&oldArm.q.every((v,i)=>Math.abs(v-(oldArm.q0[i]||0))<0.06);
-  /* 静止位姿只在 TCP 三维都贴近 home 时显示: 原来只看 XY<45mm, 前桌取放件 XY 常落在该圆内
-     → 7轴臂被钉在 rest 姿态不动, 离开圆才"好久才更新过来" */
-  const nearHome=Math.hypot(tgt[0]-rig.homeXYZ[0], tgt[1]-rig.homeXYZ[1], tgt[2]-rig.homeXYZ[2])<45;
-  const isRest=isHome || nearHome;
-  const goRest=()=>{
-    rig.restActive=true; rig.last=rest.slice(); rig.lastT=0;
-    const seed=mvSeedQ(rig.side)||rig.q;
-    rig.q=mvSolveIK(rig,rest,seed,40);
-    mvApply(rig);
-  };
-  if(isRest){
-    if(rig.restTimer){ clearTimeout(rig.restTimer); rig.restTimer=null; }
-    if(rig.restActive) return;
-    goRest();
-    return;
-  }
-  rig.restActive=false;
-  if(!rig.restTimer) rig.restTimer=setTimeout(()=>{ rig.restTimer=null; if(!rig.restActive) goRest(); }, 1500);
-  tgt=mvClampTarget(tgt, rig.side);
+  let tgt=mvClampTarget(mvTargetLocal(oldArm, rig.rob, rig.side), rig.side);
   const now=performance.now();
   const dLast=rig.last?Math.hypot(tgt[0]-rig.last[0],tgt[1]-rig.last[1],tgt[2]-rig.last[2]):1e9;
   if(dLast<0.2 && rig.lastT && now-rig.lastT<50) return;   // 目标基本没动: 不重算
   if(rig.lastT && now-rig.lastT<16) return;                // ≤60Hz, 且不吞目标(下一帧再来)
   rig.last=tgt.slice(); rig.lastT=now;
-  /* 热启动(上一帧关节为种子)小步迭代跟手; 误差大就在同一分支上继续加迭代.
-     绝不回退到 mvSeedQ(初始构型) 种子: 远伸(后桌)时两族 IK 解并存, 用初始种子重解会切分支
-     → 7轴臂视觉上"跳回初始位姿再跳回", 即老倪看到的瞬移. */
   const _t=performance.now();
   let q=mvSolveIK(rig,tgt,rig.q,4);
   let e=mvErrFor(rig,q,tgt);
@@ -2711,10 +2688,10 @@ window.__MARVIN_FOLLOW=function(oldArm){
     q=mvSolveIK(rig,tgt,q,14); e=mvErrFor(rig,q,tgt);
     if(e.perr>12 || e.rerr>0.10){ q=mvSolveIK(rig,tgt,q,30); e=mvErrFor(rig,q,tgt); }
   }
-  /* 同分支连续性闸: 单次更新任一关节变化 ≤0.35rad, 超了按比例缩(慢一帧追, 不瞬移) */
+  /* 连续性闸: 单次更新任一关节变化 ≤0.35rad; 超了等比缩, 下一帧继续追 — 只慢不跳 */
   let _md=0; for(let j=0;j<7;j++) _md=Math.max(_md,Math.abs(q[j]-rig.q[j]));
   let snap=0;
-  if(_md>0.35){ snap=1; const kk=0.35/_md; q=rig.q.map((v,j)=>v+(q[j]-v)*kk); }
+  if(_md>0.35){ snap=1; const kk=0.35/_md; const base=rig.q.slice(); q=base.map(function(v,j){ return v+(q[j]-v)*kk; }); }
   rig.q=q;
   mvApply(rig);
   const st=window.__MVST=window.__MVST||{n:0,fb:0,ms:0,snap:0};
@@ -2896,14 +2873,13 @@ async function buildMarvinRobot(){
         if(/Arm_[LR]9_Link\.STL$/i.test(String(names[i]||''))) mesh.visible=false;
         ROB.add(mesh); rig.parts[i]=mesh;
       });
-      /* 初始姿态: 以蓝图自然姿态为种子解算 M6S 待命位 (旧臂收起位不跟随) */
-      const tgt=mvRestTarget(side);
+      /* 初始姿态: 以蓝图自然姿态为种子, 直接解到旧臂当前 home TCP (起手即对齐, 不从 rest 甩过来) */
       const oa0=ARMS[key];
-      if(oa0 && oa0.tcp) rig.homeXY=[oa0.tcp[0]-ROB.position.x, oa0.tcp[1]-ROB.position.y];
+      const tgt=(oa0 && oa0.tcp)?mvClampTarget(mvTargetLocal(oa0,ROB,side),side):mvRestTarget(side);
       const poseDeg=(MARVIN_GEOM.pose&&(side==='left'?MARVIN_GEOM.pose.left_deg:MARVIN_GEOM.pose.right_deg))||[];
       rig.q=poseDeg.length===7?poseDeg.map(d=>d*Math.PI/180):rig.q;
       rig.q=mvSolveIK(rig,tgt,rig.q,80);
-      rig.last=tgt;
+      rig.last=tgt; rig.lastT=0;
       mvApply(rig);
       window.__MARVIN[key]=rig;
     }
