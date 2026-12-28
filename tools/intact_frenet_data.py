@@ -24,6 +24,10 @@ TRAJS = [
     os.path.join(ROOT, "zmax_data", "rokae_sdk", "real_traj_teach.json"),
     os.path.join(ROOT, "zmax_data", "traj_phase", "phase251_20261124", "geo_raw.json"),
 ]
+# 550C 自主闭环自采集数据 (见 tools/frenet_self_loop.py): 冒号分隔的额外轨迹文件
+_EXTRA = [p for p in (os.environ.get("FRENET_EXTRA_TRAJS") or "").split(":") if p]
+if _EXTRA:
+    TRAJS = TRAJS + _EXTRA
 
 
 def _quat_to_R(q):
