@@ -9684,6 +9684,67 @@ window.addEventListener('unhandledrejection', function(e){
   if(_ERRLOG.length>6) _ERRLOG.shift();
 });
 let _FETCH_N=0;
+/* 机械臂瞬移取证 (内置, 只读观测, 不改动作): 包装 arm.q 赋值 + 8ms 采样,
+   任何单帧关节跳变(>0.175rad 超过硬限幅0.16 或速度>7rad/s)都记下调用栈, 随 3s 心跳上报服务端。 */
+window.__QJUMPS=[];
+(function armJumpWatch(){
+  function init(){
+    try{
+      const arms=(window.__S&&window.__S.arms); if(!arms||!arms[0]||!arms[1]) return;
+      const lastT=[performance.now(),performance.now()];
+      const lastQ=[Array.from(arms[0].q),Array.from(arms[1].q)];
+    const rec=function(i,d,dt,from,to,st){
+      const j={t:Math.round(performance.now()),side:(i===0?'R':'L'),d:+d.toFixed(3),dt:Math.round(dt),
+        from:from.map(function(x){return +x.toFixed(2);}),to:to.map(function(x){return +x.toFixed(2);}),
+        act:((window.__TEACHER_STATUS||{}).action||'').slice(0,60),st:String(st||'').slice(0,300)};
+      window.__QJUMPS.push(j); if(window.__QJUMPS.length>24) window.__QJUMPS.shift();
+    };
+    [0,1].forEach(function(i){
+      const a=arms[i]; let cur=Array.from(a.q);
+      try{ delete a.q; }catch(e){}
+      try{
+        Object.defineProperty(a,'q',{configurable:true, enumerable:true,
+          get:function(){ return cur; },
+          set:function(v){
+            const arr=Array.from(v); const now=performance.now(); let d=0;
+            for(let j=0;j<6;j++) d=Math.max(d,Math.abs(arr[j]-cur[j]));
+            const dt=Math.max(0.1, now-lastT[i]); lastT[i]=now; const sp=d/(dt/1000);
+            if(d>0.175 || (sp>7 && d>0.08)){
+              rec(i,d,dt,cur,arr,(new Error()).stack||'');
+            } else {
+              /* 教师运行中、但该侧没有进行中的实时动作(_flipArmTo)时, 任何把臂拉向 q0(初始位姿) 的写入都要留证 */
+              try{
+                const ts=window.__TEACHER_STATUS||{};
+                const sdName=(i===0?'R':'L');
+                const LA=(window.__LIVE_ARMS&&window.__LIVE_ARMS[sdName])||null;
+                const age=LA?(performance.now()-(LA.t||0)):1e9;
+                if(ts.on && age>400){
+                  const q0=arms[i].q0;
+                  if(q0){
+                    let d0=0,d1=0;
+                    for(let j=0;j<6;j++){ d0=Math.max(d0,Math.abs(cur[j]-q0[j])); d1=Math.max(d1,Math.abs(arr[j]-q0[j])); }
+                    if(d1<d0-0.004) rec(i,d,dt,cur,arr,'TOWARD_HOME(no-live) '+(new Error()).stack||'');
+                  }
+                }
+              }catch(e){}
+            }
+            cur=arr.slice();
+          }});
+      }catch(e){}
+    });
+    setInterval(function(){
+      for(let i=0;i<2;i++){
+        const q=Array.from(arms[i].q); const prev=lastQ[i]; let d=0;
+        for(let j=0;j<6;j++) d=Math.max(d,Math.abs(q[j]-prev[j]));
+        if(d>0.30) rec(i,d,8,prev,q,'sample8ms');
+        lastQ[i]=q;
+      }
+    }, 8);
+    }catch(e){}
+  }
+  var _tw=setInterval(function(){ if(window.__S&&window.__S.arms&&window.__S.arms[0]){ clearInterval(_tw); init(); } }, 200);
+  setTimeout(function(){ try{ clearInterval(_tw); }catch(e){} }, 15000);
+})();
 (function beatLoop(){
   setInterval(function(){
     try{
@@ -9696,7 +9757,8 @@ let _FETCH_N=0;
         stop:(window.__TEACHER_LAST_STOP||''),
         play:!!(PLAY&&PLAY.on), estop:(typeof ESTOP!=='undefined'&&!!ESTOP),
         plan:(PLAN_RUN?(((PLAN_RUN.round&&PLAN_RUN.round.steps_per_side)||{}).R+'/'+((PLAN_RUN.round&&PLAN_RUN.round.steps_per_side)||{}).L):'none'),
-        nstep:(SIDES&&SIDES[0]?SIDES[0].k:null), err:_ERRLOG.slice(-3), fetchN:_FETCH_N, w:innerWidth, h:innerHeight};
+        nstep:(SIDES&&SIDES[0]?SIDES[0].k:null), err:_ERRLOG.slice(-3), fetchN:_FETCH_N, w:innerWidth, h:innerHeight,
+        qj:(window.__QJUMPS||[]).slice(-4)};
       const im=new Image(); im.src='/space/tray/scene/beat?d='+encodeURIComponent(JSON.stringify(d))+'&t='+Date.now();
     }catch(e){}
   }, 3000);
