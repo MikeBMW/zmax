@@ -2822,9 +2822,12 @@ window.__MARVIN_FOLLOW=function(oldArm){
   if(dd>lim && dd>1e-6){ const k=lim/dd; rig.tgtF[0]+=dx*k; rig.tgtF[1]+=dy*k; rig.tgtF[2]+=dz*k; }
   else { rig.tgtF[0]=real[0]; rig.tgtF[1]=real[1]; rig.tgtF[2]=real[2]; }
   const tgt=rig.tgtF;
-  if(rig.last && rig.lastT && now-rig.lastT<8) return;
+  if(rig.last && rig.lastT && now-rig.lastT<8){ try{ mvPlaceTool(rig); }catch(e){} return; }
   const dLast=rig.last?Math.hypot(tgt[0]-rig.last[0],tgt[1]-rig.last[1],tgt[2]-rig.last[2]):1e9;
-  if(dLast<0.03 && rig.lastT && now-rig.lastT<40) return;
+  if(dLast<0.03 && rig.lastT && now-rig.lastT<40){
+    /* 只有上一解已收敛才省迭代; 否则继续迭代收敛(否则停顿点会残留上一帧滞后, 释放时模块悬空掉盘) */
+    if(rig.lastPe!=null && rig.lastPe<0.3 && (rig.lastRe==null || rig.lastRe<0.015)){ try{ mvPlaceTool(rig); }catch(e){} return; }
+  }
   rig.last=tgt.slice(); rig.lastT=now;
   const _t=performance.now();
   let q=mvSolveIK(rig,tgt,rig.q,8);
@@ -2838,7 +2841,7 @@ window.__MARVIN_FOLLOW=function(oldArm){
   /* 连续性闸: 单次更新任一关节变化 ≤0.5rad; 超了等比缩, 下一帧继续追 — 只慢不跳 */
   let _md=0; for(let j=0;j<7;j++) _md=Math.max(_md,Math.abs(q[j]-rig.q[j]));
   let snap=0;
-  if(_md>0.5){ snap=1; const kk=0.5/_md; const base=rig.q.slice(); q=base.map(function(v,j){ return v+(q[j]-v)*kk; }); }
+  if(_md>0.25){ snap=1; const kk=0.25/_md; const base=rig.q.slice(); q=base.map(function(v,j){ return v+(q[j]-v)*kk; }); }
   q=mvAvoidQ(rig,q,tgt);
   /* 目标基本静止时多迭代把残余毫米级误差收干净(取/放/翻面暂停点): 显示工具与真值 TCP 对齐, 模块不瞬移 */
   if(dd<0.05){
@@ -2851,6 +2854,9 @@ window.__MARVIN_FOLLOW=function(oldArm){
   }
   rig.q=q;
   mvApply(rig);
+  /* 关键: 解完立刻按当前 rig.q 重摆工具 → oa.dispTcp 是当前帧 FK, 不再落后一帧(慢帧时曾落后~90mm 导致悬空释放) */
+  try{ mvPlaceTool(rig); }catch(e){}
+  let _ee={perr:0,rerr:0};
   try{
     window.__MVS2=window.__MVS2||{R:null,L:null};
     const _oa=rig.oldArm;
@@ -2858,10 +2864,11 @@ window.__MARVIN_FOLLOW=function(oldArm){
     if(_oa && _oa.dispTcp && _oa.tcp){
       gap=+Math.sqrt(Math.pow(_oa.dispTcp[0]-_oa.tcp[0],2)+Math.pow(_oa.dispTcp[1]-_oa.tcp[1],2)+Math.pow(_oa.dispTcp[2]-_oa.tcp[2],2)).toFixed(2);
     }
-    const _ee=mvErrFor(rig,q,tgt);
+    _ee=mvErrFor(rig,q,tgt);
     window.__MVS2[rig.side]={pe:+_ee.perr.toFixed(2), re:+_ee.rerr.toFixed(3), fb:fb, snap:snap, gap:gap,
       clr:(window.__MVST&&window.__MVST.clr!=null)?window.__MVST.clr:null};
   }catch(e){}
+  rig.lastPe=+_ee.perr; rig.lastRe=+_ee.rerr;
   const st=window.__MVST=window.__MVST||{n:0,fb:0,ms:0,snap:0};
   st.n++; if(fb) st.fb++; if(snap) st.snap++; st.ms+=(performance.now()-_t);
   st.pe=+e.perr.toFixed(1); st.re=+e.rerr.toFixed(3);
@@ -6432,7 +6439,7 @@ async function _armAnim(gen,dur,fn,side){
 }
 /* 页面硬约束: 任何一帧机械臂关节变化都不得超过该上限 (≈6.9°/帧), 与刷新率/帧间隔无关;
    30fps 下 2.8rad/s×1.25 峰值 ≈0.116rad/帧, 该上限覆盖 969 UPH 播放速度且仍禁止瞬移. */
-const _ARM_MAX_DQ_FRAME=0.12;
+const _ARM_MAX_DQ_FRAME=0.09;
 const _ARM_GUARD={clamped:0, bridged:0, home:0, lastClamp:0};
 window.__ARM_GUARD=_ARM_GUARD;
 let _SMOOTH_ARMS_TOK=0;
@@ -7802,7 +7809,7 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
         const _nowMs=performance.now();
         const _dtF=_lastFrameMs? Math.max(0.004, Math.min(0.30, (_nowMs-_lastFrameMs)/1000)):0.016;
         _lastFrameMs=_nowMs;
-        const _capStep=Math.min(0.16, Math.max(_ARM_MAX_DQ_FRAME, peakSpeed*1.25*_dtF*1.25));
+        const _capStep=Math.min(0.10, Math.max(_ARM_MAX_DQ_FRAME, peakSpeed*1.25*_dtF*1.25));
         if(_jd>_capStep){
           const _s=_capStep/_jd;
           for(let j=0;j<6;j++) q[j]=arm.q[j]+(q[j]-arm.q[j])*_s;
@@ -7841,7 +7848,7 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
     const _dm=_armQMaxDiff(_qend, arm.q);
     if(_dm<=1e-3) break;
     const _tn=performance.now(), _tdt=Math.max(0.004, Math.min(0.30, (_tn-_tailPrev)/1000)); _tailPrev=_tn;
-    const _tcap=Math.min(0.16, Math.max(_ARM_MAX_DQ_FRAME, peakSpeed*1.25*_tdt*1.25));
+    const _tcap=Math.min(0.10, Math.max(_ARM_MAX_DQ_FRAME, peakSpeed*1.25*_tdt*1.25));
     const _s=Math.min(1,_tcap/_dm);
     const _q=arm.q.slice();
     for(let j=0;j<6;j++) _q[j]=arm.q[j]+(_qend[j]-arm.q[j])*_s;
