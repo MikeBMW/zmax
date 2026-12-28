@@ -29,7 +29,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-ROOT = "/home/ubuntu/zmax"
+ROOT = os.environ.get("ZMAX_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from lerobot.manifold.corridor_frenet import SIGMA_R, SIGMA_A, RATE_CAP_MM, F_GATE_N

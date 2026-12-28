@@ -14,7 +14,7 @@ import sys
 
 import numpy as np
 
-ROOT = "/home/ubuntu/zmax"
+ROOT = os.environ.get("ZMAX_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 from lerobot.manifold.corridor_frenet import CorridorFrame, rpy_to_R
 
