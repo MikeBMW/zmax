@@ -2598,6 +2598,7 @@ function mvSampleParts(rig){
   rig.samples=out; return out;
 }
 function mvClearQ(rig,q){
+  for(let j=0;j<7;j++) if(!isFinite(q[j])) return -1e6;
   mvRefreshObstacles();
   if(!MV_OBS.length) return 1e9;
   const r=mvCompute(rig,q); const smp=mvSampleParts(rig); const rp=rig.rob.position;
@@ -2651,13 +2652,15 @@ function mvNullVec(J){
   }
   const rhs=new Array(6); for(let a=0;a<6;a++) rhs[a]=J[a][6];
   const y=mvSolveLin(A,rhs,6);
+  for(let a=0;a<6;a++) if(!isFinite(y[a])) return null;
   const n=new Array(7);
   for(let j=0;j<7;j++){
     let acc=0; for(let a=0;a<6;a++) acc+=J[a][j]*y[a];
     n[j]=(j===6?1:0)-acc;
+    if(!isFinite(n[j])) return null;
   }
   let nn=0; for(let j=0;j<7;j++) nn+=n[j]*n[j]; nn=Math.sqrt(nn);
-  if(nn<1e-9) return null;
+  if(!isFinite(nn) || nn<1e-9) return null;
   return n.map(v=>v/nn);
 }
 function mvAvoidQ(rig,q,tgt){
@@ -2683,6 +2686,7 @@ function mvAvoidQ(rig,q,tgt){
           const er=mvErrFor(rig,trial,tgt);
           if(er.perr>1.2 || er.rerr>0.05) continue;
           const cc=mvClearQ(rig,trial);
+          if(!isFinite(cc) || cc>1e8) continue;
           if(cc>curC+0.3){ cur=trial; curC=cc; improved=true; }
         }
         if(curC>bestC){ bestQ=cur; bestC=curC; }
@@ -2703,6 +2707,7 @@ function mvAvoidQ(rig,q,tgt){
           const er=mvErrFor(rig,qs,tgt);
           if(er.perr>1.5 || er.rerr>0.06) continue;
           const cc=mvClearQ(rig,qs);
+          if(!isFinite(cc) || cc>1e8) continue;
           if(cc>bestC+1.0){ bestQ=qs; bestC=cc; }
           if(bestC>=18.0) break;
         }
@@ -2727,8 +2732,11 @@ function mvAvoidQ(rig,q,tgt){
     const sgn=proj>=0?1:-1;
     let q2=bestQ.map((v,j)=>Math.max(MV_LIM[j][0],Math.min(MV_LIM[j][1], v+sgn*n[j]*0.12)));
     q2=mvSolveIK(rig,tgt.slice(),q2,14);
-    { const er=mvErrFor(rig,q2,tgt); if(er.perr>1.2 || er.rerr>0.05) break; }
+    let _fin=true; for(let j=0;j<7;j++) if(!isFinite(q2[j])) _fin=false;
+    if(!_fin) break;
+    { const er=mvErrFor(rig,q2,tgt); if(!isFinite(er.perr) || er.perr>1.2 || er.rerr>0.05) break; }
     const c3=mvClearQ(rig,q2);
+    if(!isFinite(c3) || c3>1e8) break;
     if(c3>bestC+0.2){ bestQ=q2; bestC=c3; } else break;
   }
   if(st) st.clr=+bestC.toFixed(1);
@@ -2742,7 +2750,7 @@ function mvSolveLin(A,b,n){
     for(let r=c+1;r<n;r++) if(Math.abs(M[r][c])>Math.abs(M[piv][c])) piv=r;
     if(piv!==c){ const t=M[c]; M[c]=M[piv]; M[piv]=t; }
     const d=M[c][c];
-    if(Math.abs(d)<1e-14) continue;
+    if(!isFinite(d) || Math.abs(d)<1e-14) continue;
     for(let k=c;k<=n;k++) M[c][k]/=d;
     for(let r=0;r<n;r++){
       if(r===c) continue;
@@ -2750,7 +2758,7 @@ function mvSolveLin(A,b,n){
       for(let k=c;k<=n;k++) M[r][k]-=f*M[c][k];
     }
   }
-  return M.map(row=>row[n]);
+  return M.map(row=>{ const v=row[n]; return isFinite(v)?v:0; });
 }
 function mvErr(rig,q,target){
   const r=mvCompute(rig,q);
@@ -2892,7 +2900,11 @@ window.__MARVIN_FOLLOW=function(oldArm){
   let _md=0; for(let j=0;j<7;j++) _md=Math.max(_md,Math.abs(q[j]-rig.q[j]));
   let snap=0;
   if(_md>0.25){ snap=1; const kk=0.25/_md; const base=rig.q.slice(); q=base.map(function(v,j){ return v+(q[j]-v)*kk; }); }
+  { let _ok=Array.isArray(q)&&q.length===7; if(_ok) for(let j=0;j<7;j++) if(!isFinite(q[j])) _ok=false;
+    if(!_ok && rig.q && rig.q.length===7) q=rig.q.slice(); }
   q=mvAvoidQ(rig,q,tgt);
+  { let _ok=Array.isArray(q)&&q.length===7; if(_ok) for(let j=0;j<7;j++) if(!isFinite(q[j])) _ok=false;
+    if(!_ok && rig.q && rig.q.length===7) q=rig.q.slice(); }
   /* 目标基本静止时多迭代把残余毫米级误差收干净(取/放/翻面暂停点): 显示工具与真值 TCP 对齐, 模块不瞬移 */
   if(dd<0.05){
     const e2=mvErrFor(rig,q,tgt);
