@@ -2549,6 +2549,111 @@ function mvApply(rig){
   mvPlaceTool(rig);
   return r;
 }
+/* ── 7轴 Marvin 臂 vs 翻转电机 实体碰撞检查 + 零空间避障 (2026-12-28 右臂碰翻转电机) ──
+   障碍物 = 翻转电机各网格真实 AABB (排除 clampedModule); 臂 = 各部件 STL 采样点 (≤48 点/件);
+   每帧求最小间隙 mvClearQ; <6mm 时沿 TCP 位置雅可比的零空间用间隙梯度推开 (只动肘/腕冗余, 不改变 TCP 目标)。*/
+const MV_OBS=[]; const MV_OBS_T={t:0};
+function mvRefreshObstacles(force){
+  const now=performance.now();
+  if(!force && MV_OBS.length && now-MV_OBS_T.t<400) return;
+  MV_OBS_T.t=now; MV_OBS.length=0;
+  try{
+    if(typeof FLIP_UNITS==='undefined') return;
+    const bx=new THREE.Box3();
+    FLIP_UNITS.forEach(u=>{
+      const g=u.group; if(!g) return;
+      g.traverse(o=>{
+        if(!o.isMesh) return;
+        if(/^clampedModule/.test(o.name||'')) return;
+        bx.setFromObject(o); if(bx.isEmpty()) return;
+        MV_OBS.push({m:u.id, n:o.name||'', lo:bx.min.clone(), hi:bx.max.clone()});
+      });
+    });
+  }catch(e){}
+}
+function mvSampleParts(rig){
+  if(rig.samples) return rig.samples;
+  const out=[];
+  (rig.parts||[]).forEach((mesh,i)=>{
+    if(!mesh || !mesh.visible || !mesh.geometry || !mesh.geometry.attributes || !mesh.geometry.attributes.position){ out[i]=null; return; }
+    const pos=mesh.geometry.attributes.position; const n=pos.count; if(!n){ out[i]=null; return; }
+    const step=Math.max(1, Math.floor(n/48)); const pts=[];
+    for(let k=0;k<n;k+=step){ pts.push(pos.getX(k), pos.getY(k), pos.getZ(k)); }
+    out[i]=new Float32Array(pts);
+  });
+  rig.samples=out; return out;
+}
+function mvClearQ(rig,q){
+  mvRefreshObstacles();
+  if(!MV_OBS.length) return 1e9;
+  const r=mvCompute(rig,q); const smp=mvSampleParts(rig); const rp=rig.rob.position;
+  let mn=1e9, mvWorst=null; const v=new THREE.Vector3();
+  for(let i=0;i<smp.length;i++){
+    const pts=smp[i]; if(!pts) continue;
+    const M=r.parts[i]; if(!M) continue;
+    for(let k=0;k<pts.length;k+=3){
+      v.set(pts[k],pts[k+1],pts[k+2]).applyMatrix4(M).multiplyScalar(1000);
+      const x=v.x+rp.x, y=v.y+rp.y, z=v.z+rp.z;
+      for(let oi=0; oi<MV_OBS.length; oi++){
+        const o=MV_OBS[oi];
+        let d;
+        if(x>=o.lo.x&&x<=o.hi.x&&y>=o.lo.y&&y<=o.hi.y&&z>=o.lo.z&&z<=o.hi.z){
+          d=-Math.min(x-o.lo.x,o.hi.x-x,y-o.lo.y,o.hi.y-y,z-o.lo.z,o.hi.z-z);   // 穿入深度 (负)
+        } else {
+          const qx=Math.min(Math.max(x,o.lo.x),o.hi.x), qy=Math.min(Math.max(y,o.lo.y),o.hi.y), qz=Math.min(Math.max(z,o.lo.z),o.hi.z);
+          const dx=x-qx, dy=y-qy, dz=z-qz;
+          d=Math.sqrt(dx*dx+dy*dy+dz*dz);
+        }
+        if(d<mn){ mn=d; mvWorst={part:i+1, box:(o.m||'')+':'+(o.n||''), d:+d.toFixed(1)}; }
+      }
+    }
+  }
+  window.__MVWORST=mvWorst;
+  return mn;
+}
+function mvAvoidQ(rig,q,tgt){
+  const st=window.__MVST;
+  let clr=1e9;
+  try{ clr=mvClearQ(rig,q); }catch(e){ return q; }
+  if(st) st.clr=+clr.toFixed(1);
+  if(clr>=20.0) return q;
+  let bestQ=q.slice(), bestC=clr;
+  for(let it=0; it<4; it++){
+    if(bestC>=20.0) break;
+    const r0=mvCompute(rig,bestQ); const p0=new THREE.Vector3().setFromMatrixPosition(r0.tcp.M).multiplyScalar(1000);
+    const eps=2e-3; const Jp=[[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0,0,0,0,0,0,0]];
+    for(let j=0;j<7;j++){
+      const qt=bestQ.slice(); qt[j]+=eps;
+      const r1=mvCompute(rig,qt); const p1=new THREE.Vector3().setFromMatrixPosition(r1.tcp.M).multiplyScalar(1000);
+      Jp[0][j]=(p1.x-p0.x)/eps; Jp[1][j]=(p1.y-p0.y)/eps; Jp[2][j]=(p1.z-p0.z)/eps;
+    }
+    const g=new Array(7).fill(0);
+    for(let j=0;j<7;j++){
+      const qt=bestQ.slice(); qt[j]=Math.min(MV_LIM[j][1],Math.max(MV_LIM[j][0],qt[j]+0.03));
+      const c2=mvClearQ(rig,qt);
+      g[j]=(c2-bestC)/Math.max(1e-6,(qt[j]-bestQ[j]));
+    }
+    const A=[[0,0,0],[0,0,0],[0,0,0]]; const b=[0,0,0];
+    for(let a=0;a<3;a++){
+      for(let c=0;c<3;c++){ let acc=0; for(let j=0;j<7;j++) acc+=Jp[a][j]*Jp[c][j]; A[a][c]=acc+(a===c?20.0:0); }
+      let acc=0; for(let j=0;j<7;j++) acc+=Jp[a][j]*g[j]; b[a]=acc;
+    }
+    const y=mvSolveLin(A,b,3);
+    const ng=new Array(7);
+    for(let j=0;j<7;j++){ let acc=0; for(let a=0;a<3;a++) acc+=Jp[a][j]*y[a]; ng[j]=g[j]-acc; }
+    let gn=0; for(let j=0;j<7;j++) gn+=ng[j]*ng[j]; gn=Math.sqrt(gn);
+    if(gn<1e-9) break;
+    let q2=bestQ.map((v,j)=>Math.min(MV_LIM[j][1],Math.max(MV_LIM[j][0], v+ng[j]/gn*0.07)));
+    q2=mvSolveIK(rig, tgt.slice(), q2, 3);
+    let md=0; for(let j=0;j<7;j++) md=Math.max(md,Math.abs(q2[j]-q[j]));
+    if(md>0.35){ const kk=0.35/md; q2=q2.map((v,j)=>q[j]+(v-q[j])*kk); }
+    const c3=mvClearQ(rig,q2);
+    if(c3>bestC+0.2){ bestQ=q2; bestC=c3; } else break;
+  }
+  if(st) st.clr=+bestC.toFixed(1);
+  return bestQ;
+}
+window.__MVCOL={clear:mvClearQ, obst:mvRefreshObstacles, avoid:mvAvoidQ};
 function mvSolveLin(A,b,n){
   const M=A.map((row,i)=>row.slice().concat([b[i]]));
   for(let c=0;c<n;c++){
@@ -2626,7 +2731,7 @@ function mvSolveIK(rig,targetMM,qStart,iters){
   }
   return q;
 }
-window.__MVDBG={compute:mvCompute,solve:mvSolveIK,rest:mvRestTarget,err:mvErr};
+window.__MVDBG={compute:mvCompute,solve:mvSolveIK,apply:mvApply,rest:mvRestTarget,err:mvErr,clear:mvClearQ,avoid:mvAvoidQ,obst:mvRefreshObstacles};
 function mvRestTarget(side){
   return [420, side==='left'?300:-300, 930];
 }
@@ -2702,6 +2807,7 @@ window.__MARVIN_FOLLOW=function(oldArm){
   let _md=0; for(let j=0;j<7;j++) _md=Math.max(_md,Math.abs(q[j]-rig.q[j]));
   let snap=0;
   if(_md>0.35){ snap=1; const kk=0.35/_md; const base=rig.q.slice(); q=base.map(function(v,j){ return v+(q[j]-v)*kk; }); }
+  q=mvAvoidQ(rig,q,tgt);
   rig.q=q;
   mvApply(rig);
   const st=window.__MVST=window.__MVST||{n:0,fb:0,ms:0,snap:0};
@@ -9774,7 +9880,7 @@ window.__QJUMPS=[];
         plan:(PLAN_RUN?(((PLAN_RUN.round&&PLAN_RUN.round.steps_per_side)||{}).R+'/'+((PLAN_RUN.round&&PLAN_RUN.round.steps_per_side)||{}).L):'none'),
         nstep:(SIDES&&SIDES[0]?SIDES[0].k:null), err:_ERRLOG.slice(-3), fetchN:_FETCH_N, w:innerWidth, h:innerHeight,
         qj:(window.__QJUMPS||[]).slice(-4),
-        mv:(function(){var s=window.__MVST; return s?{n:s.n,fb:s.fb,snap:s.snap,ms:+(s.ms/Math.max(1,s.n)).toFixed(2),pe:s.pe,re:s.re}:null;})(),
+        mv:(function(){var s=window.__MVST; return s?{n:s.n,fb:s.fb,snap:s.snap,ms:+(s.ms/Math.max(1,s.n)).toFixed(2),pe:s.pe,re:s.re,clr:s.clr}:null;})(),
         dbg:(function(){try{
           var n=performance.now(), t=(window.__BG_TICKS||0), dt=n-(window.__DBG_T||0), tn0=(window.__DBG_TN||0);
           window.__DBG_T=n; window.__DBG_TN=t;
