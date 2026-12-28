@@ -2667,26 +2667,36 @@ function mvPlaceTool(rig){
   oa.mod.rotation.set(0,0,0);
 }
 window.__MARVIN_FOLLOW=function(oldArm){
-  /* 7轴 Marvin 臂 = 旧臂 TCP 的连续数值 IK 跟随。无 rest 姿态、无闲置回位、无初始构型种子:
-     每段动作只是同一连续轨迹的下一小段, 绝不"跳回初始点"。 */
+  /* 7轴 Marvin 臂 = 旧臂 TCP 的连续数值 IK 跟随。
+     关键: IK 追的不是"当前真实目标"(每帧可跳几十毫米→IK 解成块蹦),
+     而是一个限速虚拟目标 rig.tgtF (≤1500mm/s 平滑追真实目标) ⇒ 每拍目标增量都很小,
+     IK 热启动 6 次迭代必收敛在同一分支, 视觉全程连续, 不跳、不回初始点。 */
   const rigs=window.__MARVIN; if(!rigs) return;
   const rig=rigs[oldArm.name]; if(!rig || !oldArm.tcp) return;
   rig.oldArm=oldArm;
   mvPlaceTool(rig);
-  let tgt=mvClampTarget(mvTargetLocal(oldArm, rig.rob, rig.side), rig.side);
+  const real=mvClampTarget(mvTargetLocal(oldArm, rig.rob, rig.side), rig.side);
   const now=performance.now();
+  const dt=Math.min(0.05, Math.max(0.004, (now-(rig.tPrev||now))/1000));
+  rig.tPrev=now;
+  if(!rig.tgtF) rig.tgtF=real.slice();
+  let dx=real[0]-rig.tgtF[0], dy=real[1]-rig.tgtF[1], dz=real[2]-rig.tgtF[2];
+  const dd=Math.hypot(dx,dy,dz), lim=1500*dt;
+  if(dd>lim && dd>1e-6){ const k=lim/dd; rig.tgtF[0]+=dx*k; rig.tgtF[1]+=dy*k; rig.tgtF[2]+=dz*k; }
+  else { rig.tgtF[0]=real[0]; rig.tgtF[1]=real[1]; rig.tgtF[2]=real[2]; }
+  const tgt=rig.tgtF;
+  if(rig.last && rig.lastT && now-rig.lastT<16) return;
   const dLast=rig.last?Math.hypot(tgt[0]-rig.last[0],tgt[1]-rig.last[1],tgt[2]-rig.last[2]):1e9;
-  if(dLast<0.2 && rig.lastT && now-rig.lastT<50) return;   // 目标基本没动: 不重算
-  if(rig.lastT && now-rig.lastT<16) return;                // ≤60Hz, 且不吞目标(下一帧再来)
+  if(dLast<0.05 && rig.lastT && now-rig.lastT<60) return;
   rig.last=tgt.slice(); rig.lastT=now;
   const _t=performance.now();
-  let q=mvSolveIK(rig,tgt,rig.q,4);
+  let q=mvSolveIK(rig,tgt,rig.q,6);
   let e=mvErrFor(rig,q,tgt);
   let fb=0;
-  if(e.perr>6 || e.rerr>0.04){
+  if(e.perr>4 || e.rerr>0.03){
     fb=1;
-    q=mvSolveIK(rig,tgt,q,14); e=mvErrFor(rig,q,tgt);
-    if(e.perr>12 || e.rerr>0.10){ q=mvSolveIK(rig,tgt,q,30); e=mvErrFor(rig,q,tgt); }
+    q=mvSolveIK(rig,tgt,q,10); e=mvErrFor(rig,q,tgt);
+    if(e.perr>8 || e.rerr>0.06){ q=mvSolveIK(rig,tgt,q,20); e=mvErrFor(rig,q,tgt); }
   }
   /* 连续性闸: 单次更新任一关节变化 ≤0.35rad; 超了等比缩, 下一帧继续追 — 只慢不跳 */
   let _md=0; for(let j=0;j<7;j++) _md=Math.max(_md,Math.abs(q[j]-rig.q[j]));
@@ -2879,7 +2889,7 @@ async function buildMarvinRobot(){
       const poseDeg=(MARVIN_GEOM.pose&&(side==='left'?MARVIN_GEOM.pose.left_deg:MARVIN_GEOM.pose.right_deg))||[];
       rig.q=poseDeg.length===7?poseDeg.map(d=>d*Math.PI/180):rig.q;
       rig.q=mvSolveIK(rig,tgt,rig.q,80);
-      rig.last=tgt; rig.lastT=0;
+      rig.last=tgt; rig.lastT=0; rig.tgtF=tgt.slice(); rig.tPrev=0;
       mvApply(rig);
       window.__MARVIN[key]=rig;
     }
