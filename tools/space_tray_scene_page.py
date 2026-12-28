@@ -2520,7 +2520,7 @@ const MV_S4=new THREE.Matrix4().makeScale(1000,1000,1000);   // STL 米 → 场�
 const MV_QDOWN=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(
   new THREE.Vector3(1,0,0), new THREE.Vector3(0,-1,0), new THREE.Vector3(0,0,-1)));
 const MV_LIM=[[-3.1067,3.1067],[-2.0944,2.0944],[-3.1067,3.1067],[-2.5307,1.0472],[-3.1067,3.1067],[-1.0472,1.0472],[-1.5708,1.5708]];
-const MV_ROT_W=120;
+const MV_ROT_W=60;
 function mvM4(a){ return new THREE.Matrix4().fromArray(a); }
 function mvRotZ(q){ return new THREE.Matrix4().makeRotationZ(q); }
 function mvCompute(rig,q){
@@ -2569,6 +2569,20 @@ function mvRefreshObstacles(force){
         MV_OBS.push({m:u.id, n:o.name||'', lo:bx.min.clone(), hi:bx.max.clone()});
       });
     });
+    /* 机器人自身躯干/头/基座 (局部 AABB, 转世界): 7轴零空间避障也避开身体, 防止右臂姿势别扭时手臂穿身体 */
+    const ROB=(window.__TSC&&window.__TSC.marvinRobot)||null;
+    if(ROB && ROB.position){
+      const p=ROB.position;
+      const addBox=(nm,x0,x1,y0,y1,z0,z1)=>{
+        MV_OBS.push({m:'body', n:nm,
+          lo:new THREE.Vector3(p.x+x0,p.y+y0,p.z+z0),
+          hi:new THREE.Vector3(p.x+x1,p.y+y1,p.z+z1)});
+      };
+      addBox('base',  -100,100,-150,150, 150, 300);
+      addBox('column', -75, 75,-100,100, 300,1290);
+      addBox('neck',   -45, 45, -45, 45,1290,1370);
+      addBox('head',   -90, 90,-150,150,1370,1570);
+    }
   }catch(e){}
 }
 function mvSampleParts(rig){
@@ -2762,9 +2776,9 @@ function mvClampTarget(t,side){
   const shY=(side==='left'?1:-1)*145.5, shZ=1290;
   let dx=t[0], dy=t[1]-shY, dz=t[2]-shZ;
   let hr=Math.hypot(dx,dy);
-  if(hr<330){ const k=330/(hr||1); dx*=k; dy*=k; }
+  if(hr<300){ const k=300/(hr||1); dx*=k; dy*=k; }
   let d=Math.hypot(dx,dy,dz);
-  if(d>795){ const k=795/d; dx*=k; dy*=k; dz*=k; }
+  if(d>815){ const k=815/d; dx*=k; dy*=k; dz*=k; }
   return [dx, dy+shY, shZ+dz];
 }
 const MV_TOOL_MOUNT_DOWN=0.0;   // M6S 末端法兰面 = TCP 帧所在平面 (Link7 腕部端面); ee/ee4 吸盘法兰顶面直接贴装于此, 中间无缝
@@ -2782,10 +2796,11 @@ function mvPlaceTool(rig){
   const r=mvCompute(rig,rig.q);
   const tp=new THREE.Vector3().setFromMatrixPosition(r.tcp.M);
   oa.mod.visible=true;
-  oa.mod.position.set(rig.rob.position.x+tp.x*1000,
-                      rig.rob.position.y+tp.y*1000,
-                      rig.rob.position.z+tp.z*1000-MV_TOOL_MOUNT_DOWN);
+  const _wx=rig.rob.position.x+tp.x*1000, _wy=rig.rob.position.y+tp.y*1000,
+        _wz=rig.rob.position.z+tp.z*1000-MV_TOOL_MOUNT_DOWN;
+  oa.mod.position.set(_wx,_wy,_wz);
   oa.mod.rotation.set(0,0,0);
+  oa.dispTcp=[_wx,_wy,_wz];   /* 显示层真实 TCP(=7轴IK解 & 工具法兰); 被搬运件必须粘在这个帧上, 不能粘在规划真值 TCP 上 */
 }
 window.__MARVIN_FOLLOW=function(oldArm){
   /* 7轴 Marvin 臂 = 旧臂 TCP 的连续数值 IK 跟随。
@@ -2802,27 +2817,27 @@ window.__MARVIN_FOLLOW=function(oldArm){
   rig.tPrev=now;
   if(!rig.tgtF) rig.tgtF=real.slice();
   let dx=real[0]-rig.tgtF[0], dy=real[1]-rig.tgtF[1], dz=real[2]-rig.tgtF[2];
-  const dd=Math.hypot(dx,dy,dz), lim=1500*dt;
+  const dd=Math.hypot(dx,dy,dz), lim=4000*dt;   /* 跟随限速抬到 4m/s (> 轨迹峰值): 不再人为滞后 */
   if(dd>lim && dd>1e-6){ const k=lim/dd; rig.tgtF[0]+=dx*k; rig.tgtF[1]+=dy*k; rig.tgtF[2]+=dz*k; }
   else { rig.tgtF[0]=real[0]; rig.tgtF[1]=real[1]; rig.tgtF[2]=real[2]; }
   const tgt=rig.tgtF;
-  if(rig.last && rig.lastT && now-rig.lastT<16) return;
+  if(rig.last && rig.lastT && now-rig.lastT<8) return;
   const dLast=rig.last?Math.hypot(tgt[0]-rig.last[0],tgt[1]-rig.last[1],tgt[2]-rig.last[2]):1e9;
-  if(dLast<0.05 && rig.lastT && now-rig.lastT<60) return;
+  if(dLast<0.03 && rig.lastT && now-rig.lastT<40) return;
   rig.last=tgt.slice(); rig.lastT=now;
   const _t=performance.now();
-  let q=mvSolveIK(rig,tgt,rig.q,6);
+  let q=mvSolveIK(rig,tgt,rig.q,8);
   let e=mvErrFor(rig,q,tgt);
   let fb=0;
-  if(e.perr>4 || e.rerr>0.03){
+  if(e.perr>2.0 || e.rerr>0.02){
     fb=1;
-    q=mvSolveIK(rig,tgt,q,10); e=mvErrFor(rig,q,tgt);
-    if(e.perr>8 || e.rerr>0.06){ q=mvSolveIK(rig,tgt,q,20); e=mvErrFor(rig,q,tgt); }
+    q=mvSolveIK(rig,tgt,q,12); e=mvErrFor(rig,q,tgt);
+    if(e.perr>5.0 || e.rerr>0.04){ q=mvSolveIK(rig,tgt,q,24); e=mvErrFor(rig,q,tgt); }
   }
-  /* 连续性闸: 单次更新任一关节变化 ≤0.35rad; 超了等比缩, 下一帧继续追 — 只慢不跳 */
+  /* 连续性闸: 单次更新任一关节变化 ≤0.5rad; 超了等比缩, 下一帧继续追 — 只慢不跳 */
   let _md=0; for(let j=0;j<7;j++) _md=Math.max(_md,Math.abs(q[j]-rig.q[j]));
   let snap=0;
-  if(_md>0.35){ snap=1; const kk=0.35/_md; const base=rig.q.slice(); q=base.map(function(v,j){ return v+(q[j]-v)*kk; }); }
+  if(_md>0.5){ snap=1; const kk=0.5/_md; const base=rig.q.slice(); q=base.map(function(v,j){ return v+(q[j]-v)*kk; }); }
   q=mvAvoidQ(rig,q,tgt);
   rig.q=q;
   mvApply(rig);
@@ -7226,16 +7241,19 @@ function _carryApply(ctx, tcp, dzCarry, qt, e){
   const ee=ctx.arm||null;
   const p=(ee && ee.pitch!=null)?ee.pitch:35;
   const t=(e==null)?1:e;
+  /* 显示臂(7轴Marvin)的工具由 IK 跟随并可能滞后/限幅: 被搬运的模块必须粘在“显示工具 TCP”(ee.dispTcp) 上,
+     否则模块留在规划真值 TCP 而吸盘在别处 ⇒ 看起来模块脱离吸盘在空中飞。无 Marvin 的页面没有 dispTcp, 仍用 tcp。 */
+  const tc=(ee && ee.dispTcp && ee.dispTcp.length===3)?ee.dispTcp:tcp;
   if(ctx.carryMany && ctx.carryMany.length){
     ctx.carryMany.forEach(cm=>{
       const m=cm.mesh; if(!m) return;
-      m.position.set(tcp.x, tcp.y+cm.k*p, tcp.z-dzCarry);
+      m.position.set(tc.x!=null?tc.x:tc[0], (tc.y!=null?tc.y:tc[1])+cm.k*p, (tc.z!=null?tc.z:tc[2])-dzCarry);
       if(qt) m.quaternion.slerpQuaternions(qt.from, qt.to, t);
     });
   } else if(ctx.carry){
     const m=ctx.carry;
     const k=(ctx.cupK||0);
-    m.position.set(tcp.x, tcp.y+k*p, tcp.z-dzCarry);
+    m.position.set(tc.x!=null?tc.x:tc[0], (tc.y!=null?tc.y:tc[1])+k*p, (tc.z!=null?tc.z:tc[2])-dzCarry);
     if(qt) m.quaternion.slerpQuaternions(qt.from, qt.to, t);
   }
 }
