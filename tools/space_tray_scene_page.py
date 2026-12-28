@@ -9774,7 +9774,21 @@ window.__QJUMPS=[];
         plan:(PLAN_RUN?(((PLAN_RUN.round&&PLAN_RUN.round.steps_per_side)||{}).R+'/'+((PLAN_RUN.round&&PLAN_RUN.round.steps_per_side)||{}).L):'none'),
         nstep:(SIDES&&SIDES[0]?SIDES[0].k:null), err:_ERRLOG.slice(-3), fetchN:_FETCH_N, w:innerWidth, h:innerHeight,
         qj:(window.__QJUMPS||[]).slice(-4),
-        mv:(function(){var s=window.__MVST; return s?{n:s.n,fb:s.fb,snap:s.snap,ms:+(s.ms/Math.max(1,s.n)).toFixed(2),pe:s.pe,re:s.re}:null;})()};
+        mv:(function(){var s=window.__MVST; return s?{n:s.n,fb:s.fb,snap:s.snap,ms:+(s.ms/Math.max(1,s.n)).toFixed(2),pe:s.pe,re:s.re}:null;})(),
+        dbg:(function(){try{
+          var n=performance.now(), t=(window.__BG_TICKS||0), dt=n-(window.__DBG_T||0), tn0=(window.__DBG_TN||0);
+          window.__DBG_T=n; window.__DBG_TN=t;
+          var pst=window.__PUSHST||{}, bg=Math.round(n-(window.__BEAT_T||n)); window.__BEAT_T=n;
+          var ap=window.__ACTION_PLAN_LAST||{}, st=window.__SRV_TRAJ_LAST||{};
+          return {tickHz:(dt>0?+((t-tn0)*1000/dt).toFixed(1):0), beatGap:bg,
+            pushMs:(pst.ms!=null?pst.ms:null), pushAge:(pst.at?+( (Date.now()-pst.at)/1000).toFixed(1):null),
+            pushIgn:(pst.ignored||null), pushErr:(pst.err||null),
+            postBusy:!!window.__POSTB, pollBusy:!!window.__POLLB, pollStuck:(window.__POLLSTUCK||0),
+            role:(window.__SCENE_ROLE||''), passive:!!window.__SCENE_PASSIVE, hmi:!!window.__HMI_WATCH,
+            vis:document.visibilityState, cli:(window.__SCENE_CLIENT||''),
+            ap:ap.ms!=null?{ok:ap.ok,ms:ap.ms,err:(ap.err||null)}:null,
+            st:st.ms!=null?{ok:st.ok,ms:st.ms,err:(st.err||null)}:null};
+        }catch(e){return {e:String((e&&e.message)||e)};}})()};
       const im=new Image(); im.src='/space/tray/scene/beat?d='+encodeURIComponent(JSON.stringify(d))+'&t='+Date.now();
     }catch(e){}
   }, 3000);
@@ -12434,9 +12448,15 @@ setTimeout(resize,150); setTimeout(resize,600);
   let INTACT_BUSY=false;
   window.__SCENE_CMD_LAST=LAST.id;
   const _slp=(ms)=>new Promise(r=>setTimeout(r,ms));
-  async function _post(url, body){
-    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
-    return await r.json().catch(()=>({}));
+  async function _post(url, body, ms){
+    let _ac=null, _tm=null;
+    try{
+      if(typeof AbortController!=='undefined'){
+        _ac=new AbortController(); _tm=setTimeout(function(){ try{_ac.abort();}catch(e){} }, ms||8000);
+      }
+      const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{}),signal:(_ac?_ac.signal:undefined)});
+      return await r.json().catch(()=>({}));
+    }finally{ if(_tm) clearTimeout(_tm); }
   }
   function _sceneBusy(){ return !!(REDLOAD.on || FLIPLOAD.on || (PLAY&&PLAY.on) || DRIVE_BUSY.R || DRIVE_BUSY.L || NAV_BUSY || SMOLVLA_BUSY || INTACT_BUSY || (window.__MODEL_LOAD&&window.__MODEL_LOAD.on)); }
   function _driveQ(side, qGoal, ms){
@@ -13800,10 +13820,23 @@ setTimeout(resize,150); setTimeout(resize,600);
     throw new Error('unknown cmd kind: '+kind);
   }
   async function _pollCmd(){
-    if(LAST.busy) return;
-    LAST.busy=true;
+    if(LAST.busy){
+      if(!LAST.busyAt) LAST.busyAt=Date.now();
+      if(Date.now()-LAST.busyAt < 6000) return;
+      window.__POLLSTUCK=(window.__POLLSTUCK||0)+1;   /* 上一条指令卡住 >6s: 强制复位, 不让后续指令全堵死 */
+    }
+    LAST.busy=true; LAST.busyAt=Date.now(); window.__POLLB=1;
     try{
-      const r=await fetch('/space/tray/scene/cmd.json?since='+LAST.id+'&client='+encodeURIComponent(CLIENT)+'&role='+encodeURIComponent(ROLE||''),{cache:'no-store'});
+      let _ac=null, _tm=null;
+      try{
+        if(typeof AbortController!=='undefined'){
+          _ac=new AbortController(); _tm=setTimeout(function(){ try{_ac.abort();}catch(e){} }, 2500);
+        }
+        const r0=await fetch('/space/tray/scene/cmd.json?since='+LAST.id+'&client='+encodeURIComponent(CLIENT)+'&role='+encodeURIComponent(ROLE||''),{cache:'no-store',signal:(_ac?_ac.signal:undefined)});
+        if(!r0.ok) return;
+        var r=r0;
+      }catch(e){ return; }
+      finally{ if(_tm) clearTimeout(_tm); }
       if(!r.ok) return;
       const j=await r.json(), c=j&&j.cmd;
       // 服务重启后指令序号从 1 重排: 页面缓存的 since 比服务端 seq 大 ⇒ 清 since 重新收
@@ -13818,12 +13851,12 @@ setTimeout(resize,150); setTimeout(resize,600);
       window.__SCENE_CMD_LAST_RES=LAST.lastRes;
       await _post('/space/tray/scene/cmd_ack',{id:c.id,status:out.ok?'done':'error',ok:!!out.ok,result:out,err:out.ok?null:(out.err||'failed')});
     }catch(e){ /* 服务重启中: 下个周期重试 */ }
-    finally{ LAST.busy=false; }
+    finally{ LAST.busy=false; window.__POLLB=0; window.__POLL_AT=Date.now(); window.__POLLID=LAST.id; }
   }
   setInterval(_pollCmd, 80);
   let _postBusy=false, _lastStateAt=0;
   async function _pushState(){
-    if(_postBusy) return; _postBusy=true;
+    if(_postBusy) return; _postBusy=true; window.__POSTB=1;
     try{
       const q=function(k){ const a=ARMS[k]; if(!a) return null; const p6=tcpPose6d(a.q,a.base);
         return {q:a.q.map(v=>+v.toFixed(5)), q_deg:a.q.map(v=>+(v*180/Math.PI).toFixed(2)),
@@ -13835,7 +13868,12 @@ setTimeout(resize,150); setTimeout(resize,600);
         active:{red:!!REDLOAD.on, flip:!!FLIPLOAD.on, play:!!(PLAY&&PLAY.on)},
         wp:(window.__WP_GET_CURRENT?window.__WP_GET_CURRENT():null),
         lastCmd:LAST.lastRes?{id:LAST.lastRes.id, ok:!!(LAST.lastRes.out&&LAST.lastRes.out.ok), action:LAST.lastRes.out&&LAST.lastRes.out.action}:null};
-      const res = await _post('/space/tray/scene/arm_state', body);
+      const _ps_t0=performance.now();
+      let res={};
+      try{ res=await _post('/space/tray/scene/arm_state', body, 2500); }
+      catch(e){ window.__PUSHST={ok:false, ms:Math.round(performance.now()-_ps_t0), err:String((e&&e.message)||e).slice(0,60), at:Date.now()}; return; }
+      window.__PUSHST={ok:!!(res&&res.ok), ms:Math.round(performance.now()-_ps_t0), at:Date.now(),
+        ignored:(res&&res.ignored)?String(res.ignored).slice(0,40):null};
       window.__HMI_WATCH = !!(res && res.hmi_watching);
       _lastStateAt=Date.now();
       if(res && (res.role==='teacher' || res.role==='student') && res.role!==ROLE){
@@ -13856,7 +13894,7 @@ setTimeout(resize,150); setTimeout(resize,600);
         pw.style.display='block';
       } else if(pw){ pw.style.display='none'; }
     }catch(e){}
-    finally{ _postBusy=false; }
+    finally{ _postBusy=false; window.__POSTB=0; window.__POST_AT=Date.now(); }
   }
   setInterval(_pushState, 250);
   document.addEventListener('visibilitychange', ()=>{ try{ _pushState(); }catch(e){} try{ if(!document.hidden) draw(true); }catch(e){} });
