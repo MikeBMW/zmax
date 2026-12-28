@@ -4634,6 +4634,51 @@ function trayActiveRing(){
     return ks.length>1 ? 'mixed' : ks[0];
   }catch(e){ return null; }
 }
+function _trayRingDetail(){
+  try{
+    if(!D||!D.tray||!D.tray.pos_mm||!D.tray.pos_mm[0]) return {ring:null,counts:{},slots:[]};
+    const sp=D.tray.spec, tid='R_tray1';
+    if(!sp || !TRAYBY_ID[tid]) return {ring:null,counts:{},slots:[]};
+    const c=D.tray.pos_mm[0], pts=[];
+    modMeshes().forEach(m=>{ const p=wpos(m);
+      if(Math.abs(p[0]-c[0])>300||Math.abs(p[1]-c[1])>210||p.z>80) return;
+      pts.push({m:m,p:p}); });
+    const cnt={}; const slots=[];
+    for(let r=0;r<sp.nX;r++) for(let col=0;col<sp.nY;col++){
+      const p=traySlotWorld(tid,[r,col]); if(!p) continue;
+      const hit=pts.find(q=>Math.abs(q.p[0]-p[0])<9&&Math.abs(q.p[1]-p[1])<9&&Math.abs(q.p[2]-p[2])<7);
+      if(!hit) continue;
+      const rng=moduleRingOf(hit.m); if(rng==='?') continue;
+      cnt[rng]=(cnt[rng]||0)+1; slots.push({rc:[r,col], ring:rng});
+    }
+    const ks=Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a]);
+    return {ring:ks.length?(ks.length>1?'mixed':ks[0]):null, counts:cnt, slots:slots};
+  }catch(e){ return {ring:null,counts:{},slots:[]}; }
+}
+/* mixed 自救: 把 tray 里异色件退回它的原件位 (home), 不丢件; 只保留当前 kind 的件 */
+function _ejectWrongRing(kind){
+  const out={n:0, items:[]};
+  try{
+    if(!D||!D.tray||!D.tray.pos_mm||!D.tray.pos_mm[0]) return out;
+    const sp=D.tray.spec, tid='R_tray1', c=D.tray.pos_mm[0];
+    if(!sp || !TRAYBY_ID[tid]) return out;
+    const pts=[]; modMeshes().forEach(m=>{ const p=wpos(m);
+      if(Math.abs(p[0]-c[0])>300||Math.abs(p[1]-c[1])>210||p.z>80) return;
+      pts.push({m:m,p:p}); });
+    for(let r=0;r<sp.nX;r++) for(let col=0;col<sp.nY;col++){
+      const p=traySlotWorld(tid,[r,col]); if(!p) continue;
+      const hit=pts.find(q=>Math.abs(q.p[0]-p[0])<9&&Math.abs(q.p[1]-p[1])<9&&Math.abs(q.p[2]-p[2])<7);
+      if(!hit) continue;
+      const rng=moduleRingOf(hit.m);
+      if(rng===kind || rng==='?') continue;
+      const m=hit.m, h=(m.userData&&m.userData.home)?m.userData.home:null;
+      try{ if(m.userData) delete m.userData._rel; }catch(e){}
+      try{ if(h){ setWorldPos(m,h); m.visible=true; } else { m.visible=false; } }catch(e){ try{ m.visible=false; }catch(x){} }
+      out.n++; out.items.push({rc:[r,col], ring:rng, to:(h?'home':'hidden')});
+    }
+  }catch(e){}
+  return out;
+}
 function trayOccupancy(){
   const res={}, TID={R:'R_tray1', L:'L_tray1'}, pts=modMeshes().map(wpos);
   for(const sd of ['R','L']){
@@ -7753,12 +7798,13 @@ function _visionPanSrc(side, ring, cfg){
     let g=null, bd=1e9;
     for(const m of modMeshes()){
       if(!m.visible || used.has(m)) continue;
+      if(ring && moduleRingOf(m)!==ring) continue;   /* 只认同色件: 防异色件混进当前托盘 */
       const p=wpos(m);
       if(Math.abs(p[0]-x)>22 || Math.abs(p[1]-y)>22 || Math.abs(p[2]-z)>14) continue;
       const d=(p[0]-x)*(p[0]-x)+(p[1]-y)*(p[1]-y)+(p[2]-z)*(p[2]-z);
       if(d<bd){ bd=d; g=m; }
     }
-    if(!g){ const c=MODBY_ID['gr_'+cfg.panId+'_'+o.k]; if(c&&c.visible) g=c; }
+    if(!g){ const c=MODBY_ID['gr_'+cfg.panId+'_'+o.k]; if(c&&c.visible&&(!ring||moduleRingOf(c)===ring)) g=c; }
     if(!g){ window.__VISION_MISSING=(window.__VISION_MISSING||0)+1; continue; }
     used.add(g);
     /* 目标坐标用「被 YOLO 命中的这只件」的真实世界落位: 换盘后新满盘从架子车飞入,
@@ -8477,12 +8523,16 @@ function _redSrcSlots(side, ring){
   const sp=D.tray.spec;
   const vo=(_visionUsed && VISION_RESULT && VISION_RESULT.occ && VISION_RESULT.occ[side]) || null;
   const occ=trayOccupancy(), o=vo||occ[side];
+  /* 选空槽: 视觉占用掩码 ∩ 几何占用掩码 都空才算空 (前视 ringF 会因排间遮挡漏检后排件,
+     只信视觉会把新件叠到已有件上; 几何 trayOccupancy 兜底) */
+  let _maskOcc=Number((o&&o.mask)||0);
+  try{ _maskOcc |= Number((occ[side]&&occ[side].mask)||0); }catch(e){}
   const slots=[];
   if(o && TRAYBY_ID[cfg.trayId]){
     for(let r=0;r<sp.nX;r++) for(let c=0;c<sp.nY;c++){
       const bit=(1<<(r*sp.nY+c));
       if(singleTraySlotOk(side,[r,c])===false) continue;
-      if(o.mask & bit) continue;
+      if(_maskOcc & bit) continue;
       const p=traySlotWorld(cfg.trayId,[r,c]); if(!p || p[0]>(single?860:700)) continue;
       slots.push({rc:[r,c], xyz:p});
     }
@@ -9195,8 +9245,13 @@ async function runAltPiece(kind){
   kind=(kind==='green')?'green':((kind==='yellow')?'yellow':'red');
   /* 单 tray 场景: tray 里已有同色未满件时继续补满该颜色, 不允许下一托盘颜色掺进剩余槽
      (否则红盘会最后 5 个变绿/绿盘最后 5 个变红); 已混色则拒绝, 需先清零/换盘。 */
-  const _tr=trayActiveRing();
-  if(_tr==='mixed'){ statEl.textContent='当前 tray 混有不同拉环件 → 先清零或换盘, 再上料'; return false; }
+  let _tr=trayActiveRing();
+  if(_tr==='mixed'){
+    const _ej=_ejectWrongRing(kind);
+    window.__MIXED_EJECT={kind:kind, at:Date.now(), n:_ej.n, items:_ej.items};
+    if(_ej.n>0){ try{ refreshCnt(); }catch(e){} try{ draw(true); }catch(e){} _tr=trayActiveRing(); }
+    if(_tr==='mixed'){ statEl.textContent='当前 tray 混有不同拉环件 → 先清零或换盘, 再上料'; return false; }
+  }
   if(_tr && _tr!==kind){ kind=_tr; }
   LAST_LOAD_KIND=(kind==='yellow')?'red':kind; CORR_SIDE=null; _MIRROR_HOLD=performance.now();
   if(PLAY.on){ statEl.textContent='先按 ■ 停止 再启动教师交替'; return false; }
@@ -13749,17 +13804,21 @@ setTimeout(resize,150); setTimeout(resize,600);
     if(kind==='action'){
       const action=String(c.action||'').toLowerCase();
       function _zmaxRtSnap(){
-        let occ=null, sp=(typeof D!=='undefined'&&D&&D.tray&&D.tray.spec)||{}, ring=null, tools=null, empty=[], busy=false;
+        let occ=null, sp=(typeof D!=='undefined'&&D&&D.tray&&D.tray.spec)||{}, ring=null, tools=null, empty=[], busy=false, rdet=null;
         try{ occ=trayOccupancy(); }catch(e){}
         const o=(occ&&(occ.R||occ.L))||{};
         const total=(sp&&sp.nX&&sp.nY)?(Number(sp.nX)*Number(sp.nY)):30;
         try{ ring=trayActiveRing(); }catch(e){}
+        try{ rdet=_trayRingDetail(); }catch(e){}
         try{ tools=window.__TOOLCHANGER?window.__TOOLCHANGER.state():null; }catch(e){}
         try{ const gp=graySwapPlan(); empty=(gp&&gp.empty)||[]; }catch(e){}
         try{ busy=!!_sceneBusy(); }catch(e){}
         const b=Number((o&&o.busy)||0);
         return {tray_busy:b, tray_free:Number((o&&o.free)||0), tray_total:total,
                 tray_full:!!(total>0 && b>=total), tray_ring:ring,
+                tray_ring_counts:(rdet&&rdet.counts)||{},
+                tray_ring_off:((rdet&&rdet.slots)||[]).filter(function(x){return x&&x.ring!==ring;}).slice(0,8),
+                mixed_eject:(window.__MIXED_EJECT||null),
                 empty_pans:empty.length,
                 empty_pan_ids:empty.map(function(x){return (x&&x.id)||x;}).slice(0,8),
                 tools:tools, busy:busy,

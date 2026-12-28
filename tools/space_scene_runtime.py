@@ -754,7 +754,9 @@ def _flow_worker(job_id, payload):
                        "rule_skipped_full": False,
                        "ok": bool(r.get("ok")),
                        "elapsed_ms": round((time.time() - float(fus_pending.get("fus_t0") or time.time())) * 1000, 1),
-                       "tray_after": rres.get("tray_ring") or fus_pending.get("tray_ring")}
+                       "tray_after": rres.get("tray_ring") or fus_pending.get("tray_ring"),
+                       "tray_ring_counts": rres.get("tray_ring_counts") or {},
+                       "mixed_eject": rres.get("mixed_eject")}
                 if not rec["ok"]:
                     rec["err"] = r.get("err") or "rule failed"
                 _fusion_record(job_id, rec)
@@ -769,8 +771,15 @@ def _flow_worker(job_id, payload):
                 # 尝试先看是否有空盘可换 (方盘空但 runAltPiece 返回 false 的边缘)
                 st2 = _flow_action(job_id, "scene_state", {}, timeout=20)
                 snap2 = st2.get("result") or {}
+                etxt = str(r.get("err") or "")
+                if "混有不同拉环" in etxt:
+                    _flow_log(job_id, "④ tray 混色拒料 ring=%s counts=%s off=%s" % (
+                        snap2.get("tray_ring"), snap2.get("tray_ring_counts"),
+                        snap2.get("tray_ring_off")))
+                    raise RuntimeError("%s 上料失败: %s" % (TRAY_COLOR_NAMES.get(kind, kind), etxt))
                 if (kind == "yellow" and yellow_refills < 4 and not snap2.get("tray_full")
-                        and int(snap2.get("tray_busy") or 0) < int(snap2.get("tray_total") or 30)):
+                        and int(snap2.get("tray_busy") or 0) < int(snap2.get("tray_total") or 30)
+                        and ("可取件" in etxt or not etxt)):
                     _flow_log(job_id, "④ 黄色无可取件但 tray 未满 (%s/%s): 再补黄盘重试" %
                               (snap2.get("tray_busy"), snap2.get("tray_total")))
                     rp3 = _flow_action(job_id, "prepare_yellow", {},
