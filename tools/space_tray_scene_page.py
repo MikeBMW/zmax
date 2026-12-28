@@ -2672,15 +2672,17 @@ window.__MARVIN_FOLLOW=function(oldArm){
   rig.oldArm=oldArm;
   mvPlaceTool(rig);
   let tgt=mvTargetLocal(oldArm, rig.rob, rig.side);
-  if(!rig.homeXY) rig.homeXY=[tgt[0],tgt[1]];
+  if(!rig.homeXYZ) rig.homeXYZ=[tgt[0],tgt[1],tgt[2]];
   const rest=mvRestTarget(rig.side);
   const isHome=oldArm.q&&oldArm.q0&&oldArm.q.every((v,i)=>Math.abs(v-(oldArm.q0[i]||0))<0.06);
-  const nearHome=rig.homeXY && Math.hypot(tgt[0]-rig.homeXY[0], tgt[1]-rig.homeXY[1])<45;
+  /* 静止位姿只在 TCP 三维都贴近 home 时显示: 原来只看 XY<45mm, 前桌取放件 XY 常落在该圆内
+     → 7轴臂被钉在 rest 姿态不动, 离开圆才"好久才更新过来" */
+  const nearHome=Math.hypot(tgt[0]-rig.homeXYZ[0], tgt[1]-rig.homeXYZ[1], tgt[2]-rig.homeXYZ[2])<45;
   const isRest=isHome || nearHome;
   const goRest=()=>{
-    rig.restActive=true; rig.last=rest.slice();
+    rig.restActive=true; rig.last=rest.slice(); rig.lastT=0;
     const seed=mvSeedQ(rig.side)||rig.q;
-    rig.q=mvSolveIK(rig,rest,seed,100);
+    rig.q=mvSolveIK(rig,rest,seed,40);
     mvApply(rig);
   };
   if(isRest){
@@ -2690,27 +2692,30 @@ window.__MARVIN_FOLLOW=function(oldArm){
     return;
   }
   rig.restActive=false;
-  if(rig.restTimer) clearTimeout(rig.restTimer);
-  rig.restTimer=setTimeout(()=>{ rig.restTimer=null; if(!rig.restActive) goRest(); }, 1500);
-  if(rig.last && Math.hypot(tgt[0]-rig.last[0],tgt[1]-rig.last[1],tgt[2]-rig.last[2])<0.6) return;
+  if(!rig.restTimer) rig.restTimer=setTimeout(()=>{ rig.restTimer=null; if(!rig.restActive) goRest(); }, 1500);
   tgt=mvClampTarget(tgt, rig.side);
-  if(rig.last && Math.hypot(tgt[0]-rig.last[0],tgt[1]-rig.last[1],tgt[2]-rig.last[2])<0.6) return;
-  rig.last=tgt.slice();
   const now=performance.now();
-  if(rig.lastT && now-rig.lastT<22) return;
-  rig.lastT=now;
-  let q=mvSolveIK(rig,tgt,rig.q,12);
+  const dLast=rig.last?Math.hypot(tgt[0]-rig.last[0],tgt[1]-rig.last[1],tgt[2]-rig.last[2]):1e9;
+  if(dLast<0.2 && rig.lastT && now-rig.lastT<50) return;   // 目标基本没动: 不重算
+  if(rig.lastT && now-rig.lastT<16) return;                // ≤60Hz, 且不吞目标(下一帧再来)
+  rig.last=tgt.slice(); rig.lastT=now;
+  /* 热启动(上一帧关节为种子) 小步迭代跟手; 只在误差大时才加迭代, 不再每帧 12(+60) 次 */
+  const _t=performance.now();
+  let q=mvSolveIK(rig,tgt,rig.q,4);
   let e=mvErrFor(rig,q,tgt);
+  let fb=0;
   if(e.perr>6 || e.rerr>0.04){
-    const seed=mvSeedQ(rig.side);
-    if(seed){
-      const q2=mvSolveIK(rig,tgt,seed,60);
-      const e2=mvErrFor(rig,q2,tgt);
-      if(e2.cost<e.cost){ q=q2; e=e2; }
+    fb=1;
+    q=mvSolveIK(rig,tgt,q,14); e=mvErrFor(rig,q,tgt);
+    if(e.perr>12 || e.rerr>0.10){
+      const seed=mvSeedQ(rig.side);
+      if(seed){ const q2=mvSolveIK(rig,tgt,seed,40); const e2=mvErrFor(rig,q2,tgt); if(e2.cost<e.cost){ q=q2; e=e2; } }
     }
   }
   rig.q=q;
   mvApply(rig);
+  const st=window.__MVST=window.__MVST||{n:0,fb:0,ms:0};
+  st.n++; if(fb) st.fb++; st.ms+=(performance.now()-_t);
 };
 
 /* ─────────── Marvin Pro 机器人 (CCS-809 双臂 · 最新 /space/marvinpro 外形) ─────────── */
@@ -9758,7 +9763,8 @@ window.__QJUMPS=[];
         play:!!(PLAY&&PLAY.on), estop:(typeof ESTOP!=='undefined'&&!!ESTOP),
         plan:(PLAN_RUN?(((PLAN_RUN.round&&PLAN_RUN.round.steps_per_side)||{}).R+'/'+((PLAN_RUN.round&&PLAN_RUN.round.steps_per_side)||{}).L):'none'),
         nstep:(SIDES&&SIDES[0]?SIDES[0].k:null), err:_ERRLOG.slice(-3), fetchN:_FETCH_N, w:innerWidth, h:innerHeight,
-        qj:(window.__QJUMPS||[]).slice(-4)};
+        qj:(window.__QJUMPS||[]).slice(-4),
+        mv:(function(){var s=window.__MVST; return s?{n:s.n,fb:s.fb,ms:+(s.ms/Math.max(1,s.n)).toFixed(2)}:null;})()};
       const im=new Image(); im.src='/space/tray/scene/beat?d='+encodeURIComponent(JSON.stringify(d))+'&t='+Date.now();
     }catch(e){}
   }, 3000);
