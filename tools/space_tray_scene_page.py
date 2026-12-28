@@ -2599,12 +2599,34 @@ function mvSampleParts(rig){
   });
   rig.samples=out; return out;
 }
+const _MV_ARM_R=[55,55,50,45,38,32,25,18];
+const _MV_OTHER={R:'L',L:'R',right:'left',left:'right'};
+function mvOtherArmSegs(rig){
+  const rigs=window.__MARVIN||{}; const os=_MV_OTHER[rig.side]; const or=rigs[os];
+  if(!or || !or.q) return null;
+  const oc=mvCompute(or,or.q); const ow=[]; const rp=or.rob.position;
+  for(let i=0;i<oc.parts.length;i++){
+    const p=new THREE.Vector3().setFromMatrixPosition(oc.parts[i]);
+    ow.push([p.x*1000+rp.x, p.y*1000+rp.y, p.z*1000+rp.z]);
+  }
+  return {pts:ow, side:os};
+}
+function mvPtsToSeg(px,py,pz, A, B){
+  const ax=A[0],ay=A[1],az=A[2], bx=B[0],by=B[1],bz=B[2];
+  const dx=bx-ax, dy=by-ay, dz=bz-az;
+  const L2=dx*dx+dy*dy+dz*dz;
+  let t=L2>1e-9 ? ((px-ax)*dx+(py-ay)*dy+(pz-az)*dz)/L2 : 0;
+  t=Math.max(0,Math.min(1,t));
+  return Math.hypot(px-(ax+dx*t), py-(ay+dy*t), pz-(az+dz*t));
+}
 function mvClearQ(rig,q){
   for(let j=0;j<7;j++) if(!isFinite(q[j])) return -1e6;
   mvRefreshObstacles();
   if(!MV_OBS.length) return 1e9;
   const r=mvCompute(rig,q); const smp=mvSampleParts(rig); const rp=rig.rob.position;
   let mn=1e9, mvWorst=null; const v=new THREE.Vector3();
+  let armClr=1e9;
+  const other=mvOtherArmSegs(rig);
   for(let i=0;i<smp.length;i++){
     const pts=smp[i]; if(!pts) continue;
     const M=r.parts[i]; if(!M) continue;
@@ -2624,9 +2646,23 @@ function mvClearQ(rig,q){
         }
         if(d<mn){ mn=d; mvWorst={part:i+1, box:(o.m||'')+':'+(o.n||''), d:+d.toFixed(1)}; }
       }
+      if(other && other.pts && other.pts.length>=2){
+        const ow=other.pts;
+        for(let sgi=0; sgi+1<ow.length && sgi<7; sgi++){
+          const A=ow[sgi], B=ow[sgi+1];
+          /* 粗筛: 本点与两端点距离 */
+          if(Math.abs(x-A[0])>400 && Math.abs(x-B[0])>400) continue;
+          if(Math.abs(y-A[1])>400 && Math.abs(y-B[1])>400) continue;
+          if(Math.abs(z-A[2])>400 && Math.abs(z-B[2])>400) continue;
+          const d2=mvPtsToSeg(x,y,z,A,B)-_MV_ARM_R[sgi];
+          if(d2<mn){ mn=d2; mvWorst={part:i+1, box:'arm:'+other.side, d:+d2.toFixed(1)}; }
+          if(d2<armClr) armClr=d2;
+        }
+      }
     }
   }
   window.__MVWORST=mvWorst;
+  rig._armClr=armClr;
   return mn;
 }
 function mvJ6(rig,q){
@@ -2916,6 +2952,19 @@ window.__MARVIN_FOLLOW=function(oldArm){
       if(e3.perr<e2.perr) { q=q2; }
     }
   }
+  /* 双臂互撞硬保护: 本帧解算后的最小间隙(含另一条臂)比上一帧更差且 <8mm → 保持上一帧姿态等对方让开;
+     连续卡住超过 1.2s 就放行(避免两侧互等死锁) */
+  try{
+    if(rig._prevClr!=null){
+      const cNew=mvClearQ(rig,q), cOld=rig._prevClr;
+      if(cNew<8 && cNew<cOld-0.2){
+        const nowMs=performance.now();
+        if(!rig._holdT || nowMs-rig._holdT>1200){ rig._holdT=nowMs; }
+        if(nowMs-rig._holdT<=1200){ q=rig.q.slice(); }
+      } else { rig._holdT=0; }
+    }
+    rig._prevClr=mvClearQ(rig,q);
+  }catch(e){}
   rig.q=q;
   mvApply(rig);
   /* 关键: 解完立刻按当前 rig.q 重摆工具 → oa.dispTcp 是当前帧 FK, 不再落后一帧(慢帧时曾落后~90mm 导致悬空释放) */
@@ -2931,6 +2980,7 @@ window.__MARVIN_FOLLOW=function(oldArm){
     _ee=mvErrFor(rig,q,tgt);
     window.__MVS2[rig.side]={pe:+_ee.perr.toFixed(2), re:+_ee.rerr.toFixed(3), fb:fb, snap:snap, gap:gap,
       clr:(window.__MVST&&window.__MVST.clr!=null)?window.__MVST.clr:null,
+      aa:(rig._armClr!=null&&rig._armClr<1e8)?+rig._armClr.toFixed(1):null,
       worst:(window.__MVWORST||null)};
   }catch(e){}
   rig.lastPe=+_ee.perr; rig.lastRe=+_ee.rerr;
