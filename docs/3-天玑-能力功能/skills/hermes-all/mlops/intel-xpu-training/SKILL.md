@@ -100,6 +100,26 @@ ExecStartPre 里的预检查是独立子进程, 不会生效 —— 表现是服
 - XPU 偶发 `level_zero ... DEVICE_LOST`(xe GT0 job timeout): 同代重试 3 次、间隔 90s, 不要计作进化失败
 - 看进度读 `runs/genNNN/results.csv`, 别 grep `evolve.log` (进度行带 \r, 一次十几万字符)
 
+## INTACT 原生动作头训练 (train_scene_intact_vit_r.py, 550C XPU)
+
+550C 要重训 INTACT 原生动作头 (LoRA2 on intent_actor/action_encoder, 右手) 的完备条件 (2026-12-28 实测, 88.6s 跑完 120 epoch):
+
+1. **代码树**: `/home/intel/zmax_550c` (脚本里 ROOT 写死 `/home/ubuntu/zmax` → 软链到此树), 需 `tools/intact_inproc.py` `/home/intel/zmax_550c/external/INTACT-JEPA` · `zmax_data/scene_train/{samples_meta.json,images,z_bank_224.pt}` · `zmax_data/stable-wm-cache/checkpoints/intact_l4_current/{config.json,weights.pt}`。
+2. **两个必补软链/资产**: `external/INTACT-JEPA` 550C 上在 `zmax_models/external/INTACT-JEPA` (2.9M 纯代码), 做 `ln -sfn /home/intel/zmax_models/external/INTACT-JEPA /home/intel/zmax_550c/external/INTACT-JEPA`; `z_bank_224.pt` 与 `intact_l4_current` 不在 550C, 从 4060 rsync/scp 过去 (2MB + 12KB)。
+3. **gsxpu-venv 缺三个依赖** (按报错逐个补, 不要盲装整份 255 包 venv): `pip install imageio matplotlib attrs`。报错链是 `intact_inproc` 的 `trained:False reason=…`; 要 `HYDRA_FULL_ERROR=1` 才能看到真正缺的包 (`ModuleNotFoundError: No module named 'attrs'` 被包成 InstantiationException)。
+4. **运行** (XPU, 后台): `DEVICE=xpu STABLEWM_HOME=…/zmax_data/stable-wm-cache INTACT_POLICY=intact_l4_current INTACT_RUNTIME=root INTACT_DEVICE=xpu setsid nohup /home/intel/gsxpu-venv/bin/python -u tools/train_scene_intact_vit_r.py > logs/xxx.log 2>&1 < /dev/null`。
+5. **判据**: 日志 `[base] loaded=True keys=323` + `可训参数 141,056 / 总参数 21,117,848`; 训完 `[merge] layers=8 max|d|<1e-6`。实测 best ep30 `val_mse 0.0592 / mae 9.10deg / grip 0.991`, baseline `zero 9.90 / last 18.20`, 图像消融 `zero_z_t 10.58/zero_img 10.57` (说明图像真被用到)。
+6. **与在役权重同源**: 同 seed/数据下 XPU 重训结果与 zmax_models 在役 `intact_scene_vit_r` 指标 1e-5 级一致 (可复现) — 想上新权重就把 `zmax_550c/zmax_data/stable-wm-cache/checkpoints/intact_scene_vit_r{,_adapter}` 覆盖到 `zmax_models/zmax_data/stable-wm-cache/checkpoints/` 再 `systemctl restart zmax-intel-intact-model` (在役服务读 zmax_models 树 + 8893/unix sock)。
+
+## INTACT-Frenet (Bishop 6Δ) 训练 on 550C XPU
+
+老口径 Bishop/Frenet 影子模型 (`tools/train_intact_frenet.py` + `tools/intact_frenet_data.py`) 可直接搬 550C 训 (2026-12-28 实测):
+
+1. 代码: 两个 py (ROOT 已改自 `__file__`/`ZMAX_ROOT`), `src/lerobot/manifold/corridor_frenet.py` 在仓库里已有; 数据要手动传 3 个真轨迹 json 到 550C 对应路径: `zmax_data/rokae_sdk/real_traj_demo.json`、`real_traj_teach.json`、`zmax_data/traj_phase/phase251_20261124/geo_raw.json` (923 帧 → 687 样本 13 段)。
+2. 跑法: `cd /home/intel/zmax_550c && DEVICE=xpu ZMAX_ROOT=/home/intel/zmax_550c EPOCHS=400 VA_PHASE=<0..4> /home/intel/train_venv/bin/python -u tools/train_intact_frenet.py`。
+3. 量速: 550C XPU 单折 196~209s (同机本地 CUDA 87s), 5 折约 17 分钟; 会覆盖 `reports/intact_frenet.pt`, 要留折权重先 `cp`. 
+4. 实测 5 折均值 (550C): intact 7.51/3.09 mm/7.16° vs zero 15.75/3.26/6.19 · mean 8.12/3.28/6.29 · last_prev 6.96/2.79/6.60 → 轴向赢 zero/mean 但输 last_prev; radial/rot 无提升。结论同本地 (与本地 5 折 7.28/3.09/7.34 一致) → 瓶颈是 3 条 30Hz 平滑轨迹 687 样本太少, 不是算力。
+
 ## 相关
 - `deploy/INTEL_XPU_SETUP.md` — 打通全过程记录
 - `tools/dl_xpu_torch.sh` — 16 段并发下载

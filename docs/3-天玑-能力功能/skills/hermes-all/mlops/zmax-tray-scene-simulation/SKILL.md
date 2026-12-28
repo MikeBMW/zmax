@@ -11,6 +11,7 @@ description: Use when 改 /space/tray/scene 仿真页/教师/轨迹或安全通�
 - 场景页改动后要自检/取证
 
 ## 核心事实
+- 卡住类: references/{scene-page-liveness-stuck,frenet-shadow-prediction,tray-ring-color-gate}.md
 - 页面真源 `tools/space_tray_scene_page.py` (HTML+CSS+内嵌 classic script)，服务 `zmax-space-8888`。
 - 双臂基座 R y=0 / L y=500 (mm)；场景单位 mm，不是米。
 - 页面按需重绘 `draw(true)`；纯程序移动/关节插值每帧都要显式调 `updateArm(arm); draw(true)`。

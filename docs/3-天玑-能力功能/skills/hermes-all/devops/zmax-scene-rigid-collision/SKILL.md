@@ -43,6 +43,12 @@ metadata:
 - 三轴：X 红 `0xe11d1d`、Y 绿 `0x16a34a`、Z 蓝 `0x2563eb`；轴端加 cone 箭头和 canvas sprite 字母 `X/Y/Z`，原点黑点+白圈和 `O (0,0,0)` 标签。
 - 🔴 **尺度必须按场景比例，不要按机械臂量级**：本工位场景 1600mm 长桌 + 吸嘴/底座 120mm 级，300/360/300mm 与 150/180/150mm 都被用户判「太大」；最终用 **50/60/50mm**（杆径 0.8、cone 2.6×6.5、标签 scale 0.02、原点球 2.7/1.5）。用户说「还是大，缩小 3 倍」时整套几何/箭头/原点/标签一起线性缩，不要只缩轴长。
 
+## 7 轴 Marvin 显示臂的碰撞检查 (2026-12-28)
+
+- `scene_marvin*` 页可见臂是 M6S 7 轴 rig (`window.__MARVIN.L/R`)，由 `__MARVIN_FOLLOW` 数值 IK 跟随旧臂 TCP；旧 6 关节臂/`__RIGID` 检查仍在但网格已隐藏 —— **旧臂碰撞闸通过 ≠ 7 轴显示臂不撞**。
+- 7 轴臂的碰撞用 `mvClearQ(rig,q)`：部件 STL 采样点(≤48 点/件，跳过 `!mesh.visible`，隐藏的 Arm_L9_Link 别算) 对翻转电机各网格真实 `Box3`(跳过 `clampedModule*`) 求有符号间隙(盒内为负)。`mvAvoidQ` 在 <20mm 时先试 j1/j3/j5 ±0.35rad 重解分支(≤0.35rad 连续性闸)再走 TCP 位置雅可比零空间梯度。`MVST.clr`/心跳 `mv.clr` 上报最差间隙，`__MVWORST` 给出部件号+网格名。
+- 刚性腕（Link8 / Link_Right_wrist）无法靠零空间推开：测到 R 臂在 flipS 夹持位 TCP(211,-489,286.6) 最小 13.3mm；TCP z≤270 会穿叉指 3~4mm。改显示几何或任务位姿才能彻底消除。
+
 ## 页面按钮与自动循环 (教师 / 学生)
 
 - **先核对 URL 再改页面**：`/space/tray/scene` 的按钮在 `tools/space_tray_scene_page.py` 的 `#btns`；`/space/state-space` 是 `space_state_space_service.py` 的另一页。用户只说「页面加按钮」时先确认目标 URL，别把控件加到另一页再被追问「没看到」。
