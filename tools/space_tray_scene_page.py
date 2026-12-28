@@ -2618,6 +2618,22 @@ function mvAvoidQ(rig,q,tgt){
   if(st) st.clr=+clr.toFixed(1);
   if(clr>=20.0) return q;
   let bestQ=q.slice(), bestC=clr;
+  /* ① 分支候选: 同一 TCP 目标下 7 轴冗余能换支; 在连续性闸 (≤0.35rad) 内试 j1/j3/j5 偏置解, 取间隙最大者 */
+  try{
+    for(let j=0;j<7;j+=2){
+      for(const sg of [1,-1]){
+        let qs=q.slice(); qs[j]=Math.min(MV_LIM[j][1],Math.max(MV_LIM[j][0],qs[j]+sg*0.35));
+        qs=mvSolveIK(rig,tgt.slice(),qs,12);
+        const er=mvErrFor(rig,qs,tgt);
+        if(er.perr>2.0 || er.rerr>0.05) continue;
+        let md=0; for(let k=0;k<7;k++) md=Math.max(md,Math.abs(qs[k]-q[k]));
+        if(md>0.35) continue;
+        const cc=mvClearQ(rig,qs);
+        if(cc>bestC+0.5){ bestQ=qs; bestC=cc; }
+      }
+    }
+  }catch(e){}
+  if(bestC>=20.0){ if(st) st.clr=+bestC.toFixed(1); return bestQ; }
   for(let it=0; it<4; it++){
     if(bestC>=20.0) break;
     const r0=mvCompute(rig,bestQ); const p0=new THREE.Vector3().setFromMatrixPosition(r0.tcp.M).multiplyScalar(1000);
