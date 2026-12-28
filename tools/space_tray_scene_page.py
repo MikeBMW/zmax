@@ -2520,7 +2520,7 @@ const MV_S4=new THREE.Matrix4().makeScale(1000,1000,1000);   // STL 米 → 场�
 const MV_QDOWN=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(
   new THREE.Vector3(1,0,0), new THREE.Vector3(0,-1,0), new THREE.Vector3(0,0,-1)));
 const MV_LIM=[[-3.1067,3.1067],[-2.0944,2.0944],[-3.1067,3.1067],[-2.5307,1.0472],[-3.1067,3.1067],[-1.0472,1.0472],[-1.5708,1.5708]];
-const MV_ROT_W=60;
+const MV_ROT_W=25;
 function mvM4(a){ return new THREE.Matrix4().fromArray(a); }
 function mvRotZ(q){ return new THREE.Matrix4().makeRotationZ(q); }
 function mvCompute(rig,q){
@@ -2637,9 +2637,9 @@ function mvAvoidQ(rig,q,tgt){
     for(let j=0;j<7;j+=2){
       for(const sg of [1,-1]){
         let qs=q.slice(); qs[j]=Math.min(MV_LIM[j][1],Math.max(MV_LIM[j][0],qs[j]+sg*0.35));
-        qs=mvSolveIK(rig,tgt.slice(),qs,12);
+        qs=mvSolveIK(rig,tgt.slice(),qs,14);
         const er=mvErrFor(rig,qs,tgt);
-        if(er.perr>2.0 || er.rerr>0.05) continue;
+        if(er.perr>1.5 || er.rerr>0.04) continue;
         let md=0; for(let k=0;k<7;k++) md=Math.max(md,Math.abs(qs[k]-q[k]));
         if(md>0.35) continue;
         const cc=mvClearQ(rig,qs);
@@ -2674,7 +2674,8 @@ function mvAvoidQ(rig,q,tgt){
     let gn=0; for(let j=0;j<7;j++) gn+=ng[j]*ng[j]; gn=Math.sqrt(gn);
     if(gn<1e-9) break;
     let q2=bestQ.map((v,j)=>Math.min(MV_LIM[j][1],Math.max(MV_LIM[j][0], v+ng[j]/gn*0.07)));
-    q2=mvSolveIK(rig, tgt.slice(), q2, 3);
+    q2=mvSolveIK(rig, tgt.slice(), q2, 8);
+    { const _e2=mvErrFor(rig,q2,tgt); if(_e2.perr>1.5 || _e2.rerr>0.04) break; }
     let md=0; for(let j=0;j<7;j++) md=Math.max(md,Math.abs(q2[j]-q[j]));
     if(md>0.35){ const kk=0.35/md; q2=q2.map((v,j)=>q[j]+(v-q[j])*kk); }
     const c3=mvClearQ(rig,q2);
@@ -2839,8 +2840,28 @@ window.__MARVIN_FOLLOW=function(oldArm){
   let snap=0;
   if(_md>0.5){ snap=1; const kk=0.5/_md; const base=rig.q.slice(); q=base.map(function(v,j){ return v+(q[j]-v)*kk; }); }
   q=mvAvoidQ(rig,q,tgt);
+  /* 目标基本静止时多迭代把残余毫米级误差收干净(取/放/翻面暂停点): 显示工具与真值 TCP 对齐, 模块不瞬移 */
+  if(dd<0.05){
+    const e2=mvErrFor(rig,q,tgt);
+    if(e2.perr>0.25 || e2.rerr>0.01){
+      const q2=mvSolveIK(rig,tgt,q,40);
+      const e3=mvErrFor(rig,q2,tgt);
+      if(e3.perr<e2.perr) { q=q2; }
+    }
+  }
   rig.q=q;
   mvApply(rig);
+  try{
+    window.__MVS2=window.__MVS2||{R:null,L:null};
+    const _oa=rig.oldArm;
+    let gap=null;
+    if(_oa && _oa.dispTcp && _oa.tcp){
+      gap=+Math.sqrt(Math.pow(_oa.dispTcp[0]-_oa.tcp[0],2)+Math.pow(_oa.dispTcp[1]-_oa.tcp[1],2)+Math.pow(_oa.dispTcp[2]-_oa.tcp[2],2)).toFixed(2);
+    }
+    const _ee=mvErrFor(rig,q,tgt);
+    window.__MVS2[rig.side]={pe:+_ee.perr.toFixed(2), re:+_ee.rerr.toFixed(3), fb:fb, snap:snap, gap:gap,
+      clr:(window.__MVST&&window.__MVST.clr!=null)?window.__MVST.clr:null};
+  }catch(e){}
   const st=window.__MVST=window.__MVST||{n:0,fb:0,ms:0,snap:0};
   st.n++; if(fb) st.fb++; if(snap) st.snap++; st.ms+=(performance.now()-_t);
   st.pe=+e.perr.toFixed(1); st.re=+e.rerr.toFixed(3);
@@ -3564,7 +3585,7 @@ const matHoleRed =new THREE.MeshStandardMaterial({color:0x4a0d0d, roughness:.9})
 const matRingYellow=new THREE.MeshStandardMaterial({color:0xf2c31a, roughness:.5, emissive:0x6b5200});
 const matHoleYellow=new THREE.MeshStandardMaterial({color:0x4a3a0a, roughness:.9});
 const matHeatsink=new THREE.MeshStandardMaterial({color:0x1b2229, roughness:.5, metalness:.65});
-const statEl=document.getElementById('stat');
+const statEl=document.getElementById('stat');window.__STAT_GET=function(){ try{ return statEl.textContent||''; }catch(e){ return ''; } };
 let PLAN=null, MODMESH=[], KF=null, LOADGEN=0;
 const PLAY={on:false, k:0, t:0, speed:1, lastT:0, frame:0};
 
@@ -7254,13 +7275,17 @@ function _carryApply(ctx, tcp, dzCarry, qt, e){
   if(ctx.carryMany && ctx.carryMany.length){
     ctx.carryMany.forEach(cm=>{
       const m=cm.mesh; if(!m) return;
-      m.position.set(tc.x!=null?tc.x:tc[0], (tc.y!=null?tc.y:tc[1])+cm.k*p, (tc.z!=null?tc.z:tc[2])-dzCarry);
+      const _px=(tc.x!=null?tc.x:tc[0]), _py=(tc.y!=null?tc.y:tc[1])+cm.k*p, _pz=(tc.z!=null?tc.z:tc[2])-dzCarry;
+      m.position.set(_px,_py,_pz);
+      try{ if(!window.__CE) window.__CE=new Map(); window.__CE.set(m.id,[_px,_py,_pz]); }catch(e){}
       if(qt) m.quaternion.slerpQuaternions(qt.from, qt.to, t);
     });
   } else if(ctx.carry){
     const m=ctx.carry;
     const k=(ctx.cupK||0);
-    m.position.set(tc.x!=null?tc.x:tc[0], (tc.y!=null?tc.y:tc[1])+k*p, (tc.z!=null?tc.z:tc[2])-dzCarry);
+    const _px=(tc.x!=null?tc.x:tc[0]), _py=(tc.y!=null?tc.y:tc[1])+k*p, _pz=(tc.z!=null?tc.z:tc[2])-dzCarry;
+    m.position.set(_px,_py,_pz);
+    try{ if(!window.__CE) window.__CE=new Map(); window.__CE.set(m.id,[_px,_py,_pz]); }catch(e){}
     if(qt) m.quaternion.slerpQuaternions(qt.from, qt.to, t);
   }
 }
@@ -7271,6 +7296,57 @@ function _srvCollidersSnapshot(){
       hx:c.hx, hy:c.hy, hz:c.hz, th:c.th||0, label:c.label||'', tag:c.tag||''}));
   }catch(e){ return []; }
 }
+/* ── 飞行诊断 (只读, 不改任何状态): 逐帧记录被搬运件相对吸盘锚点的偏离/单帧大跳 ── */
+(function(){
+  const W=window.__FLY_W={n:0, ev:[], last:new Map(), t:0, prev:0};
+  function tick(){
+    requestAnimationFrame(tick);
+    try{
+      const now=performance.now();
+      const dt=Math.max(0.004, Math.min(0.4, (now-(W.prev||now))/1000)); W.prev=now;
+      if(now-W.t<16) return; W.t=now;
+      const act=(window.__STAT_GET?String(window.__STAT_GET()):'')||'';
+      const busyMove=/换盘|handover|tray_swap|换 tray|换盘后重新视觉/i.test(act) || window.__HANDOVER_BUSY || window.__TRAY_MOVE_BUSY;
+      if(busyMove){ W.last.clear(); try{ if(window.__CE) window.__CE.clear(); }catch(e){} return; }
+      const thr=Math.max(28, 2200*dt);
+      const CE=window.__CE;
+      const list=modMeshes();
+      for(let i=0;i<list.length;i++){
+        const m=list[i], p=wpos(m), id=m.id;
+        const prev=W.last.get(id);
+        if(prev){
+          const d=Math.hypot(p[0]-prev[0],p[1]-prev[1],p[2]-prev[2]);
+          if(d>thr && W.ev.length<60){
+            W.n++;
+            let fork=false; try{ const pn=(m.parent&&m.parent.name)||''; fork=/flipMotor|forkRot|clamped/i.test(pn)||(m.parent&&m.parent.parent&&/forkRot/i.test(m.parent.parent.name||'')&&false); }catch(e){}
+            W.ev.push({k:'jump', t:Math.round(now), dt:+dt.toFixed(3), d:Math.round(d),
+              ring:(m.userData&&m.userData.ring)||'?', carry:CARRY.has(m), fork:fork,
+              par:(m.parent&&m.parent.name)||'',
+              p:p.map(v=>+v.toFixed(1)), q:prev.map(v=>+v.toFixed(1)),
+              act:String(act).slice(0,30),
+              red:!!(typeof REDLOAD!=='undefined'&&REDLOAD.on), flip:!!(typeof FLIPLOAD!=='undefined'&&FLIPLOAD.on),
+              mvR:(window.__MVS2&&window.__MVS2.R)||null, mvL:(window.__MVS2&&window.__MVS2.L)||null});
+            if(W.ev.length>30) W.ev.shift();
+          }
+        }
+        W.last.set(id,p);
+        if(CE && CE.has(id)){
+          const e=CE.get(id);
+          const g=Math.hypot(p[0]-e[0],p[1]-e[1],p[2]-e[2]);
+          if(g>4.0 && W.ev.length<60){
+            W.n++; W.ev.push({k:'gap', t:Math.round(now), g:+g.toFixed(1), ring:(m.userData&&m.userData.ring)||'?',
+              carry:CARRY.has(m), par:(m.parent&&m.parent.name)||'', p:p.map(v=>+v.toFixed(1)), e:e.map(v=>+v.toFixed(1)),
+              act:String(act).slice(0,30), red:!!(typeof REDLOAD!=='undefined'&&REDLOAD.on), flip:!!(typeof FLIPLOAD!=='undefined'&&FLIPLOAD.on),
+              mvR:(window.__MVS2&&window.__MVS2.R)||null, mvL:(window.__MVS2&&window.__MVS2.L)||null});
+            if(W.ev.length>30) W.ev.shift();
+            CE.delete(id);
+          }
+        }
+      }
+    }catch(e){}
+  }
+  requestAnimationFrame(tick);
+})();
 /* ── 轮次预规划缓存: 服务端一次算完当前轮次(单件/4件批次)全部航点的 qs, 页面只拿 qs 回放.
    彻底去掉动作中间每航点一次 HTTP + 超时 → 本地重规划阻塞主线程 造成的卡顿/瞬跳/闪烁. ── */
 const _ROUND_CACHE={R:[], L:[]};
@@ -14111,6 +14187,8 @@ setTimeout(resize,150); setTimeout(resize,600);
         driving:{R:!!DRIVE_BUSY.R,L:!!DRIVE_BUSY.L}, R:q('R'), L:q('L'),
         active:{red:!!REDLOAD.on, flip:!!FLIPLOAD.on, play:!!(PLAY&&PLAY.on)},
         wp:(window.__WP_GET_CURRENT?window.__WP_GET_CURRENT():null),
+        mv:(window.__MVS2||null),
+        fly:(window.__FLY_W?{n:window.__FLY_W.n, ev:(window.__FLY_W.ev||[]).slice(-8)}:null),
         lastCmd:LAST.lastRes?{id:LAST.lastRes.id, ok:!!(LAST.lastRes.out&&LAST.lastRes.out.ok), action:LAST.lastRes.out&&LAST.lastRes.out.action}:null};
       const _ps_t0=performance.now();
       let res={};
