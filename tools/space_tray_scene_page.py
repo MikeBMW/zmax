@@ -2579,8 +2579,8 @@ function mvRefreshObstacles(force){
           hi:new THREE.Vector3(p.x+x1,p.y+y1,p.z+z1)});
       };
       addBox('base',  -100,100,-150,150, 150, 300);
-      addBox('column', -75, 75,-100,100, 300,1290);
-      addBox('neck',   -45, 45, -45, 45,1290,1370);
+      addBox('column', -75, 75, -88, 88, 300,1290);
+      addBox('neck',   -45, 45, -38, 38,1290,1370);
       addBox('head',   -90, 90,-150,150,1370,1570);
     }
   }catch(e){}
@@ -2778,7 +2778,7 @@ function mvClampTarget(t,side){
   let hr=Math.hypot(dx,dy);
   if(hr<300){ const k=300/(hr||1); dx*=k; dy*=k; }
   let d=Math.hypot(dx,dy,dz);
-  if(d>815){ const k=815/d; dx*=k; dy*=k; dz*=k; }
+  if(d>824){ const k=824/d; dx*=k; dy*=k; dz*=k; }
   return [dx, dy+shY, shZ+dz];
 }
 const MV_TOOL_MOUNT_DOWN=0.0;   // M6S 末端法兰面 = TCP 帧所在平面 (Link7 腕部端面); ee/ee4 吸盘法兰顶面直接贴装于此, 中间无缝
