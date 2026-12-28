@@ -386,11 +386,11 @@ jobs:
           overwrite: true
           # 老倪 2026-10-15: 「取消 5.50.80 该版本的 release note 署名, 北斗七星版」
           #   ⇒ Release 名称/正文一律署**版本代号**, 不再只写数字版本号。
-          release_name: Z-MAX Console 北斗七星版 · ${{ steps.release_tag.outputs.tag }}
+          release_name: Z-MAX Console 550A · ${{ steps.release_tag.outputs.tag }}
           body: |
-            ## Z-MAX Console **北斗七星版** · ${{ steps.release_tag.outputs.tag }}
+            ## Z-MAX Console **550A** · ${{ steps.release_tag.outputs.tag }}
 
-            > 版本号 ${{ steps.release_tag.outputs.tag }} · 代号/署名「北斗七星版」· 版本号由项目方指定 (不自主升级)。
+            > 版本号 ${{ steps.release_tag.outputs.tag }} · 正式外部代号「550A」· 版本号由项目方指定 (不自主升级)。
             > 本版摘要由 `release-notes` job 从 VERSION.md 表首行回填 (旧版把摘要写死成 v5.50.737, 之后每版都挂着 737 的内容)。
 
             桌面版下载 (双平台):
@@ -737,11 +737,11 @@ jobs:
           overwrite: true
           # 2026-10-16: 正文也挂到 mac 这一侧 —— 否则单文件 exe 没过冻结核验(不上传)时,
           #   Release 就只有资产没有说明 (老倪看到的是空壳 Release)。
-          release_name: Z-MAX Console 北斗七星版 · ${{ steps.release_tag.outputs.tag }}
+          release_name: Z-MAX Console 550A · ${{ steps.release_tag.outputs.tag }}
           body: |
-            ## Z-MAX Console **北斗七星版** · ${{ steps.release_tag.outputs.tag }}
+            ## Z-MAX Console **550A** · ${{ steps.release_tag.outputs.tag }}
 
-            > 版本号 ${{ steps.release_tag.outputs.tag }} · 代号/署名「北斗七星版」· 版本号由项目方指定 (不自主升级)。
+            > 版本号 ${{ steps.release_tag.outputs.tag }} · 正式外部代号「550A」· 版本号由项目方指定 (不自主升级)。
             > 本版摘要由 `release-notes` job 从 VERSION.md 表首行回填 (旧版把摘要写死成 v5.50.737, 之后每版都挂着 737 的内容)。
 
             桌面版下载 (双平台):

@@ -117,6 +117,13 @@ def walk(paths: list[str]) -> list[tuple[str, int, str]]:
 
 
 def main() -> int:
+    # Windows CI 控制台常是 cp1252: 打印 "·"/全角括号/中文会 UnicodeEncodeError 让闸假红
+    # (实测 v5.50.789 的 Windows job 就挂在这一步)。强制 stdout/stderr 走 utf-8。
+    for _s in (sys.stdout, sys.stderr):
+        try:
+            _s.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser()
     ap.add_argument("--paths", nargs="*", default=["tools", "server", "src"])
     args = ap.parse_args()
