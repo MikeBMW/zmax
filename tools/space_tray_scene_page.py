@@ -3127,8 +3127,14 @@ function _tcAdoptTool(arm,tool){
   arm.mouth=-tool.mouth; arm.ee4=!!tool.ee4;
   arm._ee4=tool.ee4?{cups:tool.cups,ks:tool.ks}:undefined;
   arm.pitch=tool.ee4?(tool.pitch||35):undefined;
-  arm.setPitch=tool.setPitch||null;
-  if(tool.ee4 && tool.setPitch) tool.setPitch(arm.pitch||35);
+  /* 换工具后的工具(multitool makeToolMesh) setPitch 只改 tool.pitch/杯位, 不同步 arm.pitch:
+     必须包一层同步 arm.pitch, 否则 _carryApply/单件偏置仍按旧 pitch(35) 摆模块, 杯位已变 ⇒ 模块离开吸盘在空中飞 */
+  if(tool.ee4 && tool.setPitch){
+    arm.setPitch=function(p){ const v=tool.setPitch(p); arm.pitch=v; return v; };
+    arm.setPitch(arm.pitch||35);
+  } else {
+    arm.setPitch=tool.setPitch||null;
+  }
   updateArm(arm);
 }
 (function buildToolChanger(){
@@ -7239,7 +7245,8 @@ function _flipPlanViaKeys(arm,tp,opts){
 }
 function _carryApply(ctx, tcp, dzCarry, qt, e){
   const ee=ctx.arm||null;
-  const p=(ee && ee.pitch!=null)?ee.pitch:35;
+  /* 杯距真源 = 当前工具实际杯距 (tool.pitch, 由 setPitch 同步给杯网格), 避免 arm.pitch 过期时模块与杯错位 */
+  const p=(ee && ee._tool && ee._tool.pitch!=null)?ee._tool.pitch:((ee && ee.pitch!=null)?ee.pitch:35);
   const t=(e==null)?1:e;
   /* 显示臂(7轴Marvin)的工具由 IK 跟随并可能滞后/限幅: 被搬运的模块必须粘在“显示工具 TCP”(ee.dispTcp) 上,
      否则模块留在规划真值 TCP 而吸盘在别处 ⇒ 看起来模块脱离吸盘在空中飞。无 Marvin 的页面没有 dispTcp, 仍用 tcp。 */
