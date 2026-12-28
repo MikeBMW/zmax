@@ -7277,7 +7277,7 @@ function _carryApply(ctx, tcp, dzCarry, qt, e){
       const m=cm.mesh; if(!m) return;
       const _px=(tc.x!=null?tc.x:tc[0]), _py=(tc.y!=null?tc.y:tc[1])+cm.k*p, _pz=(tc.z!=null?tc.z:tc[2])-dzCarry;
       m.position.set(_px,_py,_pz);
-      try{ if(!window.__CE) window.__CE=new Map(); window.__CE.set(m.id,[_px,_py,_pz]); }catch(e){}
+      try{ if(!window.__CE) window.__CE=new Map(); window.__CE.set(m.id,{m:m, e:[_px,_py,_pz]}); }catch(e){}
       if(qt) m.quaternion.slerpQuaternions(qt.from, qt.to, t);
     });
   } else if(ctx.carry){
@@ -7285,7 +7285,7 @@ function _carryApply(ctx, tcp, dzCarry, qt, e){
     const k=(ctx.cupK||0);
     const _px=(tc.x!=null?tc.x:tc[0]), _py=(tc.y!=null?tc.y:tc[1])+k*p, _pz=(tc.z!=null?tc.z:tc[2])-dzCarry;
     m.position.set(_px,_py,_pz);
-    try{ if(!window.__CE) window.__CE=new Map(); window.__CE.set(m.id,[_px,_py,_pz]); }catch(e){}
+    try{ if(!window.__CE) window.__CE=new Map(); window.__CE.set(m.id,{m:m, e:[_px,_py,_pz]}); }catch(e){}
     if(qt) m.quaternion.slerpQuaternions(qt.from, qt.to, t);
   }
 }
@@ -7296,53 +7296,59 @@ function _srvCollidersSnapshot(){
       hx:c.hx, hy:c.hy, hz:c.hz, th:c.th||0, label:c.label||'', tag:c.tag||''}));
   }catch(e){ return []; }
 }
-/* ── 飞行诊断 (只读, 不改任何状态): 逐帧记录被搬运件相对吸盘锚点的偏离/单帧大跳 ── */
+/* ── 飞行诊断 (只读, 不改任何状态): 逐帧只盯被搬运件/刚放手件, 记录单帧大跳与偏离吸盘锚点; 顺带统计帧率/录制耗时 ── */
 (function(){
-  const W=window.__FLY_W={n:0, ev:[], last:new Map(), t:0, prev:0};
+  const W=window.__FLY_W={n:0, ev:[], last:new Map(), t:0, prev:0, fps:0, maxGap:0, gapT:0, frames:0};
+  function push(ev){
+    W.n++; W.ev.push(ev); if(W.ev.length>30) W.ev.shift();
+  }
   function tick(){
     requestAnimationFrame(tick);
     try{
       const now=performance.now();
       const dt=Math.max(0.004, Math.min(0.4, (now-(W.prev||now))/1000)); W.prev=now;
+      W.frames++;
+      if(now-W.gapT>1000){
+        W.fps=+((W.frames*1000/(now-W.gapT)).toFixed(1)); W.frames=0; W.gapT=now;
+        const p=(window.__REC||null), pv=(window.__PERF_REC||(window.__PERF_REC={}));
+        W.recOn=!!(window.__REC && window.__REC.mr);
+        W.recMs=(window.__REC&&window.__REC.capMs)||0; W.recN=(window.__REC&&window.__REC.frames)||0;
+      }
       if(now-W.t<16) return; W.t=now;
+      const CE=window.__CE;
+      const items=[]; const seen=new Set();
+      try{ CARRY.forEach(m=>{ if(m && !seen.has(m.id)){ seen.add(m.id); items.push(m); } }); }catch(e){}
+      if(CE) CE.forEach(ce=>{ const m=ce&&ce.m; if(m && !seen.has(m.id)){ seen.add(m.id); items.push(m); } });
+      if(!items.length){ if(W.last.size) W.last.clear(); return; }
       const act=(window.__STAT_GET?String(window.__STAT_GET()):'')||'';
       const busyMove=/换盘|handover|tray_swap|换 tray|换盘后重新视觉/i.test(act) || window.__HANDOVER_BUSY || window.__TRAY_MOVE_BUSY;
-      if(busyMove){ W.last.clear(); try{ if(window.__CE) window.__CE.clear(); }catch(e){} return; }
-      const thr=Math.max(28, 2200*dt);
-      const CE=window.__CE;
-      const list=modMeshes();
-      for(let i=0;i<list.length;i++){
-        const m=list[i], p=wpos(m), id=m.id;
-        const prev=W.last.get(id);
+      if(busyMove){ W.last.clear(); try{ if(CE) CE.clear(); }catch(e){} return; }
+      const thr=Math.max(26, 1900*dt);
+      for(const m of items){
+        const p=wpos(m), id=m.id, prev=W.last.get(id);
         if(prev){
           const d=Math.hypot(p[0]-prev[0],p[1]-prev[1],p[2]-prev[2]);
           if(d>thr && W.ev.length<60){
-            W.n++;
-            let fork=false; try{ const pn=(m.parent&&m.parent.name)||''; fork=/flipMotor|forkRot|clamped/i.test(pn)||(m.parent&&m.parent.parent&&/forkRot/i.test(m.parent.parent.name||'')&&false); }catch(e){}
-            W.ev.push({k:'jump', t:Math.round(now), dt:+dt.toFixed(3), d:Math.round(d),
-              ring:(m.userData&&m.userData.ring)||'?', carry:CARRY.has(m), fork:fork,
-              par:(m.parent&&m.parent.name)||'',
-              p:p.map(v=>+v.toFixed(1)), q:prev.map(v=>+v.toFixed(1)),
-              act:String(act).slice(0,30),
-              red:!!(typeof REDLOAD!=='undefined'&&REDLOAD.on), flip:!!(typeof FLIPLOAD!=='undefined'&&FLIPLOAD.on),
-              mvR:(window.__MVS2&&window.__MVS2.R)||null, mvL:(window.__MVS2&&window.__MVS2.L)||null});
-            if(W.ev.length>30) W.ev.shift();
+            push({k:'jump', t:Math.round(now), dt:+dt.toFixed(3), d:Math.round(d), ring:(m.userData&&m.userData.ring)||'?',
+              carry:CARRY.has(m), par:(m.parent&&m.parent.name)||'', p:p.map(v=>+v.toFixed(1)), q:prev.map(v=>+v.toFixed(1)),
+              act:String(act).slice(0,30), red:!!(typeof REDLOAD!=='undefined'&&REDLOAD.on), flip:!!(typeof FLIPLOAD!=='undefined'&&FLIPLOAD.on),
+              mvR:(window.__MVS2&&window.__MVS2.right)||null, mvL:(window.__MVS2&&window.__MVS2.left)||null});
           }
         }
         W.last.set(id,p);
         if(CE && CE.has(id)){
-          const e=CE.get(id);
+          const ce=CE.get(id), e=ce.e;
           const g=Math.hypot(p[0]-e[0],p[1]-e[1],p[2]-e[2]);
           if(g>4.0 && W.ev.length<60){
-            W.n++; W.ev.push({k:'gap', t:Math.round(now), g:+g.toFixed(1), ring:(m.userData&&m.userData.ring)||'?',
+            push({k:'gap', t:Math.round(now), g:+g.toFixed(1), ring:(m.userData&&m.userData.ring)||'?',
               carry:CARRY.has(m), par:(m.parent&&m.parent.name)||'', p:p.map(v=>+v.toFixed(1)), e:e.map(v=>+v.toFixed(1)),
               act:String(act).slice(0,30), red:!!(typeof REDLOAD!=='undefined'&&REDLOAD.on), flip:!!(typeof FLIPLOAD!=='undefined'&&FLIPLOAD.on),
-              mvR:(window.__MVS2&&window.__MVS2.R)||null, mvL:(window.__MVS2&&window.__MVS2.L)||null});
-            if(W.ev.length>30) W.ev.shift();
+              mvR:(window.__MVS2&&window.__MVS2.right)||null, mvL:(window.__MVS2&&window.__MVS2.left)||null});
             CE.delete(id);
           }
         }
       }
+      try{ if(CE) CE.forEach((ce,id)=>{ if(!seen.has(id)) CE.delete(id); }); }catch(e){}
     }catch(e){}
   }
   requestAnimationFrame(tick);
@@ -11938,6 +11944,7 @@ function draw(force){
   _RL.t=now;
   if(WRIST_CAM_SIDE) updateWristCam();
   renderer.render(scene, cam); PLAY.lastDraw=now;
+  try{ if(window.__REC_TAP) window.__REC_TAP(now); }catch(e){}
 }
 window.__FPS=(v)=>{ if(v) _RL.fps=Math.max(1,Math.min(60,v)); return _RL.fps; };
 /* 自适应取景: 把包围盒 8 角投影到屏幕, 缩放到 84% 占幅 (任何视角/俯仰都完整入镜) */
@@ -12181,7 +12188,7 @@ document.getElementById('bCopy').onclick=async ()=>{
 const REC={mr:null, stream:null, chunks:[], blob:null, url:null, t0:0, timer:null, raf:0, mime:'', opening:false, duration:0};
 const _recBtn=id=>document.getElementById(id);
 function _recPickMime(){
-  const cand=['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm','video/mp4'];
+  const cand=['video/webm;codecs=vp8','video/webm;codecs=vp9','video/webm','video/mp4'];
   if(!window.MediaRecorder) return '';
   for(const m of cand){ try{ if(MediaRecorder.isTypeSupported(m)) return m; }catch(e){} }
   return '';
@@ -12256,7 +12263,7 @@ function _recHudPrep(cvRect){
         if(nd.nodeType!==3) continue;
         const txt=(nd.textContent||'').replace(/\s+/g,' ').trim();
         if(!txt) continue;
-        items.push({k:'txt',node:nd,el,txt,font:st.font,color:st.color,align:st.textAlign});
+        items.push({k:'txt',node:nd,el,txt,font:st.font,color:st.color,align:st.textAlign,r:{left:r.left,top:r.top,width:r.width,height:r.height}});
       }
     };
     for(const ch of root.children) walk(ch);
@@ -12280,7 +12287,7 @@ function _recPaintHud(ctx,W,H,cvRect){
       try{ ctx.drawImage(it.el, X(it.x), Y(it.y), it.w*sx, it.h*sy); }catch(e){}
     } else if(it.k==='txt'){
       const txt=(it.node.textContent||'').replace(/\s+/g,' ').trim(); if(!txt) continue;
-      const r=it.el.getBoundingClientRect();
+      const r=it.r||it.el.getBoundingClientRect();
       const rx=X(r.left), ry=Y(r.top), rw=r.width*sx, rh=r.height*sy;
       ctx.save();
       ctx.beginPath(); ctx.rect(rx, ry, rw+2, rh+2); ctx.clip();
@@ -12292,6 +12299,25 @@ function _recPaintHud(ctx,W,H,cvRect){
     }
   }
 }
+function _recCompose(now){
+  const rc=REC.canvas; if(!rc || !REC.mr || !REC.mr.state || REC.mr.state==='inactive') return;
+  try{
+    const g=REC.geo, ctx=REC.ctx||(REC.ctx=rc.getContext('2d'));
+    const t0=performance.now();
+    ctx.fillStyle='#070b10'; ctx.fillRect(0,0,g.recW,g.recH);
+    ctx.drawImage(renderer.domElement,0,0,g.recW,g.recH);
+    _recPaintHud(ctx,g.recW,g.recH,g.cvRect);
+    if(REC.track && typeof REC.track.requestFrame==='function'){ try{ REC.track.requestFrame(); }catch(e){} }
+    REC.lastCap=now; REC.frames=(REC.frames||0)+1;
+    REC.capMs=Math.round((REC.capMs||0)*0.85+(performance.now()-t0)*0.15);
+  }catch(e){}
+}
+window.__REC_TAP=function(now){
+  if(!REC.mr) return;
+  if(REC.lastCap && now-REC.lastCap < 62) return;   /* 最多 16fps 合成: 不抢动作主线程 */
+  if(window.__FPAUSE || document.hidden) return;
+  _recCompose(now);
+};
 function _recStart(){
   if(REC.mr && REC.mr.state && REC.mr.state!=='inactive') return;
   const cv=renderer.domElement;
@@ -12302,7 +12328,7 @@ function _recStart(){
   if(REC.url){ try{ URL.revokeObjectURL(REC.url); }catch(e){} REC.url=null; }
   REC.blob=null; REC.chunks=[]; REC.mime=_recPickMime();
   /* 一键录制: 场景画布 + 右侧 DOM 侧栏合成到离屏 canvas (生产节拍/UPH/轨迹航点跟着数据实时刷新) */
-  const recW=Math.min(1920, Math.max(640, Math.round(cv.width||1920)));
+  const recW=Math.min(1600, Math.max(640, Math.round(cv.width||1920)));
   const recH=Math.max(2, Math.round(recW*((cv.height||recW*9/16)/(cv.width||recW))/2)*2);
   let rc=REC.canvas;
   if(!rc){ rc=document.createElement('canvas'); REC.canvas=rc; }
@@ -12310,11 +12336,17 @@ function _recStart(){
   const cvRect=cv.getBoundingClientRect();
   REC.hud=_recHudPrep(cvRect);
   REC.geo={cvRect:{left:cvRect.left,top:cvRect.top,width:cvRect.width,height:cvRect.height},recW,recH};
-  try{ REC.stream = rc.captureStream(30); }
+  REC.ctx=rc.getContext('2d'); REC.frames=0; REC.capMs=0; REC.lastCap=0; REC.manualFrames=false;
+  try{
+    /* 手动帧模式(0fps): 只在 draw() 真正画出新帧时合成一帧, 不再自己 rAF 循环重画 3D + 每秒重排布局 */
+    REC.stream = rc.captureStream(0);
+    try{ const tr=REC.stream.getVideoTracks()[0]; if(tr && typeof tr.requestFrame==='function'){ REC.track=tr; REC.manualFrames=true; } }catch(e){}
+    if(!REC.manualFrames){ REC.stream=rc.captureStream(15); }
+  }
   catch(e){ statEl.textContent='录制启动失败: 无法 captureStream ('+e.message+')'; return; }
   let mr;
   try{
-    mr = REC.mime ? new MediaRecorder(REC.stream,{mimeType:REC.mime, videoBitsPerSecond:6_000_000})
+    mr = REC.mime ? new MediaRecorder(REC.stream,{mimeType:REC.mime, videoBitsPerSecond:3_200_000})
                   : new MediaRecorder(REC.stream);
   }catch(e){
     try{ REC.stream.getTracks().forEach(t=>t.stop()); }catch(_){}
@@ -12324,7 +12356,7 @@ function _recStart(){
   mr.ondataavailable=ev=>{ if(ev.data && ev.data.size) REC.chunks.push(ev.data); };
   mr.onstop=()=>{
     try{ REC.stream && REC.stream.getTracks().forEach(t=>t.stop()); }catch(e){}
-    REC.stream=null;
+    REC.stream=null; REC.track=null; REC.manualFrames=false;
     const type=(mr.mimeType||REC.mime||'video/webm');
     REC.blob=new Blob(REC.chunks,{type:type});
     REC.chunks=[];
@@ -12341,27 +12373,37 @@ function _recStart(){
     _recSync();
     if(_auto){ setTimeout(()=>{ try{ _recDownload(); }catch(e){ statEl.textContent='导出失败: '+e.message; } }, 80); }
   };
-  const loop=()=>{
-    if(!REC.mr || REC.mr.state==='inactive') return;
-    try{ draw(true); }catch(e){}
-    try{
-      const g=REC.geo, ctx=rc.getContext('2d');
-      ctx.fillStyle='#070b10'; ctx.fillRect(0,0,g.recW,g.recH);
-      ctx.drawImage(cv,0,0,g.recW,g.recH);
-      _recPaintHud(ctx,g.recW,g.recH,g.cvRect);
-    }catch(e){}
-    REC.raf=requestAnimationFrame(loop);
-  };
   mr.start(200);
   if(REC.timer) clearInterval(REC.timer);
   REC.timer=setInterval(_recTick, 120);
   _recTick();
-  REC.raf=requestAnimationFrame(loop);
+  /* 兜底: 场景静止(无动作->draw 不被调用)时以 ≤9fps 自渲染并合成, 保持视频时间连续; 有动作时 draw() 里的 __REC_TAP 接管, 这里跳过.
+     同时每 900ms 刷新一次 HUD 布局矩形(文字框高度可能变). */
+  if(REC.fbTimer) clearInterval(REC.fbTimer);
+  REC.fbTimer=setInterval(()=>{
+    if(!REC.mr || !REC.mr.state || REC.mr.state==='inactive') return;
+    try{
+      if(!REC.hudT0 || performance.now()-REC.hudT0>900){
+        REC.hudT0=performance.now();
+        const rr=cv.getBoundingClientRect();
+        REC.hud=_recHudPrep(rr);
+      }
+    }catch(e){}
+    try{
+      const now=performance.now();
+      if(!REC.lastCap || now-REC.lastCap>110){
+        if(document.hidden) return;
+        try{ renderer.render(scene, cam); PLAY.lastDraw=now; }catch(e){}
+        _recCompose(now);
+      }
+    }catch(e){}
+  }, 120);
   statEl.textContent='● 录制中（场景+右侧 UPH / 生产节拍）… 再点 ● 录制中 即停止并自动导出 MP4';
   _recSync();
 }
 function _recStop(){
   if(REC.timer){ clearInterval(REC.timer); REC.timer=null; }
+  if(REC.fbTimer){ clearInterval(REC.fbTimer); REC.fbTimer=null; }
   if(REC.raf){ cancelAnimationFrame(REC.raf); REC.raf=0; }
   if(REC.mr && REC.mr.state && REC.mr.state!=='inactive'){
     try{ REC.mr.stop(); }catch(e){ statEl.textContent='停止录制失败: '+e.message; REC.mr=null; _recSync(); }
@@ -14189,6 +14231,9 @@ setTimeout(resize,150); setTimeout(resize,600);
         wp:(window.__WP_GET_CURRENT?window.__WP_GET_CURRENT():null),
         mv:(window.__MVS2||null),
         fly:(window.__FLY_W?{n:window.__FLY_W.n, ev:(window.__FLY_W.ev||[]).slice(-8)}:null),
+        perf:(window.__FLY_W?{fps:window.__FLY_W.fps, rec:!!window.__FLY_W.recOn, recMs:window.__FLY_W.recMs, recN:window.__FLY_W.recN}:null),
+        stat:(function(){ try{ return String(statEl.textContent||'').slice(0,160); }catch(e){ return ''; } })(),
+        err:(function(){ try{ return _ERRLOG.slice(-4); }catch(e){ return []; } })(),
         lastCmd:LAST.lastRes?{id:LAST.lastRes.id, ok:!!(LAST.lastRes.out&&LAST.lastRes.out.ok), action:LAST.lastRes.out&&LAST.lastRes.out.action}:null};
       const _ps_t0=performance.now();
       let res={};
