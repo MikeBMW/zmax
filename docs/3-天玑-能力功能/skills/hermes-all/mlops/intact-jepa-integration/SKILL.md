@@ -595,7 +595,7 @@ predictor 81 · inverse_actor 14 · projector 9 · pred_proj 9 · action_encoder
 - `/space/model/intact` 的 Bishop 标架动画读 `reports/frenet_anim.json`（由 `tools/frenet_anim_export.py` 用当前 `reports/intact_frenet.pt` 生成）；静态路由 `/space/reports/frenet_anim.json` 已存在，不新开端口。
 - 🔴 重建训练样本映射必须先 vstack 全部文件帧再按 >60mm 切段，并用训练折统计量反标准化；逐文件切段会少 3 个样本（684 vs 687）导致窗口与模型口径错位。
 - 页面只展示「真机验证折最佳连续窗口（理想最佳值口径）」的模型 Δ 与真值 Δ 轨迹；不要把 `intact_scene_vit_r` 的实时 `dq6/action_chunk` 和 Frenet 动画混为同一输出。
-- 生成命令、窗口选择、页面验收与 `node --check`/像素计数判据见 `references/bishop-frame-frenet-animation.md`。
+- 生成命令、窗口选择、页面验收与 `node --check`/像素计数判据见 `references/bishop-frame-frenet-animation.md`（该文件末节另记 550C 自主闭环：从本机 `127.0.0.1:8811/pose` 只读采真机运动段 → 样本不足直接停 → 5 折 XPU 训练 → zero/last_prev 门槛 → 只写 candidate 且训练后还原 live `reports/intact_frenet.pt`）。
 
 ## 9. 纪律
 

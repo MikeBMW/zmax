@@ -120,6 +120,13 @@ ExecStartPre 里的预检查是独立子进程, 不会生效 —— 表现是服
 3. 量速: 550C XPU 单折 196~209s (同机本地 CUDA 87s), 5 折约 17 分钟; 会覆盖 `reports/intact_frenet.pt`, 要留折权重先 `cp`. 
 4. 实测 5 折均值 (550C): intact 7.51/3.09 mm/7.16° vs zero 15.75/3.26/6.19 · mean 8.12/3.28/6.29 · last_prev 6.96/2.79/6.60 → 轴向赢 zero/mean 但输 last_prev; radial/rot 无提升。结论同本地 (与本地 5 折 7.28/3.09/7.34 一致) → 瓶颈是 3 条 30Hz 平滑轨迹 687 样本太少, 不是算力。
 
+5. **550C 自己采集的自动闭环** (`tools/frenet_self_loop.py`, 已装 crontab `7 * * * *` + `flock -n /tmp/frenet_self_loop.lock`):
+   - **采集源在 550C 本机**: `127.0.0.1:8811/pose` (ros2 `/robot/tcp_pose` 真值, 约 20Hz, `age_s<2` 才算鲜活; 550C 的 enp2s0 192.168.23.70 就在 Orin 同一局域网)。转成 `frames: p=[x*1000 mm], q=[qw,qx,qy,qz]` (注意 8811 给的是 qx/qy/qz/qw 分字段, 必须重排; 现有 loader `_quat_to_R` 吃 w,x,y,z)。**不转 rpy**, 否则拼错约定。
+   - **只取真运动段**: 按 >1s 断 / >60mm 跳分割, 首尾累计位移<3mm 裁掉, 段要求 ≥25 帧且路径 ≥80mm, 内部静止 >30 帧 (~1.5s) 删掉; 没运动段或新增样本 <`--min-new-samples` (默认 150) 就 `stopped_insufficient_data` 直接退出, **不训练不上线**。
+   - **训练**: `FRENET_EXTRA_TRAJS` 冒号分隔自采集 json 追加到 `intact_frenet_data.TRAJS` (已支持 env); `VA_PHASE=0..4` 跑 5 折, 每折 stdout `[eval]` 行 JSON 取 intact_frenet/zero/mean/last_prev。
+   - **门槛 & 不上线**: 5 折均值要 `轴向 < zero` 且 `轴向 < last_prev` 且 `旋转 ≤ last_prev×1.05` 才算 `candidate_ready`, 只写 `reports/intact_frenet_candidate.pt`; **训练前备份 `reports/intact_frenet.pt`、训练后无条件还原** (每折都会覆盖它, 不还原就是把没验证的权重顶在影子接口上), 最后一折另存 `intact_frenet_lastfold.pt` 供候选; 结果写 `reports/intact_frenet_self_eval.json` 与 `zmax_data/frenet_self/loop_log.jsonl`。
+   - 验证格式: 合成 80 帧运动 json → `build_dataset([f])` 应得 `n_segs=1,n_samples=79`; 静止臂干跑 3~15s 应 `polls_bad=0, valid_segments=0, stopped_insufficient_data rc=0`。
+
 ## 相关
 - `deploy/INTEL_XPU_SETUP.md` — 打通全过程记录
 - `tools/dl_xpu_torch.sh` — 16 段并发下载

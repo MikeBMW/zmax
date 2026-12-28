@@ -11,11 +11,11 @@ description: Use when 改 /space/tray/scene 仿真页/教师/轨迹或安全通�
 - 场景页改动后要自检/取证
 
 ## 核心事实
-- 卡住类: references/{scene-page-liveness-stuck,frenet-shadow-prediction,tray-ring-color-gate}.md
+- refs: {scene-page-liveness-stuck,frenet-shadow-prediction,tray-ring-color-gate,tray-takt-and-arm-queue}.md
 - 页面真源 `tools/space_tray_scene_page.py` (HTML+CSS+内嵌 classic script)，服务 `zmax-space-8888`。
 - 双臂基座 R y=0 / L y=500 (mm)；场景单位 mm，不是米。
 - 页面按需重绘 `draw(true)`；纯程序移动/关节插值每帧都要显式调 `updateArm(arm); draw(true)`。
-- 7轴 Marvin 臂 = `__MARVIN_FOLLOW` 对旧臂 TCP 的连续 7DOF IK（热启动 4 迭代，误差大才 14/30，单次关节增量≤0.35rad 闸，只慢不跳）。三禁：禁 `mvSeedQ` 初始构型兑底（切分支→跳回初始位姿）；禁 rest/闲置回位（曾因 timer 没每帧 clear，运动中 1.5s 一次 goRest 把臂甩回 rest）；禁运动中不清的 debounce。观测量 `__MVST{n,fb,snap,ms,pe,re}`→心跳 `mv`；`__QJUMPS`/`qj` 含 arm.q 跳变与 8ms 采样 marvin `rig.q`(mvR/mvL)。
+- 7轴 Marvin 臂=`__MARVIN_FOLLOW` 7DOF IK（8 迭代/闸≤0.25rad/4m/s/包络300~824/`MV_ROT_W=25`/单帧0.10）；被搬运件粘显示工具 TCP `arm.dispTcp`(非 `arm.tcp`)，换工具后 `arm.pitch` 随 `tool.setPitch` 同步，`MV_OBS` 加机器人 body 盒 — 详见 references/marvin-display-consistency.md。三禁：`mvSeedQ` 兑底、rest 回位、不清 debounce。观测 `__MVST`/`__QJUMPS`。
 - 绿色拉环翻面: 右单吸盘走 `_flipSideRun('R')`; 左 ee4 4吸盘走 `_greenFlip4L`: 一次4件 → 直接上 flipN 双叉(不暂存 tray) → 外侧2件放前/后叉翻180° → 空出的外侧2杯依次吸回已翻2件(另2件仍吸在里侧杯) → 里侧2件再放前/后叉翻180° → 吸回 → 4件全翻好一起下 tray 4连槽。
 - 混合翻面件在臂上时, `_flipArmTo` 不能带 `quat` 选项 (会给所有 carryMany 统一 slerp, 把已翻件转回未翻); 源方盘件世界姿态本身就是 yaw0, 直接不传 quat 即可。
 - 黄色拉环模块顶面有散热片不能吸: 进入黄色阶段前 `runAltPiece` 自动 `_ensureToolsFor('yellow')` 双臂换 T 位薄片夹爪 (toolChangeSide 支持 targetType single/ee4/thin); thin 夹持偏移 CUP=MOUTH-H/2=67 (刀尖与模块底面齐平, 放 tray 不下穿); `_flipClear` 对 thin 不做中心吸嘴端面点碰撞/本体按 TCP-32 小半径柱 (两片薄片在 y±12.29, 中心是空的), 否则必报 no-target/desc。**黄色取件接近要慢 3 倍**: `_redSideRun` 对 `info.ring==='yellow'` 的 `approachRed` 传 `slow:3`，`_flipArmTo` 在常规 dur 限幅后乘 `opts.slow`（同时仅拉长时间、不放宽关节限速；实测 R approach dur=3371ms/len1117，约基线 1124ms 的 3 倍）。
@@ -277,3 +277,4 @@ description: Use when 改 /space/tray/scene 仿真页/教师/轨迹或安全通�
 2. `sudo -n systemctl restart --no-block zmax-space-8888; sleep 3; systemctl is-active zmax-space-8888` (避免 restart 阻塞超时)。
 3. 刷新页面后等异步初始化完成再取证: 页面返回瞬间 snapshot 可能仍是旧双 tray 标题/缺 Marvin 按钮，默认视图 canvas 也可能还没首帧发白；轮询 `window.__TSC.marvinRobot` 与 `__S.cam.position` 非 NaN 后再查对象/截图。浏览器轮询等待单次 ≤20s：`browser_console` 里包 `setTimeout(25s+)` 会触发工具 30s 超时并可能把页面重置成 `about:blank`；长流程用多次短轮询。之后用曝光句柄验证: `window.__TOOLCHANGER.state()` 查工具/工位占用；`__TOOLCHANGER.change()` 或单 tray 的 `__TOOLCHANGER.changeSide('L'|'R')` 6–7s 后再查 `state()/bays` 与 `#stat` 文案；`__runAltPiece('red')` 等结果并查 `__REDLOAD.total/done/err`；节拍暂停查 `window.__TAKT_STATE.{paused,pausePending,count}` + canvas `toDataURL` 冻结比对。
 4. 视觉改动先 `browser_vision` 看全景/俯视；左栏/右侧栏/浮层 HUD 会遮住场景中心的线框，必要时先收起面板或临时隐藏 `#taktHud/#wpp/#lossPanel` 再看局部，别因截图被遮住判“没画上”；再用渲染对象计数或像素/投影核对，`__CAM_LOOK` 按 mm 填目标/距离。
+
