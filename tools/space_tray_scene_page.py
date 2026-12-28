@@ -2559,15 +2559,16 @@ function mvRefreshObstacles(force){
   MV_OBS_T.t=now; MV_OBS.length=0;
   try{
     if(typeof FLIP_UNITS==='undefined') return;
-    const bx=new THREE.Box3();
+    /* 只把翻转电机的实体(低座 + 轴毂)当障碍, 与 6 轴规划器 RIGID 的 '翻转电机·低座/轴毂' 同口径;
+       长叉/夹爪网格的 AABB 会把夹持位(模块中心)整个包住, 让 4 吸盘/单吸盘在 flip 夹持点永远"穿入",
+       避障在那儿乱推; 而且大 AABB 会掩盖真正的电机碰撞. */
     FLIP_UNITS.forEach(u=>{
-      const g=u.group; if(!g) return;
-      g.traverse(o=>{
-        if(!o.isMesh) return;
-        if(/^clampedModule/.test(o.name||'')) return;
-        bx.setFromObject(o); if(bx.isEmpty()) return;
-        MV_OBS.push({m:u.id, n:o.name||'', lo:bx.min.clone(), hi:bx.max.clone()});
-      });
+      if(!u || !u.axis) return;
+      const ax=u.axis[0], ay=u.axis[1], az=u.axis[2];
+      MV_OBS.push({m:u.id, n:'低座',
+        lo:new THREE.Vector3(ax-181, ay-60, 0), hi:new THREE.Vector3(ax+16, ay+60, 151)});
+      MV_OBS.push({m:u.id, n:'轴毂',
+        lo:new THREE.Vector3(ax-13, ay-42, az-42), hi:new THREE.Vector3(ax+13, ay+42, az+42)});
     });
     /* 机器人自身躯干/头/基座 (局部 AABB, 转世界): 7轴零空间避障也避开身体, 防止右臂姿势别扭时手臂穿身体 */
     const ROB=(window.__TSC&&window.__TSC.marvinRobot)||null;
@@ -2578,9 +2579,10 @@ function mvRefreshObstacles(force){
           lo:new THREE.Vector3(p.x+x0,p.y+y0,p.z+z0),
           hi:new THREE.Vector3(p.x+x1,p.y+y1,p.z+z1)});
       };
-      addBox('base',  -100,100,-150,150, 100, 260);
-      addBox('column', -72, 72, -86, 86, 260,1210);
-      addBox('neck',   -42, 42, -36, 36,1210,1370);
+      /* 与 RIGID 的 '机器人·中央立柱/颈/头部' 同口径 (局部坐标): 立柱 z 300..1290 到肩, 颈/头在上 */
+      addBox('base',  -100,100,-150,150, 100, 300);
+      addBox('column', -75, 75,-100,100, 300,1290);
+      addBox('neck',   -45, 45, -45, 45,1290,1370);
       addBox('head',   -90, 90,-150,150,1370,1570);
     }
   }catch(e){}
