@@ -2574,13 +2574,13 @@ function mvRefreshObstacles(force){
     if(ROB && ROB.position){
       const p=ROB.position;
       const addBox=(nm,x0,x1,y0,y1,z0,z1)=>{
-        MV_OBS.push({m:'body', n:nm,
+        MV_OBS.push({m:'body', n:nm, body:true,
           lo:new THREE.Vector3(p.x+x0,p.y+y0,p.z+z0),
           hi:new THREE.Vector3(p.x+x1,p.y+y1,p.z+z1)});
       };
-      addBox('base',  -100,100,-150,150, 150, 300);
-      addBox('column', -75, 75, -88, 88, 300,1290);
-      addBox('neck',   -45, 45, -38, 38,1290,1370);
+      addBox('base',  -100,100,-150,150, 100, 260);
+      addBox('column', -72, 72, -86, 86, 260,1210);
+      addBox('neck',   -42, 42, -36, 36,1210,1370);
       addBox('head',   -90, 90,-150,150,1370,1570);
     }
   }catch(e){}
@@ -2610,6 +2610,7 @@ function mvClearQ(rig,q){
       const x=v.x+rp.x, y=v.y+rp.y, z=v.z+rp.z;
       for(let oi=0; oi<MV_OBS.length; oi++){
         const o=MV_OBS[oi];
+        if(o.body && i<2) continue;   /* 基座/肩关节装在立柱上, 不对身体盒判"穿入" */
         let d;
         if(x>=o.lo.x&&x<=o.hi.x&&y>=o.lo.y&&y<=o.hi.y&&z>=o.lo.z&&z<=o.hi.z){
           d=-Math.min(x-o.lo.x,o.hi.x-x,y-o.lo.y,o.hi.y-y,z-o.lo.z,o.hi.z-z);   // 穿入深度 (负)
@@ -2625,59 +2626,108 @@ function mvClearQ(rig,q){
   window.__MVWORST=mvWorst;
   return mn;
 }
+function mvJ6(rig,q){
+  const r0=mvCompute(rig,q); const eps=1e-3;
+  const J=Array.from({length:6},()=>new Array(7).fill(0));
+  for(let j=0;j<7;j++){
+    const qp=q.slice(); qp[j]+=eps;
+    const r1=mvCompute(rig,qp);
+    const dp=r1.tcp.pos.clone().sub(r0.tcp.pos).multiplyScalar(1000/eps);
+    const dq=r1.tcp.quat.clone().multiply(r0.tcp.quat.clone().invert());
+    let w=dq.w,x=dq.x,y=dq.y,z=dq.z; if(w<0){w=-w;x=-x;y=-y;z=-z;}
+    const ang=2*Math.acos(Math.min(1,Math.max(-1,w))); const sn=Math.sqrt(Math.max(0,1-w*w));
+    let rv; if(sn<1e-7) rv=[2*x,2*y,2*z]; else { const kk=ang/sn; rv=[x*kk,y*kk,z*kk]; }
+    J[0][j]=dp.x; J[1][j]=dp.y; J[2][j]=dp.z;
+    J[3][j]=rv[0]*MV_ROT_W/eps; J[4][j]=rv[1]*MV_ROT_W/eps; J[5][j]=rv[2]*MV_ROT_W/eps;
+  }
+  return J;
+}
+/* 6x7 J 的 1 维零空间(第7轴冗余)单位向量 */
+function mvNullVec(J){
+  const A=Array.from({length:6},()=>new Array(6).fill(0));
+  for(let a=0;a<6;a++) for(let b=0;b<6;b++){
+    let acc=0; for(let j=0;j<7;j++) acc+=J[a][j]*J[b][j];
+    A[a][b]=acc+(a===b?1e-6*1e3:0);
+  }
+  const rhs=new Array(6); for(let a=0;a<6;a++) rhs[a]=J[a][6];
+  const y=mvSolveLin(A,rhs,6);
+  const n=new Array(7);
+  for(let j=0;j<7;j++){
+    let acc=0; for(let a=0;a<6;a++) acc+=J[a][j]*y[a];
+    n[j]=(j===6?1:0)-acc;
+  }
+  let nn=0; for(let j=0;j<7;j++) nn+=n[j]*n[j]; nn=Math.sqrt(nn);
+  if(nn<1e-9) return null;
+  return n.map(v=>v/nn);
+}
 function mvAvoidQ(rig,q,tgt){
   const st=window.__MVST;
   let clr=1e9;
   try{ clr=mvClearQ(rig,q); }catch(e){ return q; }
   if(st) st.clr=+clr.toFixed(1);
   if(clr>=20.0) return q;
+  const now=performance.now();
   let bestQ=q.slice(), bestC=clr;
-  /* ① 分支候选: 同一 TCP 目标下 7 轴冗余能换支; 在连续性闸 (≤0.35rad) 内试 j1/j3/j5 偏置解, 取间隙最大者 */
+  /* ① 零空间(1维冗余)线搜索: 保持 TCP 不动, 沿第7轴冗余方向把撞点推出去
+     反复用 IK 投影回目标姿态, 逐步增大间隙 (间隙函数是 min(AABB 距离), 梯度不光滑, 线搜索更稳) */
   try{
-    for(let j=0;j<7;j+=2){
-      for(const sg of [1,-1]){
-        let qs=q.slice(); qs[j]=Math.min(MV_LIM[j][1],Math.max(MV_LIM[j][0],qs[j]+sg*0.35));
-        qs=mvSolveIK(rig,tgt.slice(),qs,14);
-        const er=mvErrFor(rig,qs,tgt);
-        if(er.perr>1.5 || er.rerr>0.04) continue;
-        let md=0; for(let k=0;k<7;k++) md=Math.max(md,Math.abs(qs[k]-q[k]));
-        if(md>0.35) continue;
-        const cc=mvClearQ(rig,qs);
-        if(cc>bestC+0.5){ bestQ=qs; bestC=cc; }
+    for(let round=0; round<3; round++){
+      if(bestC>=18.0) break;
+      const J=mvJ6(rig,bestQ); const n=mvNullVec(J); if(!n) break;
+      let improved=false;
+      for(const sgn of [1,-1]){
+        let cur=bestQ.slice(), curC=bestC;
+        for(const step of [0.12,0.25,0.4,0.6,0.85]){
+          let trial=cur.map((v,j)=>Math.max(MV_LIM[j][0],Math.min(MV_LIM[j][1], v+sgn*n[j]*step)));
+          trial=mvSolveIK(rig,tgt.slice(),trial,18);
+          const er=mvErrFor(rig,trial,tgt);
+          if(er.perr>1.2 || er.rerr>0.05) continue;
+          const cc=mvClearQ(rig,trial);
+          if(cc>curC+0.3){ cur=trial; curC=cc; improved=true; }
+        }
+        if(curC>bestC){ bestQ=cur; bestC=curC; }
       }
+      if(!improved) break;
     }
   }catch(e){}
-  if(bestC>=20.0){ if(st) st.clr=+bestC.toFixed(1); return bestQ; }
-  for(let it=0; it<4; it++){
-    if(bestC>=20.0) break;
-    const r0=mvCompute(rig,bestQ); const p0=new THREE.Vector3().setFromMatrixPosition(r0.tcp.M).multiplyScalar(1000);
-    const eps=2e-3; const Jp=[[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0,0,0,0,0,0,0]];
-    for(let j=0;j<7;j++){
-      const qt=bestQ.slice(); qt[j]+=eps;
-      const r1=mvCompute(rig,qt); const p1=new THREE.Vector3().setFromMatrixPosition(r1.tcp.M).multiplyScalar(1000);
-      Jp[0][j]=(p1.x-p0.x)/eps; Jp[1][j]=(p1.y-p0.y)/eps; Jp[2][j]=(p1.z-p0.z)/eps;
-    }
+  if(bestC>=18.0){ if(st) st.clr=+bestC.toFixed(1); return bestQ; }
+  /* ② 换支候选 (节流: 较重, 120ms 最多一次): 同 TCP 下 j1/j3/j5/j6/j7 大偏移后可接受更大幅度的关节变化, 只要 TCP 误差≤1.5mm */
+  if(!rig._avT || now-rig._avT>120){
+    rig._avT=now;
+    try{
+      for(const pr of [[0,0.7],[2,0.7],[4,0.6],[5,0.8],[6,0.9],[3,0.5]]){
+        for(const sg of [1,-1]){
+          let qs=q.slice(); const j=pr[0];
+          qs[j]=Math.min(MV_LIM[j][1],Math.max(MV_LIM[j][0],qs[j]+sg*pr[1]));
+          qs=mvSolveIK(rig,tgt.slice(),qs,22);
+          const er=mvErrFor(rig,qs,tgt);
+          if(er.perr>1.5 || er.rerr>0.06) continue;
+          const cc=mvClearQ(rig,qs);
+          if(cc>bestC+1.0){ bestQ=qs; bestC=cc; }
+          if(bestC>=18.0) break;
+        }
+        if(bestC>=18.0) break;
+      }
+    }catch(e){}
+  }
+  if(bestC>=18.0){ if(st) st.clr=+bestC.toFixed(1); return bestQ; }
+  /* ③ 零空间梯度兜底: 中心差分求间隙梯度, 迭代 8 次, 接受前校验 TCP 位置误差≤1.2mm */
+  for(let it=0; it<8; it++){
+    if(bestC>=18.0) break;
+    const J=mvJ6(rig,bestQ); const n=mvNullVec(J); if(!n) break;
     const g=new Array(7).fill(0);
+    const dlt=0.05;
     for(let j=0;j<7;j++){
-      const qt=bestQ.slice(); qt[j]=Math.min(MV_LIM[j][1],Math.max(MV_LIM[j][0],qt[j]+0.03));
-      const c2=mvClearQ(rig,qt);
-      g[j]=(c2-bestC)/Math.max(1e-6,(qt[j]-bestQ[j]));
+      const qp=bestQ.slice(); qp[j]=Math.min(MV_LIM[j][1],qp[j]+dlt*Math.abs(n[j]||1));
+      const qm=bestQ.slice(); qm[j]=Math.max(MV_LIM[j][0],qm[j]-dlt*Math.abs(n[j]||1));
+      const cp=mvClearQ(rig,qp), cm=mvClearQ(rig,qm);
+      g[j]=(cp-cm);
     }
-    const A=[[0,0,0],[0,0,0],[0,0,0]]; const b=[0,0,0];
-    for(let a=0;a<3;a++){
-      for(let c=0;c<3;c++){ let acc=0; for(let j=0;j<7;j++) acc+=Jp[a][j]*Jp[c][j]; A[a][c]=acc+(a===c?20.0:0); }
-      let acc=0; for(let j=0;j<7;j++) acc+=Jp[a][j]*g[j]; b[a]=acc;
-    }
-    const y=mvSolveLin(A,b,3);
-    const ng=new Array(7);
-    for(let j=0;j<7;j++){ let acc=0; for(let a=0;a<3;a++) acc+=Jp[a][j]*y[a]; ng[j]=g[j]-acc; }
-    let gn=0; for(let j=0;j<7;j++) gn+=ng[j]*ng[j]; gn=Math.sqrt(gn);
-    if(gn<1e-9) break;
-    let q2=bestQ.map((v,j)=>Math.min(MV_LIM[j][1],Math.max(MV_LIM[j][0], v+ng[j]/gn*0.07)));
-    q2=mvSolveIK(rig, tgt.slice(), q2, 8);
-    { const _e2=mvErrFor(rig,q2,tgt); if(_e2.perr>1.5 || _e2.rerr>0.04) break; }
-    let md=0; for(let j=0;j<7;j++) md=Math.max(md,Math.abs(q2[j]-q[j]));
-    if(md>0.35){ const kk=0.35/md; q2=q2.map((v,j)=>q[j]+(v-q[j])*kk); }
+    let proj=0; for(let j=0;j<7;j++) proj+=g[j]*n[j];
+    const sgn=proj>=0?1:-1;
+    let q2=bestQ.map((v,j)=>Math.max(MV_LIM[j][0],Math.min(MV_LIM[j][1], v+sgn*n[j]*0.12)));
+    q2=mvSolveIK(rig,tgt.slice(),q2,14);
+    { const er=mvErrFor(rig,q2,tgt); if(er.perr>1.2 || er.rerr>0.05) break; }
     const c3=mvClearQ(rig,q2);
     if(c3>bestC+0.2){ bestQ=q2; bestC=c3; } else break;
   }
@@ -2866,7 +2916,8 @@ window.__MARVIN_FOLLOW=function(oldArm){
     }
     _ee=mvErrFor(rig,q,tgt);
     window.__MVS2[rig.side]={pe:+_ee.perr.toFixed(2), re:+_ee.rerr.toFixed(3), fb:fb, snap:snap, gap:gap,
-      clr:(window.__MVST&&window.__MVST.clr!=null)?window.__MVST.clr:null};
+      clr:(window.__MVST&&window.__MVST.clr!=null)?window.__MVST.clr:null,
+      worst:(window.__MVWORST||null)};
   }catch(e){}
   rig.lastPe=+_ee.perr; rig.lastRe=+_ee.rerr;
   const st=window.__MVST=window.__MVST||{n:0,fb:0,ms:0,snap:0};
