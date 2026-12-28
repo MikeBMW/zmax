@@ -144,8 +144,122 @@ MODEL_API_POST = ("/warmup", "/selftest", "/infer", "/reset",
                   "/stage/encode", "/stage/predict", "/stage/inverse", "/pipeline",
                   "/stage/lew", "/stage/policy", "/sample",
                   "/stage/preprocess", "/stage/forward", "/stage/postprocess",
-                  "/chain/encode", "/chain/latent", "/chain/intent", "/chain/lora",
+                  "/chain/encode", "/chain/latent", "/chain/intent", "/chain/lora", "/chain/frenet",
                   "/chain/manifold", "/chain/action", "/chain/action_live", "/chain/flow", "/chain/flow_goal")
+
+def _scene_model_fmeta(rel_paths):
+    """检查当前场景学习权重文件 (按候选路径返回首个存在的真实文件元数据, 不造数据)."""
+    import os as _o
+    import time as _t
+    for rel in rel_paths:
+        ap = rel if _o.path.isabs(rel) else _o.path.join(REPO, rel)
+        if _o.path.isdir(ap):
+            for fn in ("weights.pt", "action_model.pt"):
+                cand = _o.path.join(ap, fn)
+                if _o.path.isfile(cand):
+                    ap = cand
+                    break
+        if _o.path.isfile(ap):
+            try:
+                st = _o.stat(ap)
+                return {"exists": True, "path": ap, "bytes": st.st_size,
+                        "mtime": _t.strftime("%Y-%m-%d %H:%M:%S", _t.localtime(st.st_mtime)),
+                        "mtime_ts": round(st.st_mtime, 1)}
+            except OSError:
+                pass
+    return {"exists": False, "path": _o.path.join(REPO, rel_paths[0]) if rel_paths else None}
+
+
+def _scene_model_state():
+    """当前场景学习 + 最新真实推理输出 (给 /space/model/intact 页面渲染; 全部读真文件/服务缓存)."""
+    import json as _j
+    import os as _o
+    import time as _t
+    import glob as _g
+    out = {"ok": True, "ts": _t.time(), "ts_iso": _t.strftime("%Y-%m-%d %H:%M:%S")}
+    # 1) 学习状态 (space_scene_student.learn_status 只读; fast=True 不扫 80MB teacher.jsonl)
+    try:
+        import space_scene_student as _SST
+        ls = _SST.learn_status(fast=True) or {}
+        learn = {k: ls.get(k) for k in ("ok", "state", "job_id", "pid", "stage", "msg",
+                                        "round", "last_round", "progress", "left_rows",
+                                        "right_rows", "counts", "saved", "checkpoint",
+                                        "started_at", "updated_at", "model_root") if k in ls}
+        try:
+            c = (_SST._COUNTS_CACHE or {}).get("val")
+            if c:
+                learn["counts_cached"] = dict(c)
+        except Exception:
+            pass
+        out["learn"] = learn
+        try:
+            st = _o.stat(_SST.TEACHER_JSONL)
+            out["teacher_data"] = {"path": _SST.TEACHER_JSONL, "bytes": st.st_size,
+                                   "mtime": _t.strftime("%Y-%m-%d %H:%M:%S", _t.localtime(st.st_mtime))}
+        except OSError:
+            pass
+        try:
+            h = _j.load(open(_o.path.join(REPO, "zmax_data/scene_student/loss_history.json"), encoding="utf-8"))
+            out["loss_tail"] = {
+                "left": list(h.get("left_curve") or [])[-2:],
+                "right": list(h.get("right_curve") or [])[-2:],
+                "rounds": list(h.get("rounds") or [])[-3:],
+            }
+        except Exception:
+            out["loss_tail"] = None
+    except Exception as e:                                        # noqa: BLE001
+        out["learn"] = {"ok": False, "reason": "%s: %s" % (type(e).__name__, e)}
+    # 2) 训练调度 (autolearn 状态文件; 进程不在时明确标 stopped, 不显示假 running)
+    try:
+        al = _j.load(open(_o.path.join(REPO, "zmax_data/autolearn/state.json"), encoding="utf-8"))
+        pid = int(al.get("pid") or 0)
+        alive = bool(pid > 0 and _o.path.exists("/proc/%d" % pid))
+        al["pid_alive"] = alive
+        al["effective_running"] = bool(al.get("running") and alive)
+        out["autolearn"] = al
+    except Exception:
+        out["autolearn"] = None
+    # 3) 当前场景权重 (真源头文件)
+    ck = {}
+    home = _o.environ.get("STABLEWM_HOME") or _o.path.join(REPO, "zmax_data", "stable-wm-cache")
+    ck["intact_scene_vit_r"] = _scene_model_fmeta([_o.path.join(home, "checkpoints", "intact_scene_vit_r", "weights.pt")])
+    ck["smolvla_scene_head_vit_left"] = _scene_model_fmeta([_o.path.join(home, "checkpoints", "smolvla_scene_head_vit_left", "action_model.pt")])
+    ck["intact_scene_lora2"] = _scene_model_fmeta([_o.path.join(home, "checkpoints", "intact_scene_lora2", "weights.pt")])
+    ck["intact_frenet"] = _scene_model_fmeta([_o.path.join(REPO, "reports", "intact_frenet.pt")])
+    ck["intact_scene_dit_dagger"] = _scene_model_fmeta([_o.path.join(home, "checkpoints", "intact_scene_dit_dagger", "weights.pt")])
+    out["checkpoints"] = ck
+    # 4) 最新真实场景推理输出 (space_intact_bridge.intact_scene_action 落盘 evidence)
+    li_path = _o.path.join(REPO, "reports", "intact_scene_last.json")
+    try:
+        if _o.path.isfile(li_path):
+            d = _j.load(open(li_path, encoding="utf-8"))
+            st = _o.stat(li_path)
+            d["_file"] = li_path
+            d["_mtime"] = _t.strftime("%Y-%m-%d %H:%M:%S", _t.localtime(st.st_mtime))
+            d["_mtime_ts"] = round(st.st_mtime, 1)
+            d["_age_s"] = round(max(0.0, _t.time() - st.st_mtime), 1)
+            out["last_infer"] = d
+        else:
+            out["last_infer"] = {"ok": False, "reason": "还没有真实场景推理输出: 缺 reports/intact_scene_last.json"}
+    except Exception as e:                                        # noqa: BLE001
+        out["last_infer"] = {"ok": False, "reason": "读取推理输出失败: %s: %s" % (type(e).__name__, e)}
+    # 5) INTACT-Frenet 最新训练报告
+    try:
+        fs = [x for x in _g.glob(_o.path.join(REPO, "reports", "intact_frenet_*.json")) if _o.path.isfile(x)]
+        fs.sort(key=_o.path.getmtime)
+        if fs:
+            fr = _j.load(open(fs[-1], encoding="utf-8"))
+            out["frenet"] = {"report_path": fs[-1], "mtime": _t.strftime("%Y-%m-%d %H:%M:%S", _t.localtime(_o.path.getmtime(fs[-1]))),
+                             "metrics": fr.get("metrics"), "n_samples": fr.get("n_samples"),
+                             "elapsed_s": fr.get("elapsed_s"), "fold": fr.get("fold"),
+                             "dir_consistency": fr.get("dir_consistency")}
+        else:
+            out["frenet"] = None
+    except Exception:
+        out["frenet"] = None
+    return out
+
+
 
 CTYPES = {
     ".html": "text/html; charset=utf-8", ".json": "application/json; charset=utf-8",
@@ -689,6 +803,83 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                              # noqa: BLE001
                 return self._send(500, json.dumps({"ok": False, "err": "rec_mp4: %s" % e},
                                                   ensure_ascii=False), "application/json; charset=utf-8")
+        # 🧠 当前场景真实推理 (走 space_intact_bridge 同一真链路: 场景帧 + 当前 q0 → INTACT action_live)
+        if u in ("/space/model/api/intact/scene_infer", "/space/model/api/intact/scene_infer.json"):
+            try:
+                import json as _js_p
+                import os as _o_p
+                import base64 as _b64
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 8 * 1024 * 1024:
+                    return self._send(413, _js_p.dumps({"ok": False, "reason": "body too large"}, ensure_ascii=False),
+                                      "application/json; charset=utf-8")
+                body = _js_p.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+                side = str(body.get("side") or "R").upper()
+                if side not in ("R", "L"):
+                    side = "R"
+                q0 = body.get("q0")
+                q_src = "body.q0"
+                if not (isinstance(q0, (list, tuple)) and len(q0) >= 6):
+                    try:
+                        import space_scene_cmd as _CMD
+                        snap = _CMD.snapshot(include_history=0)
+                        pg = snap.get("page") or {}
+                        arm = pg.get(side) or {}
+                        q0 = arm.get("q")
+                        q_src = "scene_cmd.page.%s.q" % side
+                        if not (isinstance(q0, (list, tuple)) and len(q0) >= 6):
+                            for _pg in (snap.get("pages") or {}).values():
+                                _a = ((_pg or {}).get("page") or {}).get(side) or {}
+                                if isinstance(_a.get("q"), (list, tuple)) and len(_a["q"]) >= 6:
+                                    q0 = _a["q"]
+                                    q_src = "scene_cmd.pages.%s.q" % side
+                                    break
+                    except Exception as _e_q:           # noqa: BLE001
+                        q0 = None
+                        q_src = "scene_cmd_error:%s" % _e_q
+                if not (isinstance(q0, (list, tuple)) and len(q0) >= 6):
+                    return self._send(200, _js_p.dumps({"ok": False, "reason": "没有当前场景关节 q0: 先打开场景页让页面在线, 或 body 传 q0[6]",
+                                                        "q0_source": q_src}, ensure_ascii=False),
+                                      "application/json; charset=utf-8")
+                img_data = body.get("image")
+                img_src = "body.image"
+                if not img_data:
+                    cands = [
+                        _o_p.path.join(REPO, "reports", "live_scene_frames", "intact_%s.jpg" % side),
+                        _o_p.path.join(REPO, "reports", "live_scene_frames", "intact_scene_last.jpg"),
+                        _o_p.path.join(REPO, "reports", "intact_scene_last.jpg"),
+                    ]
+                    cands = [x for x in cands if _o_p.path.isfile(x)]
+                    cands.sort(key=_o_p.path.getmtime, reverse=True)
+                    if cands:
+                        img_data = _b64.b64encode(open(cands[0], "rb").read()).decode("ascii")
+                        img_src = cands[0]
+                if not img_data:
+                    return self._send(200, _js_p.dumps({"ok": False, "reason": "没有真实场景帧 (reports/live_scene_frames/intact_R.jpg 不存在); 先在场景页跑一次 INTACT 学习或传 body.image",
+                                                        "q0_source": q_src}, ensure_ascii=False),
+                                      "application/json; charset=utf-8")
+                _img_ts = None
+                try:
+                    if img_src and _o_p.path.isfile(img_src):
+                        _img_ts = _o_p.path.getmtime(img_src)
+                except Exception:
+                    _img_ts = None
+                import space_intact_bridge as _IB
+                out = _IB.intact_scene_action({"side": side, "image": img_data, "q0": q0})
+                if isinstance(out, dict):
+                    out["_scene_infer"] = True
+                    out["_q0_source"] = q_src
+                    out["_image_source"] = img_src
+                    if _img_ts:
+                        out["_frame_mtime"] = __import__("time").strftime("%Y-%m-%d %H:%M:%S", __import__("time").localtime(_img_ts))
+                        out["_frame_age_s"] = round(max(0.0, __import__("time").time() - _img_ts), 1)
+                code = 200 if (isinstance(out, dict) and out.get("ok")) else 500
+                return self._send(code, _js_p.dumps(out, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
+            except Exception as _e:                         # noqa: BLE001
+                import json as _js_p
+                return self._send(500, _js_p.dumps({"ok": False, "reason": "scene_infer: %s: %s" % (type(_e).__name__, _e)}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
         # 🧠 模型服务 POST (/space/model/api/intact/{warmup,selftest,infer,reset}) — 透传给模型进程
         if u.startswith("/space/model/api"):
             sub = u[len("/space/model/api"):] or "/status"
@@ -1311,6 +1502,22 @@ class H(BaseHTTPRequestHandler):
                 return self._send(500, json.dumps({"ok": False, "err": "scene900 merged: %s" % e},
                                                   ensure_ascii=False),
                                   "application/json; charset=utf-8")
+        if p in ("/space/tray/scene/rec.json", "/space/tray/scene/rec_latest.json"):
+            try:
+                import os as _os, glob as _g
+                fs = _g.glob("/tmp/zmax_scene_recs/*.mp4")
+                fs.sort(key=lambda x: _os.path.getmtime(x), reverse=True)
+                if not fs:
+                    return self._send(200, json.dumps({"ok": True, "name": None, "n": 0},
+                                                      ensure_ascii=False), "application/json; charset=utf-8")
+                fp = fs[0]; fn = _os.path.basename(fp)
+                return self._send(200, json.dumps({
+                    "ok": True, "name": fn, "url": "/space/tray/scene/rec/" + fn,
+                    "size": _os.path.getsize(fp), "mtime": round(_os.path.getmtime(fp), 1), "n": len(fs)},
+                    ensure_ascii=False), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "rec.json: %s" % e},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
         if p.startswith("/space/tray/scene/rec/"):
             import os as _os, re as _re
             fn = _os.path.basename(p[len("/space/tray/scene/rec/"):])
@@ -1973,8 +2180,14 @@ class H(BaseHTTPRequestHandler):
                  "/space/tray/scene_marvin_900_state", "/space/tray/scene_marvin_900_state.html"):
             try:
                 import space_tray_scene_page as _TS
-                import os as _os, time as _time
+                import os as _os, time as _time, importlib as _il
                 src = getattr(_TS, "__file__", "")
+                if src and _os.path.exists(src):
+                    _mt = _os.path.getmtime(src)
+                    _prev = getattr(_TS, "_SRC_MTIME", None)
+                    if _prev is not None and _prev != _mt:
+                        _TS = _il.reload(_TS)          # 源码改了直接热加载页面模板, 不用重启 8888
+                    _TS._SRC_MTIME = _mt
                 stamp = _time.strftime("%Y-%m-%dT%H:%M:%S",
                                        _time.localtime(_os.path.getmtime(src))) if src and _os.path.exists(src) else "?"
                 html = _TS.page_bytes().decode("utf-8").replace("__BUILD__", stamp + " (部署)")
@@ -2134,6 +2347,36 @@ class H(BaseHTTPRequestHandler):
         #    api: /space/model/api/index.json (总览) + /space/model/api/intact/* (INTACT 服务)
         if p.startswith("/space/model/api"):
             rest = p[len("/space/model/api"):] or "/status"
+            if rest in ("/intact/scene_state", "/intact/scene_state.json",
+                        "/scene_state", "/scene_state.json"):
+                try:
+                    import json as _js_s
+                    out = _scene_model_state()
+                    return self._send(200, _js_s.dumps(out, ensure_ascii=False),
+                                      "application/json; charset=utf-8")
+                except Exception as _e:                     # noqa: BLE001
+                    import json as _js_s
+                    return self._send(500, _js_s.dumps({"ok": False, "reason": "scene_state: %s: %s" % (type(_e).__name__, _e)},
+                                                       ensure_ascii=False), "application/json; charset=utf-8")
+            if rest in ("/intact/scene_image", "/intact/scene_image.jpg", "/scene_image", "/scene_image.jpg"):
+                try:
+                    import json as _js_i
+                    import os as _o_i
+                    which = str((qs.get("which") or ["current"])[0]).lower()
+                    li = _js_i.load(open(_o_i.path.join(REPO, "reports", "intact_scene_last.json"), encoding="utf-8"))
+                    fp = li.get("goal_image_path") if which == "goal" else (li.get("image_path") or li.get("evidence_image"))
+                    if not fp:
+                        return self._send(404, "no image path", "text/plain; charset=utf-8")
+                    if not _o_i.path.isabs(fp):
+                        fp = _o_i.path.join(REPO, fp)
+                    real = _o_i.path.realpath(fp)
+                    base = _o_i.path.realpath(REPO) + _o_i.sep
+                    if not real.startswith(base) or not _o_i.path.isfile(real):
+                        return self._send(404, "image not found", "text/plain; charset=utf-8")
+                    with open(real, "rb") as _f_i:
+                        return self._send(200, _f_i.read(), "image/jpeg")
+                except Exception as _e:                     # noqa: BLE001
+                    return self._send(404, ("scene image: %s" % _e), "text/plain; charset=utf-8")
             if rest in ("/l3intent", "/l3intent.json"):
                 # 🎯 L3 粗意图头 → ss_mani11 in3 的兜底文件 (只读; 不带 torch)
                 # 注意: do_GET 里别处有 `import os` ⇒ os/json/time 在本函数是**局部名**,

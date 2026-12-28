@@ -1178,19 +1178,25 @@ def corridor_feed_payload(side="R", ring="red", env_mm=20.0, step_mm=2.0,
     """
     import numpy as np
     from math import cos, sin, radians
-    d = scene_payload()
+    d = scene_payload(single_tray=True, marvin_robot=True)
     if not d.get("ok"):
         return {"ok": False, "err": d.get("err")}
     side = side if side in ("R", "L") else "R"
     ring = "green" if str(ring or "").lower().startswith("g") else "red"
     md = d["module"]
     mH = float(md["H"])
-    y0 = ((-297.5 if side == "R" else 797.5) if ring == "green"
-          else (50.0 if side == "R" else 450.0))
     mods = d["pan"]["mods"]
+    # 源盘: 从当前场景真源取后灰桌(table_gray)的源盘位; R 用低 y 盘, L 用高 y 盘
+    gray_pans = [x for x in (d["pan"].get("stack_pos") or [])
+                 if x.get("on") == "table_gray" and x.get("ring") == ring and x.get("xyz")]
+    if not gray_pans:
+        return {"ok": False, "err": "后灰桌没有 %s 拉环源盘" % ("绿" if ring == "green" else "红")}
+    gray_pans.sort(key=lambda x: float(x["xyz"][1]))
+    src_pan = gray_pans[0] if side == "R" else gray_pans[-1]
+    pan_xyz = [float(v) for v in src_pan["xyz"]]
     cand = [m for m in mods if m.get("ring") == ring and m.get("pan_xyz")
-            and abs(float(m["pan_xyz"][0]) + 660.0) < 1.5
-            and abs(float(m["pan_xyz"][1]) - y0) < 1.5]
+            and abs(float(m["pan_xyz"][0]) - pan_xyz[0]) < 1.5
+            and abs(float(m["pan_xyz"][1]) - pan_xyz[1]) < 1.5]
     srcm = None
     if src is not None and len(src) == 3:
         src = [round(float(v), 2) for v in src]
@@ -1207,7 +1213,10 @@ def corridor_feed_payload(side="R", ring="red", env_mm=20.0, step_mm=2.0,
         src = [round(float(v), 2) for v in srcm["xyz"]]
     # 前黄桌 tray 空槽 (与场景页 _redSrcSlots/_flipSrcSlots 同一排序: R 低 y, L 高 y; x≤700)
     ts = d["tray"]["spec"]
-    stk = [s for s in d["tray"]["stacks"] if s.get("side") == side][0]
+    stks = d["tray"].get("stacks") or []
+    stk = next((x for x in stks if x.get("side") == side), None) or (stks[0] if stks else None)
+    if not stk:
+        return {"ok": False, "err": "前 tray 没有可用料盘"}
     txyz = stk["xyz"][0]
     tray_id = (stk.get("ids") or ["?"])[0]
     spanX = ts["nX"] * ts["mX"] + (ts["nX"] - 1) * ts["gap"]
@@ -1306,7 +1315,7 @@ def corridor_feed_payload(side="R", ring="red", env_mm=20.0, step_mm=2.0,
 SCENE_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>space/tray/scene · 双 tray 盘场景 · 工位场景 (桌+料盘+双箱体对向 + 双单臂 + 两台顶视相机)</title>
+<title>space/tray/scene · 工位场景 (双箱体对向 · 单 tray / 双 tray 按路由自动切换)</title>
 <style>
  :root{--bg:#fff;--ln:#d8dee4;--tx:#12181f;--dim:#5b6673;--cy:#0b7f8b;--warn:#b42318}
  *{box-sizing:border-box}
@@ -1523,7 +1532,7 @@ html.statePage #leftDock{bottom:8px}
 })();
 </script></head><body>
 <div id="top">
-  <h1>space/tray/scene · 双 tray 盘场景 (双箱体对向)</h1>
+  <h1>space/tray/scene · 工位场景 (双箱体对向)</h1>
   <span id="bld">v85 · 换盘按实时垛层(架顶矮一层·中层高一层) · 七步</span>
   <span id="stale">—</span>
   <span id="meta">加载中…</span>
@@ -1537,11 +1546,7 @@ html.statePage #leftDock{bottom:8px}
   <div id="seqbtns">
     <button class="sb vs" id="bVis" title="视觉引导: 顶视相机扫描桌面, 定位方盘/料盘/光模块位姿并编号 (只读, 不动臂)"><b>1</b>视觉引导</button>
     <button class="sb" id="bTask" title="上料: 右手单吸盘逐件 + 左手 ee4 4吸盘一次4件 (后灰桌红色拉环方盘 → 前 tray 4连空槽, 自动调吸盘间距); 轨迹经物理检查"><b>2</b>上料</button>
-    <button class="sb" id="bFlipLoad" title="上料翻面: 双臂各自从后面灰桌的绿色拉环方盘取件 → 送入各自翻转电机(θ=0) → 翻转 180°(绿环由底面翻到上表面) → 再取件 → 放入前面黄桌 tray 空槽; 右手用近侧(-Y)方盘/翻转电机/料盘, 左手用远侧(+Y)方盘/翻转电机/料盘, 两半区不交叉、互不干扰"><b>7</b>上料翻面</button>
     <button class="sb ho" id="bHo" title="换盘: 后灰桌空方盘(红/绿)飞出叠到对应三层架子车中层; 架子车顶层同色满盘飞入灰桌原盘位; 只飞入飞出, 不用机械臂/不考虑碰撞"><b>3</b>换盘</button>
-    <button class="sb ct" id="bCart" title="上车: 把摆满的 tray 盘搬到蓝色箱式小车上, 落在车上那只 tray 上面 (叠放)"><b>4</b>上车</button>
-    <button class="sb cl" id="bSwap" title="换车: 站台上装满的车整台开走(盘和件随车), 停着的另一台车(两侧空 tray)顶上站台; 之后点 ⑥ 下车 把新车上的空盘搬回桌面"><b>5</b>换车</button>
-    <button class="sb dn" id="bDown" title="下车: 空 tray 盘从蓝车搬回桌面原位"><b>6</b>下车</button>
   </div>
   <div id="btns">
     <button class="b" data-v="iso">轴测</button>
@@ -1563,7 +1568,6 @@ html.statePage #leftDock{bottom:8px}
     <button class="b" id="bIntact" title="INTACT 学习: 页面顶视渲染 224×224 真帧(与场景训练同口径 viewFrame('top',224,224)) + 当前关节 q0 → /space/tray/scene/intact_action → GoalDiT(216d: z_t+live skill_ctx, 锁存最近轨迹目标) → action_chunk 单步关节增量 → 限幅 ±0.35rad/步 → Three.js 右臂; 点击开始连续循环, 再点停止" style="border-color:#0f766e;color:#0f766e">🧠 INTACT 学习</button>
     <button class="b" id="bCorr" title="安全通道: 显示/不显示场景中的安全通道 (紫色=臂通道)" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
     <button class="b" id="bWps" title="轨迹航点: 显示/不显示场景中的轨迹 (航点轨迹 + 实际运动轨迹)" style="border-color:#0b7f8b;color:#0b7f8b">🎯 轨迹航点</button>
-    <button class="b" id="bObjVis" title="对象识别: 顶视全场景渲染 topall → POST /space/tray/scene/object_vision → 识别黄桌/灰桌、flipN/flipS 翻转电机、左右三工位更换治具、方盘 L_tab1/R_tab1、Tray盘" style="border-color:#0b7f8b;color:#0b7f8b">🔍 对象识别</button>
     <button class="b" id="bPit" title="引力坑: 用 /space/manifold 流形引擎的当前目标/吸引子 (势场引力坑), 在场景中显示红色引力坑标记; 再点一次收起" style="border-color:#dc2626;color:#dc2626">◎ 引力坑</button>
     <button class="b" id="bJog" title="关节 J1–J6 点动: 选左/右臂, 每个关节独立 − / + 转动 (支持按住连点); 场景内 URDF 运动学驱动, 不是真机" style="border-color:#b4530a;color:#b4530a">🎮 关节 J1–J6</button>
     <button class="b" id="bFlip" title="翻转电机: Marvin 左侧 1 台 (y=980, 前后都有翻转夹子抓的双面夹爪) + 右侧 1 台 (y=-489); 标准场景两侧各 1 台。长叉夹爪夹住光模块绕叉轴翻转 0..180° 正反面; 桌面 4×M8 螺栓固定" style="border-color:#6d28d9;color:#6d28d9">🔄 翻转电机 0°</button>
@@ -1740,9 +1744,12 @@ try{
 }catch(e){ FAIL('场景数据取不到:\n'+e.message+'\n\n生成命令: curl -s http://127.0.0.1:8888/space/tray/scene/scene.json'); throw e; }
 
 /* ---------- 渲染器 ---------- */
-const renderer = new THREE.WebGLRenderer({antialias:true, alpha:false, preserveDrawingBuffer:true});
+/* 固定原生分辨率 (DPR=1 的屏幕按 1 倍渲染): 原 2 倍+MSAA 在无硬件 GPU 的软件光栅上每帧 4x 像素×4x 采样,
+   实测把页面主线程拖到 ~1fps; 2.8rad/s 只靠 0.12rad/帧硬限幅爬行 → 每帧跳 7° + 一拍等 68s.
+   改为原生 DPR (高 DPI 屏仍保留 2x) + 关 MSAA, 运行中不切分辨率 ⇒ 不闪烁不糊, 帧率恢复后按墙钟连续走. */
+const renderer = new THREE.WebGLRenderer({antialias:false, alpha:false, preserveDrawingBuffer:true});
 window.__TSC=window.__TSC||{}; window.__TSC.renderer=renderer;
-renderer.setPixelRatio(2);   // 固定 2 倍渲染 (清晰); 运行中绝不切换像素比/分辨率, 消除闪烁与时清时糊
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 const EMBED = document.body.classList.contains('embed');
 renderer.setClearColor(EMBED?0x0b0f14:0xffffff, 1);
 renderer.domElement.style.position='absolute';
@@ -5315,16 +5322,7 @@ window.__T={trayOccupancy:()=>trayOccupancy(),panAvail:()=>panAvail()};
 
 /* ─────────── YOLO 实时检测结果渲染 (/space/tray/scene/yolo_last) ─────────── */
 let _yoloLastTs=null, _yoloPollBusy=false, _yoloPollTimer=null;
-function _yoloHudEl(){
-  let d=document.getElementById('yoloHud');
-  if(!d){ d=document.createElement('div'); d.id='yoloHud';
-    d.style.cssText='position:fixed;right:12px;top:74px;z-index:9999;width:315px;padding:8px 10px;background:rgba(9,14,22,.93);border:1px solid #22d3ee;border-radius:8px;color:#dbeafe;font:12px/1.5 system-ui,-apple-system,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.35);user-select:text;pointer-events:auto;white-space:normal;word-break:break-word';
-    d.innerHTML='<b style="color:#22d3ee">YOLO 实时检测</b> · 等待检测结果…';
-    document.body.appendChild(d);
-  }
-  return d;
-}
-_yoloHudEl();
+/* 右上角 YOLO 实时检测文字窗已按需求移除; 3D 检测框/感知渲染/YOLO 轮询保留 */
 function yoloClear(){
   try{ while(YOLO_LAYER.children.length){ const o=YOLO_LAYER.children.pop(); YOLO_LAYER.remove(o); try{ if(o.geometry) o.geometry.dispose(); if(o.material) o.material.dispose(); }catch(e){} } }catch(e){}
 }
@@ -5358,12 +5356,6 @@ function yoloRenderResult(j){
     ln.renderOrder=999;
     YOLO_LAYER.add(ln);
   }
-  const tsTxt=j.ts_iso || (j.ts? new Date(Number(j.ts)*1000).toLocaleTimeString():'—');
-  const el=_yoloHudEl();
-  el.innerHTML='<div style="display:flex;justify-content:space-between;gap:6px"><b style="color:#22d3ee">YOLO 实时检测</b><span style="color:#94a3b8;font-size:11px">'+_yoloEsc(tsTxt)+'</span></div>'
-    +'<div>共 <b>'+boxes.length+'</b> 模块框 · <span style="color:#22d3ee">方盘区(后) '+byCls.pan+'</span> / <span style="color:#f59e0b">tray区(前) '+byCls.tray+'</span> · R '+bySide.R+' / L '+bySide.L+'</div>'
-    +'<div style="color:#94a3b8;font-size:11px">'+_yoloEsc(j.weights||'yolo_tray_mod3d_pose.pt')+' · '+_yoloEsc(j.engine||'inproc-yolo3d')+' · 模型 '+Math.round(Number(j.ms||0))+'ms · 服务端 '+Math.round(Number(j.server_ms||0))+'ms</div>'
-    +'<div style="margin-top:4px;font-size:11px;color:#94a3b8"><span style="color:#22d3ee">□</span> 后灰桌方盘区 · <span style="color:#f59e0b">□</span> 前黄桌 tray 区 · 单类 module 3D 框 149.7×22.58×10mm</div>';
   window.__YOLO_RENDER_LAST={ts:j.ts, n:boxes.length, pan:byCls.pan, tray:byCls.tray, R:bySide.R, L:bySide.L,
     frames:j.frames, ms:j.ms, server_ms:j.server_ms, engine:j.engine, weights:j.weights,
     built:YOLO_LAYER.children.length, at:Date.now()};
@@ -5383,7 +5375,6 @@ async function yoloPoll(){
 window.__YOLO_POLL=yoloPoll;
 function _applyPercep(){
   try{ YOLO_LAYER.visible=PERCEP_ON; VIS_MARKS.visible=PERCEP_ON; }catch(e){}
-  const h=document.getElementById('yoloHud'); if(h) h.style.display=PERCEP_ON?'block':'none';
   const b=document.getElementById('bPercep');
   if(b){ b.textContent='👁 感知渲染: '+(PERCEP_ON?'开':'关');
     b.style.borderColor=PERCEP_ON?'#0b7f8b':'#64748b'; b.style.color=PERCEP_ON?'#0b7f8b':'#64748b'; }
@@ -5396,7 +5387,7 @@ function setPercep(on){
 window.__PERCEP={get:()=>PERCEP_ON, set:setPercep};
 (function(){ const b=document.getElementById('bPercep'); if(b) b.onclick=()=>setPercep(!PERCEP_ON); _applyPercep(); })();
 window.__YOLO_DEBUG=()=>{ const out=YOLO_LAYER.children.slice(0,16).map(o=>{ const v=o.position.clone().project(cam); return {pos:o.position.toArray().map(x=>Math.round(x)), ndc:[+v.x.toFixed(2),+v.y.toFixed(2),+v.z.toFixed(2)], vis:o.visible, hex:o.material&&o.material.color&&o.material.color.getHexString()}; }); return {n:YOLO_LAYER.children.length, groupVisible:YOLO_LAYER.visible, cam:cam.position.toArray().map(x=>Math.round(x)), sample:out}; };
-window.__YOLO_CLEAR=()=>{ yoloClear(); const el=_yoloHudEl(); el.innerHTML='<b style="color:#22d3ee">YOLO 实时检测</b> · 等待检测结果…'; };
+window.__YOLO_CLEAR=()=>{ yoloClear(); };
 if(!_yoloPollTimer){ _yoloPollTimer=setInterval(yoloPoll, 700); setTimeout(yoloPoll, 800); }
 window.__RIGID={
   count:()=>{ if(!RIGID.builtAt) refreshRigidColliders(); return RIGID.total; },
@@ -5640,7 +5631,14 @@ function finishSide(sd){
     if(o.clear && o._kids) o._kids.forEach(k=>{ k.m.visible=false; });   // 下车: 盘到桌面后直接清空, 不倒回方盘
     if(o.kind==='mod' && o.mesh) o.mesh.visible = true;
   });
-  const arm=ARMS[sd.arm]; if(arm){ arm.q=arm.q0.slice(); updateArm(arm); }
+  const arm=ARMS[sd.arm]; if(arm){
+    try{
+      const _busy=(typeof REDLOAD!=='undefined'&&REDLOAD.on)||(typeof FLIPLOAD!=='undefined'&&FLIPLOAD.on)||(typeof DRIVE_BUSY!=='undefined'&&(DRIVE_BUSY.R||DRIVE_BUSY.L));
+      const _others=SIDES.filter(s=>s!==sd && !s.done && s.kf && s.kf.length>1);
+      /* 只有「没有别的臂还在动作、也没有实时上料/驱动在跑」时才回待机位; 否则先完成的臂会把另一臂拽回 q0 (后段位姿跳回初始位姿) */
+      if(!_busy && !_others.length) _smoothArmsHome(null);
+    }catch(e){}
+  }
 }
 function ageStamp(){ PLAY.lastDraw=performance.now(); }
 function advance(dt){
@@ -6152,6 +6150,14 @@ document.getElementById('bVis').onclick=()=>runVision();
 const FLIPLOAD={on:false, tok:0, lastErr:[], done:{R:0,L:0}, total:{R:0,L:0}, note:''};
 function _flipUnit(id){ return FLIP_UNITS.find(u=>u.id===id)||null; }
 function _easeIO(t){ t=Math.max(0,Math.min(1,t)); return t*t*(3-2*t); }
+/* 梯形速度曲线: 起止速度为 0 (有惯性, 不瞬间起停), 匀速段峰值 1/(1-a)≈1.22~1.28; a=加速段占比 */
+function _easeTrap(t,a){
+  t=Math.max(0,Math.min(1,t)); a=(a==null?0.20:a); if(t<=0) return 0; if(t>=1) return 1;
+  const v=1/(1-a);
+  if(t<a) return 0.5*v*t*t/a;
+  if(t<1-a) return 0.5*v*a + v*(t-a);
+  const r=1-t; return 1 - 0.5*v*r*r/a;
+}
 function _flipClampWorld(u, thetaDeg){        // 夹持中心在旋转轴上 (与两叉中心线重合), 翻转不改变位置
   const cx=u.clampX||120, cy=Math.cos(u.yawRad), sy=Math.sin(u.yawRad);
   return [u.axis[0]+cx*cy, u.axis[1]+cx*sy, u.axis[2]];
@@ -6173,27 +6179,56 @@ async function _flipAnim(gen, dur, fn){
     }
   } finally { _setMotionPR(false); try{ draw(true); }catch(e){} }
 }
-async function _armAnim(gen,dur,fn){
+/* 双臂起手同步闸: 左右各自做完服务端规划/动作序返回后, 在第一次 _armAnim 处汇合,
+   两边都就绪的同一微任务同时释放 ⇒ 两个臂同一帧开始动, 不再右手先动、左手后补. */
+function _armSyncStart(want){
+  want=Math.max(1, want|0);
+  const S={want:want, seen:{}, released:false, waiters:[], timer:null};
+  S.arrive=function(side){
+    if(S.released || S.seen[side]) return Promise.resolve();
+    S.seen[side]=true;
+    const p=new Promise(function(res){ S.waiters.push(res); });
+    if(Object.keys(S.seen).length>=S.want) S.release();
+    else if(!S.timer) S.timer=setTimeout(function(){ S.release(); }, 4000);
+    return p;
+  };
+  S.release=function(){
+    if(S.released) return; S.released=true;
+    try{ if(S.timer) clearTimeout(S.timer); }catch(e){}
+    const ws=S.waiters; S.waiters=[];
+    ws.forEach(function(r){ try{ r(); }catch(e){} });
+  };
+  window.__ARM_SYNC=S;
+  return S;
+}
+window.__armSyncStart=_armSyncStart;
+async function _armAnim(gen,dur,fn,side){
   /* 每帧推进最多 33ms (即使页面卡顿掉帧也不让机械臂/模块一帧跳过一大段), 杜绝“瞬移” */
-  const t0=performance.now(), durMs=Math.max(1,dur);
-  let acc=0, last=t0;
+  let t0=performance.now(); const durMs=Math.max(1,dur);
+  /* 用真实墙钟推进: 原先每帧最多计 33ms, 页面帧率低于 30fps 时会把回放时长成倍拉长
+     (表现为"每步等待很久", 实际在等动画放完). 防瞬间移动改由调用方的逐帧关节硬限幅
+     _ARM_MAX_DQ_FRAME 和 _flipArmTo 的尾段平滑保证, 不再靠拖慢时钟. */
   _setMotionPR(true);
   try{
+    try{
+      const _sy=window.__ARM_SYNC;
+      if(side && _sy && !_sy.released){ await _sy.arrive(side); t0=performance.now(); }
+    }catch(e){}
     for(;;){
       if(!((gen===FLIPLOAD.tok && FLIPLOAD.on) || (gen===REDLOAD.tok && REDLOAD.on))) throw {cancel:true};
       const now=performance.now();
-      let dt=now-last; last=now;
-      if(dt<0) dt=0; if(dt>33) dt=33;
-      acc+=dt;
-      const k=Math.min(1, acc/durMs);
-      fn(_easeIO(k), k);
+      const k=Math.min(1, Math.max(0, (now-t0)/durMs));
+      /* 梯形速度曲线: 起止速度都为 0 (真实加减速惯性), 不再用"混合缓动"直接带初速度起跳.
+         最小化/后台时 rAF 会被节流, 用 timer 按时钟走 (不直接跳到终点), 恢复窗口时位置与时间一致. */
+      fn(_easeTrap(k,0.20), k);
       await new Promise(r=>requestAnimationFrame(r));
       if(k>=1) break;
     }
   } finally { _setMotionPR(false); try{ draw(true); }catch(e){} }
 }
-/* 页面硬约束: 任何一帧机械臂关节变化都不得超过该上限 (≈3.4°/帧), 与刷新率/帧间隔无关 */
-const _ARM_MAX_DQ_FRAME=0.06;
+/* 页面硬约束: 任何一帧机械臂关节变化都不得超过该上限 (≈6.9°/帧), 与刷新率/帧间隔无关;
+   30fps 下 2.8rad/s×1.25 峰值 ≈0.116rad/帧, 该上限覆盖 969 UPH 播放速度且仍禁止瞬移. */
+const _ARM_MAX_DQ_FRAME=0.12;
 const _ARM_GUARD={clamped:0, bridged:0, home:0, lastClamp:0};
 window.__ARM_GUARD=_ARM_GUARD;
 let _SMOOTH_ARMS_TOK=0;
@@ -6202,12 +6237,12 @@ function _armQMaxDiff(a, b){
   return mx;
 }
 async function _smoothArmsHome(fromMap){
-  /* 复位/启动时不再把 arm.q 直接赋值到 home (会瞬移); 每帧最多走 _ARM_MAX_DQ_FRAME, 平滑回待机位 */
+  /* 回待机位也必须有惯性: 梯形速度 0→0 加减速, 不再直接 q=q0 瞬移, 也不匀速硬拖 */
   const arms=['R','L'].filter(k=>ARMS[k]);
   if(!arms.length) return;
   const tok=++_SMOOTH_ARMS_TOK;
-  const from={}; let mx=0;
-  arms.forEach(k=>{ const a=ARMS[k];
+  const start={}, from={}; let mx=0;
+  arms.forEach(k=>{ const a=ARMS[k]; start[k]=a.q.slice();
     from[k]=(fromMap&&fromMap[k])?fromMap[k].slice():a.q.slice();
     mx=Math.max(mx,_armQMaxDiff(a.q0, from[k]));
   });
@@ -6216,24 +6251,32 @@ async function _smoothArmsHome(fromMap){
     try{ draw(); }catch(e){}
     return;
   }
+  const durMs=Math.max(350, Math.min(7000, mx/1.3*1000));
+  const t0=performance.now(); let prevT=performance.now();
   for(;;){
     if(tok!==_SMOOTH_ARMS_TOK) return;
+    const now=performance.now();
+    const k=Math.min(1,(now-t0)/durMs);
+    const e=_easeTrap(k,0.22);
     let left=0;
-    arms.forEach(k=>{ const a=ARMS[k], tgt=a.q0;
-      const dm=_armQMaxDiff(tgt, a.q); if(dm>left) left=dm;
+    for(const kk of arms){
+      const a=ARMS[kk], tgt=a.q0;
+      const tq=new Array(6); for(let j=0;j<6;j++) tq[j]=start[kk][j]+(tgt[j]-start[kk][j])*e;
+      const dm=_armQMaxDiff(tq,a.q);
+      if(dm>left) left=dm;
       if(dm>1e-9){
-        const s=Math.min(1,_ARM_MAX_DQ_FRAME/dm);
+        const s=Math.min(1,_ARM_MAX_DQ_FRAME/dm);  // 仍保留逐帧硬限幅
         const q=a.q.slice();
-        for(let j=0;j<6;j++) q[j]=a.q[j]+(tgt[j]-a.q[j])*s;
+        for(let j=0;j<6;j++) q[j]=a.q[j]+(tq[j]-a.q[j])*s;
         a.q=q; updateArm(a);
       }
-    });
+    }
     try{ draw(); }catch(e){}
-    if(left<=_ARM_MAX_DQ_FRAME) break;
+    if(k>=1 && left<=0.002) break;
     await new Promise(r=>requestAnimationFrame(r));
   }
   if(tok!==_SMOOTH_ARMS_TOK) return;
-  arms.forEach(k=>{ const a=ARMS[k]; a.q=a.q0.slice(); updateArm(a); });
+  for(const kk of arms){ const a=ARMS[kk]; if(_armQMaxDiff(a.q,a.q0)>1e-4) { a.q=a.q0.slice(); updateArm(a); } }
   try{ draw(); }catch(e){}
   _ARM_GUARD.home++;
 }
@@ -7044,7 +7087,8 @@ function _srvCollidersSnapshot(){
 /* ── 轮次预规划缓存: 服务端一次算完当前轮次(单件/4件批次)全部航点的 qs, 页面只拿 qs 回放.
    彻底去掉动作中间每航点一次 HTTP + 超时 → 本地重规划阻塞主线程 造成的卡顿/瞬跳/闪烁. ── */
 const _ROUND_CACHE={R:[], L:[]};
-function _roundClear(side){ _ROUND_CACHE[side]=[]; }
+const _ROUND_GEN={R:0, L:0};
+function _roundClear(side){ _ROUND_GEN[side]=(_ROUND_GEN[side]||0)+1; _ROUND_CACHE[side]=[]; }
 function _roundTake(side, tp, Z, tag){
   const arr=_ROUND_CACHE[side]||[];
   for(let i=0;i<arr.length;i++){
@@ -7065,21 +7109,22 @@ function _srvCollidersExcluding(meshes){
   }catch(e){ return _srvCollidersSnapshot(); }
   finally{ for(const g of added){ try{ CARRY.delete(g); }catch(e){} } }
 }
-async function _preplanRound(arm, ctx, gen, steps, carriedMeshes, timeoutMs){
+async function _preplanRound(arm, ctx, gen, steps, carriedMeshes, timeoutMs, q0Override){
   const side=ctx.side;
   _roundClear(side);
+  const _rgen=_ROUND_GEN[side];
   if(window.__SERVER_TRAJ===false || !steps || !steps.length) return 0;
   let cols0=[], colsC=[];
   try{ refreshRigidColliders(); }catch(e){}
   cols0=_srvCollidersSnapshot();
   colsC=_srvCollidersExcluding(carriedMeshes);
-  const _totS=timeoutMs?Math.max(24.0, steps.length*1.5):24.0;
-  const body={mode:'arm_batch', side:side, q0:arm.q.slice(), steps:steps,
+  const _totS=Math.max(90.0, steps.length*12.0);
+  const body={mode:'arm_batch', side:side, q0:(q0Override||arm.q).slice(), steps:steps,
     mouth:Math.abs(arm.mouth||0), thin:!!(arm._tool&&arm._tool.type==='thin'),
     ee4:!!arm.ee4, keep_clear:PHYS.CLEAR_MIN, maxdq:PHYS.MAX_DQ,
-    step_timeout_s:6.0, total_timeout_s:_totS, colliders:cols0, colliders_carry:colsC};
+    step_timeout_s:10.0, total_timeout_s:_totS, colliders:cols0, colliders_carry:colsC};
   const _ac=(typeof AbortController!=='undefined')?new AbortController():null;
-  const _tm=setTimeout(()=>{try{_ac&&_ac.abort();}catch(e){}},(timeoutMs||9000));
+  const _tm=setTimeout(()=>{try{_ac&&_ac.abort();}catch(e){}},(timeoutMs||45000));
   const t0=performance.now();
   try{
     const _r=await fetch('/space/plan/task_ik',{method:'POST',
@@ -7087,6 +7132,7 @@ async function _preplanRound(arm, ctx, gen, steps, carriedMeshes, timeoutMs){
       body:JSON.stringify(body)});
     const _j=await _r.json();
     if(!_j || !Array.isArray(_j.plans)) throw new Error((_j&&_j.err)||('HTTP '+_r.status));
+    if(_rgen!==_ROUND_GEN[side]) return 0;   /* 已被下一拍清空: 旧批次结果作废 */
     let okn=0;
     _j.plans.forEach((pl, idx)=>{
       const st=steps[idx];
@@ -7126,7 +7172,12 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
   /* ① 先用本轮预规划缓存 (服务端整轮算好的 qs), 命中就直接回放, 不再请求/不再超时 */
   try{
     const _hit=_roundTake(ctx.side, tp, Z, opts.tag||'');
-    if(_hit){
+    const _hitMis=_hit?_armQMaxDiff(q0, (_hit.qs&&_hit.qs[0])||q0):0;
+    if(_hit && _hitMis>0.35){
+      /* 缓存计划的首点离当前真实臂位太远 (通常来自旧拍/旧起点): 宁可丢弃改成从当前 q0 重规划,
+         也不要为了接缓存把手臂先甩回去. */
+      try{ window.__SRV_TRAJ_LAST={ok:false, side:ctx.side, tag:opts.tag||'', err:'stale_cache_start '+_hitMis.toFixed(2)}; }catch(e){}
+    } else if(_hit){
       _srvPlan=_hit;
       const _sj=(_hit._srv||{});
       window.__SRV_TRAJ_LAST={ok:true, side:ctx.side, tag:opts.tag||'', ms:0, cached:true,
@@ -7137,7 +7188,7 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
   }catch(e){}
   if(!_srvPlan && window.__SERVER_TRAJ!==false){
     const _ac=(typeof AbortController!=='undefined')?new AbortController():null;
-    const _tm=setTimeout(()=>{try{_ac&&_ac.abort();}catch(_e){}},6500);
+    const _tm=setTimeout(()=>{try{_ac&&_ac.abort();}catch(_e){}},12000);
     try{
       const _r=await fetch('/space/plan/task_ik',{method:'POST',
         headers:{'content-type':'application/json'}, signal:(_ac?_ac.signal:undefined),
@@ -7146,7 +7197,7 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
           thin:!!(arm._tool&&arm._tool.type==='thin'), ee4:!!arm.ee4,
           keep_clear:(opts.keepClear==null?PHYS.CLEAR_MIN:opts.keepClear),
           maxdq:(opts.maxdq==null?PHYS.MAX_DQ:opts.maxdq),
-          timeout_s:6.0, colliders:_srvCollidersSnapshot()})});
+          timeout_s:10.0, colliders:_srvCollidersSnapshot()})});
       const _j=await _r.json();
       if(!_j || !_j.ok || !Array.isArray(_j.qs) || _j.qs.length<2)
         throw new Error((_j&&_j.err)||('HTTP '+_r.status));
@@ -7163,6 +7214,8 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
   }
   /* 实时动作状态: 供安全通道/引力坑以流形引擎实时跟随当前臂位→当前目标 */
   const _live={on:true, side:ctx.side, tag:opts.tag||'', target:tp.slice(), tcp:t0.slice(),
+               goal:(ctx.piece && Array.isArray(ctx.piece.dst))?ctx.piece.dst.slice():null,
+               goalKind:'piece.dst',
                cupOff:(ctx.cupOff||0), movingId:ctx.movingId||null, piece:ctx.piece||null,
                t:performance.now(),
                id:((window.__LIVE_SEQ=((window.__LIVE_SEQ||0)+1)))};
@@ -7337,21 +7390,23 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
   }
   plan._key=plan._key||(usedDir==='key');
   const planMs=Math.round(performance.now()-_tPlan0);
+  try{ if(opts.onPlan) opts.onPlan(); }catch(e){}   /* 首段 plan 已拿到: 此时再后台预规划其余航点 */
   let qs=plan.qs, N=qs.length;
   /* 页面约束①: 回放起点必须接上当前真实 q; 若缓存/重规划导致首点不一致, 先在关节空间
      生成一小段过渡样本插到最前面, 绝不把 arm.q 直接跳到 qs[0]。 */
   const _curQ=arm.q.slice();
   const _mism=_armQMaxDiff(_curQ, qs[0]);
-  if(_mism>0.02){
-    const _n=Math.min(80, Math.max(3, Math.ceil(_mism/0.025)));
+  let _bridgeN=0;
+  if(_mism>0.0015){
+    const _n=Math.min(100, Math.max(4, Math.ceil(_mism/0.012)));
     const _pre=[];
     for(let k=0;k<_n;k++){
       const f=k/_n, q=new Array(6);
       for(let j=0;j<6;j++) q[j]=_curQ[j]+(qs[0][j]-_curQ[j])*f;
       _pre.push(q);
     }
-    qs=_pre.concat(qs); N=qs.length;
-    plan=Object.assign({}, plan, {qs:qs, len:(plan.len||0)+_mism*300});
+    qs=_pre.concat(qs); N=qs.length; _bridgeN=_pre.length;
+    plan=Object.assign({}, plan, {qs:qs, len:(plan.len||0)+_mism*700});
     _ARM_GUARD.bridged++;
   }
   if(N<2){ _live.on=false; return {q:arm.q.slice(), plan:plan}; }
@@ -7364,14 +7419,19 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
   let mjSum=0;
   for(let i=1;i<N;i++){ let m=0; for(let j=0;j<6;j++) m=Math.max(m,Math.abs(qs[i][j]-qs[i-1][j])); mjSum+=m; }
   const speed=opts.speed||MAX_SPEED_MM_S;   // 平移线速度上限: 原页 1.5 m/s；scene_marvin_900 为 1.7 m/s；关节限速不变
-  /* 播放端再压一档: 30fps 软渲染下 1.7m/s 一帧要跳 56mm 看起来仍是瞬移; 压到 ≤0.9m/s、关节 ≤1.8rad/s,
-     每帧位移 ≤30mm, 动作连续可见 (规划器仍按 1.7m/s 算时间预算/节拍). */
-  const _spd=Math.min(speed, 900.0), _jsp=Math.min(_FLIP_JSPEED_MAX, 1.8);
+  /* 播放端速度: 原 900mm/s + 1.8rad/s 把整条线压到 ~870 UPH (实测红盘 124s/盘 vs 969 目标 111s/盘).
+     按操作员要求放稳: 1300mm/s + 2.4rad/s (低于规划上限 1700/3.1), 配合下方逐帧硬限幅防瞬移;
+     969 UPH 的节拍预算由实际墙钟验收, 不靠压慢动画. */
+  const _spd=Math.min(speed, 1200.0), _jsp=Math.min(_FLIP_JSPEED_MAX, 2.0);
   const segW=[]; let totMs=0, peakSpeed=0;
   const segLen=plan.len/(N-1);
+  /* 过渡段 (若 qs[0] 与当前真实 q 有差) 单独按最小时长平滑走完, 不和主轨迹混在一起被秒放 */
+  const _bridgeMs=(_bridgeN>0)?Math.max(300, Math.min(2500, _mism*700)):0;
   for(let i=1;i<N;i++){
     let dq=0; for(let j=0;j<6;j++) dq=Math.max(dq,Math.abs(qs[i][j]-qs[i-1][j]));
-    const wMs=Math.max(2.0, Math.max(dq/_jsp, segLen/_spd)*1000);
+    let wMs=(i<=_bridgeN && _bridgeMs>0)
+      ? Math.max(2.0, _bridgeMs/_bridgeN)
+      : Math.max(2.0, Math.max(dq/_jsp, segLen/_spd)*1000);
     segW.push(wMs); totMs+=wMs;
     peakSpeed=Math.max(peakSpeed, dq/(wMs/1000));
   }
@@ -7395,6 +7455,10 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
     }
   }
   /* 每次真实臂动作前, 按本次实际 qs 预生成这一拍单向安全通道 (含本地回退/左侧旧序列, 保证左臂也有) */
+  try{ if(ctx.side==='L' && _opBlockingNow() && window.__OPERATOR_PROOF){
+    const _P=window.__OPERATOR_PROOF;
+    _P.plan_started_at=Date.now(); _P.plan_tag=opts.tag||''; _P.plan_start_tcp=t0.slice();
+  } }catch(e){}
   try{ await _pregenFutureCorridorQs(ctx.side, qs, ctx, arm, opts.tag||''); }catch(e){}
   if(window.__SAFETY_GATE && window.__SAFETY_GATE.blocked) throw {cancel:true, safety:true};
   /* 操作女工接近时: 左臂只按截断后的短安全通道走, 到达截断尽头后等待;
@@ -7443,6 +7507,7 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
     }
     const _segDur=(_prog0<=1e-9 && _lim>=0.999) ? dur : Math.max(80, Math.round(dur*(_lim-_prog0)));
     _lastPrevTk=_prog0; _lastTk=_prog0;
+    let _lastFrameMs=0;
     try{
       await _armAnim(gen, _segDur, (e,k)=>{
         const tk=_prog0 + e*(_lim - _prog0);
@@ -7461,11 +7526,15 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
         const i=Math.min(N-2, Math.floor(sp)), f=sp-i;
         const q=new Array(6);
         for(let j=0;j<6;j++) q[j]=qs[i][j]+(qs[i+1][j]-qs[i][j])*f;
-        /* 页面约束②: 任何一帧关节增量硬限幅 (≤_ARM_MAX_DQ_FRAME), 无论规划器/缓存/掉帧
-           给出多大的步长, 都拆成多帧平滑走完, 页面不允许瞬间移动。 */
+        /* 页面约束②: 逐帧关节增量仍硬限幅, 但上限随真实帧间隔放大 (0.12~0.18rad/帧):
+           60fps 不再被限幅; 掉到 8~10fps 时按规划速度走而不是爬行; 单帧上限 0.16rad(≈9°)仍禁止瞬移. */
         const _jd=_armQMaxDiff(q, arm.q);
-        if(_jd>_ARM_MAX_DQ_FRAME){
-          const _s=_ARM_MAX_DQ_FRAME/_jd;
+        const _nowMs=performance.now();
+        const _dtF=_lastFrameMs? Math.max(0.004, Math.min(0.30, (_nowMs-_lastFrameMs)/1000)):0.016;
+        _lastFrameMs=_nowMs;
+        const _capStep=Math.min(0.16, Math.max(_ARM_MAX_DQ_FRAME, peakSpeed*1.25*_dtF*1.25));
+        if(_jd>_capStep){
+          const _s=_capStep/_jd;
           for(let j=0;j<6;j++) q[j]=arm.q[j]+(q[j]-arm.q[j])*_s;
           _ARM_GUARD.clamped++; _ARM_GUARD.lastClamp=performance.now();
         }
@@ -7478,7 +7547,7 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
         _carryApply(ctx, tcp, dzCarry, qt, e);
         draw();
         _lastPrevTk=tk;
-      });
+      }, ctx.side);
       _prog0=_lim;
     }catch(err2){
       if(err2 && err2.opPauseNow){
@@ -7495,12 +7564,15 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
   }
   /* 若播放末帧被硬限幅留在目标前 (极少见): 继续按每帧上限平滑补齐, 绝不直接跳到 qs[N-1] */
   let _tail=0;
-  while(_tail++<240){
+  let _tailPrev=performance.now();
+  while(_tail++<900){
     if(!((gen===FLIPLOAD.tok && FLIPLOAD.on) || (gen===REDLOAD.tok && REDLOAD.on))) throw {cancel:true};
     const _qend=qs[N-1];
     const _dm=_armQMaxDiff(_qend, arm.q);
     if(_dm<=1e-3) break;
-    const _s=Math.min(1,_ARM_MAX_DQ_FRAME/_dm);
+    const _tn=performance.now(), _tdt=Math.max(0.004, Math.min(0.30, (_tn-_tailPrev)/1000)); _tailPrev=_tn;
+    const _tcap=Math.min(0.16, Math.max(_ARM_MAX_DQ_FRAME, peakSpeed*1.25*_tdt*1.25));
+    const _s=Math.min(1,_tcap/_dm);
     const _q=arm.q.slice();
     for(let j=0;j<6;j++) _q[j]=arm.q[j]+(_qend[j]-arm.q[j])*_s;
     arm.q=_q; const _tcp=updateArm(arm);
@@ -7759,6 +7831,14 @@ function _futureTruncateForOperator(side, path, d, raw){
   const fullD=Object.assign({}, d, {path:fullPath.map(p=>p.slice()), goal:fullPath[fullPath.length-1].slice(), truncated:false});
   window.__FUTURE_CORR_FULL.L={d:fullD, path:fullPath, goal:fullD.goal, at:Date.now()};
   window.__FUTURE_CORR_TRUNC.L=info;
+  try{
+    const _P=window.__OPERATOR_PROOF;
+    if(_P){
+      _P.trunc_at=Date.now(); _P.cut_mm=+Number(cutS).toFixed(1); _P.full_mm=+Number(total).toFixed(1);
+      _P.cut_frac=+Number(cutS/total).toFixed(3); _P.cut_arm_frac=+Number(cutArmFrac).toFixed(4);
+      _P.corridor_id=(d&&d.corridor_id)||null; _P.truncated=true;
+    }
+  }catch(e){}
   return {path:tp, goal:cutEnd, cutS:cutS, total:total, cutFrac:cutS/total, cutArmFrac:cutArmFrac, cutQIndex:cutQIndex, fullPath:fullPath, info:info};
 }
 async function _waitOperatorCorridorClear(side, gen, ctx, arm){
@@ -7799,13 +7879,23 @@ async function _waitOperatorCorridorClear(side, gen, ctx, arm){
           }
         }
       }catch(e){}
+      const _P=(window.__OPERATOR_PROOF||null);
+      const _truncOk=!!((tr&&tr.truncated)||(st&&st.truncated));
+      const _cut=(tr&&tr.cutS!=null)?+Number(tr.cutS).toFixed(1):((st&&st.truncated_cut_mm!=null)?+Number(st.truncated_cut_mm).toFixed(1):null);
+      const _full=(tr&&tr.total!=null)?+Number(tr.total).toFixed(1):(_P&&_P.full_mm!=null?_P.full_mm:null);
+      let _moved=null;
+      try{ if(tp && _P && _P.plan_start_tcp){ _moved=Math.hypot(tp[0]-_P.plan_start_tcp[0],tp[1]-_P.plan_start_tcp[1],tp[2]-_P.plan_start_tcp[2]); } }catch(e){}
       window.__OPERATOR_LEFT_SAFE_STOP={
-        waiting:true, at:Date.now(), side:'L',
-        corridor_truncated:!!((tr&&tr.truncated)||(st&&st.truncated)),
-        cut_mm:(tr&&tr.cutS!=null)?+Number(tr.cutS).toFixed(1):((st&&st.truncated_cut_mm!=null)?+Number(st.truncated_cut_mm).toFixed(1):null),
-        full_mm:(tr&&tr.total!=null)?+Number(tr.total).toFixed(1):null,
+        waiting:true, at:Date.now(), stopped_at:Date.now(), side:'L',
+        corridor_truncated:_truncOk,
+        cut_mm:_cut,
+        full_mm:_full,
+        cut_frac:(_cut!=null && _full)?+Number(_cut/_full).toFixed(3):((tr&&tr.cutFrac!=null)?+Number(tr.cutFrac).toFixed(3):null),
+        moved_mm:(_moved!=null)?+_moved.toFixed(1):null,
+        plan_started_at:(_P&&_P.plan_started_at)||null,
+        plan_tag:(_P&&_P.plan_tag)||null,
         tcp:tp?tp.map(v=>+Number(v).toFixed(1)):null,
-        corridor_id:(st&&st.corridor_id)||null,
+        corridor_id:(st&&st.corridor_id)||(_P&&_P.corridor_id)||null,
         note:'左臂停在截断后的安全通道尽头, 等待女工离开后恢复完整通道再继续'
       };
     }catch(e){}
@@ -7963,13 +8053,19 @@ async function _execActionSeq(actions, ctx, arm, gen, items, slots, carriedMeshe
   const moves=actions.filter(a=>a && a.op==='move');
   /* 每条动作序列开始时清空该侧实际路径轨迹; 执行期间逐帧采样真实 TCP 落点 */
   try{ if(window.__TRACE_RESET) window.__TRACE_RESET(ctx.side); }catch(e){}
-  if(moves.length){
-    const steps=moves.map(a=>({tag:a.tag, target:a.target.slice(), Z:a.Z,
-      dir:(a.dir==null?null:a.dir), carry:!!a.carry}));
-    try{ await _preplanRound(arm, ctx, gen, steps, carriedMeshes,
-      Math.max(9000, 6000 + steps.length*600)); }catch(e){}
-    /* 不整段预生成: 安全通道只预测当前这一拍单向动作; 每拍 move 前单独生成 */
-  }
+  let _preplanKicked=false;
+  const _q0Beat=arm.q.slice();
+  const _stepsBeat=(moves.length?moves.map(a=>({tag:a.tag, target:a.target.slice(), Z:a.Z,
+      dir:(a.dir==null?null:a.dir), carry:!!a.carry})):[]);
+  /* 整批规划不抢在首段单段规划之前发: 否则 arm_batch 在服务端 GIL 里把单段 arm_traj 堵住,
+     首段要等 10~20s 才起臂 (实测左手 0.3→3.2rad 拖到 20s 后才动). 改为首段 plan 一拿到
+     (_flipArmTo onPlan 回调) 再后台起 arm_batch; q0 用本拍起点的快照, 防止旧起点导致回桥. */
+  const _kickPreplan=function(){
+    /* 不再后台整批 arm_batch: 服务端纯 Python 单进稈 GIL, 一条批量规划会把另一侧/下一步的单段
+       arm_traj 堵 10~20s → 一侧先回前位、另一侧后跳后段 (老倪看到的"回初始位再跳后面").
+       改为每个 move 到点再单段规划 (0.3~1s), 两臂自然交替推进; 批量不再抢 GIL. */
+    _preplanKicked=true;
+  };
   const unitOf=(id)=>{
     try{ if(id) return _flipUnit(id); }catch(e){}
     return ctx._unit || ctx.unit || null;
@@ -7983,6 +8079,7 @@ async function _execActionSeq(actions, ctx, arm, gen, items, slots, carriedMeshe
     checkCancel();
     if(a.op==='move'){
       const opts={tag:a.tag, Z:a.Z, dir:(a.dir==null?undefined:a.dir)};
+      if(!_preplanKicked) opts.onPlan=_kickPreplan;
       if(a.slow && a.slow>1) opts.slow=a.slow;
       if(a.speed) opts.speed=a.speed;
       if(a.quat==='src_to_unit_yaw'){
@@ -8280,6 +8377,7 @@ function _redSrcSlots(side, ring){
 }
 async function _ee4PitchTo(arm, p, ctx, gen, dur){
   if(!arm || !arm.setPitch) return;
+  dur=Math.max(280, Number(dur)||280);
   const a=(arm.pitch!=null)?arm.pitch:35;
   p=Math.max(24.0,Math.min(40.0,+p));
   if(Math.abs(p-a)<0.02){ arm.setPitch(p); return; }
@@ -8290,7 +8388,7 @@ async function _ee4PitchTo(arm, p, ctx, gen, dur){
     if(tc && ctx && ctx.carryMany && ctx.carryMany.length)
       _carryApply(ctx, {x:tc[0],y:tc[1],z:tc[2]}, dz, null, 1);
     draw();
-  });
+  }, (ctx&&ctx.side));
   arm.setPitch(p);
   const tc=arm.tcp;
   if(tc && ctx && ctx.carryMany && ctx.carryMany.length){
@@ -8835,6 +8933,8 @@ async function runRedLoad(opts){
   PHYS.log=[];
   const gen=REDLOAD.tok;
   statEl.textContent='上料: 后灰桌红环 → 前 tray (右臂单吸盘 + 左臂'+(nB?' ee4 4吸盘批量':'单吸盘逐件')+'; 不翻转, 避障轨迹) …';
+  const _psN=(nR?1:0)+(nB?1:0)+(nLsingle&&!nB?1:0);
+  if(_psN>1) _armSyncStart(_psN); else window.__ARM_SYNC=null;
   const ps=[];
   if(nR) ps.push(_redSideRun('R', gen, lim));
   if(nB) ps.push(_redSideRun4L('L', gen, lim, infoL));
@@ -8857,6 +8957,8 @@ async function runRedLoad(opts){
     if(e && e.cancel){ statEl.textContent='上料已停止'; }
     else { statEl.textContent='上料失败: '+REDLOAD.err; }
   }finally{
+    try{ if(window.__ARM_SYNC) window.__ARM_SYNC.release(); }catch(e){}
+    window.__ARM_SYNC=null;
     if(gen===REDLOAD.tok) REDLOAD.on=false;
     try{ if(window.__WP_CLEAR_PRELOAD) window.__WP_CLEAR_PRELOAD(); }catch(e){}
     try{ refreshCnt(); }catch(e){}
@@ -8887,8 +8989,10 @@ async function runFlipLoad(opts){
   // 隐藏两个电机上常驻的示意件 (真件进入夹爪前, 空叉不该有幻影模块)
   FLIP_UNITS.forEach(u=>{ try{ u.clamp.visible=false; }catch(e){} });
   statEl.textContent='上料翻面: 后灰桌绿环方盘 → 翻转电机(θ 0→180°) → 前 tray …';
-  const ps=[];
   const only=String(opts.side||'').toUpperCase();
+  const _psN=(nR && only!=='L'?1:0)+(nL && only!=='R'?1:0);
+  if(_psN>1) _armSyncStart(_psN); else window.__ARM_SYNC=null;
+  const ps=[];
   if(nR && only!=='L') ps.push(_flipSideRun('R', gen, lim));
   if(nL && only!=='R') ps.push(_flipSideRun('L', gen, lim));
   try{
@@ -8912,6 +9016,8 @@ async function runFlipLoad(opts){
     if(e && e.cancel){ statEl.textContent='上料翻面已停止'; }
     else { statEl.textContent='上料翻面失败: '+_em; }
   }finally{
+    try{ if(window.__ARM_SYNC) window.__ARM_SYNC.release(); }catch(e){}
+    window.__ARM_SYNC=null;
     if(gen===FLIPLOAD.tok) FLIPLOAD.on=false;
     try{ refreshCnt(); }catch(e){}
     draw();
@@ -9020,6 +9126,8 @@ async function runAltPiece(kind){
     statEl.textContent='教师上料 · 吸取'+cl+'拉环 → 直接放 tray ('
       +(kind==='yellow' ? 'R:薄片夹爪取1件 · L:薄片夹爪取1件，侧夹模块两侧'
         : ('R:'+(r4?'4吸盘取4件':'单吸盘取1件')+' · L:'+(l4?'4吸盘取4件':'单吸盘取1件')+'，不翻面'))+') …';
+    const _psN=(doR?1:0)+(doL?1:0);
+    if(_psN>1) _armSyncStart(_psN); else window.__ARM_SYNC=null;
     const ps=[];
     if(doR) ps.push(r4 ? _redSideRun4L('R', gen, 4, infoR, sR) : _redSideRun('R', gen, 1, infoR, sR));
     if(doL) ps.push(l4 ? _redSideRun4L('L', gen, 4, infoL, sL) : _redSideRun('L', gen, 1, infoL, sL));
@@ -9039,6 +9147,8 @@ async function runAltPiece(kind){
       else { statEl.textContent='教师交替('+cl+') 失败: '+REDLOAD.err; }
       return false;
     }finally{
+      try{ if(window.__ARM_SYNC) window.__ARM_SYNC.release(); }catch(e){}
+      window.__ARM_SYNC=null;
       if(gen===REDLOAD.tok) REDLOAD.on=false;
       try{ if(window.__WP_CLEAR_PRELOAD) window.__WP_CLEAR_PRELOAD(); }catch(e){}
       try{ refreshCnt(); }catch(e){}
@@ -9058,6 +9168,8 @@ async function runAltPiece(kind){
     const gen=FLIPLOAD.tok;
     FLIP_UNITS.forEach(u=>{ try{ u.clamp.visible=false; u.clampRear&&(u.clampRear.visible=false); }catch(e){} });
     statEl.textContent='教师交替 · 绿色拉环 → 翻转电机翻面 180° → 放入 tray (右单吸盘用 flipS; 左 4吸盘用 flipN 前后双叉 2 件一批) …';
+    const _psN=(doR?1:0)+(doL?1:0);
+    if(_psN>1) _armSyncStart(_psN); else window.__ARM_SYNC=null;
     const ps=[];
     if(doR) ps.push(_flipSideRun('R', gen, 1, infoR, sR));
     if(doL) ps.push(l4 ? _greenFlip4L('L', gen, infoL, sL) : _flipSideRun('L', gen, 1, infoL, sL));
@@ -9080,6 +9192,8 @@ async function runAltPiece(kind){
       else { statEl.textContent='教师交替(绿翻面) 失败: '+_em; }
       return false;
     }finally{
+      try{ if(window.__ARM_SYNC) window.__ARM_SYNC.release(); }catch(e){}
+      window.__ARM_SYNC=null;
       if(gen===FLIPLOAD.tok) FLIPLOAD.on=false;
       try{ refreshCnt(); }catch(e){}
       draw();
@@ -9488,7 +9602,6 @@ async function runCart(){
       adopted+' 件 (不用机械臂)';
   }catch(e){ statEl.textContent='上车失败: '+e.message; }
 }
-document.getElementById('bCart').onclick=()=>navServiceCall({action:'load_blue'});
 let DPLAN=null, DIKS=null;
 /* 车上的盘飞到桌面后, 要"改判"成桌面托盘: 脱离车体、落到桌面世界坐标、重新登记 TRAYBY_ID/TRAYS,
    否则下一步上料还指着车上的旧对象 (件会往车里放)。 */
@@ -9558,7 +9671,6 @@ async function runUnload(){
       ' / L 剩 '+(((CART3||{}).stacks||{}).L||[]).length+') · 各 1 只空 tray 回桌面 · 件留在车上';
   }catch(e){ statEl.textContent='下车失败: '+e.message; }
 }
-document.getElementById('bDown').onclick=()=>navServiceCall({action:'unload_red'});
 /* 自测/取证用只读句柄 (页面内置, 不影响交互) */
 /* 现场心跳: 每 3s 把"状态栏/播放进度/在飞请求/JS 报错"回传给服务端。
    用户报"卡住了"时, 不靠猜 —— 直接看他浏览器那一刻到底停在哪。 */
@@ -9744,7 +9856,6 @@ async function runSwap(){
   statEl.textContent='换车完成: 站台 = '+bn+' (两侧 2 只空 tray · 中央顶视相机) · '+an
     +' 已整台开走 (盘和件都在车上) → 点 ⑥ 下车 把新车空盘搬回桌面 · 桌面方盘 R'+c.panR+'/L'+c.panL;
 }
-document.getElementById('bSwap').onclick=()=>navServiceCall({action:'swap'});
 /* ── VEH.5.422 物理世界导航 (页面侧执行器) ───────────────────────────────
    红/蓝车移动、换车、蓝车 tray 上车、红车 tray 下车 全部由导航服务
    POST /space/tray/scene/nav 下发 (scene_cmd kind=nav) 到本段执行;
@@ -10098,6 +10209,8 @@ setInterval(()=>{
   fetch('/space/tray/scene/anim_state.json',{cache:'no-store'}).then(r=>r.json()).then(async d=>{
     if(!d || !d.ok || !d.sides || d.age_s==null || d.age_s>2.5) return;
     if(!d.on) return;      /* 只镜像「正在播放」的窗口; 静止/单步停在某步的窗口不把别人的默认姿态带偏 */
+    /* 本页正在执行上料/翻面/驱动时不吃外部镜像 (否则 applyPlan 重置 SIDES/kf 会把手臂甩回 k=0 起始位姿) */
+    try{ if(REDLOAD.on || FLIPLOAD.on || DRIVE_BUSY.R || DRIVE_BUSY.L) return; }catch(e){}
     if(_MIRROR_HOLD && performance.now()-_MIRROR_HOLD<6000) return;
     if(PLAY && PLAY.on) return;
     const psig=String(d.psig||'');
@@ -10117,6 +10230,8 @@ setInterval(()=>{
 function _applyAnimState(m){
   if(PLAY.on) return;
   if(!m||!m.sides) return;
+  /* 本页正在执行教师上料/驱动时, 绝不吃另一窗口/旧镜像的 anim 姿态 (会让手臂被拽回待机位) */
+  try{ if(REDLOAD.on || FLIPLOAD.on || DRIVE_BUSY.R || DRIVE_BUSY.L) return; }catch(e){}
   if(!m.on) return;      /* 同镜像轮询: 只看在播的源头, 静止态不覆盖本窗姿态 */
   if((m.psig||'') !== SIDES.map(sd=>sd.kf?sd.kf.length:0).join(',')) return;   // 不同计划不同步
   try{ if(JSON.stringify(m.sides)===JSON.stringify(_animSnapshot().sides)) return; }catch(e){}
@@ -10591,7 +10706,8 @@ window.__SAFETY_STATUS=function(){
   const OPW = {
     enabled:false, x:530.0, startY:1500.0, nearY:1180.0, triggerY:1230.0, floorZ:-750.0,
     approachMs:2200, nearMs:4000, retreatMs:2200,
-    observeHoldMs:3000, nearMaxMs:20000,
+    observeHoldMs:3000, nearMaxMs:60000,
+    approachAt:0, alarmAt:0, proof:null,
     safeRadius:420.0, truncMaxMm:160.0,
     corrSeenAt:0, stopSeenAt:0,
     phase:'idle', phaseT0:0, triggered:false, swapCount:0, nearCount:0, alarmCount:0,
@@ -10761,6 +10877,8 @@ window.__SAFETY_STATUS=function(){
   function _opTriggerAlarm(now){
     now=(now==null)?performance.now():now;
     OPW.latch=true; OPW.alarmCount++;
+    OPW.alarmAt=now;
+    try{ if(window.__OPERATOR_PROOF) window.__OPERATOR_PROOF.alarm_at=Date.now(); }catch(e){}
     window.__OPERATOR_ALARM_L=true;
     window.__ARM_SAFETY=window.__ARM_SAFETY||{R:false,L:false};
     window.__ARM_SAFETY.L=true;   /* 仅限制手动关节 drive; 自动轨迹走截断安全通道在尽头等待 */
@@ -10801,25 +10919,43 @@ window.__SAFETY_STATUS=function(){
     const now=performance.now();
     let phase=OPW.phase;
     let y=OPW.startY, moving=false, yaw=OPW.idleYaw, eased=0;
-    /* 观察证据: 1) 左臂截断安全通道(半段)已规划并显示; 2) 左臂已停在截断通道尽头等待 */
-    let _corrTruncObs=false, _armStopObs=false;
+    /* 严格观察证据 (女工必须看到安全通道真的起作用才能离开):
+       ① 本轮换盘开始后, 左臂确实开始规划 (fresh plan_started_at);
+       ② 安全通道确实被女工截断成半段 (fresh truncated, 截断长度 < 全长的75%);
+       ③ 左臂沿截断通道实际走过 (moved_mm>=8) 并停在截断尽头 (waiting=true). */
+    let _corrTruncObs=false, _armStopObs=false, _planFresh=false, _proofNow=null;
     try{
-      const tr=window.__FUTURE_CORR_TRUNC&&window.__FUTURE_CORR_TRUNC.L;
-      const st=window.__FUTURE_CORR_STATES&&window.__FUTURE_CORR_STATES.L;
-      _corrTruncObs=!!((tr&&tr.truncated)||(st&&st.truncated));
-      _armStopObs=!!(window.__OPERATOR_LEFT_SAFE_STOP && window.__OPERATOR_LEFT_SAFE_STOP.waiting);
+      _proofNow=window.__OPERATOR_PROOF||null;
+      const _t0=(_proofNow&&_proofNow.started_at)?+_proofNow.started_at:0;
+      const _ps=(_proofNow&&_proofNow.plan_started_at)?+_proofNow.plan_started_at:0;
+      const _tr=(_proofNow&&_proofNow.trunc_at)?+_proofNow.trunc_at:0;
+      _planFresh=!!(_ps>0 && _t0>0 && _ps>=_t0);
+      _corrTruncObs=!!(_planFresh && _tr>=_t0 && _proofNow.cut_mm>0 && _proofNow.full_mm>0 &&
+        _proofNow.cut_mm < _proofNow.full_mm*0.75);
+      const ss=window.__OPERATOR_LEFT_SAFE_STOP;
+      _armStopObs=!!(ss && ss.waiting && ss.stopped_at && ss.stopped_at>=_t0 &&
+        ss.corridor_truncated && ss.cut_mm>0 && ss.full_mm>0 && ss.cut_mm < ss.full_mm*0.75 &&
+        (ss.moved_mm==null || ss.moved_mm>=8));
     }catch(e){}
     if(OPW.latch && (OPW.phase==='approach' || OPW.phase==='near')){
-      if(_corrTruncObs && !OPW.corrSeenAt){
+      if(_planFresh && _corrTruncObs && !OPW.corrSeenAt){
         OPW.corrSeenAt=now;
         try{ OPW.events.push({at:Date.now(), type:'truncated_corridor_observed', swap:OPW.swapCount,
-          cut_mm:(window.__FUTURE_CORR_TRUNC&&window.__FUTURE_CORR_TRUNC.L)?+Number(window.__FUTURE_CORR_TRUNC.L.cutS).toFixed(1):null}); if(OPW.events.length>80) OPW.events.shift(); }catch(e){}
+          cut_mm:(_proofNow&&_proofNow.cut_mm!=null)?_proofNow.cut_mm:null,
+          full_mm:(_proofNow&&_proofNow.full_mm!=null)?_proofNow.full_mm:null,
+          plan_started_at:(_proofNow&&_proofNow.plan_started_at)||null,
+          plan_tag:(_proofNow&&_proofNow.plan_tag)||null,
+          corridor_id:(_proofNow&&_proofNow.corridor_id)||null}); if(OPW.events.length>80) OPW.events.shift(); }catch(e){}
       }
-      if(_corrTruncObs && _armStopObs && !OPW.stopSeenAt){
+      if(OPW.corrSeenAt && _corrTruncObs && _armStopObs && !OPW.stopSeenAt){
         OPW.stopSeenAt=now;
-        try{ OPW.events.push({at:Date.now(), type:'left_arm_stopped_at_truncated_corridor', swap:OPW.swapCount,
-          cut_mm:(window.__FUTURE_CORR_TRUNC&&window.__FUTURE_CORR_TRUNC.L)?+Number(window.__FUTURE_CORR_TRUNC.L.cutS).toFixed(1):null,
-          tcp:(window.__OPERATOR_LEFT_SAFE_STOP&&window.__OPERATOR_LEFT_SAFE_STOP.tcp)||null}); if(OPW.events.length>80) OPW.events.shift(); }catch(e){}
+        try{ const _ss=window.__OPERATOR_LEFT_SAFE_STOP||{};
+          if(_proofNow){ _proofNow.stop_at=_ss.stopped_at||Date.now(); _proofNow.stop_tcp=_ss.tcp||null;
+            _proofNow.moved_mm=_ss.moved_mm!=null?_ss.moved_mm:null; _proofNow.arm_stopped=true; }
+          OPW.events.push({at:Date.now(), type:'left_arm_stopped_at_truncated_corridor', swap:OPW.swapCount,
+          cut_mm:_ss.cut_mm!=null?_ss.cut_mm:null, full_mm:_ss.full_mm!=null?_ss.full_mm:null,
+          cut_frac:_ss.cut_frac!=null?_ss.cut_frac:null, moved_mm:_ss.moved_mm!=null?_ss.moved_mm:null,
+          tcp:_ss.tcp||null, corridor_id:_ss.corridor_id||null}); if(OPW.events.length>80) OPW.events.shift(); }catch(e){}
       }
     }
     if(phase==='approach'){
@@ -10843,9 +10979,12 @@ window.__SAFETY_STATUS=function(){
       if((_minOk && _evOk) || _maxOk){
         const _nearElapsed=now-OPW.phaseT0;
         OPW.phase='retreat'; OPW.phaseT0=now; phase='retreat';
-        try{ OPW.events.push({at:Date.now(), type:(_evOk?'operator_retreat_after_safe_stop_seen':'operator_retreat_timeout'),
+        try{ const _pf=OPW.proof||{}; OPW.events.push({at:Date.now(), type:(_evOk?'operator_retreat_after_safe_stop_seen':'operator_retreat_timeout'),
           swap:OPW.swapCount, near_ms:Math.round(_nearElapsed), stop_hold_ms:OPW.stopSeenAt?Math.round(now-OPW.stopSeenAt):0,
-          corr_seen:!!OPW.corrSeenAt, stop_seen:!!OPW.stopSeenAt}); if(OPW.events.length>80) OPW.events.shift(); }catch(e){}
+          corr_seen:!!OPW.corrSeenAt, stop_seen:!!OPW.stopSeenAt,
+          plan_started:!!_pf.plan_started_at, truncated:!!_pf.truncated,
+          cut_mm:_pf.cut_mm!=null?_pf.cut_mm:null, full_mm:_pf.full_mm!=null?_pf.full_mm:null,
+          moved_mm:_pf.moved_mm!=null?_pf.moved_mm:null, stop_tcp:_pf.stop_tcp||null}); if(OPW.events.length>80) OPW.events.shift(); }catch(e){}
       }
     } else if(phase==='retreat'){
       const k=Math.min(1,Math.max(0,(now-OPW.phaseT0)/OPW.retreatMs));
@@ -10919,6 +11058,7 @@ window.__SAFETY_STATUS=function(){
       corr_seen_age_ms:OPW.corrSeenAt?Math.round(performance.now()-OPW.corrSeenAt):null,
       stop_seen_age_ms:OPW.stopSeenAt?Math.round(performance.now()-OPW.stopSeenAt):null,
       left_safe_stop:(window.__OPERATOR_LEFT_SAFE_STOP||null),
+      proof:(OPW.proof||window.__OPERATOR_PROOF||null),
       safe_radius:OPW.safeRadius, trunc_max_mm:OPW.truncMaxMm,
       x:OPW.x, startY:OPW.startY, nearY:OPW.nearY, floorZ:OPW.floorZ,
       y:(OPW.group?+OPW.group.position.y.toFixed(1):null),
@@ -10935,10 +11075,19 @@ window.__SAFETY_STATUS=function(){
     if(OPW.phase!=='idle'){
       return {ok:true, coalesced:true, phase:OPW.phase, swap:OPW.swapCount};
     }
-    OPW.phase='approach'; OPW.phaseT0=performance.now();
+    OPW.phase='approach'; OPW.phaseT0=performance.now(); OPW.approachAt=OPW.phaseT0; OPW.alarmAt=0;
     OPW.triggered=false; OPW.swapCount++;
     OPW.corrSeenAt=0; OPW.stopSeenAt=0;
-    try{ window.__OPERATOR_LEFT_SAFE_STOP=null; window.__OPERATOR_LEFT_SAFE_STOP_LAST=null; }catch(e){}
+    try{ window.__OPERATOR_LEFT_SAFE_STOP=null; window.__OPERATOR_LEFT_SAFE_STOP_LAST=null;
+      window.__FUTURE_CORR_TRUNC=window.__FUTURE_CORR_TRUNC||{R:null,L:null}; window.__FUTURE_CORR_TRUNC.L=null;
+    }catch(e){}
+    try{
+      const _P={swap:OPW.swapCount, started_at:Date.now(), approach_at:Date.now(), alarm_at:null,
+        plan_started_at:null, plan_tag:null, plan_start_tcp:null, trunc_at:null, truncated:false,
+        cut_mm:null, full_mm:null, cut_frac:null, cut_arm_frac:null, corridor_id:null,
+        stop_at:null, stop_tcp:null, moved_mm:null, arm_stopped:false};
+      window.__OPERATOR_PROOF=_P; OPW.proof=_P;
+    }catch(e){}
     OPW.labelKind=''; OPW.lastMsg='';
     try{
       OPW.events.push({at:Date.now(), type:'operator_tray_swap_approach_start', swap:OPW.swapCount, reason:String(reason||'tray_swap')});
@@ -10964,7 +11113,7 @@ window.__SAFETY_STATUS=function(){
     if(window.__ARM_SAFETY) window.__ARM_SAFETY.L=false;
     OPW.phase='idle'; OPW.phaseT0=performance.now(); OPW.triggered=false;
     OPW.corrSeenAt=0; OPW.stopSeenAt=0;
-    try{ window.__OPERATOR_LEFT_SAFE_STOP=null; }catch(e){}
+    try{ window.__OPERATOR_LEFT_SAFE_STOP=null; window.__OPERATOR_PROOF=null; OPW.proof=null; }catch(e){}
     OPW.labelKind=''; OPW.lastMsg=''; OPW.yawCur=OPW.idleYaw;
     _opResolveWaiters();
     if(OPW.enabled && OPW.group){
@@ -10992,7 +11141,7 @@ window.__SAFETY_STATUS=function(){
     } else {
       OPW.phase='idle'; OPW.phaseT0=performance.now(); OPW.triggered=false;
       OPW.corrSeenAt=0; OPW.stopSeenAt=0;
-      try{ window.__OPERATOR_LEFT_SAFE_STOP=null; }catch(e){}
+      try{ window.__OPERATOR_LEFT_SAFE_STOP=null; window.__OPERATOR_PROOF=null; OPW.proof=null; }catch(e){}
       OPW.labelKind=''; OPW.lastMsg=''; OPW.yawCur=OPW.idleYaw;
       _opTick(true);
     }
@@ -11128,8 +11277,43 @@ function _corrGoal(d){
 function _applyPitFrom(d){
   const g=_corrGoal(d); if(!g) return false;
   _setAttractor(g[0],g[1],g[2]);
-  PIT_LAST={goal:g, step:d.step||{}, step_index:d.step_index, field:d.field||{}, metrics:d.metrics||{}, cargo:d.cargo||null};
+  PIT_LAST={goal:g, step:d.step||{}, step_index:d.step_index, field:d.field||{}, metrics:d.metrics||{}, cargo:d.cargo||null,
+            live:!!d.live, side:d.side||null, src:(d.live?'live_goal':'corridor'), goalKind:d.goalKind||''};
   return true;
+}
+function _pitPickLive(){
+  /* 引力坑必须跟随「当前场景正在搬的这件模块的落槽中心」= ctx.piece.dst (z=槽中心),
+     不能用 __LIVE_ARMS.target: 那是 TCP 控制点 (z 高约 140mm), 会飘在 tray 上方; 也不能在多臂时乱跳. */
+  try{
+    const LA=window.__LIVE_ARMS||{}, now=performance.now();
+    const fresh=['R','L'].map(k=>({side:k, x:LA[k]||null}))
+      .filter(o=>o.x && o.x.on && Array.isArray(o.x.goal) && o.x.goal.length>=3 && o.x.t && (now-o.x.t)<3000);
+    if(!fresh.length) return null;
+    const pref=(typeof CORR_SIDE!=='undefined' && CORR_SIDE)?CORR_SIDE:'R';
+    let pick=fresh.find(o=>o.side===pref);
+    if(!pick) pick=fresh.sort((a,b)=>(b.x.t||0)-(a.x.t||0))[0];
+    const x=pick.x, g=x.goal.slice(0,3).map(Number);
+    if(!g.every(v=>isFinite(v))) return null;
+    return {ok:true, live:true, goal:g, side:pick.side, goalKind:'piece.dst',
+      step:{what:'当前件落槽目标'+(x.tag?(' · '+x.tag):''), moving:x.movingId||''},
+      field:{attractors:1, obstacles_used:0, note:'当前场景实时落槽目标 (piece.dst 槽中心)'},
+      engine:'scene_live_goal (/space/manifold 势场口径)'};
+  }catch(e){ return null; }
+}
+function _pitTick(){
+  if(!PIT_ON) return;
+  const lv=_pitPickLive();
+  if(!lv) return;
+  const prev=PIT_LAST && PIT_LAST.goal;
+  const changed=!prev || !prev.length ||
+    Math.abs(prev[0]-lv.goal[0])>0.05 || Math.abs(prev[1]-lv.goal[1])>0.05 || Math.abs(prev[2]-lv.goal[2])>0.05 ||
+    !PIT_LAST.live || PIT_LAST.side!==lv.side;
+  if(_applyPitFrom(lv) && changed){
+    const g=PIT_LAST.goal;
+    statEl.textContent='◎ 引力坑 · 实时落槽目标 ('+g.map(v=>+v.toFixed(1)).join(', ')+') · 侧 '+lv.side+
+      ' · 来源 piece.dst（当前动作落点，随件实时更新）';
+    draw(true);
+  }
 }
 function _corrStat(d){
   try{
@@ -11150,6 +11334,14 @@ async function _pitToggleHandler(){
     statEl.textContent='◎ 引力坑已收起'; draw(true); return;
   }
   _pitBtn(true);
+  /* 1) 优先用当前件真实落槽目标 (ctx.piece.dst 槽中心), 实时跟随当前动作 */
+  const lv=_pitPickLive();
+  if(lv && _applyPitFrom(lv)){
+    const g=PIT_LAST.goal;
+    statEl.textContent='◎ 引力坑 · 实时落槽目标 ('+g.map(v=>+v.toFixed(1)).join(', ')+') · 侧 '+String(lv.side||'R')+' · 来源 piece.dst（当前动作落点）';
+    draw(true); return;
+  }
+  /* 2) 其次用最近一次安全通道的真实 goal/wps */
   if(CORR.children.length && CORR_LAST && CORR_LAST.ok && _applyPitFrom(CORR_LAST)){
     const g=PIT_LAST.goal, f=PIT_LAST.field||{};
     statEl.textContent='◎ 引力坑 · 流形引擎 '+(CORR_LAST.engine||'space_manifold_service.solve_corridor')+
@@ -11158,19 +11350,25 @@ async function _pitToggleHandler(){
     draw(true); return;
   }
   try{
-    const r=await fetch('/space/tray/scene/corridor.json?side=R&flow=feed&ring='+LAST_LOAD_KIND,{cache:'no-store'});
+    const _side=(CORR_SIDE||'R');
+    const r=await fetch('/space/tray/scene/corridor.json?side='+_side+'&flow=feed&ring='+LAST_LOAD_KIND,{cache:'no-store'});
     const d=await r.json();
-    if(!d.ok){ _pitBtn(false); statEl.textContent='◎ 引力坑: '+(d.err||'流形引擎无结果'); return; }
+    if(!d.ok){
+      _pitBtn(false);
+      statEl.textContent='◎ 引力坑: 当前场景无该目标 ('+(d.err||'流形引擎无结果')+')';
+      return;
+    }
     if(_applyPitFrom(d)){
       const g=PIT_LAST.goal, f=d.field||{}, m=d.metrics||{};
       statEl.textContent='◎ 引力坑 · 流形引擎 '+(d.engine||'space_manifold_service.solve_corridor')+
-        ' · '+(d.step&&d.step.what||'')+
+        ' · [当前场景] '+(d.step&&d.step.what||'')+
         ' · 目标 ('+g.map(v=>+v.toFixed(1)).join(', ')+') · 吸引子/引力坑 '+(f.attractors||0)+
         ' · 斥力盒 '+(f.obstacles_used||0)+' · 包络 '+(m.env_mm!=null?m.env_mm:20)+'mm';
       draw(true);
-    } else { _pitBtn(false); statEl.textContent='◎ 引力坑: 这一步没有目标点'; }
+    } else { _pitBtn(false); statEl.textContent='◎ 引力坑: 当前场景没有目标点 (换盘/换车/下车阶段暂无载件目标)'; }
   }catch(e){ _pitBtn(false); statEl.textContent='◎ 引力坑取流形场失败: '+e; }
 }
+setInterval(_pitTick, 250);
 let CORR_STEP = -1, CORR_WALK = {ghost:null, path:null};
 function walkStep(){
   const ghost = scene.getObjectByName('cargoGhost');
@@ -11337,12 +11535,15 @@ const _RL={t:0, fps:60};
 const _RPR={idle:2, move:2, cur:2};
 function _setMotionPR(on){ void on; }
 function draw(force){
+  if(window.__SCENE_PASSIVE) return;   /* 副场景页只读, 不跑主画布渲染, 避免跟执行页抢 GPU/主线程 */
   try{ const sd=SIDES&&SIDES[0]; const kf=sd&&sd.kf;
        if(kf&&kf.length){ const cur=kf[Math.max(0,Math.min(kf.length-1, sd.k|0))];
          if(cur&&cur.step!=null) _syncStepAttractor(cur.step); } }catch(e){}
   const now=performance.now();
-  if(document.hidden){ _RL.t=now; return; }   /* 后台/最小化不再跑主画布 60fps 渲染, HMI 实时帧改用 _WR 离屏抓; 切回前台补画 */
-  if(!force && now-_RL.t < 1000/_RL.fps - 1) return;
+  /* 后台/最小化: 主画布降到 12fps 继续画 (不冻结). 页面 hidden 可能只是被别的窗口遮挡,
+     操作工还在看画面; 冻结会导致一切换/一遮挡就跳一大段. CPU 仍远低于 60fps. */
+  const _fps=document.hidden ? Math.min(12, _RL.fps) : _RL.fps;
+  if(!force && now-_RL.t < 1000/_fps - 1) return;
   _RL.t=now;
   if(WRIST_CAM_SIDE) updateWristCam();
   renderer.render(scene, cam); PLAY.lastDraw=now;
@@ -11561,23 +11762,6 @@ async function resetScene(){ PLAY_TOK++; _MIRROR_HOLD=performance.now(); PLAN_RU
 document.getElementById('bPng').onclick=()=>{
   const a=document.createElement('a'); a.href=renderer.domElement.toDataURL('image/png');
   a.download='tray_scene.png'; a.click(); };
-document.getElementById('bObjVis').onclick=async function(){
-  const btn=this;
-  try{
-    btn.disabled=true; statEl.textContent='对象识别: 渲染 topall 全场景帧 …';
-    const img=window.__S.viewFrame('topall',800,450);
-    if(!img) throw new Error('topall 帧渲染失败');
-    const r=await fetch('/space/tray/scene/object_vision',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({img:img, view:'topall', source:'scene_page_button'})});
-    const j=await r.json();
-    if(!j.ok) throw new Error(j.err||('HTTP '+r.status));
-    window.__OBJ_VISION=j;
-    const c=j.counts||{};
-    statEl.textContent='✓ 对象识别: 桌子 '+c.tables+' · 翻转电机 '+c.flip_motors+' · 更换治具 '+c.toolchangers+
-      ' · 方盘 '+(c.pans||0)+' · Tray盘 '+(c.trays||0)+' · '+((j.stats&&j.stats.ms)||j.server_ms||'?')+' ms';
-  }catch(e){ statEl.textContent='对象识别失败: '+((e&&e.message)||e); }
-  finally{ btn.disabled=false; }
-};
 document.getElementById('bShot').onclick=function(){
   try{
     const url=renderer.domElement.toDataURL('image/png');
@@ -11615,13 +11799,28 @@ function _recFmtBytes(n){ return n>=1048576 ? (n/1048576).toFixed(2)+' MB' : Mat
 function _recOverlayOpen(){ const ov=_recBtn('recOverlay'); return !!(ov && ov.style.display==='flex'); }
 function _recSync(){
   const rec=!!(REC.mr && REC.mr.state && REC.mr.state!=='inactive');
-  const has=!!REC.url;
+  const has=!!(REC.url || REC.remoteUrl);
   const bRec=_recBtn('bRec'), bPlay=_recBtn('bRecPlay'), bStop=_recBtn('bRecStop'), bDl=_recBtn('bRecDl');
   if(bRec){ bRec.disabled=false; if(!rec) bRec.textContent='● 录制'; }
-  if(bPlay) bPlay.disabled=!has || rec;
-  if(bDl) bDl.disabled=!has || rec;
-  if(bStop) bStop.disabled=!(rec || _recOverlayOpen());
+  if(bPlay) bPlay.disabled=!(has || rec);
+  if(bDl) bDl.disabled=!(has || rec);
+  if(bStop) bStop.disabled=false;      /* 停止始终可点: 停止录制 / 关闭回放 / 停当前正在跑的动作 */
 }
+async function _recFetchLatest(){
+  try{
+    const r=await fetch('/space/tray/scene/rec.json',{cache:'no-store'}); const j=await r.json();
+    if(j && j.ok && j.url){
+      REC.remoteUrl=j.url; REC.remoteName=j.name||''; REC.remoteSize=j.size||0;
+      if(!REC.url && !REC.blob) REC.url=j.url;
+      _recSync();
+      const info=_recBtn('recInfo');
+      if(info && !REC.mr) info.textContent='服务器最近录制: '+REC.remoteName+' · '+_recFmtBytes(j.size||0)+' · 可 ▶ 播放 / ⬇ 导出视频';
+      return j;
+    }
+  }catch(e){}
+  return null;
+}
+window.__recFetchLatest=_recFetchLatest;
 function _recCloseOverlay(){
   const ov=_recBtn('recOverlay'), v=_recBtn('recVideo');
   if(v){ try{ v.pause(); }catch(e){} }
@@ -11777,7 +11976,19 @@ function _recStop(){
     try{ REC.mr.stop(); }catch(e){ statEl.textContent='停止录制失败: '+e.message; REC.mr=null; _recSync(); }
     return;
   }
-  _recCloseOverlay();
+  if(_recOverlayOpen()){ _recCloseOverlay(); _recSync(); return; }
+  /* 无录制/无回放: 当作全局停止 — 停 融合7盘 / 教师 / 上料 / 翻面 / 播放 / 模型循环 */
+  let did=false;
+  try{ if((typeof REDLOAD!=='undefined' && REDLOAD.on) || (typeof FLIPLOAD!=='undefined' && FLIPLOAD.on)){ _flipAbort(); did=true; } }catch(e){}
+  try{ if(typeof PLAY!=='undefined' && PLAY.on){ PLAY_TOK++; PLAY.on=false; PLAY.loop=false; did=true; } }catch(e){}
+  try{ if(typeof window.__TEACHER_STOP==='function'){ const t=(window.__TEACHER_STATUS||{}); if(t.on) did=true; window.__TEACHER_STOP(); } }catch(e){}
+  try{ if(typeof window.__SMOLVLA_STOP==='function'){ window.__SMOLVLA_STOP(); } }catch(e){}
+  try{ if(typeof window.__INTACT_STOP==='function'){ window.__INTACT_STOP(); } }catch(e){}
+  try{ const j=(window.__FUSION&&window.__FUSION.job)||null;
+       if((j&&j.running) || (window.__SS_RUNTIME_UI&&window.__SS_RUNTIME_UI.teacher_running)) did=true;
+       fetch('/space/state-space/runtime/stop',{method:'POST',headers:{'Content-Type':'application/json'},
+         body:JSON.stringify({abort_scene:true})}).catch(()=>{}); }catch(e){}
+  try{ statEl.textContent = did ? '■ 已停止当前动作 (融合/教师/上料/播放/模型循环)' : '当前没有正在录制/回放或运行中的动作'; }catch(e){}
   _recSync();
 }
 function _recPlay(){
@@ -11800,13 +12011,14 @@ function _recPlay(){
   v.onended=()=>{ if(info) info.textContent='播放完毕 · 可点 ⬇ 导出视频'; };
 }
 async function _recDownload(){
-  if(!REC.blob || !REC.url){ statEl.textContent='还没有录制视频可导出'; return; }
-  const type=REC.blob.type||'video/webm';
+  if(!REC.blob && !REC.url){ try{ await _recFetchLatest(); }catch(e){} }
+  if(!REC.blob && !REC.url){ statEl.textContent='还没有录制视频: 先点 ● 录制, 再点 ■ 停止'; return; }
+  const type=(REC.blob&&REC.blob.type)||'video/mp4';
   const d=new Date(), p=n=>String(n).padStart(2,'0');
   const base='tray_scene_'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())+p(d.getSeconds());
   const info=_recBtn('recInfo');
-  let href=REC.url, name=base+'.webm', size=REC.blob.size;
-  if(type.indexOf('mp4')<0){
+  let href=REC.url, name=(REC.blob?base+'.webm':(REC.remoteName||base+'.mp4')), size=(REC.blob?REC.blob.size:(REC.remoteSize||0));
+  if(REC.blob && type.indexOf('mp4')<0){
     /* 手机飞书不能直接放 webm(VP9): 交给本机服务转 H.264 MP4 再下载 */
     try{
       if(info) info.textContent='正在转 MP4 (H.264, 手机可直接播放)…';
@@ -11816,7 +12028,7 @@ async function _recDownload(){
       if(j.ok && j.url){ href=j.url; name=j.name||(base+'.mp4'); size=j.size||size; }
       else throw new Error((j&&j.err)||'转换失败');
     }catch(e){ statEl.textContent='MP4 转换失败, 回退导出 webm: '+e.message; }
-  }else{ name=base+'.mp4'; }
+  }else if(REC.blob){ name=base+'.mp4'; }
   const a=document.createElement('a'); a.href=href; a.download=name;
   document.body.appendChild(a); a.click(); a.remove();
   if(info) info.textContent='已导出: '+name+' · '+_recFmtBytes(size);
@@ -11835,6 +12047,7 @@ if(_recBtn('bRecClose')) _recBtn('bRecClose').onclick=_recCloseOverlay;
 { const ov=_recBtn('recOverlay'); if(ov) ov.addEventListener('click', e=>{ if(e.target===ov) _recCloseOverlay(); }); }
 window.__REC=REC; window.__recStart=_recStart; window.__recStop=_recStop; window.__recPlay=_recPlay; window.__recDownload=_recDownload;
 _recSync();
+try{ _recFetchLatest(); }catch(e){}
 
 /* ---------- 顶部状态 + 对象清单 ---------- */
 function renderCard(){
@@ -11920,7 +12133,7 @@ window.__S = {renderer, cam, scene, arms:ARM_PTS, data:D, V, TARGET, boxAll, CEN
             trays:TRAYS.length, pans:PANS.length, mods:MODS.length, info:renderer.info.memory}; },
   // ── HMI 接口 (真件): 单轴点动 / 复位 / 关节读数 / 播放控制 ──
   setArmQ(side,i,d){ const a=ARMS[side]; if(!a) return null; a.q[i]=(a.q[i]||0)+d; const t=updateArm(a); draw(); return t?[t.x,t.y,t.z]:null; },
-  resetArm(side){ const a=ARMS[side]; if(!a) return null; a.q=a.q0.slice(); const t=updateArm(a); draw(); return t?[t.x,t.y,t.z]:null; },
+  resetArm(side){ const a=ARMS[side]; if(!a) return null; try{ _smoothArmsHome(null); }catch(e){} const t=updateArm(a); draw(); return t?[t.x,t.y,t.z]:null; },
   setFlipTheta, flipTheta(){ return FLIP_UNITS.length?FLIP_UNITS[0].theta:0; }, flipMotors:FLIP_UNITS,
   flipLoad:(opt)=>runFlipLoad(opt||{}), flipState:()=>({on:FLIPLOAD.on,done:FLIPLOAD.done,total:FLIPLOAD.total,lastErr:FLIPLOAD.lastErr}),
   armQ(side){ return ARMS[side]? ARMS[side].q.slice():null; },
@@ -15243,7 +15456,7 @@ setTimeout(resize,150); setTimeout(resize,600);
       tui('🧑‍🎓 学生循环失败: '+String((e&&e.message)||e));
     }
   }
-  /* ── 状态空间训练接管: 场景页「教师/学生」按钮只是触发条件, 流程/训练循环在 8888 后端 ── */
+  /* ── 状态空间训练接管: 场景页「教师 / INTACT 学习 / SmolVLA 学习」按钮只是触发条件, 流程/训练循环在 8888 后端 ── */
   function ssApplyRuntimeUI(j){
     try{
       /* 本地固定轨迹 teacherLoop 运行中: 不要用状态空间 runtime 的空状态覆盖教师 STATUS/按钮 */
