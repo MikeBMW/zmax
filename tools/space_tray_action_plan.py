@@ -70,7 +70,7 @@ def _red_single(p, side, items, slots):
     dir_tray = str(p.get("dir_tray") or "ccw")
     hop_l_thin = bool(thin and side == "L")
     hop_over_thin = thin
-    slow = 3 if kind == "yellow" else 1
+    slow = 2 if kind == "yellow" else 1
     acts = []
     for i, it in enumerate(items):
         if i >= len(slots):
@@ -85,9 +85,15 @@ def _red_single(p, side, items, slots):
         zO = zS + LIFT5
         acts.append({"op": "piece", "ring": ring, "src": [x, y, z], "dst": [sx, sy, sz],
                      "item_idx": i, "moving": True})
-        acts.append(_move(side, "approachRed", [x, y, zL],
-                          max(zL, Z_RED) if hop_l_thin else zL, dir_src, False,
-                          slow=(slow if slow > 1 else None)))
+        if hop_l_thin and kind == "yellow":
+            zh = max(zL, Z_RED)
+            acts.append(_move(side, "approachHigh", [x, y, zh], zh, dir_src, False))
+            acts.append(_move(side, "approachRed", [x, y, zL], zh, dir_src, False,
+                              slow=(slow if slow > 1 else None)))
+        else:
+            acts.append(_move(side, "approachRed", [x, y, zL],
+                              max(zL, Z_RED) if hop_l_thin else zL, dir_src, False,
+                              slow=(slow if slow > 1 else None)))
         acts.append(_move(side, "pickRed", [x, y, zP], zL, dir_src, False))
         acts.append({"op": "attach_carry", "mode": "single", "item_idx": i})
         acts.append(_move(side, "liftRed", [x, y, zL], zL, dir_src, True))

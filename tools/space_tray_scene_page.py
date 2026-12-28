@@ -8402,7 +8402,7 @@ async function _flipSideRun(side, gen, limit, infoArg, srvSide){
      服务不可用/返回非法时才回退下面的页面本地旧序列。 */
   try{
     const _useSlots=[];
-    for(let i=0;i<n;i++) _useSlots.push(((info.slots&&info.slots[i])||slots[i]));
+    for(let i=0;i<n;i++) _useSlots.push((slots[i]||(info.slots&&info.slots[i])));
     const _ap={cup:CUP, cupK:CUPK, use_ee4:!!arm.ee4,
       pitch:(arm.pitch!=null?arm.pitch:35), dir:dir,
       clamp0:_flipClampWorld(unit,0), clamp180:_flipClampWorld(unit,180),
@@ -8956,8 +8956,8 @@ async function _redSideRun(side, gen, limit, infoArg, srvSide){
      避免右臂从 home 高处绕到红盘时走高位长回退 (4s 超时回退本地会卡)。 */
   const HOP_L_THIN = (IS_THIN && side==='L');
   const HOP_OVER_THIN = IS_THIN;
-  const YELLOW_SLOW = (info.ring==='yellow');   // 黄色拉环模块非常紧凑: 接近取件位要慢, 时间是常规的 3 倍
-  const APPROACH_SLOW = YELLOW_SLOW ? 3 : 1;
+  const YELLOW_SLOW = (info.ring==='yellow');   // 黄色拉环模块非常紧凑: 接近取件位要慢 (3→2, 先验证抓取成功率)
+  const APPROACH_SLOW = YELLOW_SLOW ? 2 : 1;
   /* 动作序列规划服务化: /space/plan/task_plan mode=action_seq (seq=red_single)。
      单件 6 航点 + attach/place 顺序由服务端生成 actions; 服务不可用才走下面本地旧序列。 */
   try{
@@ -9212,7 +9212,7 @@ async function _ensureToolsFor(kind){
   for(const sd of need) await toolChange([sd], want[sd]);
 }
 /* ── 7盘上料: 调 8888 服务端 /space/plan/task_plan 做本拍规划 (分批/槽位分配/取放航点) ── */
-async function _altSrvPlan(kind, infoR, infoL, r4, l4){
+async function _altSrvPlan(kind, infoR, infoL, r4, l4, sideCaps){
   const single=!!(D.tray && D.tray.single);
   const H=(D.module&&D.module.H)||10;
   const cupOf=(arm)=>{
@@ -9225,6 +9225,7 @@ async function _altSrvPlan(kind, infoR, infoL, r4, l4){
     pan_id:(it.m&&it.m.pan_id)||null, k:(it.m&&it.m.k!=null?it.m.k:null), xyz:it.xyz}));
   const sl=(info)=>(info.slots||[]).map(s=>({rc:s.rc, xyz:s.xyz, id:info.trayId||'R_tray1'}));
   const body={mode:'alt_piece', kind:kind, single_tray:single,
+    side_caps:(sideCaps||{}),
     cup:{R:cupOf(ARMS.R), L:cupOf(ARMS.L)},
     sides:{R:{tool:r4?'ee4':'single', src:ser(infoR), slots:sl(infoR)},
            L:{tool:l4?'ee4':'single', src:ser(infoL), slots:sl(infoL)}},
@@ -9239,6 +9240,13 @@ async function _altSrvPlan(kind, infoR, infoL, r4, l4){
     sides:(j.sides||[]).map(s=>({side:s.side, tool:s.tool, n:s.n,
       batches:(s.batches||[]).length, pieces:(s.pieces||[]).length}))};
   return S;
+}
+function _altCaps(kind, r4, l4){
+  /* 两臂不再互等: 一次动作里每侧各排各的队 (单吸盘=件数 / ee4=4的倍数),
+     谁先做完谁接着做自己下一件, 不再每拍等另一臂。按工具速度配平:
+     ee4 4件一批远快于单吸盘/薄片夹逐件, 所以 ee4 给 2 批(8件), 单吸盘红/绿 2 件、黄(薄片夹×2慢放) 3 件。 */
+  const capOf=(is4)=> is4 ? 8 : (kind==='yellow' ? 3 : 2);
+  return {R: capOf(!!r4), L: capOf(!!l4)};
 }
 async function runAltPiece(kind){
   window.__LAST_ALT_PLAN=null;
@@ -9288,7 +9296,8 @@ async function runAltPiece(kind){
     const armR=ARMS.R, armL=ARMS.L;
     const r4=!!(armR && armR.ee4), l4=!!(armL && armL.ee4);
     let S;
-    try{ S=await _altSrvPlan(kind, infoR, infoL, r4, l4); }
+    const caps=_altCaps(kind, r4, l4);
+    try{ S=await _altSrvPlan(kind, infoR, infoL, r4, l4, caps); }
     catch(e){ const em='服务端规划失败: '+((e&&e.message)||e); statEl.textContent=em;
       window.__LAST_LOAD_ERR=em; window.__LAST_ALT_PLAN={ok:false, err:em}; return false; }
     const sR=S.R||{}, sL=S.L||{};
@@ -9296,14 +9305,13 @@ async function runAltPiece(kind){
     if(!doR && !doL){ statEl.textContent='教师上料: '+cl+'拉环无可取件 (4吸盘需连续4件) 或 tray 无空槽'; return false; }
     REDLOAD.on=true; REDLOAD.tok++; REDLOAD.done={R:0,L:0}; REDLOAD.total={R:0,L:0}; REDLOAD.err=null;
     const gen=REDLOAD.tok;
-    statEl.textContent='教师上料 · 吸取'+cl+'拉环 → 直接放 tray ('
-      +(kind==='yellow' ? 'R:薄片夹爪取1件 · L:薄片夹爪取1件，侧夹模块两侧'
-        : ('R:'+(r4?'4吸盘取4件':'单吸盘取1件')+' · L:'+(l4?'4吸盘取4件':'单吸盘取1件')+'，不翻面'))+') …';
-    const _psN=(doR?1:0)+(doL?1:0);
-    if(_psN>1) _armSyncStart(_psN); else window.__ARM_SYNC=null;
+    const _nm=(sd,n,tool)=>(kind==='yellow' ? ('R:'+(sR.n||0)+'件 · L:'+(sL.n||0)+'件，薄片夹爪侧夹模块两侧')
+        : ('R:'+(r4?('4吸盘取'+(sR.n||0)+'件'):('单吸盘取'+(sR.n||0)+'件'))+' · L:'+(l4?('4吸盘取'+(sL.n||0)+'件'):('单吸盘取'+(sL.n||0)+'件'))+'，不翻面'));
+    statEl.textContent='教师上料 · 吸取'+cl+'拉环 → 直接放 tray ('+_nm()+') …';
+    window.__ARM_SYNC=null;   /* 两臂不再互等: 各排各的队, 谁先做完谁继续下一件 */
     const ps=[];
-    if(doR) ps.push(r4 ? _redSideRun4L('R', gen, 4, infoR, sR) : _redSideRun('R', gen, 1, infoR, sR));
-    if(doL) ps.push(l4 ? _redSideRun4L('L', gen, 4, infoL, sL) : _redSideRun('L', gen, 1, infoL, sL));
+    if(doR) ps.push(r4 ? _redSideRun4L('R', gen, (sR.n||4), infoR, sR) : _redSideRun('R', gen, (sR.n||1), infoR, sR));
+    if(doL) ps.push(l4 ? _redSideRun4L('L', gen, (sL.n||4), infoL, sL) : _redSideRun('L', gen, (sL.n||1), infoL, sL));
     try{
       let firstErr=null;
       await Promise.allSettled(ps.map(p=>p.catch(e=>{ if(!firstErr){ firstErr=e; REDLOAD.on=false; } throw e; })));
@@ -9331,7 +9339,8 @@ async function runAltPiece(kind){
     const infoR=_flipSrcSlots('R'), infoL=_flipSrcSlots('L');
     const l4=!!(ARMS.L && ARMS.L.ee4);
     let S;
-    try{ S=await _altSrvPlan('green', infoR, infoL, false, l4); }
+    const capsG=_altCaps('green', false, l4);
+    try{ S=await _altSrvPlan('green', infoR, infoL, false, l4, capsG); }
     catch(e){ const em='服务端规划失败: '+((e&&e.message)||e); statEl.textContent=em;
       window.__LAST_LOAD_ERR=em; window.__LAST_ALT_PLAN={ok:false, err:em}; return false; }
     const sR=S.R||{}, sL=S.L||{};
@@ -9341,11 +9350,23 @@ async function runAltPiece(kind){
     const gen=FLIPLOAD.tok;
     FLIP_UNITS.forEach(u=>{ try{ u.clamp.visible=false; u.clampRear&&(u.clampRear.visible=false); }catch(e){} });
     statEl.textContent='教师交替 · 绿色拉环 → 翻转电机翻面 180° → 放入 tray (右单吸盘用 flipS; 左 4吸盘用 flipN 前后双叉 2 件一批) …';
-    const _psN=(doR?1:0)+(doL?1:0);
-    if(_psN>1) _armSyncStart(_psN); else window.__ARM_SYNC=null;
+    window.__ARM_SYNC=null;   /* 两臂不再互等: 各排各的队, 谁先做完谁继续下一件 */
     const ps=[];
-    if(doR) ps.push(_flipSideRun('R', gen, 1, infoR, sR));
-    if(doL) ps.push(l4 ? _greenFlip4L('L', gen, infoL, sL) : _flipSideRun('L', gen, 1, infoL, sL));
+    if(doR) ps.push(_flipSideRun('R', gen, (sR.n||1), infoR, sR));
+    if(doL){
+      if(l4){
+        ps.push((async()=>{
+          const raw=(sL.batches||[]).filter(b=>((b.items||[]).length===4)&&((b.slots||[]).length===4));
+          const nb=Math.max(1, Math.min(raw.length, Math.floor((sL.n||4)/4)));
+          FLIPLOAD.total.L=nb*4; FLIPLOAD.done.L=0;
+          for(let bi=0; bi<nb; bi++){
+            const _r=await _greenFlip4L('L', gen, infoL, {batches:raw.slice(bi, bi+1)});
+            if(!_r) break;
+            FLIPLOAD.total.L=nb*4; FLIPLOAD.done.L=(bi+1)*4;
+          }
+        })());
+      } else ps.push(_flipSideRun('L', gen, (sL.n||1), infoL, sL));
+    }
     try{
       let firstErr=null;
       await Promise.allSettled(ps.map(p=>p.catch(e=>{ if(!firstErr){ firstErr=e; FLIPLOAD.on=false; } throw e; })));

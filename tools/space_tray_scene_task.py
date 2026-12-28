@@ -452,31 +452,63 @@ def _alt_pick_row_window(pool, side, n):
     return best[1] if best else None
 
 
-def _alt_alloc_single_tray(free_slots, srcR, srcL, r4, l4):
+def _alt_alloc_single_tray(free_slots, srcR, srcL, r4, l4, capR=0, capL=0):
+    """单 tray 左右臂空槽分配. capR/capL>0 时每侧一次多分 (单一吸盘按件数, ee4 按 4 件倍数),
+    并给对方保留最少槽位, 供两臂各排各的队、不再每拍互等."""
     pool = [dict(s) for s in free_slots]
     R, L = [], []
+
     def take(w):
         for s in w or []:
             for i, p in enumerate(pool):
                 if p["rc"][0] == s["rc"][0] and p["rc"][1] == s["rc"][1]:
                     pool.pop(i)
                     break
-    needR = len(srcR) >= (4 if r4 else 1)
-    needL = len(srcL) >= (4 if l4 else 1)
-    if r4 and needR:
-        w = _alt_pick_row_window(pool, "R", 4)
-        if w:
-            R.extend(w); take(w)
-    if l4 and needL:
-        w = _alt_pick_row_window(pool, "L", 4)
-        if w:
-            L.extend(w); take(w)
-    if (not r4) and needR and pool:
-        pool.sort(key=lambda s: (s["xyz"][1], s["rc"][0], s["rc"][1]))
-        R.append(pool[0]); take([pool[0]])
-    if (not l4) and needL and pool:
-        pool.sort(key=lambda s: (-s["xyz"][1], -s["rc"][0], -s["rc"][1]))
-        L.append(pool[0]); take([pool[0]])
+
+    def want(nsrc, is4, cap):
+        need = 4 if is4 else 1
+        if nsrc < need:
+            return 0
+        w = cap if cap > 0 else need
+        if is4:
+            w = max(need, (w // 4) * 4)
+        w = min(w, nsrc)
+        if is4:
+            w = (w // 4) * 4
+        return w if w >= need else 0
+
+    wR = want(len(srcR), r4, capR)
+    wL = want(len(srcL), l4, capL)
+    minL = min(wL, 4 if l4 else 1) if wL > 0 else 0
+
+    def alloc(side, w, is4, reserve):
+        got = []
+        if w <= 0:
+            return got
+        if is4:
+            for _ in range(w // 4):
+                if len(pool) - 4 < reserve:
+                    break
+                win = _alt_pick_row_window(pool, side, 4)
+                if not win:
+                    break
+                got.extend(win)
+                take(win)
+        else:
+            for _ in range(w):
+                if len(pool) - 1 < reserve:
+                    break
+                if side == "R":
+                    pool.sort(key=lambda s: (s["xyz"][1], s["rc"][0], s["rc"][1]))
+                else:
+                    pool.sort(key=lambda s: (-s["xyz"][1], -s["rc"][0], -s["rc"][1]))
+                sl = pool[0]
+                got.append(sl)
+                take([sl])
+        return got
+
+    R = alloc("R", wR, r4, minL)
+    L = alloc("L", wL, l4, 0)
     return R, L
 
 
@@ -575,12 +607,21 @@ def alt_plan(payload):
         out.sort(key=lambda a: a["xyz"][1])
         return out
 
+    side_caps = payload.get("side_caps") or {}
+
+    def _cap(sd):
+        try:
+            return int(side_caps.get(sd) or 0)
+        except Exception:
+            return 0
+
     sides_n = {sd: {"src": norm_src((sides_in.get(sd) or {}).get("src")),
                     "slots": norm_slots((sides_in.get(sd) or {}).get("slots")),
                     "tool": (sides_in.get(sd) or {}).get("tool") or "single"} for sd in ("R", "L")}
     if single_tray:
         sR, sL = _alt_alloc_single_tray(norm_slots(free_slots), sides_n["R"]["src"], sides_n["L"]["src"],
-                                        sides_n["R"]["tool"] == "ee4", sides_n["L"]["tool"] == "ee4")
+                                        sides_n["R"]["tool"] == "ee4", sides_n["L"]["tool"] == "ee4",
+                                        capR=_cap("R"), capL=_cap("L"))
         sides_n["R"]["slots"] = norm_slots(sR)
         sides_n["L"]["slots"] = norm_slots(sL)
 
@@ -591,8 +632,10 @@ def alt_plan(payload):
         src, slots = sin["src"], sin["slots"]
         cup = float(cup_in.get(sd) or (100.6 if tool == "ee4" else 86.6))
         batches, pieces = [], []
+        _c = _cap(sd)
         if tool == "ee4":
-            bs = _alt_red4_batches(src, slots)[:1]       # 每拍一批 4 件 (与页面 limit=4 同口径)
+            _nb = max(1, _c // 4) if _c >= 4 else 1
+            bs = _alt_red4_batches(src, slots)[:_nb]      # 默认每拍 1 批 4 件; side_caps 可一次多批
             for b in bs:
                 its = sorted(b["items"], key=lambda a: a["xyz"][1])
                 sls = sorted(b["slots"], key=lambda a: a["xyz"][1])
@@ -618,7 +661,10 @@ def alt_plan(payload):
                     "cup_mm": cup,
                 })
         else:
-            n = 1 if (kind in ("red", "yellow", "green")) else min(len(src), len(slots))
+            if _c > 0:
+                n = min(len(src), len(slots), _c)
+            else:
+                n = 1 if (kind in ("red", "yellow", "green")) else min(len(src), len(slots))
             for i in range(min(n, len(src), len(slots))):
                 p, s = src[i]["xyz"], slots[i]["xyz"]
                 zP, zL, zS = p[2] + cup, p[2] + cup + LIFT, s[2] + cup
