@@ -7736,7 +7736,16 @@ async function _flipArmTo(arm, target, ctx, gen, opts){
     const _P=window.__OPERATOR_PROOF;
     _P.plan_started_at=Date.now(); _P.plan_tag=opts.tag||''; _P.plan_start_tcp=t0.slice();
   } }catch(e){}
-  try{ await _pregenFutureCorridorQs(ctx.side, qs, ctx, arm, opts.tag||''); }catch(e){}
+  /* 安全通道预生成: 服务端 /space/manifold plan 纯 Python 对上千点逐点算, 实测 1000 点≈1.8s;
+     以前每次动作前 await, 绿色翻面 4吸盘 20 多个动作串行等 10~20s ⇒ 画面中间长时间停顿。
+     只有「操作女工正在阻挡左臂」时才必须同步拿到截断通道; 其它情况后台算, 不阻塞动作。 */
+  try{
+    if(ctx.side==='L' && _opBlockingNow()){
+      await _pregenFutureCorridorQs(ctx.side, qs, ctx, arm, opts.tag||'');
+    } else {
+      _pregenFutureCorridorQs(ctx.side, qs, ctx, arm, opts.tag||'').catch(function(){});
+    }
+  }catch(e){}
   if(window.__SAFETY_GATE && window.__SAFETY_GATE.blocked) throw {cancel:true, safety:true};
   /* 操作女工接近时: 左臂只按截断后的短安全通道走, 到达截断尽头后等待;
      女工离开 -> 恢复完整安全通道 -> 从断点继续走到原目标. 右臂不截断. */
@@ -8202,7 +8211,8 @@ async function _waitOperatorCorridorClear(side, gen, ctx, arm){
 }
 async function _pregenFutureCorridorSubmit(side, raw, ctx, arm, tag, nMoves){
   try{
-    const pts=_sampleFuturePath(raw, 4.0, 1200);
+    const _seq=(window.__FC_SEQ=window.__FC_SEQ||{R:0,L:0}); const _my=++_seq[side];
+    const pts=_sampleFuturePath(raw, 8.0, 500);
     if(pts.length<2) return null;
     const fixed=pts.map(p=>[+p[0].toFixed(2),+p[1].toFixed(2),+p[2].toFixed(2)]);
     const body={task_id:'TRAY_SCENE_FUTURE', side:side,
@@ -8219,6 +8229,7 @@ async function _pregenFutureCorridorSubmit(side, raw, ctx, arm, tag, nMoves){
         body:JSON.stringify(body)});
       j=await r.json();
     } finally { clearTimeout(_tm); }
+    if(_seq[side]!==_my) return null;   /* 已有更新一次的通道/动作, 丢弃这次迟到的结果, 不乱画/不覆盖 */
     if(!j || !j.corridor_id || !Array.isArray(j.trajectory) || j.trajectory.length<2) return null;
     const path=j.trajectory.map(t=>[t.x,t.y,t.z]);
     const d={ok:true, unit:'mm', mode:'future_actual_trajectory', side:side,
