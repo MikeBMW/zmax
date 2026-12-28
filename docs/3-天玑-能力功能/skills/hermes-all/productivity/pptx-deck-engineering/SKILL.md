@@ -85,7 +85,10 @@ metadata:
 6. **表格撑高撞下方卡片/代码块时的修法（都踩过）**：`add_table` 的 `row_h` 是最小值，长文案折行后整表变高 ⇒
    同时压 `font_size` 与 `row_h`（0.44→0.38）**并**把下方 code 块/卡片 y 下移 0.2in；首版留 0.15in 缝一定撞。
    改完只重出改动页（`pdftoppm -f N -l N`）复检。
-7. 生成器常落在被 `.gitignore` 排除的 `reports/` 里 ⇒ `cp` 到 `tools/build_<主题>_deck.py` 再提交，pptx 成品留在 `reports/` 不入库。
+7. **标题与卡片/底部条留白用「渲染页」卡，不靠 shape 边界**：26pt 中文在 11.9in 宽约 24~26 字，超了会折行压 subtitle（缩短标题，不要只缩字号）；`card()`/`pill()` 的 title/body 偏移固定，卡片高度 <0.75in 或底部条贴页脚时文字会溢出框外——底部改成一行 `rect+tb`，或把卡片底与页脚留 ≥0.06~0.08in。
+8. **验收顺序：先 45dpi 三列 contact sheet 扫全册，再对问题页 100dpi 单看**。contact sheet 只能发现大面积空白/错位/丢图，小字是否溢出必须抽单页 100dpi；每个改动页都要重转 PDF 复检，不靠源图。
+9. **同题多种格式 PDF 必须分目录转**：pptx 与 docx 同基名时 `soffice --convert-to pdf --outdir 同一目录` 会后转覆盖先转；PPT/Word 分别转进 `/tmp/render/ppt` 与 `/tmp/render/word`，再 `pdfinfo | grep Pages` 对预期页数。
+10. 生成器常落在被 `.gitignore` 排除的 `reports/` 里 ⇒ `cp` 到 `tools/build_<主题>_deck.py` 再提交，pptx 成品留在 `reports/` 不入库。
 
 ## 参考
 - `references/dark-tech-deck-kit.md`：深色技术说明册 palette + helper 集 + 10 页骨架 + 数字自验配方。

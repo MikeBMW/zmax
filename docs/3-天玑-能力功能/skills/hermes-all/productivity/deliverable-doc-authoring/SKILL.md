@@ -259,6 +259,9 @@ R   = (rt, up, fw);  d = p − eye;  u = f·(R·d)[0] / z,  v = f·(R·d)[1] / z
 | 横带面板底边贴死页脚 | `A1+0.10+h` 算出 6.13 而页脚 `FY=6.12`，框线压字 | 高度别按公式凑满：复检「面板底 ↔ 页脚」之间的缝 ink 必须为 0，超了就减行数/缩字号，不要改 y 往上撞块图 |
 | 面板里长句折行溢到框外 | 行带剖面比预期多一条，最后一条越过面板底边 | 先按行带数确认每行是否单行文字，超长就缩字/砍字（砍到能对上真源的粒度），改完重出页图再测 |
 | Word 表格被分页切开：表头单独跑到下一页、表注孤零零落在页首 | `trPr` 里 `cantSplit` 写在 `tblHeader` 之后（OOXML 子元素有序，LibreOffice 会静默忽略 cantSplit）；单元格段落不设 keep_with_next 时整表照样被拆 | 每行 `cantSplit` 要排在 `tblHeader` **之前**；表内**所有**段落（含末行）设 `keep_with_next=True`，整表就随标题一起挪页；判据 = `pdftotext` 逐页首行扫，首行不该是表格续行、表注不该单独成页 |
+| Word 正文用 `JUSTIFY` 且段内含长接口路径/英文串 | LibreOffice 为撑满行宽把长 token 拆开，中文字间被拉成「字 字 字」大间距（一条 `/space/model/api/...` 能把整段撑散） | 含路径/接口/英文 token 的中文段落统一 `LEFT`；纯中文正文才考虑 `JUSTIFY`；改完看页图，不只看文本内容 |
+| Word 封面/目录超高溢出 | 封面图 + 信息表 + 声明太高时溢到第 2 页，形成只有页眉页脚的空白页；文档控制 + 目录同页时 TOC 尾部只剩 2~3 行孤页 | 封面图按可用高度回算（A4 封面宽约 10~11 cm 已够，15 cm 必溢）；「文档控制」与「目录」各起一页；生成后对每页 `pdftotext -f N -l N` 数非空行，空白页或 2~3 行页直接修 |
+| 功能/服务状态统计用 `status.startswith('已实现')` 分类 | 「接口/仿真已实现」「已实现仿真边界」被漏计或误计；对外册写 22 可验/2 部分/4 未实现，真源逐条读是 24/2/2，PPT 与 Word 对不上 | 逐条读状态再归类为「可验（含仿真/接口）/部分/未完整」，断言分类加和 = 总数，且每处表与正文同数；同时写「可验 ≠ 真机已接」，真机未接的微调/抓取/4 相机 BEV 单列边界 |
 
 ## 铁律七：达标与未达标**分开写**，硬指标不许柔化
 - 验收型文档（测试报告 / 原型验证 / 投标应答）必须把命题逐条列出并标结论：**已证明 / 未证明 / 未达标**。
@@ -875,8 +878,20 @@ soffice --headless --norestore -env:UserInstallation=file://<临时profile> \
 - **标题框与右上角头部栏要按 x 分区**：标题 `w=8.05`、头部 `x=8.95`，别让标题框盖过去（否则报「疑似压字」）。
 - **四元数（w,x,y,z）显示 yaw 写 `2·atan2(z,w)` 再归一到 (-180,180]**：直接取 atan2 会把 −171.5° 印成 +188.5°，用户一眼看出不对。
 
+## 线上页面 → 技术 PPT + Word 同源交付
+
+用户给一组线上页面（label / 结构 / 工作流 / 模型 / 场景）说「按这个写技术 PPT 和 Word，强调解耦」时，按下面顺序做；详细配方与检查表见 `references/live-page-tech-doc-workflow.md`：
+
+1. **从页面现取口径，不从记忆写**：`curl` 每个页面 HTML，抽出 `let DATA={...}` 的 JSON（`json.JSONDecoder().raw_decode`）拿到 label / 功能 / 服务清单；页面统计数字（节点数、挂载数、启用数）以页面为准；模型/UPH 数字读落盘 JSON/jsonl，目标和实测分列。
+2. **截图用真实页面并裁干净**：浏览器打开页面后 `browser_vision` 得全页截图（新图在 `~/.hermes/cache/screenshots/browser_screenshot_*.png`，按 mtime 取最新）；长页用 `browser_console` 的 `getBoundingClientRect().top+scrollY` 定位区块坐标后 PIL 裁，别把 5000px 整页图整张塞进 PPT/Word。
+3. **双载体同源**：PPT 走已有深色 `deck_lib`/`dark-tech-deck-kit`（页面截图放左侧、结论卡右侧、大数字 KPI），Word 用 `python-docx` 白底正式文档（封面 → 文档控制 → 目录 → 章 → 表 → 图注）；架构图/UPH 图用 PIL + `NotoSansCJK-Regular.ttc` 出一份 PNG，PPT/Word 共用，避免两套数字两套坐标。
+4. **内容骨架固定**：能力 Label → 三层结构（工艺/功能/服务）→ 状态空间工作流 → 每个算法与服务 → 模型页（YOLO / INTACT/SmolVLA）→ Bishop 标架 → 安全通道训练方法 → 解耦章 → 分区策略（非结构化端到端 / 结构化视觉固定轨迹）→ UPH 拆解与实测 → 验证边界/缺口。
+5. **专业口径四个必须写清**：① 几何安全通道不是神经网络，训练的是管道内预测头（INTACT-Frenet），当前 shadow 不进默认档；② 默认生产档 `mode=rule`，模型只是可插拔建议，失败回退规则；③ 969 UPH 是目标预算拆解，实测完整轮次/单盘耗时另表对照；④ 头部 4 相机 BEV、真机碰撞、MES、真机 ≤1 mm 精度按实际状态标「待接」，不写成已实现。
+6. **版面验收**：`soffice` 分别把 pptx/docx 转进独立目录（同名不同后缀会互相覆盖 PDF）→ `pdfinfo` 页数 → PPT 拼 3 列 contact sheet 扫一遍再抽 100dpi 看问题页；Word 逐页看空白页/图/表宽，检查 `JUSTIFY` 拉字、封面溢出、表格断页。
+
 ## 支持文件
 - `templates/product-manual.md` —— 产品手册骨架（八章 + 写作红线自查清单），复制后逐节填。
+- `references/live-page-tech-doc-workflow.md` —— 线上页面取证 → 技术 PPT + Word 同源交付的完整配方：JSON 抽取、全页截图裁剪、python-docx 样式/JUSTIFY/封面溢出坑、PPT 深色卡片排版与双 PDF 分目录验证。
 - `references/investor-competitive-deck.md` —— 投资视角竞情分析 PPT 的 18 页骨架、场景中心价值坐标、竞品四类分层、估值口径与模板复用清单。
 - `references/feishu-file-delivery.md` —— 成稿怎么送到用户手里（飞书文件通道：`im/v1/files` 上传 + file 消息 + message_id；**发完要服务端回读核验**：翻页/按 id 直查/拉文件逐字节比 sha256；文字结论+zip 的交付口径）。
 - `references/supplier-sor-structure.md` —— 供应商外发 SOR 的章节骨架(1–15 + 附录 A–G)与必带三附录的逐节内容、交付分工表口径、复跑命令、**§5 一份 SOR 覆盖多任务的合并结构**。

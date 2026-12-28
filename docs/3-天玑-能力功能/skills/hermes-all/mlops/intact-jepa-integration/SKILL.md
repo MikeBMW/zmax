@@ -590,6 +590,13 @@ predictor 81 · inverse_actor 14 · projector 9 · pred_proj 9 · action_encoder
 - **`_chain_lora` 是状态/条件透传 + 资产审计, 不是 LoRA 前向**: `u_lora` = 上游 192d 向量 (通常 `VEH.5.436` intent) 或回退 `delta/8`; 检查 `LORA2_ADAPTER`/`LORA2_DIR/weights.pt`/`meta.json` 并返回 `lora2_adapter_found/lora2_weights/lora2_meta`, 但 `applied=False`、`applied_to_runtime` 仍是 `intact_l4_current`。别把 `u_lora` 说成 LoRA ΔW 或模型输出，也别因文件存在就说 LoRA2 已生效。
 - **`_chain_manifold` 查到上游 ≠ 消费上游**: 代码 `up_node, up_vec = _upstream_find(req, z192.size)` 之后 `z192` 仍取自 `c["out"]["z_pred"]`（缺则 `z_t`），`up_vec` 未参与任何算子，返回只带 `upstream_node`；审计“上游是否真喂进模型”必须看变量是否进入计算，不能只看 `_upstream_find` 命中。流形节点计算是 `models/intact_fiber_map.json` 的 `z7_morph` 线性 `w@z192+b → z7(7)` + 首拍 `actions[0,:4]` → `WorldModelPredictor` → `z_pred7`/`manifold6`；`trained=True` 只表示权重已加载，`ms` 仍是 `_CHAIN` 缓存耗时。
 
+## 8k. INTACT-Frenet Bishop 标架动画
+
+- `/space/model/intact` 的 Bishop 标架动画读 `reports/frenet_anim.json`（由 `tools/frenet_anim_export.py` 用当前 `reports/intact_frenet.pt` 生成）；静态路由 `/space/reports/frenet_anim.json` 已存在，不新开端口。
+- 🔴 重建训练样本映射必须先 vstack 全部文件帧再按 >60mm 切段，并用训练折统计量反标准化；逐文件切段会少 3 个样本（684 vs 687）导致窗口与模型口径错位。
+- 页面只展示「真机验证折最佳连续窗口（理想最佳值口径）」的模型 Δ 与真值 Δ 轨迹；不要把 `intact_scene_vit_r` 的实时 `dq6/action_chunk` 和 Frenet 动画混为同一输出。
+- 生成命令、窗口选择、页面验收与 `node --check`/像素计数判据见 `references/bishop-frame-frenet-animation.md`。
+
 ## 9. 纪律
 
 - 每次改动都要**同口径 A/B**(同 seed、每臂独立进程) + 零回退验证(`tools/verify_fiber_zero_regression.py`)

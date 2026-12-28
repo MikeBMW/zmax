@@ -853,3 +853,9 @@ if p == "/station/x/echo":        # POST {boxes:[[x1,y1,x2,y2],...]}
 
 一页的模块骨架、helper 清单、路由/`?param=` 映射写法与已交付十页（tray / pan / table / eeprom / gripper / operator / rack / switch / bi）的真源对照表：
 `references/space-three-view-pages.md`。
+
+§14l 的防跳变/防等待补充（用户说「移动到后面又突然跳回初始位置」「不能瞬间移动，要有惯性」「右臂先动左臂后动」「卡住」时按此先查）：
+- 🔴 **禁止 `arm.q = arm.q0` 之类直接回初始位**：`finishSide()`、`resetArm()`、跨标签页 `_applyAnimState()` 都必须走时间驱动的 `_smoothArmsHome()`；本页执行 `REDLOAD/FLIPLOAD/DRIVE_BUSY` 时忽略外部镜像 anim，否则另一窗口/旧页动画结束会把臂硬设回初始位。播放曲线两端速度必须为 0（用梯形速度 `_easeTrap`，不要 `_easeIO*0.5+k*0.5`）；`document.hidden` 时也不能 `fn(1,1)` 直接跳终点，改用按墙钟推进的 timer。
+- 🔴 **服务端整批预规划不能抢首段单段规划**：单进程 Python 的 GIL 会让先发的 `arm_batch` 把双臂首段 `arm_traj` 堵 10~20s（现象：右臂先动完、左臂十几秒后才开始/命令后不动）。定式：动作开始先快照 `q0Start`；首段 plan 返回后由 `onPlan` 再启动整批，并由 `q0Start` 覆盖整批 `q0`；缓存计划首点与当前臂位差 >0.35rad 直接丢弃重规划；双臂首段到同一个 `_armAnim` 同步闸同微任务放行，兜底超时 ≥4s。
+- 🔴 **软件 WebGL 下 `antialias:true` + `pixelRatio=2` 会把主线程拖到 ~1fps**（主画布 4 倍像素填充 + MSAA），页面心跳/命令轮询变慢并导致后端 `waiting for scene page` 超时。改 `antialias:false` + `setPixelRatio(Math.min(2, devicePixelRatio || 1))`；多标签/被动页 `__SCENE_PASSIVE` 不渲染主画布；用 `top` 查 Chromium GPU 进程是否 100% 单核。
+- 页面是 Python 模块里的 `SCENE_HTML` 静态字符串：服务端用源文件 mtime 现算的 `build` 字段会变新但 `curl` 仍是旧模板；必须重启 8888 后 `curl | grep -c '<新函数名/新常量>'` 验收，不要拿 build 或旧中文标题当判据。详细根因与修法见 `references/scene-motion-playback-smoothness.md` §6~§8。
