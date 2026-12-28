@@ -5909,9 +5909,13 @@ function finishSide(sd){
   });
   const arm=ARMS[sd.arm]; if(arm){
     try{
-      const _busy=(typeof REDLOAD!=='undefined'&&REDLOAD.on)||(typeof FLIPLOAD!=='undefined'&&FLIPLOAD.on)||(typeof DRIVE_BUSY!=='undefined'&&(DRIVE_BUSY.R||DRIVE_BUSY.L));
+      const _busy=(typeof REDLOAD!=='undefined'&&REDLOAD.on)||(typeof FLIPLOAD!=='undefined'&&FLIPLOAD.on)
+        ||(typeof DRIVE_BUSY!=='undefined'&&(DRIVE_BUSY.R||DRIVE_BUSY.L))
+        ||(typeof PLAY!=='undefined'&&PLAY.on)
+        ||!!(window.__TEACHER_STATUS&&window.__TEACHER_STATUS.on);
       const _others=SIDES.filter(s=>s!==sd && !s.done && s.kf && s.kf.length>1);
-      /* 只有「没有别的臂还在动作、也没有实时上料/驱动在跑」时才回待机位; 否则先完成的臂会把另一臂拽回 q0 (后段位姿跳回初始位姿) */
+      /* 只有「没有别的臂还在动作、也没有实时上料/教师流程/驱动在跑」时才回待机位;
+         否则右臂单吸盘先做完就自回待机位, 低位 J1 大回旋穿过翻转电机/身体 (2026-12-28 实测 tcp 绕 z=167.6 画大圈 clr=-1mm) */
       if(!_busy && !_others.length) _smoothArmsHome(null);
     }catch(e){}
   }
@@ -6512,11 +6516,71 @@ function _armQMaxDiff(a, b){
   let mx=0; for(let j=0;j<6;j++){ const d=Math.abs(a[j]-b[j]); if(d>mx) mx=d; }
   return mx;
 }
+async function _homeSafeQPath(a, extraZ){
+  if(typeof tcpOf!=='function' || typeof _flipEvalIk!=='function' || typeof _flipClear!=='function') return null;
+  try{
+    const base=a.base||[0,0,0];
+    const ct=tcpOf(a.q.slice(),base), ht=tcpOf(a.q0.slice(),base);
+    const sz=Math.max(ct[2], ht[2], 420)+(extraZ||0);
+    const wps=[[ct[0],ct[1],sz],[ht[0],ht[1],sz],[ht[0],ht[1],ht[2]]];
+    let qs=[a.q.slice()], prev=a.q.slice(), curT=ct;
+    for(const wp of wps){
+      const dist=Math.hypot(wp[0]-curT[0],wp[1]-curT[1],wp[2]-curT[2]);
+      const n=Math.max(2,Math.ceil(dist/18));
+      for(let i=1;i<=n;i++){
+        const t=i/n;
+        const tp=[curT[0]+(wp[0]-curT[0])*t, curT[1]+(wp[1]-curT[1])*t, curT[2]+(wp[2]-curT[2])*t];
+        const r=_flipEvalIk(a,tp,prev);
+        if(!r || !isFinite(r.err) || r.err>2.5 || r.clr<PHYS.CLEAR_MIN) return null;
+        qs.push(r.q); prev=r.q;
+      }
+      curT=wp;
+    }
+    return qs;
+  }catch(e){ return null; }
+}
 async function _smoothArmsHome(fromMap){
   /* 回待机位也必须有惯性: 梯形速度 0→0 加减速, 不再直接 q=q0 瞬移, 也不匀速硬拖 */
   const arms=['R','L'].filter(k=>ARMS[k]);
   if(!arms.length) return;
   const tok=++_SMOOTH_ARMS_TOK;
+  /* 优先: 碰撞安全归位路径 (竖直抬到安全高度 → 高处平移到待机位上方 → 垂直落下); 逐点 IK 且 minClr>=PHYS.CLEAR_MIN, 失败才退回关节插值 */
+  try{
+    let allSafe=true; const plans={};
+    for(const kk of arms){
+      const a=ARMS[kk];
+      if(_armQMaxDiff(a.q,a.q0)<=0.004) continue;
+      let qp=null;
+      for(const dz of [0,80,160,240]){ qp=_homeSafeQPath(a,dz); if(qp) break; }
+      if(!qp){ allSafe=false; break; }
+      plans[kk]=qp;
+    }
+    if(allSafe && Object.keys(plans).length){
+      for(const kk of Object.keys(plans)){
+        const a=ARMS[kk], qs=plans[kk];
+        /* 沿密化关节序列走: 限速 2.4rad/s, 单帧硬限幅(不瞬移) */
+        let tPrev=performance.now();
+        for(let i=1;i<qs.length;i++){
+          if(tok!==_SMOOTH_ARMS_TOK) return;
+          const tg=qs[i];
+          for(;;){
+            if(tok!==_SMOOTH_ARMS_TOK) return;
+            const now=performance.now(), dt=Math.min(0.05,Math.max(0.004,(now-tPrev)/1000)); tPrev=now;
+            let dm=0; for(let j=0;j<6;j++) dm=Math.max(dm,Math.abs(tg[j]-a.q[j]));
+            const step=Math.min(1, Math.min(dt*2.4, _ARM_MAX_DQ_FRAME)/Math.max(dm,1e-9));
+            const q=a.q.slice(); for(let j=0;j<6;j++) q[j]+=(tg[j]-a.q[j])*step;
+            a.q=q; updateArm(a); try{ draw(); }catch(e){}
+            if(step>=0.999) break;
+            await new Promise(r=>requestAnimationFrame(r));
+          }
+        }
+        if(tok!==_SMOOTH_ARMS_TOK) return;
+        if(_armQMaxDiff(a.q,a.q0)<0.12){ a.q=a.q0.slice(); updateArm(a); }
+      }
+      try{ draw(true); }catch(e){}
+      _ARM_GUARD.home++; return;
+    }
+  }catch(e){}
   const start={}, from={}; let mx=0;
   arms.forEach(k=>{ const a=ARMS[k]; start[k]=a.q.slice();
     from[k]=(fromMap&&fromMap[k])?fromMap[k].slice():a.q.slice();
