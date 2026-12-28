@@ -21,6 +21,7 @@
 - 自己需要验证页面几何/加载时，用 `?role=student` 打开（副页，只读但能读 `window.__MARVIN` / `__TSC`），看完 `browser_navigate('about:blank')` 关掉；**绝不能用 teacher 角色在别的实例打开**（会把用户页顶成副页）。
 
 ## runtime 报错语义
+- `/space/state-space/runtime` 的 `teacher_job/teacher_running` 不等于教师循环：`fusion_state` 等 runtime flow 也会从这里上报，判断谁在跑要看 `job.task`；「教师」按钮自动变运行态多半是融合流程的显示别名，不是按钮被自动点击。页面显示层必须按 `job.task` 前缀区分：`fusion*` 作业的按钮写「停止融合」、状态写「状态空间融合上料」，不要写「停止教师/教师上料」；点 INTACT 前若 runtime 在跑，先 `POST /space/state-space/runtime/stop {"abort_scene":true}` 并等页面 `busy=false` 再启动，否则 `_sceneBusy()` 抛 scene busy 且状态被流程文案覆盖，看起来“点了没反应”。
 - `✗ flow error: 红色 上料失败: {"cancel":true}` = 场景页收到 stop 指令（用户点 ■ 停止、或运行中再点一次“7盘摆盘/融合7盘”就是停止）→ REDLOAD tok 变 → `runAltPiece` 抛 cancel；紧跟其后的 `stop` cmd 是 runtime 收尾。不是随机崩。
 - `scene_state failed: timeout 20.0s waiting for scene page` = `wait_cmd` 超时：命令已提交但页面 >20s 未 ack（fetch 被堵，或页面角色被副页顶掉）。
 - 模板改动 (`space_tray_scene_page.py`) 热载、刷新即生效；runtime 改动 (`space_scene_runtime.py` 等) 必须重启 8888 才生效（重启须用户点名）。

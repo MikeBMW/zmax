@@ -143,6 +143,9 @@ B S²(`sphere`) / C S³(`su2`) / D S¹(`torus`) / E S¹(`torus`), C⇄(B,D) 用 
 
 - **开启方式**: `systemctl edit` drop-in `Environment=ZMAX_SE3_LAYERS=1` → restart `zmax-ss-engine-loop`。
   `layer_calls.jsonl` 每 10 个引擎周期(1 Hz)多一条 `rec["se3"]`, `/dev/shm/se3_layers.json` 同步。
+- 🔴 **五元组别挂在 pipeline 成功路径末尾**: `ss_engine_loop._run_pipeline` 原来在 `pipe.run()` 成功后才调 `se3_layers_snapshot()`; 下游一抛异常(缺 `unified.pt`/帧源 502)就早 return ⇒ `/dev/shm/se3_layers.json` 永远不存在、`layer_calls.jsonl` 也没有 `rec["se3"]`, 看着像没开。修: 把 `se3_layers_snapshot()` 提到 `_run_pipeline` 开头(先于 `pipe is None`/取帧), 下游失败不影响五元组每轮落盘。
+- **是否真启用看进程 env 不看 `systemctl show Environment`**: 后者反映当前 unit 配置(含后加 drop-in), 不代表运行中的进程已加载; 要读 `/proc/<MainPID>/environ`。改 drop-in 后重启的是 `zmax-ss-engine-loop`(不碰 8888), 进程加载约 30s 后再看 `/dev/shm/se3_layers.json` 的 mtime 与 `src` 帧龄。
+- **五元组验收口径**: `src` 必须是 `tcp_out/latest.json 真值 (帧龄 <0.1s)` 不是“录制轨迹末帧”; `ready` A~E 五 true; A 与真值 xyz×1000 逐位一致; C 的 q 与真值四元数一致(w≥0); E 的 `i/s` 由 TCP 投影最近帧给出; `ms.total` 约 1.7ms(含最近帧搜索)。
 - 🔴 **E（相位）会钉在末帧 `s=0.9995`**: `snapshot(i=None)` 默认取最后一帧索引。接了实时位姿时必须用
   **TCP 投影到轨迹的最近帧**算 i (`nearest_i()`, 相位连续窗口), 否则 A/B/C/D 在动而 E 不动。
   实测改前整轮 E_s 恒 0.9995, 改后 0.3058→0.3190 随真机推进。

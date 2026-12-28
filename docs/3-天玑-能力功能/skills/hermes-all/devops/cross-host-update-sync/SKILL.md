@@ -243,6 +243,38 @@ systemctl cat <unit> | grep -E 'WorkingDirectory|PYTHONPATH|ExecStart'
 4. **浏览器端到端验收**：目标机页面打开后轮询 `window.__S.ready`、`window.__MARVIN`、标题/H1；只看 HTTP 200 会把「脚本模块 import 404 导致整页 JS 不执行」误判为成功。
 5. 页面入口有 variant 路径区分时（`/space/tray/scene` 是旧双箱体标准页，`/space/tray/scene_marvin` 才是 Marvin 机器人页），给用户的链接必须是 variant 对应的 URL；同步完成后在回复里明确两条路径差异。
 6. 重启目标机服务用 `sudo -n systemctl restart <unit> --no-block` + 轮询 active；再回读目标机本地端口与门户端口（如 8817 与 8888）都 200。
+7. **页面只是壳：必须同时起它 fetch 数据的伴生服务并带齐最小数据**。`/space/tray/scene_marvin_900_state` 的 `scene.json` 由 `space_server` 向 `ZMAX_AR_BASE`（默认 `http://127.0.0.1:8797` 的 `tcp_ar_server.py`：`/api/place_cells` + `/api/urdf`）取数；伴生服务未起或缺 repo 内数据时页面本身仍 200，但 `scene.json` 500（`Connection refused` 或 `FileNotFoundError`）。最少要同步的 repo 数据：`data/skills/l2_atomic/place_cells.json`、`data/database/zmax/sources/config/moveit_xms5/urdf/`、`data/scene/cam_calib.json`。验收逐条 curl：页面 HTML + `/space/tray/scene_marvin/scene.json` + `robot.json` + `corridor.json`，不能只看页面 200。
+   - 目标机 `8888` 被占先查占用者：`sudo -S ss -ltnp`。aibox 上 8888 是 MT 的 `mcu_tool_server.service`（root，HTTP/0.9）；用户入口必须是 8888 时，`sudo systemctl disable --now mcu_tool_server.service` 释放端口，再把 Z-MAX 服务落到 8888（systemd unit），不要默认退回 8899（用户会指出通道不对）；停用 vendor 服务要在回复里告知可恢复。只有用户明确同意才换端口。
+   - 目标机用现成 ML venv 的 python（系统 python 缺 numpy/PIL/torch），env 至少 `PYTHONPATH=<repo>/src:<repo>/tools ZMAX_ROOT=<repo> ZMAX_AR_BASE=http://127.0.0.1:<arport>`；aibox 还要 `ZMAX_INPROC_MODELS=1 ZMAX_INPROC_WARM_ONLY=yolo YOLO_DEVICE=cpu` 且先 `. /etc/profile.d/musa-sdk.sh`。优先写 systemd unit 并 `enable --now`，`sudo` 可用时不要停在用户级 crontab。
+   - SSH 单引号远程命令里的 `$SSHPASS` 由**远端 shell**展开，本地不导出就是空，`echo "$SSHPASS" | sudo -S` 会送空密码失败；用口令字面量管道给 `sudo -S -p ""`（或远端先 export），先 `whoami` 确认 root 再继续。
+
+## 8c. 全系统迁移: 正式发布归档是版本增量, 不是可独立部署的全量数据快照
+
+正式发放版本的归档脚本(如 `archive_release_*.sh`)通常只打包「本次改动代码 + 少量真源数据」；如果新机器只拿这个归档、再按报错逐个补缺件，页面能开但数据库/画布/场景数据是残的。**迁整机前先按数据清单整包同步, 不要按报错补洞。**
+
+整机迁移至少要同步并回读的数据面(相对仓库根):
+
+```text
+data/database/zmax/zmax_engineering.db        # 工程数据库(整库, 不是只建空表)
+data/database/zmax/config_meta.json           # 参数/节点元数据
+data/database/zmax/function_notes.json
+data/database/zmax/zmax_space.proj
+data/database/zmax/sources/canvas/            # 画布源全集(上千文件), 只拷 state_space_obs.json 不够
+data/database/zmax/sources/config/            # URDF/真源
+data/database/zmax/sources/feature.dbc
+data/scene/ data/calib/ data/memory/ data/governance/ data/skills/
+zmax_data/state_space/ zmax_data/ss_live/*.json zmax_data/space*.json
+```
+
+验收必须结构化对比, 不能只看页面 HTTP 200:
+- `md5sum` 目标库与 `state_space_obs.json` 两侧一致;
+- `sqlite3 <db> "select count(*) from sqlite_master where type='table'"` 与表行数抽验;
+- `/space/state-space/nodes.json`、`/space/state-space/hooks.json` 两侧节点数一致;
+- `/space/state-space/mount_catalog.json` 的 flow/function/service 计数一致;
+- `/space/structure/tray.json` 两侧做结构 diff, 除 `generated_at` 外应无差异;
+- 装完新依赖(numpy/transformers 等)必须重启服务进程再验, 进程内模块不会热更新。
+
+判据: 页面 200 不等于迁移完整; 数据库缺了 `nodes/hooks` 仍能渲染, 但 DB-hook/画布节点/结构页等功能静默缺失。
 
 ## Pitfalls
 | 坑 | 症状 | 修法 |
@@ -264,4 +296,5 @@ systemctl cat <unit> | grep -E 'WorkingDirectory|PYTHONPATH|ExecStart'
 | 同步完只看 `--check` 绿 | 代码新了, 但目标机上某些服务仍自报旧号 | 服务可能跑在**旧副本树**: `readlink /proc/<pid>/cwd` + `systemctl cat <unit>` 的 `WorkingDirectory/PYTHONPATH`, 指向旧目录就改到主树再 `daemon-reload` + restart(§8) |
 | 以为 `zmax_sync_client --apply` 能把两台机弄成一样 | 画布/参数/节点定义两边不一致, 新节点在目标机上不存在 | 客户端按设计**永不写 `data/` `config/`(软链)** ⇒ 画布源 `flows/state_space_obs.json` 不动。比 node id 集合, 缺的**合并**进去(不覆盖本地特有节点), 不要整文件盖(§8) |
 | 目标机没有 `tools/zmax_sync_client.py` | 同步无从开始 | 它是纯标准库单文件, 直接从源机 `scp` 过去即可, 不要为它装依赖 |
+| 拿正式发布归档迁整机, 再按报错逐个补文件 | 页面 200 但状态空间 DB/画布/场景功能空缺 | 发布归档是增量不是全量数据快照; 按 §8c 清单一次同步整库/整目录并做 md5+计数+端到端验收 |
 | 合并完画布就宣布完成 | 判据 ⑦b 红(新节点无描述) 且用户窗口里还是旧图 | 补 `function_notes.json` 的 `notes_by_name`(按节点名) 再 build; GUI 无文件监听, 要「加载 JSON」(Ctrl+Shift+L) 或重开控制台才能看到 |

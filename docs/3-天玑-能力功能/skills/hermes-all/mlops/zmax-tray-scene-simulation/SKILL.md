@@ -11,12 +11,13 @@ description: Use when 改 /space/tray/scene 仿真页/教师/轨迹或安全通�
 - 场景页改动后要自检/取证
 
 ## 核心事实
-- refs: {scene-page-liveness-stuck,frenet-shadow-prediction,tray-ring-color-gate,tray-takt-and-arm-queue}.md
+- refs: scene-page-liveness-stuck,frenet-shadow-prediction,tray-ring-color-gate,tray-takt-and-arm-queue.md
 - 页面真源 `tools/space_tray_scene_page.py` (HTML+CSS+内嵌 classic script)，服务 `zmax-space-8888`。
 - 双臂基座 R y=0 / L y=500 (mm)；场景单位 mm，不是米。
 - 页面按需重绘 `draw(true)`；纯程序移动/关节插值每帧都要显式调 `updateArm(arm); draw(true)`。
-- 7轴 Marvin 臂=`__MARVIN_FOLLOW` 7DOF IK（8 迭代/闸≤0.25rad/4m/s/包络300~824/`MV_ROT_W=25`/单帧0.10）；被搬运件粘显示工具 TCP `arm.dispTcp`(非 `arm.tcp`)，换工具后 `arm.pitch` 随 `tool.setPitch` 同步，`MV_OBS` 加机器人 body 盒 — 详见 references/marvin-display-consistency.md。三禁：`mvSeedQ` 兑底、rest 回位、不清 debounce。观测 `__MVST`/`__QJUMPS`。
-- 绿色拉环翻面: 右单吸盘走 `_flipSideRun('R')`; 左 ee4 4吸盘走 `_greenFlip4L`: 一次4件 → 直接上 flipN 双叉(不暂存 tray) → 外侧2件放前/后叉翻180° → 空出的外侧2杯依次吸回已翻2件(另2件仍吸在里侧杯) → 里侧2件再放前/后叉翻180° → 吸回 → 4件全翻好一起下 tray 4连槽。
+- 7轴 Marvin 臂=`__MARVIN_FOLLOW` 7DOF IK；被搬运件粘显示工具 TCP `arm.dispTcp`(非 `arm.tcp`)，换工具后 `arm.pitch` 随 `tool.setPitch` 同步，`MV_OBS` 加机器人 body 盒 — 详见 references/marvin-display-consistency.md。三禁：`mvSeedQ` 兑底、rest 回位、不清 debounce。观测 `__MVST`/`__QJUMPS`。
+- 绿色拉环翻面: 右单吸盘 `_flipSideRun('R')`; 左 ee4 4吸盘 `_greenFlip4L`: 一次4件直上 flipN 双叉 → 外侧2翻180° → 吸回已翻2件 → 里侧2翻180° → 吸回 → 4件同下 tray 4连槽。
+- TCP双窗/aibox: references/tcp-pip-camera-view.md, references/aibox-scene-service.md
 - 混合翻面件在臂上时, `_flipArmTo` 不能带 `quat` 选项 (会给所有 carryMany 统一 slerp, 把已翻件转回未翻); 源方盘件世界姿态本身就是 yaw0, 直接不传 quat 即可。
 - 黄色拉环模块顶面有散热片不能吸: 进入黄色阶段前 `runAltPiece` 自动 `_ensureToolsFor('yellow')` 双臂换 T 位薄片夹爪 (toolChangeSide 支持 targetType single/ee4/thin); thin 夹持偏移 CUP=MOUTH-H/2=67 (刀尖与模块底面齐平, 放 tray 不下穿); `_flipClear` 对 thin 不做中心吸嘴端面点碰撞/本体按 TCP-32 小半径柱 (两片薄片在 y±12.29, 中心是空的), 否则必报 no-target/desc。**黄色取件接近要慢 3 倍**: `_redSideRun` 对 `info.ring==='yellow'` 的 `approachRed` 传 `slow:3`，`_flipArmTo` 在常规 dur 限幅后乘 `opts.slow`（同时仅拉长时间、不放宽关节限速；实测 R approach dur=3371ms/len1117，约基线 1124ms 的 3 倍）。
 - 薄片黄阶段**左右臂**碰撞: 薄片夹(比 ee4 低 33mm) 在 z=122~148 转场时连杆5/6 会擦翻转电机低座/轴毂 (低座顶151、轴毂顶242; 左臂 flipN、右臂 flipS 同理, 报 bridge-clr/bridge-geom; 右臂薄片夹 `overRed` 大回环 ccw 必过 flipS)。修法: `_redSideRun` 里 `HOP_L_THIN=(IS_THIN && side==='L')` 保持左臂 approach/over/retreat 抬 `PHYS.Z_RED(380)`; 另加 `HOP_OVER_THIN=IS_THIN` **只把左右 thin 的 `overRed` 大回环转场** `Z` 抬到 380, 局部取放仍 50mm。🔴 右臂 `approachRed/retreatRed` 不要一起抬: 右臂从 home 到红盘走高位长绕行会落入 viaRoute/viaKeys 重回退, 服务端超时后页面本地规划也慢, 整拍像卡住; 只有真正横跨 flipS 的 `overRed` 需要高位。验收右臂黄色单拍/整盘和左臂都要过，不能只测左臂。左绿源盘 `dirSource:'cw'`；左黄源盘在灰桌中间两盘 y=450 取件必须 `dirSource:'ccw'`（`cw` 实测擦车身报 `bridge-clr clr 0.8`，改 `ccw` 后黄色单拍通过）。整黄盘 15 拍 30 件已实测通过。左绿源盘 `dirSource:'cw'`；左黄源盘在灰桌中间两盘 y=450 取件必须 `dirSource:'ccw'`（`cw` 实测擦车身报 `bridge-clr clr 0.8`，改 `ccw` 后黄色单拍通过）。整黄盘 15 拍 30 件已实测通过。

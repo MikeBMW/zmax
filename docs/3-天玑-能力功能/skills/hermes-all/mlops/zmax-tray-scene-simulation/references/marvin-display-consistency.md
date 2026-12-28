@@ -68,3 +68,12 @@
 - push 后核对：`git log origin/main..HEAD --oneline | wc -l` 应为 0；`timeout … git push | tail` 的 rc 是 tail 的，管道会掩盖超时，需单独取 rc 或看远端 ref。
 - 用户页跑着时勿开新标签（抢 teacher）。用 `DISPLAY=:0` `scrot -o x.png` 或 `ffmpeg -f x11grab -video_size 2048x1152 -framerate 8 -t 100 -i :0 out.mp4` 旁路看；ffmpeg 未写完 moov 时 `-ss` 抽帧报 moov atom not found（等进程结束）。
 - waypoint HUD 目标坐标可与肩关节算距离，验证是否超 Marvin 包络。
+
+## 规则 11：安全通道与 arm.tcp "对不上" 的判据（不是通道算错）
+- 安全通道 waypoint/紫管/橙管画在**吸嘴端/工件中心**（pick=模块中心 z，place=槽中心 z）；`arm.tcp` / `/space/tray/scene/arm_state` 的 TCP 来自 `updateArm()` 的 `urdfFK tool1` = **法兰面**。R 单吸盘 `mouth=81.6mm`、L ee4 `95.6mm`。实测静止对位：R TCP [529.93,231.21,141.58] vs wp `retreatRed` [530,231.21,60]，XY 差 0.1mm，Z 差 81.58mm≈mouth。姿态倾斜时偏移沿 `tool_axis×mouth` 投影，XY 也会偏几十 mm。
+- 7 轴显示臂还叠加 IK 跟随余差 `mv.right.pe/gap`（`disp_tcp` 与规划真值 tcp 的距离）；正常 `pe/gap<0.5mm`，见到 73mm/784mm 说明显示层没贴住真值，视觉上更对不上。
+- 通道是当前件的静态规划管，不是实时 TCP 轨迹；若 XY 也差几百 mm，先查是否停在默认 `flow=feed&ring=red` 通道（源盘首件→首槽）而 `_corrPieceStart` 因 `CORR.children.length==0` 或 `CORR_LAST.future` 跳过刷新。
+- **统一口径（要彻底对上就做这条）**：显示/对比/预测的唯一 TCP = 吸嘴端 `tip = arm.tcp + tool_axis * abs(mouth)`（R 81.6 / L 95.6；`tool_axis` 取 `tcpPose6d()`/`arm_state.page.R/L.tool_axis` 第 3 列）。`arm.tcp` 仍是法兰，只作 IK/控制真值；`updateArm()` 另存 `arm.tipTcp`，`jtcp` 显示、Bishop HUD 输入/箭头起点、TCP 双小窗锚点、安全通道对比全部改用 `tip`。同时把 `mv.pe/gap` 压到 <0.5mm、通道按当前件 `from/to` 强制刷新；不要一边显示 tip 一边预测仍喂法兰。
+
+## 规则 12：不能重启 8888 时热更页面/小接口（不打断在跑 7 盘）
+- 在 `space_tray_scene_page.py` 顶层临时加 `import importlib, space_model_page, intact_frenet_predict; importlib.reload(...)` → scp → `GET /space/tray/scene_marvin_900_state` 触发场景页模板 mtime 重载（顺带重载兄弟模块）→ 删掉临时块再 scp+GET。页面/小接口立即生效，不重启 8888、不影响正在执行的 flow；服务端其它 `.py` 仍需重启才生效。

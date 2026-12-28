@@ -1,6 +1,6 @@
 ---
 name: intel-xpu-training
-description: Use when 在 Intel Arc 上用 torch XPU 训练 YOLO。
+description: Use when 在 Intel XPU/MUSA 等非NVIDIA加速机训练 Z-MAX.
 ---
 
 # Intel Arc XPU 训练 (torch xpu + ultralytics)
@@ -126,6 +126,16 @@ ExecStartPre 里的预检查是独立子进程, 不会生效 —— 表现是服
    - **训练**: `FRENET_EXTRA_TRAJS` 冒号分隔自采集 json 追加到 `intact_frenet_data.TRAJS` (已支持 env); `VA_PHASE=0..4` 跑 5 折, 每折 stdout `[eval]` 行 JSON 取 intact_frenet/zero/mean/last_prev。
    - **门槛 & 不上线**: 5 折均值要 `轴向 < zero` 且 `轴向 < last_prev` 且 `旋转 ≤ last_prev×1.05` 才算 `candidate_ready`, 只写 `reports/intact_frenet_candidate.pt`; **训练前备份 `reports/intact_frenet.pt`、训练后无条件还原** (每折都会覆盖它, 不还原就是把没验证的权重顶在影子接口上), 最后一折另存 `intact_frenet_lastfold.pt` 供候选; 结果写 `reports/intact_frenet_self_eval.json` 与 `zmax_data/frenet_self/loop_log.jsonl`。
    - 验证格式: 合成 80 帧运动 json → `build_dataset([f])` 应得 `n_segs=1,n_samples=79`; 静止臂干跑 3~15s 应 `polls_bad=0, valid_segments=0, stopped_insufficient_data rc=0`。
+
+## 非 NVIDIA 加速机同构: aibox M1000 (MUSA/aarch64) 跑 INTACT / Bishop-Frenet
+
+- 机器: aibox (`10.163.149.90`), ARM Cortex-A78 12核/32GB/468GB, 摩尔线程 M1000 31.9GB (驱动 5.1.1), `/opt/m1000-mtc-toolkit`。实测 matmul **FP16/BF16≈10 TFLOPS、FP32≈2.4 TFLOPS** (约 4060 的 1/3~1/6, 但小数据 INTACT 瓶颈是样本不是算力)。
+- 环境: **不要新建 venv** (aarch64 无离线 MUSA wheel 源)。`source /etc/profile.d/musa-sdk.sh` 后走 `/usr/local/miniforge3/envs/vllm/bin/python` (自带 torch + torch_musa; 校验 `torch.musa.is_available()==True` 且 `torch.ones(4,device='musa')` 可跑)。
+- 装工程: 本机打 code + 数据 + libs 三包传过去解到 `~/zmax` (~414M): 代码树、`zmax_data/scene_train` (samples_meta.json/images/z_bank_224.pt 46M)、`zmax_data/rokae_sdk` 3 条真轨迹 json、`zmax_data/traj_phase`、`zmax_data/stable-wm-cache/checkpoints/intact_l4_current`、`external/INTACT-JEPA`、`tools/intact_inproc_libs` (hydra/lightning/loguru/omegaconf/packaging)。**不要传整个 6.7G rokae_sdk 或 .git**。
+- 跨用户根目录: 把 `tools/train_scene_intact_vit_r.py` 的 `ROOT` 改成 `os.environ.get("ZMAX_ROOT") or "/home/ubuntu/zmax"`; aibox 上带 `ZMAX_ROOT=$HOME/zmax`。
+- Bishop-Frenet 5 折: `source /etc/profile.d/musa-sdk.sh && cd ~/zmax && ZMAX_ROOT=$HOME/zmax DEVICE=musa EPOCHS=400 VA_PHASE=$f /usr/local/miniforge3/envs/vllm/bin/python -u tools/train_intact_frenet.py` (f=0..4)。实测 **141~149s/折** (550C XPU ~196-209s/折), 5 折约 13min; 日志 `~/zmax/reports/frenet_5fold_aibox.log`。
+- 原生动作头 `train_scene_intact_vit_r.py` 在 aibox 报缺包 (如 `gymnasium`) 时用 `/usr/local/miniforge3/envs/vllm/bin/pip install -q gymnasium` 补单包, 不要整体重建 venv; `DEVICE=musa` 同法。
+- 远端跑训练/量资源: `sshpass -e ssh` (SSHPASS 用用户给的 aibox 账号口令, 口令不入仓库/文档), 资源看 `uptime`、`free -g`、`df -h /`、MUSA 利用率/显存 (训练进程约 2 核 190% CPU、RSS ~7G、GPU 26%)。
 
 ## 相关
 - `deploy/INTEL_XPU_SETUP.md` — 打通全过程记录
