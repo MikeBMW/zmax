@@ -127,7 +127,17 @@ def frenet_loss(out, gt, struct=None, lam_jepa=1.0, lam_frenet=1.0, lam_safe=0.5
 
 def main():
     t0 = time.time()
-    D = build_dataset(TRAJS)
+    _dnpz = os.environ.get("FRENET_DATA_NPZ")
+    if _dnpz and os.path.isfile(_dnpz):
+        _z = np.load(_dnpz)
+        D = {k: _z[k] for k in _z.files}
+        if "n_frames" in D: D["n_frames"] = int(D["n_frames"])
+        if "n_segs" in D: D["n_segs"] = int(D["n_segs"])
+        if "dropped" in D: D["dropped"] = int(D["dropped"])
+        if "L" in D: D["L"] = float(D["L"])
+        print("[data] loaded FRENET_DATA_NPZ=%s" % _dnpz, flush=True)
+    else:
+        D = build_dataset(TRAJS)
     state = np.asarray(D["state"], float); prev = np.asarray(D["prev"], float)
     obs = np.asarray(D["obs"], float)
     tgt = np.asarray(D["tgt"], float); st = np.asarray(D["struct"], float)

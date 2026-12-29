@@ -18,6 +18,7 @@ SIGMA_R = 0.3          # 径向/横向容差 mm
 SIGMA_A = 6.0          # 轴向(沿管道)容差 mm
 RATE_CAP_MM = 2.0      # 每拍最大修正量
 F_GATE_N = 18.0        # 力栅栏
+FRAME_MODE = "bishop"  # 启用 Bishop 平行输运标架 (非纯 Frenet)
 
 
 # ── 基础几何 ────────────────────────────────────────────────────────────────
@@ -102,8 +103,24 @@ class CorridorFrame:
             ref = np.array([1.0, 0.0, 0.0])
         n = _unit(ref - np.dot(ref, T[0]) * T[0])
         N = [n]
-        for i in range(1, len(T)):                 # 平行输运 (去扭)
-            v = N[-1] - float(np.dot(N[-1], T[i])) * T[i]
+        for i in range(1, len(T)):
+            # 离散 Bishop 平行输运: 把上一拍法向按 T[i-1]→T[i] 的最小旋转转到新切平面,
+            # 再做一次正交化——直线段/拐点连续且不产生绕切线自旋。
+            t0_, t1_ = T[i - 1], T[i]
+            axis = np.cross(t0_, t1_)
+            sn = float(np.linalg.norm(axis))
+            cs = float(np.clip(np.dot(t0_, t1_), -1.0, 1.0))
+            if sn > 1e-10:
+                k = axis / sn
+                ang = float(np.arctan2(sn, cs))
+                v = (N[-1] * np.cos(ang)
+                     + np.cross(k, N[-1]) * np.sin(ang)
+                     + k * float(np.dot(k, N[-1])) * (1.0 - np.cos(ang)))
+            else:
+                v = N[-1]
+            v = v - float(np.dot(v, t1_)) * t1_
+            if float(np.linalg.norm(v)) < 1e-8:
+                v = N[-1] - float(np.dot(N[-1], t1_)) * t1_
             N.append(_unit(v))
         self.N = np.array(N)
         self.B = np.array([_unit(np.cross(T[i], self.N[i])) for i in range(len(T))])
@@ -185,5 +202,5 @@ class CorridorFrame:
         return Rr @ np.array([ds, d_N, d_B], float)
 
 
-__all__ = ["CorridorFrame", "resample_arclen", "so3_log", "so3_exp", "rpy_to_R",
+__all__ = ["CorridorFrame", "resample_arclen", "so3_log", "so3_exp", "rpy_to_R", "FRAME_MODE",
            "SIGMA_R", "SIGMA_A", "RATE_CAP_MM", "F_GATE_N"]

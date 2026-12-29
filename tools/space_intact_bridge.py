@@ -177,7 +177,8 @@ def intact_ref_candidates(body: dict) -> dict:
 
 
 def _live_skill_ctx(side: str, q0, latch_goal: bool = False, reset_goal: bool = False,
-                    pick_xyz=None, place_xyz=None, start_k=None, hold_ref: bool = False):
+                    pick_xyz=None, place_xyz=None, start_k=None, hold_ref: bool = False,
+                    next_cycle: bool = False):
     """用**当前 q0** 重建 skill_ctx 的 q0 段; 目标 q_goal/wp/progress/grip 从同侧训练
     样本借。latch_goal=True 时同一次连续驱动锁死同一目标 (不逐步换最近样本导致
     q_goal 在重复摆盘轨迹间跳变 → DiT 输出 3+rad 越界动作)。
@@ -208,6 +209,18 @@ def _live_skill_ctx(side: str, q0, latch_goal: bool = False, reset_goal: bool = 
         by_k = bank["by_side_k"].get(side, {})
         j_local = None
         chosen = None
+        if (chosen is None) and next_cycle and (side in _GOAL_CACHE):
+            try:
+                _pk = int(_GOAL_CACHE[side].get("ref_k", _GOAL_CACHE[side].get("start_k", -1)))
+                _apps = sorted([int(k) for k, ii in by_k.items()
+                                if str(S[int(ii)].get("wp")) == "approach" and int(k) > _pk])
+                if not _apps:
+                    _apps = sorted([int(k) for k, ii in by_k.items()
+                                    if str(S[int(ii)].get("wp")) == "approach"])
+                if _apps:
+                    chosen = {"k": int(_apps[0]), "next_cycle": True}
+            except Exception:                                      # noqa: BLE001
+                chosen = None
         if start_k is not None:
             try:
                 sk = int(start_k)
@@ -372,7 +385,8 @@ def intact_scene_action(body: dict) -> dict:
     live_sk = _live_skill_ctx(side, q0, latch_goal=bool(body.get("latch_goal")),
                               reset_goal=bool(body.get("reset_goal")),
                               pick_xyz=body.get("pick_xyz"), place_xyz=body.get("place_xyz"),
-                              start_k=body.get("start_k"), hold_ref=True)
+                              start_k=body.get("start_k"), hold_ref=True,
+                              next_cycle=bool(body.get("next_cycle")))
     skill_ctx = live_sk["skill_ctx"]
     if live_sk.get("cycle_done"):
         return {"ok": False, "service": "intact-scene-bridge", "side": side,

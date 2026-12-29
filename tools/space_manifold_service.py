@@ -179,6 +179,66 @@ def _corridor(p_start, p_goal, up_mm=50.0, env_mm=ENV_MM, sample_mm=4.0):
                "iters": m["iters"], "moved_mm": m["moved_mm"]}
     return P, radius, arc, metrics, (r["C"], r["Hh"], r["ids"])
 
+def _fixed_corridor(P_in, env_mm=ENV_MM):
+    """实际规划轨迹固定中心线 → 安全通道 (不松弛/不改道, 只测包络余量)。
+
+    P_in: N×3 实际即将执行的 TCP 轨迹点; 中心线保持原样, radius 取该点到最近
+    模块盒面的真实距离 (封顶 env_mm)。用于动作前预览「即将发生的真实轨迹」。
+    """
+    P = np.asarray(P_in, float)
+    if P.ndim != 2 or P.shape[1] != 3 or len(P) < 2:
+        raise ValueError("waypoints 至少需要 2 个 [x,y,z] 点")
+    if not np.all(np.isfinite(P)):
+        raise ValueError("waypoints 含非有限值")
+    keep = [0]
+    for i in range(1, len(P)):
+        if float(np.linalg.norm(P[i] - P[keep[-1]])) > 1e-3:
+            keep.append(i)
+    if keep[-1] != len(P) - 1:
+        keep.append(len(P) - 1)
+    P = P[keep]
+    if len(P) > 4000:
+        idx = np.linspace(0, len(P) - 1, 4000).round().astype(int)
+        P = P[idx]
+    C, H, ids = _obstacles(exclude_xyz=P[0])
+    if len(C):
+        lo, hi = P.min(0) - float(env_mm) - 200.0, P.max(0) + float(env_mm) + 200.0
+        kc = np.all((C > lo) & (C < hi), axis=1)
+        C, H = C[kc], H[kc]
+        ids = [i for i, k in zip(ids, kc) if k]
+    if len(C):
+        dd = np.abs(P[:, None, :] - C[None, :, :]) - H[None, :, :]
+        D = np.linalg.norm(np.clip(dd, 0.0, None), axis=2)
+        dmin_all = D.min(1)
+        pi, oi = np.unravel_index(int(np.argmin(D)), D.shape)
+        dmin = float(D[pi, oi])
+        nearest = ids[oi] if ids else None
+        min_at = [round(float(v), 1) for v in P[pi]]
+        radius = np.minimum(dmin_all, float(env_mm))
+        Dn = D.min(0)
+        near = [{"id": ids[j], "xyz": [round(float(v), 1) for v in C[j]],
+                 "gap_mm": round(float(Dn[j]), 2)}
+                for j in np.argsort(Dn)[:8] if Dn[j] < float(env_mm) * 2.5]
+    else:
+        dmin, nearest, min_at = 1e9, None, None
+        radius = np.full(len(P), float(env_mm))
+        near = []
+    arc = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+    metrics = {
+        "length_mm": round(float(arc[-1]), 2),
+        "n_points": int(len(P)),
+        "min_clearance_mm": round(dmin, 2) if dmin < 1e8 else None,
+        "min_at": min_at,
+        "nearest": nearest,
+        "env_mm": env_mm,
+        "pass": bool((len(C) == 0) or (dmin >= env_mm)),
+        "iters": 0,
+        "moved_mm": 0.0,
+        "fixed_centerline": True,
+    }
+    return P, radius, arc, metrics, (C, H, ids)
+
+
 def _dense(P, arc, sample=4.0):
     """把折线按弧长重采样成等距点 (给 correct 找最近点用)"""
     L = float(arc[-1])
@@ -236,11 +296,32 @@ def _pose_xyz(p) -> list:
 def post_plan(body: dict) -> tuple[int, dict]:
     cid = body.get("config_id")
     cfg = _CFG.get(cid)
+    wp_in = body.get("waypoints") or body.get("trajectory")
     if not cfg:
-        return 400, {"status": "error", "detail": "Config not found: %s" % cid}
+        if wp_in:
+            cfg = {"config_id": cid or "cfg_default", "task_id": body.get("task_id") or "TASK-DEFAULT",
+                   "sigma_radial": 0.3, "sigma_axial": 6.0, "cost_weight": 1.0, "max_velocity": 300.0}
+            cid = cfg["config_id"]
+        else:
+            return 400, {"status": "error", "detail": "Config not found: %s" % cid}
+    P_in = None
+    if wp_in:
+        if not isinstance(wp_in, list) or len(wp_in) < 2:
+            return 400, {"status": "error", "detail": "waypoints 必须是至少 2 个点的数组"}
+        try:
+            if all(isinstance(w, dict) for w in wp_in):
+                P_in = np.asarray([_pose_xyz(w) for w in wp_in], float)
+            else:
+                P_in = np.asarray([[float(w[0]), float(w[1]), float(w[2])] for w in wp_in], float)
+        except Exception as e:                                  # noqa: BLE001
+            return 400, {"status": "error", "detail": "waypoints 解析失败: %s" % e}
     try:
-        s = _pose_xyz(body.get("start_pose"))
-        g = _pose_xyz(body.get("goal_pose"))
+        if P_in is not None:
+            s = _pose_xyz(body.get("start_pose")) if body.get("start_pose") else P_in[0].tolist()
+            g = _pose_xyz(body.get("goal_pose")) if body.get("goal_pose") else P_in[-1].tolist()
+        else:
+            s = _pose_xyz(body.get("start_pose"))
+            g = _pose_xyz(body.get("goal_pose"))
     except ValueError as e:
         return 400, {"status": "error", "detail": str(e)}
     env = float(body.get("env_mm") or ENV_MM)
@@ -250,7 +331,10 @@ def post_plan(body: dict) -> tuple[int, dict]:
     if not (0.0 <= up <= 500.0):
         return 400, {"status": "error", "detail": "up_mm 必须在 0~500mm"}
     t0 = time.time()
-    P, radius, arc, metrics, (C, H, ids) = _corridor(s, g, up_mm=up, env_mm=env)
+    if P_in is not None:
+        P, radius, arc, metrics, (C, H, ids) = _fixed_corridor(P_in, env_mm=env)
+    else:
+        P, radius, arc, metrics, (C, H, ids) = _corridor(s, g, up_mm=up, env_mm=env)
     dt_ms = (time.time() - t0) * 1000.0
     with _LOCK:
         _gc()
@@ -280,9 +364,13 @@ def post_plan(body: dict) -> tuple[int, dict]:
                  "rate_cap_mm": RATE_CAP_MM,
                  "solve_ms": round(dt_ms, 1),
                  "how": {
-                     "waypoints": ["start+up", "start(pick)", "start+up(lift)", "goal+up(over)", "goal(place)", "goal+up(retreat)"],
-                     "solver": "每 4mm 采样 → 432 模块盒 Minkowski 盒面距离 → 斥力+平滑松弛, 包络 %.0fmm" % env,
+                     "waypoints": ("实际规划轨迹固定中心线 (%d 点)" % len(P)) if P_in is not None
+                                  else ["start+up", "start(pick)", "start+up(lift)", "goal+up(over)", "goal(place)", "goal+up(retreat)"],
+                     "solver": ("实际轨迹固定中心线 → 432 模块盒 Minkowski 盒面距离 (不松弛/不改道), 包络 %.0fmm" % env)
+                               if P_in is not None else
+                               ("每 4mm 采样 → 432 模块盒 Minkowski 盒面距离 → 斥力+平滑松弛, 包络 %.0fmm" % env),
                      "radius": "该点到最近盒面的真实距离, 封顶 %.0fmm" % env,
+                     "fixed_centerline": bool(P_in is not None),
                  }}
 
 
@@ -462,10 +550,85 @@ def get_status() -> tuple[int, dict]:
             "api": ["POST /space/manifold/api/v1/manifold/constraints",
                     "POST /space/manifold/api/v1/manifold/plan",
                     "POST /space/manifold/api/v1/manifold/correct",
+                    "POST /space/manifold/api/v1/manifold/frenet/project",
+                    "POST /space/manifold/api/v1/manifold/frenet/to_pose",
                     "GET  /space/manifold/api/v1/manifold/status"],
         }
     return 200, out
 
+
+
+def _frenet_ref(body: dict):
+    """Bishop 标架参考曲线: 优先 corridor_id, 否则 waypoints."""
+    from lerobot.manifold.corridor_frenet import CorridorFrame
+    cid = body.get("corridor_id")
+    P = None
+    if cid and cid in _COR:
+        P = _COR[cid].get("P")
+    if P is None:
+        wp = body.get("waypoints") or body.get("trajectory")
+        if isinstance(wp, list) and len(wp) >= 2:
+            try:
+                if all(isinstance(w, dict) for w in wp):
+                    P = np.asarray([_pose_xyz(w) for w in wp], float)
+                else:
+                    P = np.asarray([[float(w[0]), float(w[1]), float(w[2])] for w in wp], float)
+            except Exception as e:                              # noqa: BLE001
+                raise ValueError("waypoints 解析失败: %s" % e)
+    if P is None or len(P) < 2:
+        raise ValueError("需要 corridor_id 或至少 2 个 waypoints 作为安全管道参考线")
+    step = float(body.get("step_mm") or 4.0)
+    return CorridorFrame(P, step=step)
+
+
+def post_frenet_project(body: dict) -> tuple[int, dict]:
+    """Bishop 标架: 世界位姿 → (s, d_T, d_N, d_B, ω)。"""
+    try:
+        from lerobot.manifold.corridor_frenet import rpy_to_R
+        cf = _frenet_ref(body)
+        pose = body.get("pose") if isinstance(body.get("pose"), dict) else {}
+        pos_in = body.get("pos") or body.get("position") or body.get("current_pose") or pose
+        if isinstance(pos_in, dict):
+            pos = np.asarray(_pose_xyz(pos_in), float)
+        elif isinstance(pos_in, (list, tuple)) and len(pos_in) >= 3:
+            pos = np.asarray([float(pos_in[0]), float(pos_in[1]), float(pos_in[2])], float)
+        else:
+            raise ValueError("需要 pose/pos/current_pose")
+        R_in = body.get("R") or body.get("rot") or body.get("orientation") or pose.get("R") or pose.get("rot")
+        R = None
+        if R_in is not None:
+            R = np.asarray(R_in, float).reshape(3, 3)
+        else:
+            rpy = body.get("rpy") or pose.get("rpy")
+            if rpy is not None and len(rpy) >= 3:
+                R = rpy_to_R(float(rpy[0]), float(rpy[1]), float(rpy[2]))
+        q = cf.project(pos, R, s_hint=body.get("s_hint"), window=body.get("window_mm"))
+    except Exception as e:                                      # noqa: BLE001
+        return 400, {"ok": False, "status": "error", "stage": "frenet/project", "detail": str(e)}
+    return 200, {"ok": True, "status": "success", "stage": "frenet/project", "frame": "bishop",
+                 "L": round(cf.L, 3), "s": round(q["s"], 3),
+                 "d_T": round(q["d_T"], 4), "d_N": round(q["d_N"], 4), "d_B": round(q["d_B"], 4),
+                 "omega": [round(float(x), 6) for x in q["omega"]],
+                 "p_ref": [round(float(x), 3) for x in q["p_ref"]],
+                 "R_ref": [[round(float(x), 6) for x in row] for row in q["R_ref"]]}
+
+
+def post_frenet_to_pose(body: dict) -> tuple[int, dict]:
+    """Bishop 标架: (s, d_T, d_N, d_B, ω) → 世界位姿。"""
+    try:
+        cf = _frenet_ref(body)
+        if body.get("s") is None:
+            raise ValueError("需要 s")
+        omega = body.get("omega")
+        if omega is not None:
+            omega = np.asarray(omega, float).reshape(3)
+        pos, R = cf.to_pose(float(body["s"]), float(body.get("d_T") or 0.0),
+                            float(body.get("d_N") or 0.0), float(body.get("d_B") or 0.0), omega=omega)
+    except Exception as e:                                      # noqa: BLE001
+        return 400, {"ok": False, "status": "error", "stage": "frenet/to_pose", "detail": str(e)}
+    return 200, {"ok": True, "status": "success", "stage": "frenet/to_pose", "frame": "bishop",
+                 "L": round(cf.L, 3), "pos": [round(float(x), 3) for x in pos],
+                 "R": [[round(float(x), 6) for x in row] for row in R]}
 
 def dispatch(method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
     """space_server 转发入口: path 已去掉 /space/manifold 前缀"""
@@ -477,6 +640,10 @@ def dispatch(method: str, path: str, body: dict | None = None) -> tuple[int, dic
         return post_plan(body)
     if p.endswith("/correct") and method == "POST":
         return post_correct(body)
+    if p.endswith("/frenet/project") and method == "POST":
+        return post_frenet_project(body)
+    if p.endswith("/frenet/to_pose") and method == "POST":
+        return post_frenet_to_pose(body)
     if p.endswith("/status") and method == "GET":
         return get_status()
     if "/debug/state" in p and method == "GET":

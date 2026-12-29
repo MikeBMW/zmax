@@ -75,6 +75,8 @@ def build_dataset(paths=None, structured_frac=0.85, max_step=30.0,
         P, R = load_frames(pa)
         if R is None:                      # 无姿态的轨迹只用来给中心线不参与训练
             continue
+        # 统一 TCP 到吸嘴端 (法兰沿工具 z 轴偏移 mouth)
+        P = P + R[:, :, 2] * 81.6
         allP.append(P); allR.append(R)
     P = np.vstack(allP); R = np.vstack(allR)
 

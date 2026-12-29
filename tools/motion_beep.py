@@ -37,6 +37,7 @@ LIFT_ALARM_GAP_S = 1.60     # 抬升中警报间隔(每声 ~1.41s 长, 间隔 1.
 #    而不是常规提示音。用**文件开关**(不改代码即可现场热切): 存在 ~/zmax/zmax_data/beep_force_alarm ⇒
 #    移动期间一律播 lift_alarm.wav(与抬升警报同一个音, 间隔同上); 文件删掉即恢复"移动响提示音"。
 FORCE_ALARM_FLAG = os.path.join(REPO, "zmax_data", "beep_force_alarm")
+MUTE_FLAG = os.path.join(REPO, "zmax_data", "motion_beep.mute")
 LOG = os.path.join(REPO, "zmax_data", "motion_beep.log")
 
 MOVE_SPEED_MM_S = 0.5      # 判定"在动"的**平移**速度阈值(mm/s) —— 2026-10-09 老倪「动的时候要响声音」: 0.8→0.5
@@ -137,6 +138,8 @@ def main():
         return 2
     log("移动提示音启动 · 播放器=%s · 幅度%.0f%% · 阈值 %.1fmm/s · 间隔=%.1f/速度(%.2f~%.1fs) 高频=快"
         % (pl, AMP * 100, MOVE_SPEED_MM_S, TICK_GAP_K, TICK_GAP_MIN_S, TICK_GAP_MAX_S))
+    if os.path.exists(MUTE_FLAG):
+        log("🔇 静音开关已启用 (%s) —— 仅监控/不播放任何提示音与报警音" % MUTE_FLAG)
 
     import l2_transport_sdk as T
 
@@ -153,7 +156,12 @@ def main():
     errs = 0
     dt = 1.0 / POLL_HZ
     _forced_log = None
+    _muted_log = None
     while True:
+        _muted = os.path.exists(MUTE_FLAG)
+        if _muted != _muted_log:
+            _muted_log = _muted
+            log("🔇 静音开关 = %s —— %s" % (_muted, "不播放任何声音" if _muted else "恢复播放"))
         t0 = time.time()
         _forced = os.path.exists(FORCE_ALARM_FLAG)      # 文件开关: 移动即警报
         age = 99.0                      # 读失败时保持"不发声"(宁可不响, 不谎报在动)
@@ -205,7 +213,7 @@ def main():
         if _forced != _forced_log:
             _forced_log = _forced
             log("🔔 强制警报开关 = %s (移动即播警报音 %s)" % (_forced, os.path.basename(WAV_LIFT)))
-        if _alarm_mode and (now - last_alarm) >= LIFT_ALARM_GAP_S:
+        if _alarm_mode and (not _muted) and (now - last_alarm) >= LIFT_ALARM_GAP_S:
             last_alarm = now
             log("🚨 警报 ♪ (%s, vz %.2fmm/s)" % ("抬升" if lifting else "强制-移动", vz_ema))
             try:
@@ -214,7 +222,7 @@ def main():
                                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except Exception as e:
                 log("⚠️ 警报放不出声: %s" % e)
-        if (not _alarm_mode) and moving and (now - last_tick) >= gap:
+        if (not _alarm_mode) and (not _muted) and moving and (now - last_tick) >= gap:
             last_tick = now
             tone = WAV_FAST if vema >= FAST_TONE_MM_S else WAV_SLOW
             if proc is None or proc.poll() is not None:

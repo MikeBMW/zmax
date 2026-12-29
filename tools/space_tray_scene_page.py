@@ -1189,14 +1189,18 @@ def corridor_feed_payload(side="R", ring="red", env_mm=20.0, step_mm=2.0,
     # 源盘: 从当前场景真源取后灰桌(table_gray)的源盘位; R 用低 y 盘, L 用高 y 盘
     gray_pans = [x for x in (d["pan"].get("stack_pos") or [])
                  if x.get("on") == "table_gray" and x.get("ring") == ring and x.get("xyz")]
-    if not gray_pans:
+    _has_src = src is not None and len(src) == 3
+    if not gray_pans and not _has_src:
         return {"ok": False, "err": "后灰桌没有 %s 拉环源盘" % ("绿" if ring == "green" else "红")}
-    gray_pans.sort(key=lambda x: float(x["xyz"][1]))
-    src_pan = gray_pans[0] if side == "R" else gray_pans[-1]
-    pan_xyz = [float(v) for v in src_pan["xyz"]]
-    cand = [m for m in mods if m.get("ring") == ring and m.get("pan_xyz")
-            and abs(float(m["pan_xyz"][0]) - pan_xyz[0]) < 1.5
-            and abs(float(m["pan_xyz"][1]) - pan_xyz[1]) < 1.5]
+    if gray_pans:
+        gray_pans.sort(key=lambda x: float(x["xyz"][1]))
+        src_pan = gray_pans[0] if side == "R" else gray_pans[-1]
+        pan_xyz = [float(v) for v in src_pan["xyz"]]
+        cand = [m for m in mods if m.get("ring") == ring and m.get("pan_xyz")
+                and abs(float(m["pan_xyz"][0]) - pan_xyz[0]) < 1.5
+                and abs(float(m["pan_xyz"][1]) - pan_xyz[1]) < 1.5]
+    else:
+        src_pan = None; pan_xyz = None; cand = []
     srcm = None
     if src is not None and len(src) == 3:
         src = [round(float(v), 2) for v in src]
@@ -1505,6 +1509,14 @@ html.statePage #leftDock{bottom:8px}
 #recHdr b{font-size:13px}#recInfo{flex:1;color:#93c5fd;font:12px ui-monospace,monospace}
 #recBox video{display:block;width:100%;max-height:calc(92vh - 110px);background:#000}
 #recFt{justify-content:space-between}#recFt span{color:#94a3b8;font:11.5px system-ui}
+.tcpPip{display:none;position:fixed;right:12px;z-index:80;width:330px;background:#08111f;
+  border:1px solid #0ea5e9;border-radius:10px;overflow:hidden;box-shadow:0 8px 28px rgba(0,0,0,.45);font:12px/1.3 ui-monospace,monospace}
+.tcpPip .ph{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;
+  background:#0c4a6e;color:#e0f2fe;white-space:nowrap;overflow:hidden}
+.tcpPip .ph span{overflow:hidden;text-overflow:ellipsis;flex:1}
+.tcpPip .ph button{background:transparent;border:0;color:#bae6fd;font:bold 13px/1 ui-monospace,monospace;cursor:pointer;padding:2px 4px}
+.tcpPip .pb{display:block;line-height:0;background:#05080c}
+.tcpPip canvas{display:block;width:330px;height:198px}
 </style>
 <script>
 /* 左右侧栏隐藏: 在 head 里同步读 localStorage 并挂到 html 上, 首帧前就收起, 不闪、不占位 */
@@ -1565,8 +1577,9 @@ html.statePage #leftDock{bottom:8px}
     <button class="b" id="bPercep" title="打开/关闭 感知结果渲染 (YOLO 3D 检测框 + 槽位标记 + HUD); 默认关闭, 减少画面干扰" style="border-color:#64748b;color:#64748b">👁 感知渲染: 关</button>
     <button class="b" id="bTeacher" title="教师: 无限循环 ①视觉引导 → ②上料 → 刷新 → ①视觉引导 → ⑦上料翻面 → 刷新（刷新会重载场景并自动续跑）" style="border-color:#0f766e;color:#0f766e;font-weight:600">教师</button>
     <button class="b" id="bSmolvla" title="SmolVLA 学习: 页面顶视渲染 224×224 真帧(与场景轨迹同口径) → 同进程 SmolVLA (VLM 原权重 + 场景轨迹 fine-tune 的 action head/state_encoder) → action [dx,dy,dz,grip] → 朝锁存 goal_tcp 的 TCP 增量(±45mm/步) → IK → Three.js 右臂; 点击开始连续循环, 运行中再点一次停止" style="border-color:#7c3aed;color:#7c3aed">🤖 SmolVLA 学习</button>
-    <button class="b" id="bIntact" title="INTACT 学习: 页面顶视渲染 224×224 真帧(与场景训练同口径 viewFrame('top',224,224)) + 当前关节 q0 → /space/tray/scene/intact_action → GoalDiT(216d: z_t+live skill_ctx, 锁存最近轨迹目标) → action_chunk 单步关节增量 → 限幅 ±0.35rad/步 → Three.js 右臂; 点击开始连续循环, 再点停止" style="border-color:#0f766e;color:#0f766e">🧠 INTACT 学习</button>
+    <button class="b" id="bIntact" title="Bishop 6Δ 影子渲染: 只读 intact_frenet 预测 (Δs·T + ΔdN·N + ΔdB·B), 绿色箭头渲染到画面; 不驱动机械臂, 不影响 7 盘摆盘; 点击开关" style="border-color:#059669;color:#34d399">🛩 Bishop 渲染: 开</button>
     <button class="b" id="bCorr" title="安全通道: 显示/不显示场景中的安全通道 (紫色=臂通道)" style="border-color:#7c3aed;color:#7c3aed">🛡 安全通道</button>
+    <button class="b" id="bTcpView" title="右TCP双小窗视角: 右下角两个画中画小窗 ①后→前(大地固定: 相机在TCP世界后方斜上45°俯视TCP点, 不随通道转弯变角度) ②前→后(大地固定: 相机在TCP世界前方斜上45°俯视TCP点); 不覆盖/不改动主界面; 再点或点小窗 ✕ 关闭" style="border-color:#0ea5e9;color:#0ea5e9">🎥 右TCP视角</button>
     <button class="b" id="bWps" title="轨迹航点: 显示/不显示场景中的轨迹 (航点轨迹 + 实际运动轨迹)" style="border-color:#0b7f8b;color:#0b7f8b">🎯 轨迹航点</button>
     <button class="b" id="bPit" title="引力坑: 用 /space/manifold 流形引擎的当前目标/吸引子 (势场引力坑), 在场景中显示红色引力坑标记; 再点一次收起" style="border-color:#dc2626;color:#dc2626">◎ 引力坑</button>
     <button class="b" id="bJog" title="关节 J1–J6 点动: 选左/右臂, 每个关节独立 − / + 转动 (支持按住连点); 场景内 URDF 运动学驱动, 不是真机" style="border-color:#b4530a;color:#b4530a">🎮 关节 J1–J6</button>
@@ -3605,6 +3618,144 @@ function wristPose(side, camObj){
   return true;
 }
 function updateWristCam(){ if(WRIST_CAM_SIDE) wristPose(WRIST_CAM_SIDE, cam); }
+/* 🎥 右TCP双小窗视角: ①后→前 ②前→后, 均参考大地固定后/前斜上45°俯视 TCP 点, 不随通道/轨迹变角 */
+let TCP_VIEW_ON=false, TCP_VIEW_DBG={back:{}, front:{}};
+const TCP_PIPS={back:null, front:null};
+const TCP_PIP_CFG={back:{id:'tcpPipBack', label:'①后→前', bottom:244},
+                   front:{id:'tcpPipFront', label:'②前→后', bottom:12}};
+const TCP_PIP_W=330, TCP_PIP_H=198;
+function _tcpViewCenterline(){
+  try{ const st=window.__FUTURE_CORR_STATES&&window.__FUTURE_CORR_STATES.R;
+    if(st&&Array.isArray(st.pts)&&st.pts.length>1) return {pts:st.pts, src:'future_R'};
+  }catch(e){}
+  try{ if(CORR_LAST&&CORR_LAST.ok&&Array.isArray(CORR_LAST.path)&&CORR_LAST.path.length>1&&(!CORR_LAST.side||CORR_LAST.side==='R'))
+    return {pts:CORR_LAST.path, src:'corr_R'};
+  }catch(e){}
+  return null;
+}
+function _tcpPathSample(pts, s){
+  let acc=0;
+  for(let i=1;i<pts.length;i++){
+    const a=pts[i-1], b=pts[i];
+    const dx=b[0]-a[0], dy=b[1]-a[1], dz=b[2]-a[2], L=Math.hypot(dx,dy,dz);
+    if(acc+L>=s-1e-6 || i===pts.length-1){
+      const t=L>0?Math.max(0,Math.min(1,(s-acc)/L)):0;
+      return {p:new THREE.Vector3(a[0]+dx*t, a[1]+dy*t, a[2]+dz*t),
+              t:new THREE.Vector3(dx/(L||1), dy/(L||1), dz/(L||1))};
+    }
+    acc+=L;
+  }
+  return null;
+}
+function _tcpWorldFwd(){
+  /* 世界/大地参考的固定"后→前"方向 (后灰桌 → 前桌): 不随通道转弯/切换而改变 */
+  let fwd=new THREE.Vector3(1,0,0);
+  try{
+    if(D&&D.table&&D.table.pos_mm&&typeof TABLE_GRAY!=='undefined'&&TABLE_GRAY&&TABLE_GRAY.pos){
+      const dx=(D.table.pos_mm[0]||0)-(TABLE_GRAY.pos[0]||0);
+      if(Math.abs(dx)>10) fwd.set(dx,0,0);
+    }
+  }catch(e){}
+  fwd.z=0; if(fwd.lengthSq()<1e-6) fwd.set(1,0,0);
+  return fwd.normalize();
+}
+function _tcpViewFrame(){
+  const arm=(window.ARMS&&ARMS.R)||ARMS.R; if(!arm) return null;
+  const tc=(arm.dispTcp&&arm.dispTcp.length===3)?arm.dispTcp:(arm.tcp&&arm.tcp.length===3?arm.tcp:null);
+  if(!tc) return null;
+  const tcp=new THREE.Vector3(tc[0],tc[1],tc[2]);
+  return {tcp, fwd:_tcpWorldFwd(), src:'world', s0:null, total:0, lookS:null};
+}
+function _tcpViewUpdate(camObj, mode){
+  const c=camObj; if(!c) return false;
+  const f=_tcpViewFrame(); if(!f) return false;
+  const tcp=f.tcp, fwd=f.fwd;
+  const D=450, c45=Math.SQRT1_2;
+  const sgn=(mode==='front')?1:-1;   /* back=从后上方45°(世界后方); front=从前上方45°(世界前方) */
+  const eye=tcp.clone().addScaledVector(fwd, sgn*D*c45);
+  eye.z += D*c45;                    /* 俯角恒 45°, 参考大地, 不随轨迹/通道方向变化 */
+  c.position.copy(eye);
+  c.fov=62; c.aspect=TCP_PIP_W/TCP_PIP_H; c.near=5; c.far=30000; c.updateProjectionMatrix();
+  c.up.set(0,0,1); c.lookAt(tcp);
+  TCP_VIEW_DBG[mode]={on:true, mode:mode, bias:(sgn<0?'behind':'front'), src:'world',
+    tcp:[+tcp.x.toFixed(1),+tcp.y.toFixed(1),+tcp.z.toFixed(1)],
+    eye:[+eye.x.toFixed(1),+eye.y.toFixed(1),+eye.z.toFixed(1)],
+    fwd:[+fwd.x.toFixed(2),+fwd.y.toFixed(2),+fwd.z.toFixed(2)],
+    world_fixed:true};
+  return true;
+}
+function _tcpPipEnsure(key){
+  if(TCP_PIPS[key]&&TCP_PIPS[key].renderer) return TCP_PIPS[key];
+  const cfg=TCP_PIP_CFG[key];
+  const div=document.createElement('div'); div.className='tcpPip'; div.id=cfg.id; div.style.bottom=cfg.bottom+'px';
+  div.innerHTML='<div class="ph"><span class="tcpPipTitle">🎥 TCP '+cfg.label+' · 45°俯视(大地固定)</span><button class="tcpPipClose" title="关闭此小窗 (主视角不受影响)">✕</button></div><div class="pb"></div>';
+  document.body.appendChild(div);
+  const cv=document.createElement('canvas'); cv.width=TCP_PIP_W; cv.height=TCP_PIP_H;
+  cv.style.width=TCP_PIP_W+'px'; cv.style.height=TCP_PIP_H+'px'; cv.style.display='block';
+  div.querySelector('.pb').appendChild(cv);
+  const r=new THREE.WebGLRenderer({canvas:cv, antialias:true, alpha:false});
+  r.setPixelRatio(1); r.setSize(TCP_PIP_W, TCP_PIP_H, false); r.setClearColor(0x05080c,1);
+  const pcam=new THREE.PerspectiveCamera(62, TCP_PIP_W/TCP_PIP_H, 5, 30000);
+  pcam.layers.set(0);   /* 只渲染主几何 layer0, 不含主视口独占的胸前相机面板 layer1 */
+  const pip={key:key, div:div, canvas:cv, renderer:r, cam:pcam,
+    title:div.querySelector('.tcpPipTitle'), lastTxt:0, err:'', label:cfg.label};
+  div.querySelector('.tcpPipClose').onclick=function(){ _tcpPipClose(key); };
+  TCP_PIPS[key]=pip;
+  return pip;
+}
+function _tcpPipClose(key){
+  const p=TCP_PIPS[key]; if(p&&p.div) p.div.style.display='none';
+  if(!Object.values(TCP_PIPS).some(q=>q&&q.div&&q.div.style.display==='block')){
+    TCP_VIEW_ON=false;
+    const b=document.getElementById('bTcpView');
+    if(b){ b.classList.remove('on'); b.textContent='🎥 右TCP视角'; }
+  }
+}
+function _tcpPipRender(force){
+  if(!TCP_VIEW_ON) return false;
+  let ok=false;
+  const _rest=[];
+  try{
+    /* 小窗内临时打开安全通道可见性 (主视口若关着, 渲染后立即还原; 不改主界面) */
+    try{ [CORR, FUTURE_CORR_GRP&&FUTURE_CORR_GRP.R, FUTURE_CORR_GRP&&FUTURE_CORR_GRP.L].forEach(g=>{ if(g&&!g.visible){ _rest.push([g,false]); g.visible=true; } }); }catch(e){}
+    ['back','front'].forEach(key=>{
+      const p=TCP_PIPS[key]; if(!p||!p.renderer||!p.div||p.div.style.display==='none') return;
+      try{
+        const thisOk=_tcpViewUpdate(p.cam, key);
+        ok=thisOk||ok;
+        const now=performance.now();
+        if(p.title && (force || now-p.lastTxt>400)){
+          p.lastTxt=now;
+          const d=TCP_VIEW_DBG[key]||{};
+          let s='🎥 TCP '+p.label+' · 45°俯视(大地固定)';
+          if(d.tcp) s+=' · TCP '+JSON.stringify(d.tcp)+' · '+(d.bias==='behind'?'从后向前':'从前向后');
+          else s+=' · 等待右臂位姿';
+          p.title.textContent=s;
+        }
+        p.renderer.render(scene, p.cam);
+        p.err='';
+      }catch(e){ try{ p.err=String((e&&e.message)||e); if(p.title) p.title.textContent='🎥 TCP '+p.label+' · 出错: '+p.err; }catch(_e){} }
+    });
+    _rest.forEach(pp=>{ try{ pp[0].visible=pp[1]; }catch(e){} });
+  }catch(e){ try{ _rest.forEach(pp=>{ try{ pp[0].visible=pp[1]; }catch(_e){} }); }catch(_e){} }
+  return ok;
+}
+function _tcpViewSet(on){
+  on=!!on; if(on===TCP_VIEW_ON){ if(on) _tcpPipRender(true); return TCP_VIEW_ON; }
+  TCP_VIEW_ON=on;
+  const b=document.getElementById('bTcpView');
+  if(on){
+    ['back','front'].forEach(k=>{ const p=_tcpPipEnsure(k); p.div.style.display='block'; });
+    _tcpPipRender(true);
+  } else {
+    TCP_VIEW_DBG={back:{}, front:{}};
+    ['back','front'].forEach(k=>{ const p=TCP_PIPS[k]; if(p&&p.div) p.div.style.display='none'; });
+  }
+  if(b){ b.classList.toggle('on',on); b.textContent= on?'🎥 右TCP视角 ✓':'🎥 右TCP视角'; }
+  return TCP_VIEW_ON;
+}
+window.__TCP_VIEW_SET=_tcpViewSet;
+window.__TCP_VIEW={get on(){return TCP_VIEW_ON;}, set:_tcpViewSet, dbg:()=>TCP_VIEW_DBG, pip:()=>TCP_PIPS};
 /* 总览各视角画面: HMI 父页调用 __S.viewFrame(name,w,h) 取 JPEG dataURL (独立小渲染器, 不动主相机)
    name = wristL|wristR|topcam|top|rearcam (固定机位与 ?cam= 完全同口径) */
 const _VCAM={L:null,R:null,topcam:null,top:null,topall:null,rearcam:null,ringF:null,ringB:null,headF:null,headB:null,headL:null,headR:null,chest:null,flipL:null,flipR:null}; let _WR=null, _WR_SIZE=[0,0];
@@ -6445,30 +6596,16 @@ document.getElementById('bVis').onclick=()=>runVision();
 }
 { const _bIn=document.getElementById('bIntact');
   if(_bIn) _bIn.onclick=async()=>{
-    if(typeof window.__INTACT_LEARN_TOGGLE==='function'){
-      try{ const r=window.__INTACT_LEARN_TOGGLE(); if(r!==false) return; }catch(e){ console.warn('[intact learn toggle]', e); }
-    }
-    const st=document.getElementById('stat');
-    const say=(t)=>{ if(st) st.textContent=t; };
-    if(window.__INTACT_IS_RUNNING && window.__INTACT_IS_RUNNING()){
-      if(window.__INTACT_STOP) window.__INTACT_STOP();
-      _bIn.textContent='停止中…'; say('INTACT 停止中…');
+    /* 停止任何仍在跑的 J1~J6 关节动作闭环; 本按钮只开关 Bishop 6Δ 影子渲染, 不驱动机械臂 */
+    if(window.__INTACT_IS_RUNNING && window.__INTACT_IS_RUNNING() && window.__INTACT_STOP) window.__INTACT_STOP();
+    if(typeof window.__BISHOP_VIZ_TOGGLE==='function'){
+      const on=window.__BISHOP_VIZ_TOGGLE();
+      _bIn.textContent=on?'🛩 Bishop 渲染: 开':'🛩 Bishop 渲染: 关';
+      const st=document.getElementById('stat');
+      if(st) st.textContent=on?'Bishop 6Δ 影子渲染 已开 (只读, 不驱动机械臂)':'Bishop 6Δ 影子渲染 已关';
       return;
     }
-    if(_bIn.dataset.busy==='1') return;
-    const oldTxt=_bIn.textContent;
-    _bIn.dataset.busy='1'; _bIn.disabled=false;
-    _bIn.textContent='⏹ 停止 INTACT';
-    try{
-      const r=await window.__INTACT_LOOP_DRIVE('R',{});
-      window.__INTACT_LAST=r;
-      if(r && r.ok){
-        say('INTACT 已停止 · 右臂累计 '+(r.steps||0)+' 步 · TCP '+JSON.stringify(r.tcp_before)+' → '+JSON.stringify(r.tcp_after));
-      } else {
-        say('INTACT 未启动: '+((r&&r.reason)||''));
-      }
-    }catch(e){ say('INTACT 失败: '+String((e&&e.message)||e)); }
-    finally{ _bIn.dataset.busy='0'; _bIn.disabled=false; _bIn.textContent=oldTxt; }
+    const st=document.getElementById('stat'); if(st) st.textContent='Bishop 渲染初始化中…';
   };
 }
 /* ── ⑦ 上料翻面: 后灰桌绿色拉环方盘 → 翻转电机(0°→180°, 绿环翻到上表面) → 前黄桌 tray 空槽 ──
@@ -9611,7 +9748,7 @@ async function runAltPiece(kind){
     const gen=REDLOAD.tok;
     const _nm=(sd,n,tool)=>(kind==='yellow' ? ('R:'+(sR.n||0)+'件 · L:'+(sL.n||0)+'件，薄片夹爪侧夹模块两侧')
         : ('R:'+(r4?('4吸盘取'+(sR.n||0)+'件'):('单吸盘取'+(sR.n||0)+'件'))+' · L:'+(l4?('4吸盘取'+(sL.n||0)+'件'):('单吸盘取'+(sL.n||0)+'件'))+'，不翻面'));
-    statEl.textContent='教师上料 · 吸取'+cl+'拉环 → 直接放 tray ('+_nm()+') …';
+    statEl.textContent=(window.__SS_ALT_PIECE?'状态空间融合上料':'教师上料')+' · 吸取'+cl+'拉环 → 直接放 tray ('+_nm()+') …';
     window.__ARM_SYNC=null;   /* 两臂不再互等: 各排各的队, 谁先做完谁继续下一件 */
     const ps=[];
     if(doR) ps.push(r4 ? _redSideRun4L('R', gen, (sR.n||4), infoR, sR) : _redSideRun('R', gen, (sR.n||1), infoR, sR));
@@ -12092,6 +12229,12 @@ on('bCorr', ()=>{
   try{ statEl.textContent = CORR_VISIBLE ? '🛡 安全通道: 显示' : '🛡 安全通道: 不显示'; }catch(e){}
   try{ draw(true); }catch(e){}
 });
+on('bTcpView', ()=>{
+  const on=_tcpViewSet(!TCP_VIEW_ON);
+  try{ statEl.textContent = on
+    ? ('🎥 右TCP双小窗已开: ①后上方45° ②前上方45° (大地固定, 不随通道变角) · 俯视TCP点 · TCP '+JSON.stringify((TCP_VIEW_DBG.back||{}).tcp||[])+' · 主视角不受影响')
+    : '🎥 右TCP视角: 两个小窗已关闭'; }catch(e){}
+});
 on('bPit', ()=>{ _pitToggleHandler(); });
 { const _b=document.getElementById('bStop'); if(_b) _b.onclick=()=>{ PLAY_TOK++; _MIRROR_HOLD=performance.now(); try{ if(FLIPLOAD.on||REDLOAD.on) _flipAbort(); }catch(e){} parkCarried(); PLAY.on=false; PLAY.loop=false;
   try{ _smoothArmsHome(null); }catch(e){}
@@ -12140,7 +12283,10 @@ function draw(force){
   if(!force && now-_RL.t < 1000/_fps - 1) return;
   _RL.t=now;
   if(WRIST_CAM_SIDE) updateWristCam();
+  try{ if(typeof window.__INTACT_VIZ_FRAME==='function') window.__INTACT_VIZ_FRAME(); }catch(e){}
+  try{ if(typeof window.__BISHOP_VIZ_FRAME==='function') window.__BISHOP_VIZ_FRAME(); }catch(e){}
   renderer.render(scene, cam); PLAY.lastDraw=now;
+  if(TCP_VIEW_ON) try{ _tcpPipRender(false); }catch(e){}
   try{ if(window.__REC_TAP) window.__REC_TAP(now); }catch(e){}
 }
 window.__FPS=(v)=>{ if(v) _RL.fps=Math.max(1,Math.min(60,v)); return _RL.fps; };
@@ -13212,11 +13358,273 @@ setTimeout(resize,150); setTimeout(resize,600);
   window.__SMOLVLA_IS_RUNNING=function(){ return !!SMOLVLA_LOOP.on; };
   window.__SMOLVLA_LOOP_STATE=SMOLVLA_LOOP;
   /* ── INTACT / DiT 看场景图连续驱动: 真图+当前关节 → /intact_action → action_chunk[0][:6] → 限幅 → _driveQ ── */
+  /* 🧠 INTACT 预测 action 可视化: 3D 箭头(当前TCP→预测TCP) + 橙球预测点 + 左上角预测面板(6关节 Δq/限幅/预测TCP/模型信息) */
+  function _intactVizBits(){
+    const V=window.__INTACT_VIZ_STATE||(window.__INTACT_VIZ_STATE={grp:null,arrow:null,ball:null,ring:null,active:false,pred:null,side:'R',hud:null,last:null});
+    if(!V.hud){
+      const d=document.createElement('div'); d.id='intactHud';
+      d.style.cssText='display:none;position:fixed;left:12px;top:64px;width:372px;z-index:77;background:rgba(8,17,31,.94);border:1px solid #f59e0b;border-radius:9px;padding:8px 10px;color:#dbeafe;font:11px/1.45 ui-monospace,Menlo,Consolas,monospace;box-shadow:0 8px 24px rgba(0,0,0,.45);pointer-events:none';
+      document.body.appendChild(d); V.hud=d;
+    }
+    if(!V.grp){
+      try{
+        const g=new THREE.Group(); g.name='intact_action_viz';
+        const ball=new THREE.Mesh(new THREE.SphereGeometry(9,18,12), new THREE.MeshBasicMaterial({color:0xffb020, depthTest:false, transparent:true, opacity:0.95}));
+        ball.renderOrder=999; g.add(ball);
+        const ring=new THREE.Mesh(new THREE.TorusGeometry(16,1.8,8,32), new THREE.MeshBasicMaterial({color:0xffb020, depthTest:false, transparent:true, opacity:0.7}));
+        ring.renderOrder=999; g.add(ring);
+        const arrow=new THREE.ArrowHelper(new THREE.Vector3(0,0,1), new THREE.Vector3(), 50, 0xffb020, 26, 16);
+        try{ arrow.line.material.depthTest=false; arrow.line.material.transparent=true; arrow.line.renderOrder=999;
+             arrow.cone.material.depthTest=false; arrow.cone.material.transparent=true; arrow.cone.renderOrder=999; }catch(e){}
+        g.add(arrow);
+        const bball=new THREE.Mesh(new THREE.SphereGeometry(8,16,12), new THREE.MeshBasicMaterial({color:0x34d399, depthTest:false, transparent:true, opacity:0.95}));
+        bball.renderOrder=999; g.add(bball);
+        const bring=new THREE.Mesh(new THREE.TorusGeometry(14,1.6,8,28), new THREE.MeshBasicMaterial({color:0x34d399, depthTest:false, transparent:true, opacity:0.7}));
+        bring.renderOrder=999; g.add(bring);
+        const barrow=new THREE.ArrowHelper(new THREE.Vector3(0,0,1), new THREE.Vector3(), 30, 0x34d399, 20, 12);
+        try{ barrow.line.material.depthTest=false; barrow.line.material.transparent=true; barrow.line.renderOrder=999;
+             barrow.cone.material.depthTest=false; barrow.cone.material.transparent=true; barrow.cone.renderOrder=999; }catch(e){}
+        g.add(barrow);
+        scene.add(g);
+        V.grp=g; V.ball=ball; V.ring=ring; V.arrow=arrow;
+        V.bball=bball; V.bring=bring; V.barrow=barrow; V.bdisp=null;
+      }catch(e){ console.warn('intact viz 3d', e); }
+    }
+    return V;
+  }
+  function _intactVizStop(tag){
+    const V=window.__INTACT_VIZ_STATE; if(!V) return;
+    V.active=false;
+    try{ if(V.grp) V.grp.visible=false; }catch(e){}
+    try{ if(V.hud){ const t=V.hud.querySelector('.ihTitle'); if(t) t.textContent='🧠 INTACT 预测 action'+(tag==='stop'?' · 已停止（保留最后预测）':''); } }catch(e){}
+  }
+  function _intactVizStep(side, info){
+    const V=_intactVizBits();
+    const r=(info&&info.r)||{}, arm=(typeof ARMS!=='undefined' && ARMS[side]) || null;
+    const q0=(info.q0||[]).slice(0,6).map(Number), dq6=(info.dq6||[]).slice(0,6).map(Number);
+    if(!arm || q0.length!==6 || dq6.length!==6) return;
+    const qPred=q0.map((v,i)=>Math.max(-6.5,Math.min(6.5, v+(isFinite(dq6[i])?dq6[i]:0))));
+    let tcpNow=[0,0,0], tcpPred=[0,0,0];
+    try{ tcpNow=tcpOf(arm.q, arm.base).slice(0,3); }catch(e){ tcpNow=(info.tcp0||[0,0,0]).slice(0,3); }
+    try{ tcpPred=tcpOf(qPred, arm.base).slice(0,3); }catch(e){ tcpPred=tcpNow.slice(); }
+    V.pred=[+tcpPred[0].toFixed(2), +tcpPred[1].toFixed(2), +tcpPred[2].toFixed(2)];
+    const br=(info&&info.bres)||null;
+    V.bdisp=null;
+    if(br && br.ok && Array.isArray(br.pred_tcp) && Array.isArray(br.tcp)){
+      V.bdisp=[0,1,2].map(i=>Number(br.pred_tcp[i])-Number(br.tcp[i]));
+      if(V.bdisp.some(v=>!isFinite(v))) V.bdisp=null;
+    }
+    V.bshadow=(br&&br.ok)?br:null;
+    V.side=side; V.active=true; V.last={q0:q0, dq6:dq6, raw:(info.raw||[]).slice(0,6), qPred:qPred, pred:V.pred, r:r, tcpNow:tcpNow, bres:br};
+    try{ if(V.grp) V.grp.visible=true; }catch(e){}
+    const deg=v=>(v*57.2957795), sm=v=>((v>=0?'+':'')+v.toFixed(3)), dg=v=>((v>=0?'+':'')+deg(v).toFixed(1)+'°');
+    const raw=(info.raw||dq6).slice(0,6).map(Number);
+    const maxDq=0.45;
+    let rowsHtml='';
+    for(let i=0;i<6;i++){
+      const a=isFinite(dq6[i])?dq6[i]:0, rw=isFinite(raw[i])?raw[i]:a;
+      const pct=Math.min(100, Math.abs(a)/maxDq*50);
+      const clp=Math.abs(rw-a)>1e-6;
+      rowsHtml+='<div style="display:flex;align-items:center;gap:5px;margin:1px 0">'
+        +'<span style="width:20px;color:#93c5fd">J'+(i+1)+'</span>'
+        +'<div style="flex:1;height:9px;background:#102033;position:relative;border-radius:2px">'
+        +'<div style="position:absolute;left:50%;top:0;height:9px;width:'+pct.toFixed(1)+'%;background:'+(a>=0?'#22d3ee':'#fb7185')+';transform:translateX('+(a>=0?'0':'-100%')+')"></div>'
+        +'<div style="position:absolute;left:50%;top:-1px;width:1px;height:11px;background:#64748b"></div></div>'
+        +'<span style="width:124px;text-align:right;color:'+(clp?'#fbbf24':'#e2e8f0')+'">'+dg(a)+' <span style="color:#64748b">/ '+(clp?('raw '+dg(rw)):'')+'</span></span></div>';
+    }
+    const dt=[0,1,2].map(i=>tcpPred[i]-tcpNow[i]);
+    const qt=Array.isArray(r.q_target_pred)?r.q_target_pred.slice(0,6):null;
+    let qtTcp=null; try{ if(qt&&qt.length===6) qtTcp=tcpOf(qt.map(Number), arm.base).map(v=>+Number(v).toFixed(1)); }catch(e){}
+    const ms=(r.ms!=null?Number(r.ms):null), fms=(r.flow_ms!=null?Number(r.flow_ms):null);
+    V.hud.innerHTML=
+      '<div class="ihTitle" style="color:#fbbf24;font-weight:700;margin-bottom:3px">🧠 INTACT 预测 action · '+side+'臂 · 俯视224真帧</div>'
+      +'<div style="color:#93c5fd;margin-bottom:2px">模型 '+(r.model||'intact_scene_vit_r')+' · k='+(r.ref_k==null?'-':r.ref_k)+' · '+(r.ref_wp||'')+' · '+(ms==null?'':('总 '+ms.toFixed(0)+'ms / 前向 '+(fms==null?'-':fms.toFixed(0)+'ms')))+'</div>'
+      +'<div style="color:#94a3b8;margin-bottom:3px">关节动作头 dq6 (INTACT 场景图原生头 · 写 Three.js 驱动用; ±'+maxDq+'rad 限幅) · '+(r.dq6_clamped?'已限幅':'未限幅')+(r.out_of_domain?' · OOD':'')+(r.cycle_phase==null?'':' · phase '+r.cycle_phase)+'</div>'
+      +rowsHtml
+      +'<div style="margin-top:4px;color:#e2e8f0">预测 TCP(q0+Δq): ['+tcpPred.map(v=>v.toFixed(1)).join(', ')+'] mm · ΔTCP ['+dt.map(v=>(v>=0?'+':'')+v.toFixed(1)).join(', ')+'] mm</div>'
+      +'<div style="color:#94a3b8">模型 q_target_pred: '+(qt?'['+qt.map(v=>Number(v).toFixed(3)).join(', ')+']'+(qtTcp?' → TCP ['+qtTcp.join(', ')+']':''):'-')+'</div>'
+      +'<div style="color:#fbbf24;margin-top:2px">画面标记: 橙=关节头预测TCP(驱动) · 绿=Bishop 6Δ 预测点(影子)</div>';
+    const bres=(info&&info.bres)||null;
+    if(bres && bres.ok){
+      const pd=(bres.pred||[]).map(Number), st=(bres.state||[]).map(Number);
+      V.hud.innerHTML+='<div style="margin-top:6px;border-top:1px solid #334155;padding-top:4px">'
+        +'<div style="color:#34d399;font-weight:700">Bishop 标架 Δ · '+String(bres.model||'intact_frenet')+' (影子·只读·未过门槛)</div>'
+        +'<div style="color:#a7f3d0">Δs(切向) '+(pd[0]>=0?'+':'')+pd[0].toFixed(2)+' mm · ΔdN(法向N) '+(pd[1]>=0?'+':'')+pd[1].toFixed(2)+' mm · ΔdB(副法向B) '+(pd[2]>=0?'+':'')+pd[2].toFixed(2)+' mm</div>'
+        +'<div style="color:#a7f3d0">ΔωN '+pd[3].toFixed(3)+' rad ('+(pd[3]*57.2958).toFixed(1)+'°) · ΔωB '+pd[4].toFixed(3)+' rad · ΔωT '+pd[5].toFixed(3)+' rad</div>'
+        +'<div style="color:#94a3b8">state s/L='+(isFinite(st[0])?st[0].toFixed(3):'-')+' dN='+(bres.dN!=null?Number(bres.dN).toFixed(1):'-')+' dB='+(bres.dB!=null?Number(bres.dB).toFixed(1):'-')+' mm'+(bres.oob?' · OOD':'')+' · 预测TCP ['+(bres.pred_tcp||[]).map(v=>Number(v).toFixed(1)).join(', ')+']</div>'
+        +'</div>';
+    } else if(bres && bres.err){
+      V.hud.innerHTML+='<div style="margin-top:6px;color:#f87171">Bishop Δ 未取到: '+String(bres.err).slice(0,120)+'</div>';
+    }
+    V.hud.style.display='block';
+  }
+  function _intactVizFrame(){
+    const V=window.__INTACT_VIZ_STATE; if(!V||!V.grp||!V.pred||!V.ring) return;
+    if(!V.active){ V.grp.visible=false; return; }
+    const arm=(typeof ARMS!=='undefined' && ARMS[V.side]) || null; if(!arm) return;
+    let cur; try{ cur=tcpOf(arm.q, arm.base).slice(0,3); }catch(e){ return; }
+    const a=new THREE.Vector3(cur[0],cur[1],cur[2]), b=new THREE.Vector3(V.pred[0],V.pred[1],V.pred[2]);
+    V.grp.visible=true;
+    V.ball.position.copy(b); V.ring.position.copy(b);
+    try{ V.ring.lookAt(new THREE.Vector3(b.x, b.y, b.z+1000)); }catch(e){}
+    const dir=b.clone().sub(a), len=dir.length();
+    if(len>=2.0 && V.arrow){
+      dir.normalize();
+      V.arrow.position.copy(a);
+      V.arrow.setDirection(dir);
+      V.arrow.setLength(Math.max(len, 4), Math.min(30, Math.max(8, len*0.35)), 14);
+      V.arrow.visible=true;
+    } else if(V.arrow){ V.arrow.visible=false; }
+    if(V.bdisp){
+      const bp=new THREE.Vector3(cur[0]+V.bdisp[0], cur[1]+V.bdisp[1], cur[2]+V.bdisp[2]);
+      if(V.bball) V.bball.position.copy(bp);
+      if(V.bring){ V.bring.position.copy(bp); try{ V.bring.lookAt(new THREE.Vector3(bp.x, bp.y, bp.z+1000)); }catch(e){} }
+      const bdir=bp.clone().sub(a), blen=bdir.length();
+      if(blen>=2.0 && V.barrow){
+        bdir.normalize(); V.barrow.position.copy(a); V.barrow.setDirection(bdir);
+        V.barrow.setLength(Math.max(blen,4), Math.min(24, Math.max(8, blen*0.35)), 12); V.barrow.visible=true;
+      } else if(V.barrow){ V.barrow.visible=false; }
+    } else if(V.barrow){ V.barrow.visible=false; }
+  }
+  /* 🛩 Bishop 6Δ 影子渲染: 只读 intact_frenet, 不驱动机械臂; 7盘摆盘时自动显示活动臂的切向/法向/副法向增量 */
+  const BISHOP_VIZ={on:true, grp:null, hud:null, busy:false, lastPoll:0, sides:{R:{},L:{}}};
+  function _bishopVizBits(){
+    if(!BISHOP_VIZ.hud){
+      const d=document.createElement('div'); d.id='bishopHud';
+      d.style.cssText='display:none;position:fixed;left:12px;bottom:12px;width:396px;z-index:77;background:rgba(6,24,20,.93);border:1px solid #34d399;border-radius:9px;padding:7px 10px;color:#d1fae5;font:11px/1.45 ui-monospace,Menlo,Consolas,monospace;box-shadow:0 8px 24px rgba(0,0,0,.45);pointer-events:none';
+      document.body.appendChild(d); BISHOP_VIZ.hud=d;
+    }
+    if(!BISHOP_VIZ.grp && typeof scene!=='undefined' && scene){
+      try{
+        const g=new THREE.Group(); g.name='bishop_6d_viz';
+        ['R','L'].forEach(sd=>{
+          const S=BISHOP_VIZ.sides[sd]||(BISHOP_VIZ.sides[sd]={});
+          const ball=new THREE.Mesh(new THREE.SphereGeometry(13,18,14), new THREE.MeshBasicMaterial({color:0x34d399, depthTest:false, transparent:true, opacity:0.98}));
+          ball.renderOrder=999; g.add(ball);
+          const ring=new THREE.Mesh(new THREE.TorusGeometry(21,2.4,8,30), new THREE.MeshBasicMaterial({color:0x34d399, depthTest:false, transparent:true, opacity:0.85}));
+          ring.renderOrder=999; g.add(ring);
+          const arrow=new THREE.ArrowHelper(new THREE.Vector3(0,0,1), new THREE.Vector3(), 90, 0x34d399, 34, 22);
+          try{ arrow.line.material.depthTest=false; arrow.line.material.transparent=true; arrow.line.renderOrder=999;
+               arrow.cone.material.depthTest=false; arrow.cone.material.transparent=true; arrow.cone.renderOrder=999; }catch(e){}
+          g.add(arrow);
+          S.ball=ball; S.ring=ring; S.arrow=arrow; S.disp=null; S.visible=false;
+          ball.visible=false; ring.visible=false; arrow.visible=false;
+        });
+        scene.add(g); BISHOP_VIZ.grp=g;
+      }catch(e){ console.warn('[bishop viz 3d]', e); }
+    }
+    return BISHOP_VIZ;
+  }
+  function _bishopVizFrame(){
+    const V=BISHOP_VIZ; if(!V.grp) return;
+    if(!V.on){ V.grp.visible=false; return; }
+    V.grp.visible=true;
+    ['R','L'].forEach(sd=>{
+      const S=V.sides[sd]; if(!S||!S.arrow) return;
+      const arm=(typeof ARMS!=='undefined'&&ARMS[sd])||null;
+      if(!arm || !S.visible || !S.disp){ S.arrow.visible=false; S.ball.visible=false; S.ring.visible=false; return; }
+      let cur; try{ cur=tcpOf(arm.q, arm.base).slice(0,3); }catch(e){ return; }
+      const a=new THREE.Vector3(cur[0],cur[1],cur[2]);
+      /* 视觉放大 4× (仅显示; 方向不变; 速度数值/预测点仍按真实 Δ 计算): 每拍 Δ 只有几~十几 mm, 原箭头太小看不清 */
+      const BISHOP_VIZ_GAIN=4.0;
+      let dx=S.disp[0]*BISHOP_VIZ_GAIN, dy=S.disp[1]*BISHOP_VIZ_GAIN, dz=S.disp[2]*BISHOP_VIZ_GAIN;
+      const dlen0=Math.hypot(dx,dy,dz);
+      if(dlen0>260){ const k=260/dlen0; dx*=k; dy*=k; dz*=k; }
+      const b=new THREE.Vector3(cur[0]+dx, cur[1]+dy, cur[2]+dz);
+      S.ball.position.copy(b); S.ring.position.copy(b);
+      try{ S.ring.lookAt(new THREE.Vector3(b.x, b.y, b.z+1000)); }catch(e){}
+      S.ball.visible=true; S.ring.visible=true;
+      const dir=b.clone().sub(a), len=dir.length();
+      if(len>=2.0){
+        dir.normalize(); S.arrow.position.copy(a); S.arrow.setDirection(dir);
+        S.arrow.setLength(len, Math.min(80,Math.max(18,len*0.35)), 20); S.arrow.visible=true;
+      } else S.arrow.visible=false;
+    });
+  }
+  window.__BISHOP_VIZ_FRAME=_bishopVizFrame;
+  window.__BISHOP_VIZ_POLL=_bishopVizPoll;
+  function _bishopVizToggle(){
+    BISHOP_VIZ.on=!BISHOP_VIZ.on;
+    if(!BISHOP_VIZ.on){ if(BISHOP_VIZ.grp) BISHOP_VIZ.grp.visible=false; if(BISHOP_VIZ.hud) BISHOP_VIZ.hud.style.display='none'; }
+    else { _bishopVizBits(); if(BISHOP_VIZ.hud) BISHOP_VIZ.hud.style.display='block'; }
+    return BISHOP_VIZ.on;
+  }
+  window.__BISHOP_VIZ_TOGGLE=_bishopVizToggle;
+  window.__BISHOP_VIZ_STATE=BISHOP_VIZ;
+  function _bishopStateRing(){
+    try{ const t=String((typeof statEl!=='undefined'&&statEl&&statEl.textContent)||''); if(/绿|green|翻面|flip/i.test(t)) return 'green'; }catch(e){}
+    return 'red';
+  }
+  async function _bishopVizPoll(){
+    const V=BISHOP_VIZ; if(!V.on || V.busy) return;
+    if(typeof ARMS==='undefined' || !ARMS) return;
+    const now=performance.now();
+    if(now-V.lastPoll < 420) return;
+    V.lastPoll=now; V.busy=true;
+    try{
+      _bishopVizBits();
+      const ring=_bishopStateRing();
+      let html='<div style="color:#34d399;font-weight:700;margin-bottom:2px">🛩 Bishop 标架速度 v_T/v_N/v_B · ω （intact_frenet 影子 · 只读 · 不驱动机械臂）</div>';
+      for(const sd of ['R','L']){
+        const arm=ARMS[sd]; if(!arm) continue;
+        let pose=null; try{ pose=(typeof tcpPose6d==='function')?tcpPose6d(arm.q, arm.base):null; }catch(e){}
+        if(!pose || !pose.xyz || !pose.rpy_deg) continue;
+        const tcp=pose.xyz;
+        const S=V.sides[sd]||(V.sides[sd]={});
+        let moved=1e9;
+        if(S.prevTcp) moved=Math.hypot(tcp[0]-S.prevTcp[0], tcp[1]-S.prevTcp[1], tcp[2]-S.prevTcp[2]);
+        if(moved>1.2) S.lastMove=now;
+        const active=(now-(S.lastMove||0))<1500 && S.prevTcp!=null;
+        S.prevTcp=tcp.slice();
+        if(!active){
+          S.visible=false; S.disp=null;
+          html+='<div style="color:#6ee7b7">'+sd+'臂: 静止（无新预测）</div>';
+          continue;
+        }
+        let br=null, err='';
+        const _ctry = (typeof CORR_LAST!=='undefined' && CORR_LAST && CORR_LAST.ok && String(CORR_LAST.side||'')===sd) ? CORR_LAST : null;
+        const _payload={side:sd, tcp:tcp, rpy_deg:pose.rpy_deg, ring:ring};
+        if(_ctry && Array.isArray(_ctry.source) && Array.isArray(_ctry.target)){
+          _payload.src=_ctry.source; _payload.dst=_ctry.target;
+          if(_ctry.ring) _payload.ring=_ctry.ring;
+        }
+        try{ br=await _post('/space/tray/scene/intact_frenet',_payload, 3000); }catch(e){ err=String((e&&e.message)||e); }
+        if((!br || !br.ok) && _payload.ring!=='red'){
+          try{ br=await _post('/space/tray/scene/intact_frenet',Object.assign({},_payload,{ring:'red'}), 3000); }catch(e){}
+        }
+        if(!br || !br.ok){
+          S.visible=false; S.disp=null;
+          html+='<div style="color:#fca5a5">'+sd+'臂: Bishop 预测失败 '+String((br&&br.err)||err||'').slice(0,80)+'</div>';
+          continue;
+        }
+        const pd=(br.pred||[]).map(Number);
+        const dtt=Number(br.dt_train||0.08)||0.08;
+        const vv=(Array.isArray(br.vel)&&br.vel.length>=6)?br.vel.map(Number):pd.map(x=>x/dtt);
+        let disp=[0,1,2].map(i=>Number(br.pred_tcp[i])-Number(br.tcp[i]));
+        if(disp.some(v=>!isFinite(v))) disp=[0,0,0];
+        const dlen=Math.hypot(disp[0],disp[1],disp[2]);
+        if(dlen>160){ const k=160/dlen; disp=disp.map(v=>v*k); }
+        S.disp=disp; S.visible=true; S.bres=br;
+        const st0=(br.state||[])[0];
+        html+='<div style="color:#a7f3d0;margin-top:2px"><b style="color:#34d399">'+sd+'臂 Bishop 速度</b> v_T(切向) '+vv[0].toFixed(1)+' mm/s · v_N(法向) '+vv[1].toFixed(1)+' mm/s · v_B(副法向) '+vv[2].toFixed(1)+' mm/s</div>'
+          +'<div style="color:#a7f3d0;padding-left:14px">ω_N '+vv[3].toFixed(3)+' rad/s · ω_B '+vv[4].toFixed(3)+' rad/s · ω_T '+vv[5].toFixed(3)+' rad/s'+(br.oob?' · <span style="color:#fbbf24">OOD</span>':'')+' · s/L='+(isFinite(st0)?Number(st0).toFixed(3):'-')+' dN='+(br.dN!=null?Number(br.dN).toFixed(1):'-')+' dB='+(br.dB!=null?Number(br.dB).toFixed(1):'-')+'mm</div>'
+          +'<div style="color:#6ee7b7;padding-left:14px">每拍 Δ ('+dtt.toFixed(2)+'s): Δs '+pd[0].toFixed(2)+'mm · ΔdN '+pd[1].toFixed(2)+'mm · ΔdB '+pd[2].toFixed(2)+'mm · Δω '+pd[3].toFixed(3)+'/'+pd[4].toFixed(3)+'/'+pd[5].toFixed(3)+' rad</div>';
+      }
+      if(V.hud){
+        html+='<div style="color:#94a3b8;margin-top:3px">速度 = 每拍 Δ / Δt_train('+dtt.toFixed(2)+'s) · 绿箭头/绿球 = 当前TCP + 4.0×(Δs·T + ΔdN·N + ΔdB·B)（视觉放大4×，方向不变）· 通道 '+ring+' · 点「🛩 Bishop 渲染」开关</div>';
+        V.hud.innerHTML=html; V.hud.style.display='block';
+      }
+    }catch(e){ console.warn('[bishop viz poll]', e); }
+    finally{ V.busy=false; }
+  }
+  setInterval(_bishopVizPoll, 520);
+  setTimeout(_bishopVizPoll, 1200);
   const INTACT_MAX_DQ=0.35;      // rad/步 (≈20°), 与 350ms 步长合速度 ≈1rad/s < 1.5rad/s;
                                   // 训练轨迹 control 步 p95 ≈ 0.72rad, 不能再用 ±0.15 (会把动作全钉成饱和步)
   const INTACT_Q_LIM=6.5;         // 场景训练 q 范围 ±6rad; 旧版锁死 [-π,π] 会让关节一路饱和顶到 ±π 卡死
   async function _intactStep(side, durMs, stopFn, firstStep, moveFn, hint){
     const arm=ARMS[side]; if(!arm) throw new Error(side+' 缺少机械臂');
+    if(firstStep && statEl) try{ statEl.textContent='INTACT 对齐/首次推理预热中（首次约25s，之后约0.3s/步）…'; }catch(e){}
     const _clampQ=(v,a,b)=>Math.max(a,Math.min(b,v));
     const tcp0=(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice());
     if(typeof stopFn==='function' && stopFn()){ const e0=new Error('intact stop'); e0.code='INTACT_STOP'; throw e0; }
@@ -13228,7 +13636,8 @@ setTimeout(resize,150); setTimeout(resize,600);
           : await _smolvlaRenderFrame(side);
         const ra=await _post('/space/tray/scene/intact_action',{side:side, image:imgA, q0:arm.q.slice(),
           tcp:tcp0, source:'/space/tray/scene/top', latch_goal:true, reset_goal:true, align:true,
-          pick_xyz:hint&&hint.pick_xyz, place_xyz:hint&&hint.place_xyz, start_k:hint&&hint.start_k});
+          next_cycle:!!(hint&&hint.next_cycle),
+          pick_xyz:hint&&hint.pick_xyz, place_xyz:hint&&hint.place_xyz, start_k:hint&&hint.start_k}, 180000);
         window.__INTACT_ALIGN_DEBUG={stage:'response', ok:ra&&ra.ok, align:ra&&ra.align, ref:ra&&ra.ref_q0, keys:ra?Object.keys(ra).slice(0,8):null};
         if(ra && ra.ok && ra.align && Array.isArray(ra.ref_q0) && ra.ref_q0.length===6){
           const qS=arm.q.slice();
@@ -13251,7 +13660,7 @@ setTimeout(resize,150); setTimeout(resize,600);
     const r=await _post('/space/tray/scene/intact_action',{side:side, image:img, q0:arm.q.slice(),
       tcp:(arm.tcp?arm.tcp.slice():tcpOf(arm.q,arm.base).slice()), source:'/space/tray/scene/top',
       latch_goal:true, reset_goal:!!firstStep,
-      pick_xyz:hint&&hint.pick_xyz, place_xyz:hint&&hint.place_xyz, start_k:hint&&hint.start_k});
+      pick_xyz:hint&&hint.pick_xyz, place_xyz:hint&&hint.place_xyz, start_k:hint&&hint.start_k}, 180000);
     if(!r || !r.ok) throw new Error((r&&(r.err||r.reason))||'intact_action failed');
     if(typeof stopFn==='function' && stopFn()){ const e0=new Error('intact stop'); e0.code='INTACT_STOP'; throw e0; }
     const raw=(Array.isArray(r.dq6)?r.dq6:(Array.isArray(r.action_chunk0)?r.action_chunk0:(r.action||[])))
@@ -13265,6 +13674,12 @@ setTimeout(resize,150); setTimeout(resize,600);
     const rows=chunk.length?chunk:[raw];
     const q0=arm.q.slice();
     let qCur=q0.slice();
+    let bres=null;
+    try{
+      const pose=(typeof tcpPose6d==='function')?tcpPose6d(arm.q, arm.base):null;
+      if(pose && pose.rpy_deg) bres=await _post('/space/tray/scene/intact_frenet',{side:side, tcp:pose.xyz, rpy_deg:pose.rpy_deg, ring:'red'}, 6000);
+    }catch(e){ bres={ok:false, err:String(e&&e.message||e)}; }
+    try{ _intactVizStep(side, {r:r, q0:q0.slice(), dq6:(rows[0]||[]).slice(), raw:raw.slice(), tcp0:tcp0.slice(), bres:bres}); }catch(e){ console.warn('[intact viz]', e); }
     // 执行 DiT 预测的整段 action_chunk (每行一个相对关节增量), 而不是只取首行动一下再重采样.
     // 每行按 ≤INTACT_MAX_DQ 拆成若干子步, 保证关节速度不超限; 行间/子步间可随时停.
     const baseDur=(durMs==null?350:+durMs);
@@ -13298,6 +13713,7 @@ setTimeout(resize,150); setTimeout(resize,600);
   }
   const INTACT_LOOP={on:false, tok:0, steps:0, last:null};
   function _intactStopNow(){
+    try{ _intactVizStop('stop'); }catch(e){}
     if(!INTACT_LOOP.on) return false;
     INTACT_LOOP.on=false; INTACT_LOOP.tok++;
     try{ DRIVE_TOK.R=(DRIVE_TOK.R||0)+1; DRIVE_BUSY.R=false; }catch(e){}
@@ -13312,13 +13728,24 @@ setTimeout(resize,150); setTimeout(resize,600);
     INTACT_LOOP.steps=0; INTACT_LOOP.last=null;
     INTACT_BUSY=true;
     const rows=[];
+    let needReset=false;
     try{
       while(INTACT_LOOP.on && INTACT_LOOP.tok===tok){
         let one;
         try{
-          one=await _intactStep(side, opts.dur_ms, ()=>!INTACT_LOOP.on || INTACT_LOOP.tok!==tok, rows.length===0);
+          one=await _intactStep(side, opts.dur_ms, ()=>!INTACT_LOOP.on || INTACT_LOOP.tok!==tok,
+                                rows.length===0 || needReset, null,
+                                needReset?{next_cycle:true}:null);
+          needReset=false;
         }catch(e){
           if(e && e.code==='INTACT_STOP') break;
+          const em=String((e&&e.message)||e);
+          if(em.indexOf('参考周期已执行完')>=0){
+            needReset=true;
+            try{ statEl.textContent='✓ INTACT 完成 1 个参考周期 → 自动接下一周期继续（点按钮可停）…'; }catch(e){}
+            await new Promise(r=>setTimeout(r,350));
+            continue;
+          }
           throw e;
         }
         rows.push(one);
@@ -13369,6 +13796,7 @@ setTimeout(resize,150); setTimeout(resize,600);
   window.__INTACT_DRIVE=intactDrive;
   window.__INTACT_STOP=_intactStopNow;
   window.__INTACT_IS_RUNNING=function(){ return !!INTACT_LOOP.on; };
+  window.__INTACT_VIZ_STATE=window.__INTACT_VIZ_STATE||null; window.__INTACT_VIZ_FRAME=_intactVizFrame;
   window.__INTACT_LOOP_STATE=INTACT_LOOP;
   /* ── 模型动作摆盘 (F5 全流程): SmolVLA action head 显式 goal_xyz 驱 TCP 到源件/槽 ──
      每步真渲染 224 场景图 + 当前关节 → /space/tray/scene/smolvla_action → target_xyz → IK → _driveQ;
@@ -13596,11 +14024,11 @@ setTimeout(resize,150); setTimeout(resize,600);
         try{
           ra=await _post('/space/tray/scene/intact_action',{side:side, image:img, q0:arm.q.slice(),
             tcp:[0,0,0], source:'/space/tray/scene/top', latch_goal:true, reset_goal:true, align:true,
-            pick_xyz:p, place_xyz:s, start_k:k});
+            pick_xyz:p, place_xyz:s, start_k:k}, 180000);
           if(!ra || !ra.ok || !ra.align || !Array.isArray(ra.ref_q0)) continue;
           r=await _post('/space/tray/scene/intact_action',{side:side, image:img, q0:ra.ref_q0,
             tcp:[0,0,0], source:'/space/tray/scene/top', latch_goal:true, reset_goal:true,
-            pick_xyz:p, place_xyz:s, start_k:k});
+            pick_xyz:p, place_xyz:s, start_k:k}, 180000);
         }catch(e){ continue; }
         if(!r || !r.ok || !Array.isArray(r.dq_chunk) || !r.dq_chunk.length) continue;
         const rows=r.dq_chunk.slice(0, Math.max(1, Math.min(8, Number(r.cycle_len)||6)));
@@ -13841,7 +14269,7 @@ setTimeout(resize,150); setTimeout(resize,600);
         ? await window.__S.viewFrame('top',224,224) : await _smolvlaRenderFrame(side);
       const r=await _post('/space/tray/scene/intact_action',{side:side, image:img, q0:arm.q.slice(),
         tcp:tc0, source:'/space/tray/scene/top', latch_goal:true, reset_goal:true,
-        pick_xyz:opts.pick_xyz, place_xyz:opts.place_xyz});
+        pick_xyz:opts.pick_xyz, place_xyz:opts.place_xyz}, 180000);
       if(!r || !r.ok) throw new Error((r&&(r.err||r.reason))||'intact_action failed');
       const raw=(Array.isArray(r.dq6)?r.dq6:(Array.isArray(r.dq_chunk)&&r.dq_chunk[0]?r.dq_chunk[0]:r.action)||[])
         .slice(0,6).map(Number);
@@ -14329,7 +14757,9 @@ setTimeout(resize,150); setTimeout(resize,600);
         const kind=String(c.piece_kind||c.kind||c.ring||'red').toLowerCase();
         if(['red','green','yellow'].indexOf(kind)<0) throw new Error('alt_piece kind must be red|green|yellow');
         window.__LAST_LOAD_ERR=null;
-        const ok=await runAltPiece(kind);
+        window.__SS_ALT_PIECE=true;
+        let ok=false;
+        try{ ok=await runAltPiece(kind); } finally { window.__SS_ALT_PIECE=false; }
         return Object.assign({ok:!!ok, action:'alt_piece', kind:kind,
           vision:(window.__LAST_ALT_VISION||null),
           plan_srv:(window.__LAST_ALT_PLAN||null),
@@ -16160,15 +16590,16 @@ setTimeout(resize,150); setTimeout(resize,600);
       if(window.__TEACHER_LOCAL_MODE) return;
       const tj=(j&&j.teacher_job)||(j&&j.job)||{};
       const sj=(j&&j.student_job)||{};
+      const isFusJob=/^fusion/i.test(String(tj.task||''));
       const tOn=!!(j && (j.teacher_running!=null ? j.teacher_running : tj.running));
       const sOn=!!(j && (j.student_running!=null ? j.student_running : sj.running));
       if(btnT){
         btnT.disabled=!!window.__SCENE_PASSIVE;
-        btnT.textContent=tOn?'停止教师':'教师';
+        btnT.textContent=tOn?(isFusJob?'停止融合':'停止教师'):'教师';
         btnT.style.borderColor=tOn?'#b91c1c':'#0f766e';
         btnT.style.color=tOn?'#b91c1c':'#0f766e';
         btnT.style.opacity='';
-        btnT.title=tOn?'点击停止状态空间教师循环':'教师: 点击触发状态空间接管教师循环（4红→2绿→1黄 + 轨迹记录）';
+        btnT.title=tOn?(isFusJob?'状态空间融合流程运行中，点击停止':'点击停止状态空间教师循环'):'教师: 点击触发状态空间接管教师循环（4红→2绿→1黄 + 轨迹记录）';
       }
       if(btnS){
         btnS.disabled=!!window.__SCENE_PASSIVE;
@@ -16184,10 +16615,10 @@ setTimeout(resize,150); setTimeout(resize,600);
       if(tOn){
         const lg=(tj.log&&tj.log.length)?String(tj.log[tj.log.length-1]).replace(/^\S+\s+/,''):'';
         st.phase=tj.phase||'running';
-        st.action='状态空间教师 · '+(tj.phase||'')+(lg?(' · '+lg):'');
+        st.action=(isFusJob?'状态空间融合 · ':'状态空间教师 · ')+(tj.phase||'')+(lg?(' · '+lg):'');
         st.round=1; st.trayNo=Number(tj.trays_done||0)+1;
       } else if(String(st.action||'').indexOf('状态空间')>=0){
-        st.phase='idle'; st.action='教师已停止';
+        st.phase='idle'; st.action=isFusJob?'融合流程已停止':'教师已停止';
       }
       if(typeof STUDENT_LOOP!=='undefined' && STUDENT_LOOP){
         STUDENT_LOOP.on=sOn;
@@ -16328,6 +16759,80 @@ def three_js_bytes() -> bytes:
     with open(THREE_JS, "rb") as fh:
         return fh.read()
 
+
+
+# --- local-only guarded hot-reload of INTACT model-service _chain_lora (no 8888 restart) ---
+def _zmax_hot_reload_intact_lora():
+    import os as _o, sys as _s, ast as _a
+    _root = _o.path.dirname(_o.path.dirname(_o.path.abspath(__file__)))
+    _flag = _o.path.join(_root, "zmax_data", "run", "hot_reload_intact_lora.flag")
+    if not _o.path.exists(_flag):
+        return
+    try:
+        _mod = _s.modules.get("zmax_inproc_intact")
+        if _mod is None:
+            for _m in list(_s.modules.values()):
+                if str(getattr(_m, "__file__", "")).endswith("intact_model_service.py"):
+                    _mod = _m
+                    break
+        if _mod is not None:
+            _src = open(_o.path.join(_root, "tools", "intact_model_service.py"), encoding="utf-8").read()
+            _tree = _a.parse(_src)
+            for _node in _tree.body:
+                if isinstance(_node, _a.FunctionDef) and _node.name in ("_chain_lora", "_chain_frenet"):
+                    _ns = {}
+                    exec(compile(_a.Module(body=[_node], type_ignores=[]), "intact_model_service.py", "exec"), _mod.__dict__, _ns)
+                    _mod.__dict__[_node.name] = _ns[_node.name]
+        # 同一 flag 顺带重载模型页模板 / Bishop 预测器模块 (不重启 8888)
+        import importlib as _il
+        for _mn in ("space_model_page", "intact_frenet_predict"):
+            _mm = _s.modules.get(_mn)
+            if _mm is not None:
+                try:
+                    _il.reload(_mm)
+                except Exception as _e2:
+                    try:
+                        open(_o.path.join(_root, "zmax_data", "run", "hot_reload_intact_lora.err"), "a").write("reload %s: %s\n" % (_mn, _e2))
+                    except Exception:
+                        pass
+        # 给运行中的 HTTP handler 补一条 /space/tray/scene/intact_frenet 路由 (仅本地旧进程缺路由时兜底, 委托原 do_POST)
+        _main = _s.modules.get("__main__")
+        if _main is not None and hasattr(_main, "H") and not getattr(_main.H, "_zmax_frenet_route_wrapped", False):
+            _orig = _main.H.do_POST
+            def _do_POST_wrap(self, _orig=_orig):
+                try:
+                    _path = str(getattr(self, "path", "")).split("?")[0]
+                    if _path == "/space/tray/scene/intact_frenet":
+                        import json as _j
+                        n = int(self.headers.get("Content-Length") or 0)
+                        if n <= 0 or n > 1 * 1024 * 1024:
+                            self._send(413, _j.dumps({"ok": False, "err": "body size %d" % n}), "application/json; charset=utf-8")
+                            return
+                        body = _j.loads(self.rfile.read(n).decode("utf-8"))
+                        import intact_frenet_predict as _FP
+                        out = _FP.predict(body)
+                        self._send(200 if out.get("ok") else 500, _j.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
+                        return
+                except Exception as _e3:
+                    try:
+                        import json as _j
+                        self._send(500, _j.dumps({"ok": False, "err": "intact_frenet: %s: %s" % (type(_e3).__name__, _e3)}, ensure_ascii=False), "application/json; charset=utf-8")
+                        return
+                    except Exception:
+                        pass
+                return _orig(self)
+            _main.H.do_POST = _do_POST_wrap
+            _main.H._zmax_frenet_route_wrapped = True
+        if _mod is not None:
+            open(_o.path.join(_root, "zmax_data", "run", "hot_reload_intact_lora.done"), "a").write("ok\n")
+        _o.remove(_flag)
+    except Exception as _e:
+        try:
+            open(_o.path.join(_root, "zmax_data", "run", "hot_reload_intact_lora.err"), "w").write("%s: %s" % (type(_e).__name__, _e))
+        except Exception:
+            pass
+
+_zmax_hot_reload_intact_lora()
 
 if __name__ == "__main__":
     d = scene_payload()

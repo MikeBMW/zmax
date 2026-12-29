@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""🎛 L4 · INTACT LoRA 微调 (接在意图解码器后 · 冻结原权重 · 只调 ΔW=(α/r)BA)  ·  节点 VEH.5.437 · L4
+"""🎛 L4 · INTACT LoRA 微调 (接在意图解码器后 · 冻结原权重 · 只调 ΔW=(α/r)BA) + INTACT-Frenet 微调入口  ·  节点 VEH.5.437 · L4
 
 工程连线 (唯一依据 flows/state_space_obs.json —— 端口就是从这些线推出来的):
     in  in1   ← VEH.5.505, VEH.5.516, VEH.5.436
@@ -38,7 +38,7 @@ PORT_LABELS = {}
 IMPL_KEY = 'ss_lora_l4'
 SOURCE = 'tools/lora_inject.py'
 SOURCE_SYMBOL = 'def main'
-PARAMS = {'desc': '[L4 微调] INTACT 本域 LoRA: 注入 112 层线性 (r=8/α=16), 从官方 pusht 权重初始化, 数据 optical_insert v6 真机示教; 产物必须 merge 后才可部署 (包装键→Missing key→trained=False 零动作); 现状: 200 步产物 A/B 未证明提升 → 不切在役指针; 2026-09-24 Δu 逐帧诊断定位根因 = 幅值比中位 5.2~5.8× (闸门红线 1.5×) 被 L2 收口闸逐帧否决', 'source': 'tools/lora_inject.py', 'source_symbol': 'def main', 'status': '保留·接入中 (2026-09-26 老倪: 保留并接入系统; 需 merge 后才生效)', 'todo': True, 'ckpt': 'zmax_data/stable-wm-cache/checkpoints/intact_goal_optical_insert_v6lora_200', 'source_line': 261, 'orig_id': 'ss_lora_l4', 'code': 'VEH.5.437'}
+PARAMS = {'desc': '[L4 微调] INTACT 本域 LoRA: 注入 112 层线性 (r=8/α=16), 从官方 pusht 权重初始化, 数据 optical_insert v6 真机示教; 产物必须 merge 后才可部署 (包装键→Missing key→trained=False 零动作); 现状: 200 步产物 A/B 未证明提升 → 不切在役指针; 2026-09-24 Δu 逐帧诊断定位根因 = 幅值比中位 5.2~5.8× (闸门红线 1.5×) 被 L2 收口闸逐帧否决; 另提供 INTACT-Frenet 微调入口 POST /space/model/api/intact/chain/frenet (status/train 后台), Bishop 标架几何在 VEH.5.435 /space/manifold/api/v1/manifold/frenet/{project,to_pose}', 'frenet_entry': '/space/model/api/intact/chain/frenet', 'source': 'tools/lora_inject.py', 'source_symbol': 'def main', 'status': '保留·接入中 (2026-09-26 老倪: 保留并接入系统; 需 merge 后才生效)', 'todo': True, 'ckpt': 'zmax_data/stable-wm-cache/checkpoints/intact_goal_optical_insert_v6lora_200', 'source_line': 261, 'orig_id': 'ss_lora_l4', 'code': 'VEH.5.437'}
 
 # 计算面开关: False = 只走数据面(直通 outN←inN), 不自动执行实现
 PURE = False

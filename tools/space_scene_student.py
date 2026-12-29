@@ -279,6 +279,10 @@ def start_learn(body=None):
             env["STUDENT_SAMPLE_MODE"] = str(body.get("sample_mode"))
         if body.get("sample_episodes"):
             env["STUDENT_SAMPLE_EPISODES"] = str(max(1, int(body.get("sample_episodes"))))
+        if body.get("skip_left"):
+            env["STUDENT_SKIP_LEFT"] = "1"
+        if body.get("train_corridor") is not None:
+            env["STUDENT_TRAIN_CORRIDOR"] = "1" if body.get("train_corridor") else "0"
         hist = _read_loss_history()
         last_round = 0
         for arr in (hist.get("left_curve") or [], hist.get("right_curve") or [], hist.get("rounds") or []):

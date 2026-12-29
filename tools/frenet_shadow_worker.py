@@ -25,7 +25,7 @@ import urllib.request
 
 import numpy as np
 
-ROOT = "/home/ubuntu/zmax"
+ROOT = os.environ.get("ZMAX_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from lerobot.manifold.corridor_frenet import CorridorFrame, rpy_to_R  # noqa: E402
@@ -51,6 +51,9 @@ class Frn:
         self.mu_o, self.sd_o = self.z["mu_o"], self.z["sd_o"]
         self.mu_s, self.sd_s = self.z["mu_s"], self.z["sd_s"]
         self.mu_g, self.sd_g = self.z["mu_g"], self.z["sd_g"]
+        self.residual = int(round(float(self.z["residual"][0]))) if "residual" in self.z else 0
+        self.rot_keep = float(self.z["rot_keep"][0]) if "rot_keep" in self.z else 1.0
+        self.rot_res = float(self.z["rot_res"][0]) if "rot_res" in self.z else 1.0
         self._erf = np.frompyfunc(math.erf, 1, 1)
 
     def _lin(self, x, name):
@@ -79,7 +82,10 @@ class Frn:
         d = self._gelu(self._lin(y, "frenet_head__0"))
         d = self._gelu(self._lin(d, "frenet_head__2"))
         d = self._lin(d, "frenet_head__4")
-        return d * self.sd_g + self.mu_g
+        dn = (pv + d) if self.residual else d.copy()
+        if self.rot_keep != 1.0 or self.rot_res != 1.0:
+            dn = np.concatenate([dn[:3], self.rot_keep * pv[3:] + self.rot_res * d[3:]])
+        return dn * self.sd_g + self.mu_g
 
     def predict(self, state, prev_train):
         pv = np.asarray(prev_train, float)
@@ -161,6 +167,7 @@ class SideState:
 
 def main():
     frn = Frn(NPZ)
+    _npz_mt = os.path.getmtime(NPZ)
     S = {"R": SideState("R"), "L": SideState("L")}
     ring_last = "red"
     acc = {"model": [], "zero": [], "last_prev": [], "w": [], "w0": [], "wl": []}
@@ -171,6 +178,13 @@ def main():
 
     while True:
         try:
+            try:
+                _mt = os.path.getmtime(NPZ)
+                if _mt != _npz_mt:
+                    frn = Frn(NPZ); _npz_mt = _mt
+                    _log("reload npz dt_train=%.4f residual=%s" % (frn.dt_train, getattr(frn, "residual", 0)))
+            except Exception as _e:
+                pass
             d = _get("/space/tray/scene/arm_state.json", 3.0)
             pg = d.get("page") or {}
             if not pg:
@@ -194,10 +208,16 @@ def main():
             for side in ("R", "L"):
                 arm = pg.get(side) or {}
                 if arm.get("tcp") and arm.get("rpy_deg"):
-                    arms[side] = (np.array(arm["tcp"], float),
-                                  rpy_to_R(*np.radians(arm["rpy_deg"])))
+                    R = rpy_to_R(*np.radians(arm["rpy_deg"]))
+                    flange = np.array(arm["tcp"], float)
+                    ta = arm.get("tool_axis")
+                    ta = np.array(ta, float) if (isinstance(ta, (list, tuple)) and len(ta) == 3) else R[:, 2]
+                    mouth = abs(float(arm.get("mouth") if arm.get("mouth") is not None else (81.6 if side == "R" else 95.6)))
+                    tip = flange + ta * mouth
+                    arms[side] = {"flange": flange, "pos": tip, "R": R}
 
-            for side, (pos, R) in arms.items():
+            for side, _ai in arms.items():
+                pos = _ai["pos"]; R = _ai["R"]; _flange = _ai["flange"]
                 ss = S[side]
                 if ss.last_ts is not None and ts == ss.last_ts:
                     continue
@@ -217,7 +237,7 @@ def main():
                 try:
                     with open(TRAJ, "a") as f:
                         f.write(json.dumps({"t": round(ts, 3), "side": side,
-                                            "p": [round(float(v), 2) for v in pos],
+                                            "p": [round(float(v), 2) for v in _flange],
                                             "rpy": [round(float(v), 2) for v in
                                                     (pg.get(side) or {}).get("rpy_deg", [0, 0, 0])],
                                             "ring": ring, "tag": tag}) + "\n")

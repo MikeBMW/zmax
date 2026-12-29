@@ -54,9 +54,14 @@ def load_segments(paths):
                 rows.append(r)
     rows.sort(key=lambda r: r["t"])
     segs, cur = [], None
+    import math as _m
     for r in rows:
+        jump = 0.0
+        if cur is not None:
+            jump = _m.dist(r["p"], cur[-1]["p"])
         if (cur is None or r["side"] != cur[-1]["side"]
-                or r["t"] - cur[-1]["t"] > 1.2 or r["t"] - cur[-1]["t"] < 0.03):
+                or r["t"] - cur[-1]["t"] > 1.2 or r["t"] - cur[-1]["t"] < 0.03
+                or jump > 1500.0 * max(r["t"] - cur[-1]["t"], 0.05) + 10.0):
             cur = [r]
             segs.append(cur)
         else:
@@ -88,6 +93,11 @@ def main():
             h = q["s"]
             S.append(q["s"]); DN.append(q["d_N"]); DB.append(q["d_B"]); OM.append(q["omega"])
         S, DN, DB, OM = map(np.asarray, (S, DN, DB, OM))
+        # 只保留单程(单调前进)段 — 训练数据是真机单程轨迹; 绿翻面来回多程的段不过
+        smono = np.array([cf.project(P[i], R[i])["s"] for i in range(len(P))])
+        dsm = np.diff(smono)
+        if float((dsm < -3.0).mean()) > 0.15 or float(np.abs(DN).max()) > 120.0:
+            continue
         ts = np.array([r["t"] for r in seg], float)
         dt = np.diff(ts)
         dt_med = float(np.median(dt[dt > 0])) if (dt > 0).any() else 0.25

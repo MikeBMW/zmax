@@ -2196,7 +2196,7 @@
    "w": 330,
    "h": 120,
    "params": {
-    "desc": "[L4 微调] INTACT 本域 LoRA: 注入 112 层线性 (r=8/α=16), 从官方 pusht 权重初始化, 数据 optical_insert v6 真机示教; 产物必须 merge 后才可部署 (包装键→Missing key→trained=False 零动作); 现状: 200 步产物 A/B 未证明提升 → 不切在役指针; 2026-09-24 Δu 逐帧诊断定位根因 = 幅值比中位 5.2~5.8× (闸门红线 1.5×) 被 L2 收口闸逐帧否决",
+    "desc": "🎛 L4 · INTACT LoRA 微调 (新权重 intact_scene_vit_r r=16 α=32 / 2665样本 val MAE 9.10° 已适配; 旧 lora2 r=8 回退; Bishop 6Δ 入口 chain/frenet)",
     "source": "tools/lora_inject.py",
     "source_symbol": "def main",
     "status": "保留·接入中 (2026-09-26 老倪: 保留并接入系统; 需 merge 后才生效)",

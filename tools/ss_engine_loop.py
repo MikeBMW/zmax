@@ -663,6 +663,9 @@ class Loop:
 
     def _run_pipeline(self, state) -> dict:
         """逐层真跑一次并落每层计数 (探针的唯一依据)。"""
+        if SE3_LAYERS_ON:
+            # A~E 五流形每轮必算并落 /dev/shm/se3_layers.json: 下游 pipeline 异常/缺模型时也不许断流
+            se3_layers_snapshot()
         if self.pipe is None:
             return {}
         img = self._pick_frame()

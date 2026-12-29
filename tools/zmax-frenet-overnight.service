@@ -1,0 +1,16 @@
+[Unit]
+Description=Z-MAX INTACT-Frenet overnight trainer (VEH.5.437 chain/frenet)
+After=network-online.target zmax-space-8888.service
+Wants=zmax-space-8888.service
+
+[Service]
+User=aibox
+WorkingDirectory=/home/aibox/zmax
+Environment=ZMAX_ROOT=/home/aibox/zmax
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/local/miniforge3/envs/vllm/bin/python -u /home/aibox/zmax/tools/frenet_overnight_daemon.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

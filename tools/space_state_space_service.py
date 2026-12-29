@@ -650,7 +650,7 @@ def status_payload():
                 "run": "POST /space/state-space/run {stage: vision|load|flip|nav|all|scene_state|tray_swap|handover|toolchange|prepare_yellow|alt_piece|dual_arm|teacher|teacher_loop|student|student_learn|action|flow_all|reset}",
                 "run_last": "GET /space/state-space/run/last.json",
                 "runtime": "GET /space/state-space/runtime",
-                "runtime_trigger": "POST /space/state-space/runtime/trigger {mode: teacher|student, op: toggle|start|stop} 场景页教师/学生按钮自动触发",
+                "runtime_trigger": "POST /space/state-space/runtime/trigger {mode: teacher|student, op: toggle|start|stop} 场景页教师/学习按钮自动触发",
                 "runtime_action": "POST /space/state-space/runtime/action {action,...}",
                 "runtime_flow": "POST /space/state-space/runtime/flow {dry_run?, max_trays?, max_steps?, fusion?, fusion_mode?=fusion|policy|rule, gate?{left_mm,right_mm,min_placed,timeout_s}, model_per_tray?, session?} (融合调度/门限/兜底/规则算法全在后端 runtime)",
                 "runtime_stop": "POST /space/state-space/runtime/stop {}",

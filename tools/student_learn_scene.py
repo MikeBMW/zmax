@@ -1001,6 +1001,154 @@ def train_right(root, model_root, data_dir, rows, status_path, job_id, round_no=
             "curve": curve}
 
 
+
+def _resample_polyline(pts, k=16):
+    import numpy as np
+    p = np.asarray(pts, dtype=np.float32)
+    if p.ndim != 2 or p.shape[0] < 2:
+        return None
+    d = np.linalg.norm(np.diff(p, axis=0), axis=1)
+    s = np.concatenate([[0.0], np.cumsum(d)])
+    total = float(s[-1])
+    if total < 1e-6:
+        return None
+    u = np.linspace(0.0, total, k)
+    out = np.zeros((k, 3), dtype=np.float32)
+    for j in range(3):
+        out[:, j] = np.interp(u, s, p[:, j])
+    return out
+
+
+def load_corridor_rows(data_dir, side="R", max_rows=512):
+    """从 teacher.jsonl 读取带安全通道预测轨迹的样本 (corr[side].pts), 返回 q/tcp -> 相对轨迹."""
+    import numpy as np
+    path = os.path.join(data_dir, "teacher.jsonl")
+    if not os.path.isfile(path):
+        return []
+    size = os.path.getsize(path)
+    max_bytes = 40 * 1024 * 1024
+    try:
+        with open(path, "rb") as fh:
+            if size > max_bytes:
+                fh.seek(size - max_bytes)
+                fh.readline()
+            lines = fh.read().splitlines()
+    except OSError:
+        return []
+    out = []
+    for raw in lines:
+        try:
+            r = json.loads(raw.decode("utf-8"))
+        except Exception:
+            continue
+        s = r.get(side) or {}
+        q = s.get("q")
+        tcp = s.get("tcp")
+        corr = (r.get("corr") or {}).get(side)
+        if not corr or not isinstance(corr.get("pts"), list) or len(corr["pts"]) < 2:
+            continue
+        if not (isinstance(q, list) and len(q) >= 6 and isinstance(tcp, list) and len(tcp) >= 3):
+            continue
+        pts = _resample_polyline(corr["pts"], 16)
+        if pts is None:
+            continue
+        tcp_a = np.asarray(tcp[:3], dtype=np.float32)
+        rel = (pts - tcp_a[None, :]).astype(np.float32)
+        # 限制异常尺度，避免离群通道样本污染
+        if float(np.abs(rel).max()) > 2500.0:
+            continue
+        out.append({"q": np.asarray(q[:6], dtype=np.float32), "tcp": tcp_a,
+                    "rel": rel, "total_mm": float(corr.get("total_mm") or 0.0),
+                    "truncated": bool(corr.get("truncated"))})
+    if len(out) > max_rows:
+        idx = np.linspace(0, len(out) - 1, max_rows).round().astype(int)
+        out = [out[int(i)] for i in sorted(set(idx.tolist()))]
+    return out
+
+
+def train_corridor(root, model_root, data_dir, status_path, job_id, round_no=1):
+    """轻量安全通道轨迹预测头: 输入 [q6,tcp3] → 16 个相对当前 TCP 的未来路径点 (mm)."""
+    import torch
+    import torch.nn as nn
+    rows = load_corridor_rows(data_dir, "R", max_rows=int(os.environ.get("STUDENT_CORRIDOR_MAX_ROWS", "512")))
+    res = {"rows": len(rows), "saved": False, "model": None, "val_rmse_mm": None,
+           "zero_rmse_mm": None, "note": ""}
+    if len(rows) < 16:
+        res["note"] = "安全通道带轨迹样本不足 (<16)，跳过通道训练"
+        return res
+    xs = np.stack([np.concatenate([r["q"], r["tcp"]]) for r in rows], axis=0).astype(np.float32)
+    ys = np.stack([r["rel"] for r in rows], axis=0).astype(np.float32).reshape(len(rows), -1)
+    mean = xs.mean(axis=0)
+    std = xs.std(axis=0) + 1e-6
+    std[std < 1e-4] = 1.0
+    xs_n = (xs - mean) / std
+    n = len(rows)
+    nval = max(2, int(round(n * 0.2)))
+    # 按样本顺序留出尾部, 给最近数据做验证 (时间分布更接近线上)
+    tr_idx = np.arange(0, n - nval)
+    va_idx = np.arange(n - nval, n)
+    dev = _pick_device(torch)
+    torch.manual_seed(int(os.environ.get("STUDENT_CORRIDOR_SEED", "7")))
+    net = nn.Sequential(
+        nn.Linear(9, 128), nn.SiLU(),
+        nn.Linear(128, 128), nn.SiLU(),
+        nn.Linear(128, 48),
+    ).to(dev)
+    opt = torch.optim.Adam(net.parameters(), lr=2e-3)
+    xt = torch.from_numpy(xs_n[tr_idx]).to(dev)
+    yt = torch.from_numpy(ys[tr_idx]).to(dev)
+    xv = torch.from_numpy(xs_n[va_idx]).to(dev)
+    yv = torch.from_numpy(ys[va_idx]).to(dev)
+    epochs = max(20, min(400, int(os.environ.get("STUDENT_CORRIDOR_EPOCHS", "160"))))
+    best = {"loss": 1e18, "state": None, "ep": 0}
+    t0 = time.time()
+    for ep in range(1, epochs + 1):
+        net.train()
+        opt.zero_grad()
+        pred = net(xt)
+        loss = torch.mean((pred - yt) ** 2)
+        loss.backward()
+        opt.step()
+        if ep == 1 or ep % 20 == 0 or ep == epochs:
+            net.eval()
+            with torch.no_grad():
+                vp = net(xv)
+                vloss = float(torch.mean((vp - yv) ** 2).cpu())
+            if vloss < best["loss"]:
+                best = {"loss": vloss, "ep": ep,
+                        "state": {k: v.detach().cpu().clone() for k, v in net.state_dict().items()}}
+            if ep == 1 or ep % 40 == 0 or ep == epochs:
+                log("[corridor] ep=%d/%d train_mse=%.2f val_rmse=%.2fmm" % (
+                    ep, epochs, float(loss.detach().cpu()), (vloss ** 0.5)))
+    if best["state"] is not None:
+        net.load_state_dict(best["state"])
+    net.eval()
+    with torch.no_grad():
+        vp = net(xv).cpu().numpy().reshape(-1, 16, 3)
+        yv_np = yv.cpu().numpy().reshape(-1, 16, 3)
+        rmse = float(np.sqrt(np.mean((vp - yv_np) ** 2)))
+        zero = float(np.sqrt(np.mean(yv_np ** 2)))
+    res.update({"val_rmse_mm": round(rmse, 2), "zero_rmse_mm": round(zero, 2),
+                "best_ep": int(best["ep"]), "epochs": epochs, "device": dev,
+                "elapsed_s": round(time.time() - t0, 1),
+                "rows_train": int(len(tr_idx)), "rows_val": int(len(va_idx)),
+                "truncated_rows": int(sum(1 for r in rows if r.get("truncated")))})
+    ckdir = os.path.join(data_dir, "checkpoints")
+    os.makedirs(ckdir, exist_ok=True)
+    ckpath = os.path.join(ckdir, "corridor_predictor_R.pt")
+    tmp = ckpath + ".tmp.%d" % os.getpid()
+    payload = {"state_dict": net.state_dict(), "x_mean": mean.tolist(), "x_std": std.tolist(),
+               "k": 16, "side": "R", "input_dim": 9, "job_id": job_id, "round": int(round_no),
+               "metrics": res, "created_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    torch.save(payload, tmp)
+    os.replace(tmp, ckpath)
+    res["saved"] = True
+    res["model"] = ckpath
+    res["note"] = "安全通道预测头已更新 val_rmse=%.2fmm (零基线 %.2fmm)" % (rmse, zero)
+    log("[corridor] saved %s %s" % (ckpath, res["note"]))
+    return res
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True)
@@ -1082,15 +1230,26 @@ def main():
                                "left_episodes": len(set(str(r.get("ep")) for r in rows_l)),
                                "right_episodes": len(set(str(r.get("ep")) for r in rows_r)),
                                "split": "holdout_episode", "leak_guard": "no_future_inputs"})
-        left = train_left(root, model_root, data_dir, rows_l, a.status, a.job_id,
-                          round_no=round_no, base_curve=list(hist.get("left_curve") or []),
-                          adapt={"streak": left_streak})
-        hist["left_curve"].extend(left.get("curve") or [])
-        _save_loss_history(data_dir, hist)
+        skip_left = str(os.environ.get("STUDENT_SKIP_LEFT") or "").strip().lower() in ("1", "true", "yes", "on")
+        if skip_left:
+            left = {"rows": len(rows_l), "device": _pick_device(__import__("torch")),
+                    "epochs": 0, "before": {}, "after": {},
+                    "saved": False, "note": "STUDENT_SKIP_LEFT=1: 本轮仅训练右臂 INTACT + 安全通道预测头",
+                    "checkpoint": None, "curve": []}
+            log("[left] skipped by STUDENT_SKIP_LEFT=1 (INTACT-only round)")
+        else:
+            left = train_left(root, model_root, data_dir, rows_l, a.status, a.job_id,
+                              round_no=round_no, base_curve=list(hist.get("left_curve") or []),
+                              adapt={"streak": left_streak})
+            hist["left_curve"].extend(left.get("curve") or [])
+            _save_loss_history(data_dir, hist)
         summary["left"] = left
         set_status(a.status, stage="prepare", progress=0.57,
-                   msg="左 SmolVLA 学习完成 (saved=%s, tcp_err %.2f→%.2fmm); 开始右 INTACT 学习" % (
-                       left.get("saved"), left["before"]["first_tcp_err_mm"], left["after"]["first_tcp_err_mm"]),
+                   msg="左 SmolVLA %s; 开始右 INTACT 学习" % (
+                       ("跳过" if skip_left else "完成 (saved=%s, tcp_err %.2f→%.2fmm)" % (
+                           left.get("saved"),
+                           (left.get("before") or {}).get("first_tcp_err_mm", -1),
+                           (left.get("after") or {}).get("first_tcp_err_mm", -1)))),
                    left=left, left_curve=list(hist.get("left_curve") or []))
         right = train_right(root, model_root, data_dir, rows_r, a.status, a.job_id,
                             round_no=round_no, base_curve=list(hist.get("right_curve") or []),
@@ -1107,13 +1266,22 @@ def main():
         })
         _save_loss_history(data_dir, hist)
         summary["right"] = right
+        try:
+            corridor = train_corridor(root, model_root, data_dir, a.status, a.job_id, round_no=round_no)
+        except Exception as _ce:
+            corridor = {"rows": 0, "saved": False, "note": "安全通道预测头训练失败: %s: %s" % (
+                type(_ce).__name__, _ce)}
+            log("[corridor] error %s" % corridor["note"])
+        summary["corridor"] = corridor
         summary["ok"] = True
         summary["elapsed_s"] = round(time.time() - t0, 1)
-        summary["msg"] = "学习完成: 左 SmolVLA %s / 右 INTACT %s" % (
-            "已更新" if left.get("saved") else "未覆盖", "已更新" if right.get("saved") else "未覆盖")
+        summary["msg"] = "学习完成: 左 SmolVLA %s / 右 INTACT %s / 安全通道 %s" % (
+            "已更新" if left.get("saved") else "未覆盖", "已更新" if right.get("saved") else "未覆盖",
+            "已更新" if corridor.get("saved") else "未更新")
         log("[done] %s" % json.dumps(summary, ensure_ascii=False))
         set_status(a.status, state="done", stage="done", progress=1.0, msg=summary["msg"],
-                   round=round_no, left=left, right=right, elapsed_s=summary["elapsed_s"],
+                   round=round_no, left=left, right=right, corridor=corridor,
+                   elapsed_s=summary["elapsed_s"],
                    left_curve=list(hist.get("left_curve") or []),
                    right_curve=list(hist.get("right_curve") or []),
                    rounds=list(hist.get("rounds") or []))

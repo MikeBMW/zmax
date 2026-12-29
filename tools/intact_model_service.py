@@ -165,8 +165,20 @@ def _warmup() -> dict:
             "device": str(getattr(rt, "device", _ST["device"])),
             "task": str(getattr(rt, "task", _ST["task"])),
             "framework": dict(getattr(rt, "framework", {}) or {}),
+            "policy_name": _pol,
         })
         _ST.update(_ckpt_info())
+        # _ckpt_info 默认找 INTACT_POLICY/recovery_delta...; 这里补上实际选中的场景策略权重真源
+        try:
+            _home2 = os.environ.get("STABLEWM_HOME") or DEFAULT_CKPT_HOME
+            _pp = os.path.join(_home2, "checkpoints", _pol, "weights.pt")
+            if os.path.isfile(_pp):
+                _real = os.path.realpath(_pp)
+                _ST.update({"ckpt": _pp, "ckpt_realpath": _real,
+                            "ckpt_bytes": os.path.getsize(_pp),
+                            "ckpt_mtime": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(_pp)))})
+        except Exception:
+            pass
         return {"ok": bool(_ST["trained"]), "cached": False, "trained": _ST["trained"],
                 "load_s": _ST["load_s"], "dims": _ST["dims"], "reason": _ST["reason"],
                 "ckpt_realpath": _ST["ckpt_realpath"], "vram": _vram_mb(),
@@ -266,7 +278,7 @@ def _status() -> dict:
         "ckpt": _ST["ckpt"], "ckpt_realpath": _ST["ckpt_realpath"],
         "ckpt_bytes": _ST["ckpt_bytes"], "ckpt_mtime": _ST["ckpt_mtime"],
         "ckpt_home": os.environ.get("STABLEWM_HOME"),
-        "policy_name": os.environ.get("INTACT_POLICY_NAME")
+        "policy_name": _ST.get("policy_name") or os.environ.get("INTACT_POLICY_NAME")
         or "recovery_delta_full_%s_s%s" % (_ST["task"], os.environ.get("INTACT_SEED", "3072")),
         "calls": _ST["calls"], "ok_calls": _ST["ok_calls"], "err_calls": _ST["err_calls"],
         "last_ms": _ST["last_ms"], "last_ts": _ST["last_ts"], "last_shape": _ST["last_shape"],
@@ -750,35 +762,130 @@ def _chain_intent(req):
 
 def _chain_lora(req):
     import json as _j
+    import time as _t
     import numpy as np
     c = _chain_run(req)
     up_node, up_vec = _upstream_find(req, 192)
     if up_vec is None:
         up_vec = _rvec(c["out"]["delta"].reshape(-1) / 8.0)
-    found = [p for p in (LORA2_ADAPTER, os.path.join(LORA2_DIR, "weights.pt")) if os.path.isfile(p)]
-    meta = {}
-    try:
-        meta = _j.load(open(os.path.join(LORA2_DIR, "meta.json"), encoding="utf-8"))
-    except Exception:                                        # noqa: BLE001
-        pass
+    base = os.path.join(ROOT, "zmax_data", "stable-wm-cache", "checkpoints")
+    cands = [("intact_scene_vit_r", os.path.join(base, "intact_scene_vit_r")),
+             ("intact_scene_lora2", os.path.join(base, "intact_scene_lora2"))]
+    meta = {}; meta_source = None; chosen_dir = None
+    for _nm, _d in cands:
+        _mp = os.path.join(_d, "meta.json")
+        if os.path.isfile(_mp):
+            try:
+                _m = _j.load(open(_mp, encoding="utf-8"))
+            except Exception:
+                _m = {}
+            if meta_source is None or os.path.getmtime(_mp) > os.path.getmtime(os.path.join(chosen_dir, "meta.json")):
+                meta, meta_source, chosen_dir = _m, _mp, _d
+    if chosen_dir is None:
+        chosen_dir = LORA2_DIR
+        meta_source = os.path.join(LORA2_DIR, "meta.json")
+    adapter = os.path.join(chosen_dir, "adapter.pt")
+    found = [p for p in (adapter, os.path.join(chosen_dir, "weights.pt"), LORA2_ADAPTER) if os.path.isfile(p)]
+    runtime_pol = str(os.environ.get("INTACT_POLICY") or _ST.get("policy_name") or "")
+    applied = bool(("intact_scene_vit_r" in runtime_pol or "intact_scene_lora2" in runtime_pol)
+                   and os.path.isfile(os.path.join(chosen_dir, "weights.pt")))
+    mname = "intact_scene_vit_r" if "intact_scene_vit_r" in runtime_pol else ("intact_scene_lora2" if "intact_scene_lora2" in runtime_pol else "")
     return {"ok": True, "stage": "chain/lora", "node": "VEH.5.437",
             "u_lora": _rvec(np.asarray(up_vec, dtype=np.float32)),
             "dim": int(len(up_vec)),
-            "lora2_adapter_found": bool(os.path.isfile(LORA2_ADAPTER)),
+            "lora2_adapter_found": bool(found),
             "lora2_weights": found,
-            "lora2_adapter": LORA2_ADAPTER, "lora2_merged_ckpt": LORA2_DIR,
-            "lora2_meta": {k: meta.get(k) for k in ("targets", "r", "alpha", "n_samples", "train_samples",
+            "lora2_adapter": adapter, "lora2_merged_ckpt": chosen_dir,
+            "lora2_meta_source": meta_source,
+            "lora2_meta": {k: meta.get(k) for k in ("name", "base_policy", "targets", "r", "alpha", "n_samples", "train_samples",
                                                       "val_samples", "val_mae_deg", "val_grip_acc",
                                                       "best_epoch", "merge_layers",
                                                       "adapter_vs_merged_max_diff",
                                                       "trainable_params") if k in meta},
-            "current_scene_ckpt": "intact_l4_current → evolve_cyc1/weights.pt (v6 当前场景)",
-            "applied": False, "applied_to_runtime": "intact_l4_current (mm_v6 通用链; 场景 LoRA2 merged ckpt 已就绪可切换)",
-            "note": ("LoRA2 真权重已训练并落地: targets=intent_actor+action_encoder, 真实场景轨迹样本, "
-                     "adapter 与 merged 等价校验通过; 本节点透传 192d 意图条件，不伪造 ΔW"),
+            "current_scene_ckpt": ("intact_scene_vit_r (LoRA2 r16/2665 merged; " + mname + ")" if mname == "intact_scene_vit_r"
+                                   else "intact_l4_current → evolve_cyc1/weights.pt (v6 当前场景)"),
+            "applied": applied,
+            "applied_to_runtime": ("%s (INTACT_POLICY=%s)" % (mname or "unknown", runtime_pol or "unset")),
+            "note": ("LoRA2 真权重已训练并落地: 新场景权重 intact_scene_vit_r r=16 α=32 / 2665 样本 val MAE 9.10° 已适配；"
+                     "旧 intact_scene_lora2 r=8/5330 作回退。本节点透传 192d 意图条件，不伪造 ΔW"),
             "upstream_used": up_node is not None, "upstream_node": up_node,
             "ms": c["ms"]}
 
+
+def _pid_alive(pid):
+    try:
+        st = open("/proc/%d/stat" % int(pid)).read().split()
+        if len(st) > 2 and st[2] == "Z":
+            return False
+        return bool(open("/proc/%d/cmdline" % int(pid), "rb").read())
+    except Exception:
+        return False
+
+
+def _chain_frenet(req):
+    """VEH.5.437 下的 INTACT-Frenet 微调入口: status / train(后台) / geometry 说明.
+
+    几何由 VEH.5.435 流形/安全通道服务提供 (Bishop 标架); 这里只负责训练入口与产物状态。
+    """
+    import subprocess
+    import time as _t
+    action = str(req.get("action") or req.get("mode") or "status").lower()
+    reports_dir = os.path.join(ROOT, "reports")
+    model_path = os.path.join(reports_dir, "intact_frenet.pt")
+    latest = None
+    try:
+        fs = [os.path.join(reports_dir, f) for f in os.listdir(reports_dir)
+              if f.startswith("intact_frenet_") and f.endswith(".json")]
+        fs.sort(key=os.path.getmtime)
+        if fs:
+            latest = {"path": fs[-1], "mtime": round(os.path.getmtime(fs[-1]), 1)}
+            try:
+                latest["metrics"] = json.load(open(fs[-1], encoding="utf-8")).get("metrics")
+            except Exception:
+                pass
+    except Exception:
+        pass
+    if action in ("train", "start", "finetune", "fine_tune"):
+        out_dir = os.path.join(ROOT, "zmax_data", "autolearn")
+        os.makedirs(out_dir, exist_ok=True)
+        pid_file = os.path.join(out_dir, "frenet_service.pid")
+        running, old_pid = False, None
+        try:
+            old_pid = int(open(pid_file).read().strip())
+            running = _pid_alive(old_pid)
+        except Exception:
+            pass
+        if running:
+            return {"ok": True, "stage": "chain/frenet", "node": "VEH.5.437", "action": "train",
+                    "started": False, "reason": "already_running", "pid": old_pid,
+                    "model": model_path, "latest_report": latest}
+        env = os.environ.copy()
+        env.setdefault("DEVICE", "cuda")
+        env.setdefault("EPOCHS", str(int(req.get("epochs") or 400)))
+        env.setdefault("VA_PHASE", str(int(req.get("phase") or 0)))
+        env.setdefault("OVN_EPOCHS", str(int(req.get("epochs") or 80)))
+        env.setdefault("OVN_DEVICE", str(req.get("device") or ("musa" if os.uname().machine in ("aarch64",) else "cuda")))
+        log_path = os.path.join(out_dir, "frenet_service.log")
+        entry = os.path.join(ROOT, "tools", "run_frenet.sh")
+        try:
+            fh = open(log_path, "a", encoding="utf-8")
+            fh.write("\n===== %s chain/frenet train start =====\n" % _t.strftime("%Y-%m-%d %H:%M:%S"))
+            fh.flush()
+            proc = subprocess.Popen([entry], cwd=ROOT, env=env, stdout=fh, stderr=subprocess.STDOUT,
+                                    start_new_session=True)
+            open(pid_file, "w").write(str(proc.pid))
+        except Exception as e:                                  # noqa: BLE001
+            return {"ok": False, "stage": "chain/frenet", "node": "VEH.5.437", "action": "train",
+                    "reason": "%s: %s" % (type(e).__name__, e)}
+        return {"ok": True, "stage": "chain/frenet", "node": "VEH.5.437", "action": "train",
+                "started": True, "pid": proc.pid, "entry": entry, "log": log_path,
+                "model": model_path, "latest_report": latest}
+    return {"ok": True, "stage": "chain/frenet", "node": "VEH.5.437", "action": "status",
+            "frame": "bishop", "geometry_service": "/space/manifold/api/v1/manifold/frenet/{project,to_pose}",
+            "train_entry": os.path.join(ROOT, "tools", "run_frenet.sh"),
+            "model": model_path, "model_found": os.path.isfile(model_path),
+            "latest_report": latest,
+            "note": "INTACT-Frenet 微调入口(挂在 VEH.5.437 的 LoRA 旁路); 几何/Bishop 标架由 VEH.5.435 提供; 不阻塞 7 盘调度"}
 
 def _wm_model():
     if _WM["model"] is not None:
@@ -1323,7 +1430,7 @@ class H(BaseHTTPRequestHandler):
         _STAGES = {"/stage/encode": _stage_encode, "/stage/predict": _stage_predict,
                    "/stage/inverse": _stage_inverse, "/pipeline": _stage_pipeline,
                    "/chain/encode": _chain_encode, "/chain/latent": _chain_latent,
-                   "/chain/intent": _chain_intent, "/chain/lora": _chain_lora,
+                   "/chain/intent": _chain_intent, "/chain/lora": _chain_lora, "/chain/frenet": _chain_frenet,
                    "/chain/manifold": _chain_manifold, "/chain/action": _chain_action, "/chain/action_live": _chain_action_live,
                    "/chain/flow": _chain_flow, "/chain/flow_goal": _chain_flow_goal}
         if p in _STAGES:

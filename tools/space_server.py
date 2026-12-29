@@ -1289,6 +1289,21 @@ class H(BaseHTTPRequestHandler):
                 return self._send(500, json.dumps({"ok": False, "err": "intact_action: %s: %s"
                                                   % (type(e).__name__, e)}, ensure_ascii=False),
                                   "application/json; charset=utf-8")
+        # 🛩 INTACT-Frenet: Bishop 标架 6Δ 影子预测 (只读, 不驱动)
+        if u == "/space/tray/scene/intact_frenet":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n <= 0 or n > 1 * 1024 * 1024:
+                    return self._send(413, json.dumps({"ok": False, "err": "body size %d" % n}), "application/json")
+                body = json.loads(self.rfile.read(n).decode("utf-8"))
+                import intact_frenet_predict as _FP
+                out = _FP.predict(body)
+                return self._send(200 if out.get("ok") else 500,
+                                  json.dumps(out, ensure_ascii=False), "application/json; charset=utf-8")
+            except Exception as e:                              # noqa: BLE001
+                return self._send(500, json.dumps({"ok": False, "err": "intact_frenet: %s: %s"
+                                                  % (type(e).__name__, e)}, ensure_ascii=False),
+                                  "application/json; charset=utf-8")
         # 🤖 SmolVLA 看场景图: 页面渲染 480×480 真帧 → 同进程 SmolVLA → action [dx,dy,dz,grip] + 目标TCP
         if u == "/space/tray/scene/smolvla_action":
             try:

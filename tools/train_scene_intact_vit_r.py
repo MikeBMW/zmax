@@ -15,7 +15,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-ROOT = "/home/ubuntu/zmax"
+ROOT = os.environ.get("ZMAX_ROOT") or "/home/ubuntu/zmax"
 TOOLS = os.path.join(ROOT, "tools")
 DATA = os.path.join(ROOT, "zmax_data", "scene_train")
 SWM = os.path.join(ROOT, "zmax_data", "stable-wm-cache")

@@ -3,7 +3,7 @@
  "service": "/space/state-space",
  "default_state": "suspended",
  "source": "data/database/zmax/sources/canvas/state_space_obs.json",
- "updated_at": "2026-12-27T21:00:23+0800",
+ "updated_at": "2026-12-28T07:08:50+0800",
  "nodes": {
   "ssbg_data": {
    "state": "suspended",
@@ -975,7 +975,7 @@
    "service": "/space/model/api/intact/chain/lora",
    "method": "POST",
    "body": null,
-   "note": "LoRA2 真权重已训练 (intent_actor+action_encoder, r=8, 5330 场景样本; adapter+merged 等价)",
+   "note": "新权重已适配: intact_scene_vit_r (INTACT ViT-tiny scene, LoRA2 r=16 α=32, 2665样本, val MAE 9.10°); 旧 lora2 r=8/5330 保留回退; INTACT-Frenet Bishop 6Δ 入口 /chain/frenet",
    "hooked_at": "2026-12-18T12:30:07+0800",
    "name": "🎛 L4 · INTACT LoRA 微调 (接在意图解码器后 · 冻结原权重 · 只调 ΔW=(α/r)BA)",
    "type": "model",
@@ -984,7 +984,9 @@
    "endpoint": "/space/model/api/intact/chain/lora",
    "consumes": [
     "VEH.5.427"
-   ]
+   ],
+   "frenet_endpoint": "/space/model/api/intact/chain/frenet",
+   "frenet_note": "INTACT-Frenet(v2 residual+balanced) 训练入口: action=status/train 后台跑 tools/run_frenet.sh; 5折门槛不过不替换在役; 几何 Bishop 在 VEH.5.435"
   },
   "VEH.5.346": {
    "state": "suspended",
@@ -1227,7 +1229,11 @@
    "type": "model",
    "kind": "service",
    "target": null,
-   "endpoint": null
+   "endpoint": null,
+   "pos": {
+    "x": 7850.0,
+    "y": 5442.0
+   }
   },
   "ssbg_l2_base": {
    "state": "suspended",

@@ -57,6 +57,59 @@ canvas.chart{width:100%;height:auto;border:1px solid var(--line);border-radius:1
   <div class="card"><div class="k">显存</div><div class="v" id="mVram">—</div><div class="k" id="mUp">—</div></div>
 </div>
 
+<div class="h">INTACT-Frenet v2 训练结构（Bishop 6Δ · 影子只读）</div>
+<div class="sub">数据 → 14 维观测 → Encoder/Projector(96) → JEPA Predictor → Frenet 残差头 → 6Δ → Bishop 速度；5 折 × 100 epoch，过门槛才替换 reports/intact_frenet_np.npz。本机 4060 与 aibox 使用同一份导出权重（纯 numpy 推理，不依赖 GPU 训练）。</div>
+<svg id="frenetTrainArch" viewBox="0 0 980 580" style="width:100%;height:auto;border:1px solid var(--line);border-radius:12px;background:#0b0d0f;margin-bottom:12px">
+  <defs>
+    <marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5d6b75"/></marker>
+    <style>
+      .b{fill:#151b20;stroke:#2b333a;stroke-width:1;rx:8}
+      .bt{fill:#e8ecef;font:600 13px ui-monospace,Menlo,monospace}
+      .bs{fill:#8b959d;font:11px ui-monospace,Menlo,monospace}
+      .bn{fill:#fbbf24;font:600 11px ui-monospace,Menlo,monospace}
+      .ln{stroke:#5d6b75;stroke-width:1.5;fill:none;marker-end:url(#ah2)}
+      .hd{fill:#7fa8d0;font:12px ui-monospace,Menlo,monospace}
+    </style>
+  </defs>
+  <!-- row 1 data -->
+  <rect class="b" x="10" y="14" width="248" height="64"/><text class="bt" x="22" y="37">数据: 影子 9,082 + 真机 683 = 9,765</text><text class="bs" x="22" y="56">frenet_shadow_traj_*.jsonl + 3 条真机轨迹</text><text class="bs" x="22" y="70">每拍归一 dt_train=0.08s</text>
+  <line class="ln" x1="258" y1="46" x2="288" y2="46"/>
+  <rect class="b" x="294" y="14" width="282" height="64"/><text class="bt" x="306" y="37">观测 obs 14 维</text><text class="bs" x="306" y="55">state 6: [s/L, dN, dB, ωN, ωB, ωT]</text><text class="bs" x="306" y="70">prev 6: [Δs,ΔdN,ΔdB,Δω] + 2 个范数</text>
+  <line class="ln" x1="576" y1="46" x2="606" y2="46"/>
+  <rect class="b" x="612" y="14" width="178" height="64"/><text class="bt" x="624" y="37">目标 6Δ（回归）</text><text class="bs" x="624" y="55">Δs ΔdN ΔdB</text><text class="bs" x="624" y="70">ΔωN ΔωB ΔωT</text>
+  <line class="ln" x1="790" y1="46" x2="820" y2="46"/>
+  <rect class="b" x="826" y="14" width="144" height="64"/><text class="bt" x="838" y="37">Bishop 标架</text><text class="bs" x="838" y="55">T 切向 / N 法向</text><text class="bs" x="838" y="70">B 副法向 → 世界系</text>
+
+  <!-- row 2 model -->
+  <rect class="b" x="10" y="140" width="165" height="92"/><text class="bt" x="22" y="164">Encoder</text><text class="bs" x="22" y="183">Linear 14→192</text><text class="bs" x="22" y="199">GELU → Linear 192</text><text class="bs" x="22" y="215">GELU → h_t (192)</text>
+  <line class="ln" x1="175" y1="186" x2="200" y2="186"/>
+  <rect class="b" x="206" y="140" width="142" height="92"/><text class="bt" x="218" y="164">Projector</text><text class="bs" x="218" y="183">192→192 GELU</text><text class="bs" x="218" y="199">→ 96</text><text class="bs" x="218" y="215">Z_t (latent 96)</text>
+  <line class="ln" x1="348" y1="186" x2="440" y2="186"/>
+  <rect class="b" x="446" y="140" width="184" height="92"/><text class="bt" x="458" y="164">JEPA Predictor</text><text class="bs" x="458" y="183">[Z_t 96 + act 6</text><text class="bs" x="458" y="199"> + cond 192] → 192</text><text class="bs" x="458" y="215">→ 96 · Z_pred</text>
+  <line class="ln" x1="630" y1="186" x2="680" y2="186"/>
+  <rect class="b" x="686" y="140" width="184" height="92"/><text class="bt" x="698" y="164">Frenet 残差头</text><text class="bs" x="698" y="183">[Z_t 96 + Z_pred 96</text><text class="bs" x="698" y="199"> + cond 192] → 192</text><text class="bs" x="698" y="215">末层零初始化 → res 6</text>
+  <line class="ln" x1="870" y1="186" x2="892" y2="186"/>
+  <rect class="b" x="898" y="140" width="72" height="92"/><text class="bt" x="908" y="164">Δ</text><text class="bs" x="908" y="183">Δ = prev</text><text class="bs" x="908" y="199">+ res</text><text class="bs" x="908" y="215">ω×0.25</text>
+
+  <!-- side inputs -->
+  <rect class="b" x="206" y="270" width="142" height="58"/><text class="bt" x="218" y="291">action_embed</text><text class="bs" x="218" y="309">prev 6 → 32 → 6</text>
+  <line class="ln" x1="277" y1="270" x2="277" y2="234"/>
+  <rect class="b" x="360" y="270" width="142" height="58"/><text class="bt" x="372" y="291">cond_embed</text><text class="bs" x="372" y="309">state 6 → 192</text>
+  <line class="ln" x1="431" y1="270" x2="470" y2="234"/>
+  <text class="hd" x="452" y="255">x_t</text>
+
+  <!-- row 3 train / loss / gate -->
+  <rect class="b" x="10" y="352" width="310" height="78"/><text class="bt" x="22" y="375">训练: 5 折（block=25 帧）× 100 epoch</text><text class="bs" x="22" y="393">AdamW lr=3e-3 wd=1e-4 batch=32 clip=5</text><text class="bs" x="22" y="409">EMA 0.995/0.005 · aibox MUSA / 550C CPU</text>
+  <rect class="b" x="336" y="352" width="300" height="78"/><text class="bt" x="348" y="375">损失 L</text><text class="bs" x="348" y="393">均衡 MSE(Δ) + 0.5 安全限幅</text><text class="bs" x="348" y="409">+ JEPA + 0.05 latent + 0.1 SADL</text>
+  <rect class="b" x="652" y="352" width="318" height="78"/><text class="bt" x="664" y="375">5 折门槛（过才替换在役）</text><text class="bs" x="664" y="393">axial &lt; zero 且 &lt; last_prev</text><text class="bs" x="664" y="409">radial ≤ 1.10×zero 且 &lt; last_prev · rot ≤ 1.05×last_prev</text>
+
+  <!-- row 4 export serve -->
+  <rect class="b" x="10" y="464" width="296" height="78"/><text class="bt" x="22" y="487">导出（同一归一化统计）</text><text class="bs" x="22" y="505">reports/intact_frenet.pt</text><text class="bs" x="22" y="521">reports/intact_frenet_np.npz</text><text class="bs" x="22" y="535">+ intact_frenet_self_eval.json</text>
+  <line class="ln" x1="306" y1="503" x2="336" y2="503"/>
+  <rect class="b" x="342" y="464" width="278" height="78"/><text class="bt" x="354" y="487">纯 numpy 推理（CPU）</text><text class="bs" x="354" y="505">/space/tray/scene/intact_frenet</text><text class="bs" x="354" y="521">按 mtime 热加载新 npz</text><text class="bs" x="354" y="535">drives_robot: false · 只读影子</text>
+  <line class="ln" x1="620" y1="503" x2="650" y2="503"/>
+  <rect class="b" x="656" y="464" width="314" height="78"/><text class="bt" x="668" y="487">场景页 / 模型页显示</text><text class="bs" x="668" y="505">Bishop 速度 v_T/v_N/v_B + 6Δ 箭头</text><text class="bs" x="668" y="521">每拍位置误差曲线（60s 滚动）</text><text class="bs" x="668" y="535">本机 4060: 127.0.0.1:8888</text>
+</svg>
 <div class="h">当前场景学习（教师轨迹 → 左 SmolVLA / 右 INTACT）</div>
 <table>
   <tr><td>学习状态</td><td class="mono" id="sLearnState">—</td></tr>
@@ -91,6 +144,14 @@ canvas.chart{width:100%;height:auto;border:1px solid var(--line);border-radius:1
 </div>
 <canvas id="frenetCv" class="chart" width="960" height="440" style="width:100%;height:auto"></canvas>
 <div class="k mono" id="frenetLegend" style="margin-top:6px">—</div>
+
+<div class="h">实时预测 · 当前场景 Bishop 标架（实际值 · 只读 · 不驱动）</div>
+<div class="sub">实时读取场景页 <span class="mono">/space/tray/scene/arm_state</span> 当前 R/L 臂 TCP+姿态 → 投影到安全通道 Bishop 标架 → <span class="mono">/space/tray/scene/intact_frenet</span> 输出当前预测（Bishop 速度与预测 TCP）；下方曲线只画模型误差随时间变化：横轴最近 1 分钟滚动，纵轴每拍位置误差 mm（||预测位移−实测位移||，按 0.08s 拍归一，只统计运动拍）。</div>
+<div class="bar"><span class="k mono" id="liveMeta">等待场景臂状态…</span></div>
+<div class="bar"><span class="k mono" id="errMeta">误差曲线（最近 60s 滚动）…</span></div>
+<canvas id="errCv" class="chart" width="960" height="230" style="width:100%;height:auto"></canvas>
+<canvas id="liveCv" class="chart" width="960" height="300" style="width:100%;height:auto;margin-top:8px"></canvas>
+<pre id="liveOut" style="margin-top:10px;white-space:pre-wrap">—</pre>
 
 <div class="h">影子模式 · 7 盘摆盘实时（只读 · 0 GPU · 纯 numpy）</div>
 <div class="sub">7 盘运行中每拍把真实臂 TCP/姿态投影到安全通道 Bishop 标架 → 模型输出 6 维 Δ=(Δs,ΔdN,ΔdB,ΔωN,ΔωB,ΔωT)，下一拍与真值对账（zero / last_prev 同口径基线）。worker: <span class="mono">tools/frenet_shadow_worker.py</span>，只读 arm_state；数据 <span class="mono">reports/frenet_shadow_live.json</span> + jsonl。</div>
@@ -456,7 +517,9 @@ $('bFrenetPlay').onclick=()=>{ faPlay=!faPlay; $('bFrenetPlay').textContent=faPl
 async function loadFrenetAnim(){
   try{
     const r=await fetch('/space/reports/frenet_anim.json',{cache:'no-store'});
-    const d=await r.json();
+    const txt=await r.text();
+    let d=null; try{ d=JSON.parse(txt); }catch(e){}
+    if(!d){ $('frenetMeta').textContent='Bishop 历史动画数据不可用 (HTTP '+r.status+'): '+txt.replace(/\s+/g,' ').slice(0,90); return; }
     if(!d.ok){ $('frenetMeta').textContent='Bishop 动画数据不可用: '+(d.reason||'—'); return; }
     FA=d; faPhase=0; faLast=0;
     const m=d.metrics||{};
@@ -657,7 +720,9 @@ function _shDraw(){
 async function shadowTick(){
   try{
     const r=await fetch('/space/reports/frenet_shadow_live.json',{cache:'no-store'});
-    const d=await r.json(); SH_LIVE=d;
+    const _txt=await r.text(); let d=null; try{ d=JSON.parse(_txt); }catch(e){}
+    if(!d){ const _m=document.getElementById('shMeta'); if(_m) _m.textContent='影子数据未就绪 (HTTP '+r.status+'): '+_txt.replace(/\s+/g,' ').slice(0,90); return; }
+    SH_LIVE=d;
     const m=d.metrics||{};
     const ageS=Math.max(0,Math.round(Date.now()/1000-(d.t||0)));
     document.getElementById('shMeta').textContent='采集 '+d.ts+' · '+(d.busy?'7盘运行中':'静置')+' · ring '+d.ring+
@@ -692,13 +757,198 @@ async function shadowTick(){
     _shDraw();
     if(Date.now()-SH_EVAT>4000){
       SH_EVAT=Date.now();
-      try{ const r2=await fetch('/space/reports/frenet_shadow_eval.json',{cache:'no-store'}); SH_EVAL=await r2.json(); }catch(e){}
+      try{ const r2=await fetch('/space/reports/frenet_shadow_eval.json',{cache:'no-store'}); const _t2=await r2.text(); try{ SH_EVAL=JSON.parse(_t2); }catch(e){} }catch(e){}
     }
   }catch(e){
     const el=document.getElementById('shMeta'); if(el) el.textContent='影子数据未就绪: '+e;
   }
 }
 shadowTick(); setInterval(shadowTick,1500);
+
+/* ── 实时 Bishop 预测 (实际当前场景 arm_state → /space/tray/scene/intact_frenet) ── */
+const LIVE_BISHOP={R:null, L:null, prev:{}, meta:null, busy:false, last:0, lastTs:null};
+const LIVE_ERR={R:[], L:[], win:60};
+function _lbSafeFetchText(txt){ try{ return JSON.parse(txt); }catch(e){ return null; } }
+function _lbArrow(ctx,x0,y0,dx,dy,color,label){
+  ctx.strokeStyle=color; ctx.fillStyle=color; ctx.lineWidth=2.4;
+  ctx.beginPath(); ctx.moveTo(x0,y0); ctx.lineTo(x0+dx,y0+dy); ctx.stroke();
+  const L=Math.hypot(dx,dy)||1, ux=dx/L, uy=dy/L;
+  ctx.beginPath(); ctx.moveTo(x0+dx,y0+dy);
+  ctx.lineTo(x0+dx-ux*9-uy*4.5, y0+dy-uy*9+ux*4.5);
+  ctx.lineTo(x0+dx-ux*9+uy*4.5, y0+dy-uy*9-ux*4.5); ctx.closePath(); ctx.fill();
+  if(label){ ctx.font='11px ui-monospace,Menlo,monospace'; ctx.fillText(label, x0+dx+5, y0+dy-4); }
+}
+function _lbDraw(){
+  const c=document.getElementById('liveCv'); if(!c) return;
+  const ctx=c.getContext('2d'), W=c.width, H=c.height;
+  ctx.clearRect(0,0,W,H); ctx.fillStyle='#0b0d0f'; ctx.fillRect(0,0,W,H);
+  ['R','L'].forEach((sd,idx)=>{
+    const D=LIVE_BISHOP[sd];
+    const x0=idx===0? W*0.25 : W*0.75, y0=H*0.52;
+    /* panel divider + title */
+    if(idx===1){ ctx.strokeStyle='#242a2f'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(W/2,14); ctx.lineTo(W/2,H-14); ctx.stroke(); }
+    ctx.fillStyle='#e8ecef'; ctx.font='13px system-ui'; ctx.textAlign='left';
+    ctx.fillText(sd+' 臂 · Bishop 标架实时预测'+(D&&D.ok?'':' (等待/失败)'), idx===0?18:W/2+18, 22);
+    /* axes: T right (red), N up (green), B diag (blue) */
+    ctx.strokeStyle='#2a333b'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(x0-120,y0); ctx.lineTo(x0+120,y0); ctx.moveTo(x0,y0+90); ctx.lineTo(x0,y0-90); ctx.stroke();
+    _lbArrow(ctx,x0,y0,70,0,'#e2574c','T');
+    _lbArrow(ctx,x0,y0,0,-62,'#37c07a','N');
+    _lbArrow(ctx,x0,y0,-44,44,'#60a5fa','B');
+    if(!D || !D.ok){
+      ctx.fillStyle='#7f8c9a'; ctx.font='12px monospace';
+      ctx.fillText((D&&D.err)?String(D.err).slice(0,100):'暂无数据', (idx===0?18:W/2+18), y0+30);
+      return;
+    }
+    const vel=(D.vel||[]).map(Number);
+    const vT=vel[0]||0, vN=vel[1]||0, vB=vel[2]||0;
+    const scale=0.55;  // px per mm/s, capped
+    let dx=(vT*scale) - (vB*scale*0.62), dy=-(vN*scale) + (vB*scale*0.62);
+    const dl=Math.hypot(dx,dy); if(dl>110){ const k=110/dl; dx*=k; dy*=k; }
+    _lbArrow(ctx,x0,y0,dx,dy,'#34d399','v_pred');
+    ctx.fillStyle='#a7f3d0'; ctx.font='11.5px ui-monospace,Menlo,monospace';
+    const tx=(idx===0?18:W/2+18), ty=H-80;
+    ctx.fillText('v_T(切向) '+vT.toFixed(1)+' mm/s   v_N(法向) '+vN.toFixed(1)+' mm/s   v_B(副法向) '+vB.toFixed(1)+' mm/s', tx, ty);
+    ctx.fillText('ω_N '+vel[3].toFixed(3)+'  ω_B '+vel[4].toFixed(3)+'  ω_T '+vel[5].toFixed(3)+' rad/s'+(D.oob?'   [OOD]':''), tx, ty+16);
+    ctx.fillStyle='#8b959d';
+    ctx.fillText('s/L='+Number(D.state&&D.state[0]).toFixed(3)+'  dN='+Number(D.dN).toFixed(1)+'  dB='+Number(D.dB).toFixed(1)+' mm  ·  '+D.ms+' ms  ·  ring '+D.ring, tx, ty+32);
+  });
+}
+function _errDraw(){
+  const c=document.getElementById('errCv'); if(!c) return;
+  const ctx=c.getContext('2d'), W=c.width, H=c.height;
+  ctx.clearRect(0,0,W,H); ctx.fillStyle='#0b0d0f'; ctx.fillRect(0,0,W,H);
+  const now=Date.now()/1000, win=LIVE_ERR.win, t0=now-win;
+  const ml=58, mr=22, mt=34, mb=30, pw=W-ml-mr, ph=H-mt-mb;
+  const visible={};
+  let all=[]; let maxV=0;
+  for(const sd of ['R','L']){
+    const arr=(LIVE_ERR[sd]||[]).filter(q=>q.t>=t0-0.2 && q.t<=now+0.5);
+    visible[sd]=arr;
+    arr.forEach(q=>{ all.push(q.v); if(q.v>maxV) maxV=q.v; });
+  }
+  const yMax=Math.max(10, Math.ceil(maxV*1.12/5)*5);
+  /* grid + y ticks (mm) */
+  ctx.font='11px ui-monospace,Menlo,monospace'; ctx.textAlign='right'; ctx.fillStyle='#7f8c9a';
+  for(let i=0;i<=4;i++){
+    const y=mt+ph*(i/4), v=yMax*(1-i/4);
+    ctx.strokeStyle='#1e252b'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(ml,y); ctx.lineTo(ml+pw,y); ctx.stroke();
+    ctx.fillText(v.toFixed(v>=100?0:1), ml-8, y+4);
+  }
+  /* x ticks: -60s ... 0s */
+  ctx.textAlign='center';
+  for(let i=0;i<=4;i++){
+    const x=ml+pw*(i/4), sec=win*(i/4);
+    ctx.strokeStyle='#1e252b'; ctx.beginPath(); ctx.moveTo(x,mt); ctx.lineTo(x,mt+ph); ctx.stroke();
+    ctx.fillText(i===4?'现在':('-'+Math.round(sec)+'s'), x, H-10);
+  }
+  /* title */
+  ctx.textAlign='left'; ctx.fillStyle='#e8ecef'; ctx.font='13px system-ui';
+  ctx.fillText('模型误差 · 每拍位置误差 (mm) · 最近 '+win+'s 滚动（仅运动拍）', ml, 20);
+  /* lines */
+  const colors={R:'#f59e0b', L:'#34d399'};
+  for(const sd of ['R','L']){
+    const arr=visible[sd]; if(!arr.length) continue;
+    ctx.strokeStyle=colors[sd]; ctx.fillStyle=colors[sd]; ctx.lineWidth=2;
+    ctx.beginPath(); let pen=false, prevT=null;
+    arr.forEach(q=>{
+      const x=ml+pw*Math.max(0,Math.min(1,(q.t-t0)/win));
+      const y=mt+ph*(1-Math.max(0,Math.min(1,q.v/yMax)));
+      if(prevT!=null && q.t-prevT>3.5) pen=false;
+      if(!pen){ ctx.moveTo(x,y); pen=true; } else { ctx.lineTo(x,y); }
+      prevT=q.t;
+    });
+    ctx.stroke();
+    const last=arr[arr.length-1];
+    ctx.beginPath(); ctx.arc(ml+pw*Math.max(0,Math.min(1,(last.t-t0)/win)), mt+ph*(1-Math.max(0,Math.min(1,last.v/yMax))), 3.2, 0, Math.PI*2); ctx.fill();
+  }
+  /* legend + latest values */
+  ctx.font='11.5px ui-monospace,Menlo,monospace'; ctx.textAlign='left';
+  let lx=ml+8; const ly=30;
+  for(const sd of ['R','L']){
+    const arr=visible[sd], last=arr.length?arr[arr.length-1]:null;
+    ctx.fillStyle=colors[sd]; ctx.fillRect(lx-1, ly-8, 14, 3);
+    ctx.fillStyle='#c9d2d9';
+    const txt=sd+' 臂 '+(last?last.v.toFixed(1)+' mm':'—')+'（'+arr.length+' 拍）';
+    ctx.fillText(txt, lx+18, ly-2);
+    lx+=260;
+  }
+  if(!all.length){
+    ctx.fillStyle='#7f8c9a'; ctx.font='12px system-ui'; ctx.textAlign='center';
+    ctx.fillText('等待有效运动样本（位移 ≥1mm）…', ml+pw/2, mt+ph/2);
+  }
+  const el=document.getElementById('errMeta');
+  if(el){
+    const lr=visible.R.length?visible.R[visible.R.length-1].v.toFixed(1):'—';
+    const ll=visible.L.length?visible.L[visible.L.length-1].v.toFixed(1):'—';
+    el.textContent='误差曲线 · 最近 60s 滚动 · 最新 R '+lr+' mm / L '+ll+' mm · 纵轴=每拍位置误差 mm（预测位移−实测位移，0.08s 拍归一）';
+  }
+}
+async function liveTick(){
+  if(LIVE_BISHOP.busy) return; LIVE_BISHOP.busy=true;
+  try{
+    const rr=await fetch('/space/tray/scene/arm_state',{cache:'no-store'});
+    const st=_lbSafeFetchText(await rr.text());
+    const pg=(st&&st.page)||{};
+    const age=st&&st.page_age_s!=null?Number(st.page_age_s):null;
+    const ts=pg.ts?new Date(Number(pg.ts)).toLocaleTimeString('zh-CN',{hour12:false}):'—';
+    document.getElementById('liveMeta').textContent='场景页 client '+(pg.client||st&&st.client||'—')+' · 状态时间 '+ts+' · 帧龄 '+(age!=null?age.toFixed(1)+'s':'—')+
+      ' · busy='+(pg.busy?'true':'false')+' · action '+String(pg.action||'—').slice(0,80);
+    const curTs=Number(pg.ts||0);
+    if(curTs && LIVE_BISHOP.lastTs===curTs){ _errDraw(); return; }
+    LIVE_BISHOP.lastTs=curTs||Date.now();
+    const nowS=(curTs||Date.now())/1000;
+    const ring=/绿|green|翻面|flip/i.test(String(pg.action||pg.stat||''))?'green':'red';
+    for(const sd of ['R','L']){
+      const a=pg[sd];
+      if(!a||!a.tcp||!a.rpy_deg){ LIVE_BISHOP[sd]={ok:false,err:'场景页无 '+sd+' 臂 TCP/rpy'}; continue; }
+      let br=null;
+      const pv=LIVE_BISHOP.prev[sd];
+      const reqBody={side:sd, tcp:a.tcp, rpy_deg:a.rpy_deg, ring:ring, sample_t:nowS};
+      if(pv){ reqBody.prev_tcp=pv.tcp; reqBody.prev_rpy_deg=pv.rpy; reqBody.prev_pred=pv.pred; reqBody.prev_sample_t=pv.t; }
+      const call=async(ring2)=>{
+        const b2=Object.assign({},reqBody,{ring:ring2});
+        const r=await fetch('/space/tray/scene/intact_frenet',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify(b2), cache:'no-store'});
+        const t=await r.text(); return _lbSafeFetchText(t)||{ok:false,err:'HTTP '+r.status+' '+t.replace(/\s+/g,' ').slice(0,80)};
+      };
+      try{ br=await call(ring); }catch(e){ br={ok:false,err:String(e)}; }
+      if((!br||!br.ok) && ring!=='red'){ try{ br=await call('red'); }catch(e){} }
+      LIVE_BISHOP[sd]=br||{ok:false,err:'no response'};
+      if(br && br.ok && Array.isArray(br.pred) && br.pred.length>=6){
+        LIVE_BISHOP.prev[sd]={t:nowS, tcp:a.tcp.slice(), rpy:a.rpy_deg.slice(), pred:br.pred.slice(0,6)};
+      }
+    }
+    const lines=[];
+    lines.push('实时实际预测 · 刷新 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})+' · 源 /space/tray/scene/arm_state (client '+(pg.client||'—')+') · 帧龄 '+(age!=null?age.toFixed(1)+'s':'—')+' · model intact_frenet · dt_train 0.08s');
+    for(const sd of ['R','L']){
+      const D=LIVE_BISHOP[sd]; const a=pg[sd]||{};
+      if(!D||!D.ok){ lines.push(sd+' 臂: 预测失败 '+(D&&D.err?D.err:'—')); continue; }
+      const v=(D.vel||[]).map(Number), p=(D.pred||[]).map(Number);
+      lines.push('');
+      lines.push(sd+' 臂 · TCP '+JSON.stringify(a.tcp)+' · rpy '+JSON.stringify(a.rpy_deg)+' · ring '+D.ring+' · '+(D.oob?'OOD':'in-corridor')+' · '+D.ms+'ms');
+      lines.push('  Bishop 速度: v_T='+v[0].toFixed(2)+' mm/s · v_N='+v[1].toFixed(2)+' mm/s · v_B='+v[2].toFixed(2)+' mm/s');
+      lines.push('               ω_N='+v[3].toFixed(4)+' rad/s · ω_B='+v[4].toFixed(4)+' rad/s · ω_T='+v[5].toFixed(4)+' rad/s');
+      lines.push('  每拍 Δ(0.08s): Δs='+p[0].toFixed(3)+'mm · ΔdN='+p[1].toFixed(3)+'mm · ΔdB='+p[2].toFixed(3)+'mm · Δω=['+p[3].toFixed(4)+','+p[4].toFixed(4)+','+p[5].toFixed(4)+']rad');
+      lines.push('  s/L='+Number(D.state&&D.state[0]).toFixed(4)+' · dN='+Number(D.dN).toFixed(2)+'mm · dB='+Number(D.dB).toFixed(2)+'mm · 预测TCP='+JSON.stringify(D.pred_tcp)+' · 原TCP='+JSON.stringify(D.tcp));
+      lines.push('  T='+JSON.stringify(D.T)+' · N='+JSON.stringify(D.N)+' · B='+JSON.stringify(D.B));
+      /* 只记录误差进滚动曲线，不在页面显示真值数字 */
+      const T=(D.truth&&D.truth.available)?D.truth:null;
+      const mvT=(T&&T.prev_tcp&&T.now_tcp)?Math.hypot(T.now_tcp[0]-T.prev_tcp[0],T.now_tcp[1]-T.prev_tcp[1],T.now_tcp[2]-T.prev_tcp[2]):0;
+      if(T && mvT>=1.0 && T.world_err_mm!=null && isFinite(Number(T.world_err_mm))){
+        const arr=LIVE_ERR[sd];
+        arr.push({t:nowS, v:Number(T.world_err_mm)});
+        const cut=nowS-LIVE_ERR.win-2;
+        while(arr.length && arr[0].t<cut) arr.shift();
+      }
+    }
+    document.getElementById('liveOut').textContent=lines.join('\n');
+    _lbDraw();
+    _errDraw();
+  }catch(e){
+    document.getElementById('liveMeta').textContent='实时预测失败: '+e;
+  }finally{ LIVE_BISHOP.busy=false; }
+}
+liveTick(); setInterval(liveTick,350);
 </script></body></html>
 """
 
