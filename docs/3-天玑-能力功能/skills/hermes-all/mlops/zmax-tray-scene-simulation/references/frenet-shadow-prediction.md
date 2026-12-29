@@ -85,6 +85,9 @@
 - 训练输出 npz 同时存 `residual` 和 `dt_train`；`intact_frenet_predict.py` 与 `frenet_shadow_worker.py` 都按 npz 的 `residual` 标志复原前向，导出后先逐样本与 torch 对账 max diff（<1e-4）再上线。
 - 评估固定报 `intact_frenet/zero/mean/last_prev` 四行同 split 的 axial/radial/rot 与 v_T/v_N；**法向零基线很强**（normal Δ 接近零噪声），不要用严格 `radial < zero` 一刀切拒绝：通过门槛应 `axial<zero && axial<last_prev && radial<=zero*1.10 && radial<last_prev && rot<=last_prev*1.05`，报告仍如实写 radial 是否优于 zero；未过门槛 `drives_robot:false`，不替换在役权重。
 - 过门槛才 `train full` 并原子替换 `reports/intact_frenet.pt` 与 `intact_frenet_np.npz`（先备份）；影子 worker 已按 npz mtime 热重载，promote 后无需重启 8888。
+- 🔴 **换模型/锁模型前先停掉自动训练**：夜训结束看到 `overnight_status.json` 为 `promoted` 只是那一轮结果；`zmax-frenet-overnight.service`（daemon 或 cron）仍会按 `Restart=always`/定时触发下一轮并覆盖在役权重。用户说「替换模型/锁定模型」时顺序：`systemctl stop + disable` 自动训练 → 杀掉在途 `frenet_overnight_once.py` / `train_intact_frenet_v2.py`（按 pid 或 `[f]renet...` 方括号匹配，勿 `pkill -f` 撞自己）→ 复核 `intact_frenet.pt` / `intact_frenet_np.npz` 的 mtime+大小不再变化 → `systemctl restart zmax-frenet-shadow.service` 让影子 worker 重载新 npz → 保持 8888 不动。
+- 🔴 **证明 8888 预测器真的换上了新 npz，要用确定性请求**：`intact_frenet_predict` 在请求未带 `prev` 时默认用 `_LAST_PRED` 作上一拍，同一 payload 连打两次 `pred` 会不同（不是模型没换）。验证方式：payload 显式带 `"prev":[0,0,0,0,0,0]` 调 `/space/tray/scene/intact_frenet`，再在同一台机上用同一 payload 起一个 fresh `intact_frenet_predict.predict()` 子进程；两者 `pred` 逐位一致 ⇒ 8888 已通过 `_model()` 的 npz mtime 热加载新权重。若不等，先查 npz mtime 是否晚于请求时间，再决定是否重启承载服务。
+- 通宵汇报脚本 `tools/feishu_overnight_report.py` 的 `--loop` 是整数参数（常驻要写 `--loop 1 --interval 1800`），只写 `--loop` 会 argparse 立即退出；后台启动后要 `pgrep -af` + 看日志确认进程真在，不能只看“started”。
 
 ## 训练损失口径（`tools/train_intact_frenet.py`）
 - 数据/标准化：5 折按 block=25 帧轮换；只用 train 折统计 `mu_g/sd_g`（state/obs 同理）；`tgt_n=(tgt-mu_g)/sd_g`，`prev` 同尺度标准化；样本 obs=`state(s/L,dN,dB,ω)+prev Δ`（14D），target 不进输入。
